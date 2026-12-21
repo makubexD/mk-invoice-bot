@@ -1,0 +1,259 @@
+"""R-9.16: the read-only reconcile inventory command and its helpers."""
+
+from __future__ import annotations
+
+import csv
+import io
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass
+from functools import partial
+from pathlib import Path
+
+import httpx
+import pytest
+
+from invoicebot.cli import main
+from invoicebot.erp_google.drive_walk import WalkedFile, walk
+from invoicebot.ops.reconcile_inventory import (
+    CSV_COLUMNS,
+    collect_inventory,
+    count_lines,
+    inventory_counts,
+    inventory_csv,
+)
+from invoicebot.settings import Settings
+from invoicebot.sinks.google_drive import FOLDER_MIME
+
+ROOT = Path(__file__).resolve().parents[2]
+
+TREE = {
+    ("root", "Empresa"): "empresa",
+    ("empresa", "Facturas"): "facturas",
+    ("empresa", "EECC"): "eecc",
+    ("empresa", "Exportaciones"): "exportaciones",
+}
+
+FILES: dict[str, tuple[WalkedFile, ...]] = {
+    "facturas": (
+        WalkedFile(
+            "synthetic-1",
+            "Factura_F005-3500.pdf",
+            "2024",
+            "2024-01-02T03:04:05.000Z",
+            1234,
+        ),
+        WalkedFile(
+            "synthetic-2",
+            "20506151547_01_F066-00111061.PDF",
+            "2024/Lotes",
+            "2024-02-03T04:05:06.000Z",
+            2345,
+        ),
+        WalkedFile("synthetic-3", "FACTURA_E001-828.pdf", "2025", None, None),
+    ),
+    "eecc": (
+        WalkedFile(
+            "synthetic-4",
+            "10098445931-31-EG03-623.pdf",
+            "",
+            "2024-03-04T05:06:07.000Z",
+            3456,
+        ),
+    ),
+    "exportaciones": (WalkedFile("synthetic-5", "scan 001.pdf", "", "2024-04-05T06:07:08.000Z", 4567),),
+}
+
+EXPECTED_COUNTS = {
+    ("Facturas", "2024"): 2,
+    ("Facturas", "2025"): 1,
+    ("EECC", None): 1,
+    ("Exportaciones", None): 1,
+}
+
+EXPECTED_PARSED = {
+    "synthetic-1": (None, "F005-3500"),
+    "synthetic-2": ("20506151547", "F066-00111061"),
+    "synthetic-3": (None, "E001-828"),
+    "synthetic-4": ("10098445931", "EG03-623"),
+    "synthetic-5": (None, None),
+}
+
+
+@dataclass(frozen=True)
+class _Entry:
+    id: str
+
+
+class _Folders:
+    """A fake Drive folder tree: only ``child`` and ``put_file`` exist, so any other call fails."""
+
+    def __init__(self, tree: dict[tuple[str, str], str]) -> None:
+        self._tree = tree
+        self.calls: list[tuple[str, ...]] = []
+
+    async def child(self, parent_id: str, name: str) -> _Entry | None:
+        """Return the entry called ``name`` in ``parent_id``, or None."""
+        self.calls.append(("child", parent_id, name))
+        found = self._tree.get((parent_id, name))
+        return None if found is None else _Entry(found)
+
+    async def put_file(self, folder_id: str, name: str, data: bytes, mime: str) -> str:
+        """Record the CSV write and return a synthetic id."""
+        self.calls.append(("put_file", folder_id, name, mime))
+        return "synthetic-csv-id"
+
+
+def _walker(files: dict[str, tuple[WalkedFile, ...]]) -> Callable[[str], AsyncIterator[WalkedFile]]:
+    """Return a fake walker yielding the files seeded for a root id."""
+
+    async def walking(root_id: str) -> AsyncIterator[WalkedFile]:
+        for found in files.get(root_id, ()):
+            yield found
+
+    return walking
+
+
+class _Tokens:
+    async def token(self) -> str:
+        return "synthetic-token"
+
+
+async def test_inventory_collects_parses_and_counts_the_three_trees() -> None:
+    """R-9.16: the inventory walks the three trees, parses each name and counts by folder and year."""
+    folders = _Folders(TREE)
+
+    rows = await collect_inventory(folders, _walker(FILES))
+
+    assert {row.drive_id: (row.supplier_ruc, row.serie_numero) for row in rows} == EXPECTED_PARSED
+    assert {row.drive_id: row.folder_path for row in rows} == {
+        "synthetic-1": "Empresa/Facturas/2024",
+        "synthetic-2": "Empresa/Facturas/2024/Lotes",
+        "synthetic-3": "Empresa/Facturas/2025",
+        "synthetic-4": "Empresa/EECC",
+        "synthetic-5": "Empresa/Exportaciones",
+    }
+    assert inventory_counts(rows) == EXPECTED_COUNTS
+    assert count_lines(EXPECTED_COUNTS) == [
+        "EECC: 1",
+        "Exportaciones: 1",
+        "Facturas/2024: 2",
+        "Facturas/2025: 1",
+    ]
+    assert folders.calls == [
+        ("child", "root", "Empresa"),
+        ("child", "empresa", "Facturas"),
+        ("child", "empresa", "EECC"),
+        ("child", "empresa", "Exportaciones"),
+    ]
+
+
+async def test_inventory_csv_has_a_header_and_one_line_per_file() -> None:
+    """R-9.16: the CSV holds one line per walked file, with empty fields when a value is missing."""
+    rows = await collect_inventory(_Folders(TREE), _walker(FILES))
+
+    data = inventory_csv(rows)
+    parsed = list(csv.reader(io.StringIO(data.decode("utf-8"))))
+
+    assert parsed[0] == list(CSV_COLUMNS)
+    assert len(data.splitlines()) == len(rows) + 1
+    by_id = {line[0]: line for line in parsed[1:]}
+    assert by_id["synthetic-2"] == [
+        "synthetic-2",
+        "Empresa/Facturas/2024/Lotes",
+        "20506151547_01_F066-00111061.PDF",
+        "2024-02-03T04:05:06.000Z",
+        "2345",
+        "20506151547",
+        "F066-00111061",
+    ]
+    assert by_id["synthetic-3"] == [
+        "synthetic-3",
+        "Empresa/Facturas/2025",
+        "FACTURA_E001-828.pdf",
+        "",
+        "",
+        "",
+        "E001-828",
+    ]
+    assert by_id["synthetic-5"][5:] == ["", ""]
+
+
+async def test_inventory_walks_with_get_requests_only() -> None:
+    """R-G10: walking the three trees sends only GET requests and creates no folder."""
+    methods: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        methods.append(request.method)
+        parent = request.url.params["q"].split("'")[1]
+        if parent == "facturas":
+            return httpx.Response(
+                200,
+                json={"files": [{"id": "facturas-2024", "name": "2024", "mimeType": FOLDER_MIME}]},
+            )
+        if parent == "facturas-2024":
+            return httpx.Response(
+                200,
+                json={
+                    "files": [
+                        {
+                            "id": "synthetic-1",
+                            "name": "Factura_F005-3500.pdf",
+                            "mimeType": "application/pdf",
+                            "modifiedTime": "2024-01-02T03:04:05.000Z",
+                            "size": "1234",
+                        }
+                    ]
+                },
+            )
+        if parent == "eecc":
+            return httpx.Response(
+                200,
+                json={
+                    "files": [
+                        {
+                            "id": "synthetic-4",
+                            "name": "10098445931-31-EG03-623.pdf",
+                            "mimeType": "application/pdf",
+                            "size": "3456",
+                        }
+                    ]
+                },
+            )
+        assert parent == "exportaciones"
+        return httpx.Response(
+            200,
+            json={
+                "files": [
+                    {
+                        "id": "synthetic-5",
+                        "name": "scan 001.pdf",
+                        "mimeType": "application/pdf",
+                    }
+                ]
+            },
+        )
+
+    folders = _Folders(TREE)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        walker = partial(walk, http, _Tokens(), "synthetic-google")
+        rows = await collect_inventory(folders, walker)
+
+    assert len(rows) == 3
+    assert set(methods) == {"GET"}
+    assert len(methods) == 4
+    assert all(call[0] == "child" for call in folders.calls)
+
+
+def test_reconcile_inventory_without_an_expenses_section_exits_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """R-9.16: with no ``modules.expenses`` nothing is read."""
+    config = tmp_path / "config.yaml"
+    config.write_text((ROOT / "config" / "example.yaml").read_text())
+    (tmp_path / "erp.yaml").write_text("enabled: [admin]\n")
+
+    with pytest.raises(SystemExit) as exited:
+        main(["reconcile-inventory"], settings=Settings(config_path=config))
+
+    assert exited.value.code == 2
+    assert "erp.yaml cannot be read for the inventory (ValueError)" in capsys.readouterr().err

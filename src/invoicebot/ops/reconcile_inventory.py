@@ -1,0 +1,205 @@
+"""Read-only inventory of the old Drive tree for the reconciliation (R-9.16).
+
+The command is a one-off ops task: it walks ``Empresa/Facturas``, ``Empresa/EECC`` and
+``Empresa/Exportaciones``, records each file in ``reconcile_inventory`` and optionally writes
+``reconcile_inventory.csv`` to a Drive folder. It never moves, renames or changes an old file.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+from psycopg import AsyncConnection
+
+from invoicebot.config.models import GOOGLE_DRIVE_ROOT_ID
+from invoicebot.erp_google.drive_walk import WalkedFile
+from invoicebot.ops.reconcile_names import parse_name
+
+#: Folder names of the old tree (one-off command, so constants instead of settings).
+COMPANY_FOLDER = "Empresa"
+FACTURAS_FOLDER = "Facturas"
+EECC_FOLDER = "EECC"
+EXPORTACIONES_FOLDER = "Exportaciones"
+TOP_FOLDERS: tuple[str, ...] = (FACTURAS_FOLDER, EECC_FOLDER, EXPORTACIONES_FOLDER)
+FACTURAS_YEARS: tuple[str, ...] = ("2024", "2025", "2026")
+
+#: Name and mime of the inventory CSV put in the private folder given by ``--csv-folder``.
+CSV_NAME = "reconcile_inventory.csv"
+CSV_MIME = "text/csv"
+CSV_COLUMNS: tuple[str, ...] = (
+    "drive_id",
+    "folder_path",
+    "name",
+    "modified_at",
+    "size_bytes",
+    "supplier_ruc",
+    "serie_numero",
+)
+
+_UPSERT = """
+INSERT INTO reconcile_inventory
+    (drive_id, folder_path, name, modified_at, size_bytes, supplier_ruc, serie_numero)
+VALUES (%s, %s, %s, %s::timestamptz, %s, %s, %s)
+ON CONFLICT (drive_id) DO UPDATE SET
+    folder_path = EXCLUDED.folder_path,
+    name = EXCLUDED.name,
+    modified_at = EXCLUDED.modified_at,
+    size_bytes = EXCLUDED.size_bytes,
+    supplier_ruc = EXCLUDED.supplier_ruc,
+    serie_numero = EXCLUDED.serie_numero,
+    seen_at = now()
+"""
+
+
+class InventoryFolder(Protocol):
+    """A Drive folder entry: the inventory only reads its id."""
+
+    @property
+    def id(self) -> str:
+        """Return the Drive id of the folder."""
+        ...
+
+
+class InventoryFolders(Protocol):
+    """The Drive operations the inventory uses: look up a folder and put the CSV (R-G10)."""
+
+    async def child(self, parent_id: str, name: str) -> InventoryFolder | None:
+        """Return the non-trashed entry of ``parent_id`` called exactly ``name``, or None."""
+        ...
+
+    async def put_file(self, folder_id: str, name: str, data: bytes, mime: str) -> str:
+        """Create the file ``name`` in ``folder_id`` and return its id."""
+        ...
+
+
+#: Builds the read-only walk of one Drive folder from its id.
+type Walker = Callable[[str], AsyncIterator[WalkedFile]]
+
+
+@dataclass(frozen=True)
+class InventoryRow:
+    """One file of the old tree as the inventory table stores it."""
+
+    drive_id: str
+    folder_path: str
+    name: str
+    modified_at: str | None
+    size_bytes: int | None
+    supplier_ruc: str | None
+    serie_numero: str | None
+
+
+def _row(walked: WalkedFile, top_folder: str) -> InventoryRow:
+    """Return the inventory row of one walked file under ``top_folder``."""
+    prefix = f"{COMPANY_FOLDER}/{top_folder}"
+    folder_path = f"{prefix}/{walked.folder_path}" if walked.folder_path else prefix
+    parsed = parse_name(walked.name)
+    return InventoryRow(
+        drive_id=walked.drive_id,
+        folder_path=folder_path,
+        name=walked.name,
+        modified_at=walked.modified_at,
+        size_bytes=walked.size_bytes,
+        supplier_ruc=parsed.ruc,
+        serie_numero=parsed.serie_numero,
+    )
+
+
+async def collect_inventory(folders: InventoryFolders, walker: Walker) -> list[InventoryRow]:
+    """Return every file under ``Empresa``'s three trees, parsed for the inventory (R-9.16).
+
+    Raises:
+        ValueError: ``Empresa`` or one of its three top folders is missing.
+    """
+    empresa = await folders.child(GOOGLE_DRIVE_ROOT_ID, COMPANY_FOLDER)
+    if empresa is None:
+        raise ValueError(f"{COMPANY_FOLDER} folder not found")
+    rows: list[InventoryRow] = []
+    for top_folder in TOP_FOLDERS:
+        found = await folders.child(empresa.id, top_folder)
+        if found is None:
+            raise ValueError(f"{COMPANY_FOLDER}/{top_folder} folder not found")
+        async for walked in walker(found.id):
+            rows.append(_row(walked, top_folder))
+    return rows
+
+
+def _count_key(folder_path: str) -> tuple[str, str | None]:
+    """Return the top folder and year a folder path belongs to."""
+    parts = folder_path.split("/")
+    top_folder = parts[1]
+    year: str | None = None
+    if top_folder == FACTURAS_FOLDER and len(parts) > 2 and parts[2] in FACTURAS_YEARS:
+        year = parts[2]
+    return top_folder, year
+
+
+def inventory_counts(rows: Sequence[InventoryRow]) -> dict[tuple[str, str | None], int]:
+    """Return the file counts keyed by top folder and year (R-9.16)."""
+    counts: dict[tuple[str, str | None], int] = {}
+    for row in rows:
+        key = _count_key(row.folder_path)
+        counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
+def count_lines(counts: Mapping[tuple[str, str | None], int]) -> list[str]:
+    """Return the terminal lines for the counts; they hold no file names or other data (R-9.16)."""
+    ordered = sorted(counts.items(), key=lambda item: (item[0][0], item[0][1] or ""))
+    return [f"{top}/{year}: {count}" if year else f"{top}: {count}" for (top, year), count in ordered]
+
+
+def inventory_csv(rows: Sequence[InventoryRow]) -> bytes:
+    """Return the inventory CSV, with a header and one line per file (R-9.16)."""
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer)
+    writer.writerow(CSV_COLUMNS)
+    for row in rows:
+        writer.writerow(
+            (
+                row.drive_id,
+                row.folder_path,
+                row.name,
+                row.modified_at or "",
+                "" if row.size_bytes is None else row.size_bytes,
+                row.supplier_ruc or "",
+                row.serie_numero or "",
+            )
+        )
+    return buffer.getvalue().encode("utf-8")
+
+
+async def run_inventory(
+    conn: AsyncConnection[Any],
+    folders: InventoryFolders,
+    walker: Walker,
+    *,
+    csv_folder: str | None = None,
+) -> dict[tuple[str, str | None], int]:
+    """Record the inventory of the old Drive tree and return counts per top folder and year (R-9.16).
+
+    Rows are upserted in one transaction by ``drive_id``; the CSV goes to ``csv_folder`` when
+    given. Drive is only read, apart from creating that CSV file (R-G10).
+    """
+    rows = await collect_inventory(folders, walker)
+    async with conn.transaction():
+        for row in rows:
+            await conn.execute(
+                _UPSERT,
+                (
+                    row.drive_id,
+                    row.folder_path,
+                    row.name,
+                    row.modified_at,
+                    row.size_bytes,
+                    row.supplier_ruc,
+                    row.serie_numero,
+                ),
+            )
+    if csv_folder is not None:
+        await folders.put_file(csv_folder, CSV_NAME, inventory_csv(rows), CSV_MIME)
+    return inventory_counts(rows)

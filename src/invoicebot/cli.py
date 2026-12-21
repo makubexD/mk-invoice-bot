@@ -28,7 +28,8 @@ import logging
 import secrets
 import sys
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from functools import partial
@@ -106,6 +107,8 @@ from invoicebot.config.models import (
     enabled_chat_channels,
     whatsapp_channel,
 )
+from invoicebot.erp_google.drive import GoogleFolders
+from invoicebot.erp_google.drive_walk import walk
 from invoicebot.erp_seams import (
     dry_deps,
 )
@@ -122,6 +125,7 @@ from invoicebot.kernel.menu import module_menus
 from invoicebot.kernel.module_setup import effective_erp_config, sunat_lookups
 from invoicebot.kernel.registry import ModuleState, Registry
 from invoicebot.kernel.setting_store import StoredSetting, stored_settings
+from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.kernel.text_store import stored_texts
 from invoicebot.kernel.wiring import ModuleDeps, erp_registry
 from invoicebot.logging import configure_logging
@@ -130,6 +134,7 @@ from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
 from invoicebot.modules.catalog.api import CatalogSettings
 from invoicebot.modules.expenses.settings import ExpenseSettings
 from invoicebot.ops.forget import ForgetRefused, ForgetRequest, forget
+from invoicebot.ops.reconcile_inventory import Walker, count_lines, run_inventory
 from invoicebot.ops.reset import reset
 from invoicebot.pipeline.commands import menu_entries
 from invoicebot.pipeline.intake_config import admin_profiles, intake_settings
@@ -219,7 +224,7 @@ def main(
         return _auth_microsoft(parser, resolved, cfg, args.account, token_provider_factory)
     if args.command == "auth-google":
         return _auth_google(parser, resolved, cfg, args, show, http_transport)
-    if args.command in {"google-setup", "catalog-load", "expenses-book-load"}:
+    if args.command in {"google-setup", "catalog-load", "expenses-book-load", "reconcile-inventory"}:
         return _google_command(parser, resolved, cfg, args, show, http_transport)
     if args.command in {"telegram", "whatsapp"}:
         channel_command = _telegram if args.command == "telegram" else _whatsapp
@@ -250,8 +255,8 @@ def _add_whatsapp_parser(subparsers: argparse._SubParsersAction[argparse.Argumen
     action.add_argument("--info", action="store_true", help="print the registered callback")
 
 
-def _add_catalog_parsers(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    """Add the two commands that fill the catalog: ``catalog-load`` and ``catalog-import``."""
+def _add_load_parsers(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """Add the data load commands: ``catalog-load``, ``catalog-import`` and ``reconcile-inventory``."""
     load = subparsers.add_parser(
         "catalog-load",
         help="load the catalog from the configured Drive folders and mailbox (first load)",
@@ -267,6 +272,7 @@ def _add_catalog_parsers(subparsers: argparse._SubParsersAction[argparse.Argumen
     seed.add_argument(
         "--dry-run", action="store_true", help="count everything, but save nothing and tell no one"
     )
+    _add_reconcile_parser(subparsers)
 
 
 def _add_telegram_alert_parser(
@@ -275,6 +281,17 @@ def _add_telegram_alert_parser(
     """Add ``telegram alert`` (BR-O11, D240)."""
     alert = telegram_sub.add_parser("alert", help="queue a webhook-watch alert to the owner on Telegram")
     alert.add_argument("reason", choices=sorted(WEBHOOK_WATCH_REASON_DESC), help="what the webhook watch saw")
+
+
+def _add_reconcile_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """Add ``reconcile-inventory`` (R-9.16)."""
+    reconcile = subparsers.add_parser(
+        "reconcile-inventory", help="record a read-only inventory of the old Drive tree (R-9.16)"
+    )
+    reconcile.add_argument(
+        "--csv-folder",
+        help="Drive folder id where reconcile_inventory.csv is written; none, no CSV is written",
+    )
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -299,7 +316,7 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="also ask for read-only Drive and Gmail access, for the catalog's first load",
     )
-    _add_catalog_parsers(subparsers)
+    _add_load_parsers(subparsers)
     book = subparsers.add_parser(
         "expenses-book-load", help="load the bank book into the database and compare its totals (first load)"
     )
@@ -577,6 +594,8 @@ def _google_command(
         return _catalog_load(parser, settings, cfg, args, show, transport)
     if args.command == "expenses-book-load":
         return _book_load(parser, settings, cfg, args, show, transport)
+    if args.command == "reconcile-inventory":
+        return _reconcile_inventory(parser, settings, cfg, args, show, transport)
     return _google_setup(parser, settings, cfg, args, transport)
 
 
@@ -632,6 +651,91 @@ def _book_load(
     run = BookLoadRun(args.tab, args.dry_run)
     opener = partial(google_seams, transport=transport)
     return asyncio.run(run_book_load(settings, cfg, erp, run, opener=opener, show=show))
+
+
+#: What the terminal shows when the inventory cannot be read; the failure's class name only.
+_INVENTORY_FAILED = "reconcile-inventory: the inventory could not be read ({kind})"
+
+
+def _reconcile_inventory(
+    parser: argparse.ArgumentParser,
+    settings: Settings,
+    cfg: Config,
+    args: argparse.Namespace,
+    show: Callable[[str], None],
+    transport: httpx.AsyncBaseTransport | None,
+) -> int:
+    """Run the old Drive tree's inventory (R-9.16); exit 2 when it is not configured."""
+    try:
+        erp = _erp_in_use(settings)
+        account = ExpenseSettings.from_erp(erp).account
+    except (ValueError, OSError, yaml.YAMLError) as error:
+        parser.error(f"erp.yaml cannot be read for the inventory ({type(error).__name__})")
+    if cfg.google is None:
+        parser.error("the google settings are missing")
+    if settings.database_url is None:
+        parser.error("DATABASE_URL must be set for the inventory")
+    if settings.secrets_path is None or settings.age_identity_path is None:
+        parser.error("SECRETS_PATH and AGE_IDENTITY_PATH must be set for the inventory")
+    return asyncio.run(
+        _run_reconcile_inventory(settings, cfg, account, args.csv_folder, show=show, transport=transport)
+    )
+
+
+@asynccontextmanager
+async def _open_reconcile_drive(
+    settings: Settings,
+    cfg: Config,
+    account: str,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> AsyncIterator[tuple[GoogleFolders, Walker]]:
+    """Yield the account's Drive and its read-only walker, wired as ``expenses_load.google_seams``."""
+    google = cfg.google
+    if google is None or settings.secrets_path is None or settings.age_identity_path is None:
+        raise ValueError("reconcile-inventory needs google settings and the age store")
+    store = SecretStore.load(settings.secrets_path, settings.age_identity_path)
+    clients = oauth_clients(store, google.client_id, google.web_client_id)
+    async with httpx.AsyncClient(transport=transport, timeout=google.timeout_s) as http:
+        tokens = GoogleTokens(
+            http,
+            clients,
+            account,
+            google_token_path(settings.data_dir, account),
+            load_identity(settings.age_identity_path),
+            google.timeout_s,
+        )
+        yield GoogleFolders(http, tokens, account=account), partial(walk, http, tokens, account)
+
+
+async def _run_reconcile_inventory(
+    settings: Settings,
+    cfg: Config,
+    account: str,
+    csv_folder: str | None,
+    *,
+    show: Callable[[str], None],
+    transport: httpx.AsyncBaseTransport | None,
+) -> int:
+    """Record the inventory and return the exit code: 0 done, 1 when Drive or the database failed."""
+    if settings.database_url is None:
+        raise ValueError("reconcile-inventory needs DATABASE_URL")
+    pool = create_pool(settings.database_url)
+    await pool.open(wait=True)
+    try:
+        async with (
+            _open_reconcile_drive(settings, cfg, account, transport=transport) as (folders, walker),
+            pool.connection() as conn,
+        ):
+            counts = await run_inventory(conn, folders, walker, csv_folder=csv_folder)
+    except (AuthRequired, GoogleError, StorageUnavailable, ValueError, httpx.HTTPError) as err:
+        show(_INVENTORY_FAILED.format(kind=type(err).__name__))
+        return 1
+    finally:
+        await pool.close()
+    for line in count_lines(counts):
+        show(line)
+    return 0
 
 
 def _auth_google(
