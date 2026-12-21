@@ -1,10 +1,11 @@
-"""SQL for partner companies, their addresses, operations and the company scope guard (R-PD1, R-PD2, R-PD12).
+"""SQL for partner companies, addresses, operations, mail and the scope guard (R-PD1, R-PD2, R-PD11, R-PD12).
 
 Every function takes the caller's connection and never commits; the caller owns the transaction.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from decimal import Decimal
@@ -40,6 +41,19 @@ class Operation:
     number: str
     customer_id: int
     closed: bool
+    company_id: int
+    thread_id: str | None
+    folder_id: str | None
+
+
+@dataclass(frozen=True)
+class Mail:
+    """One partner mail row waiting to be filed and answered."""
+
+    message_id: str
+    thread_id: str | None
+    company_id: int
+    operation_id: int | None
 
 
 @dataclass(frozen=True)
@@ -171,19 +185,92 @@ async def create_operation(conn: Conn, company_id: int, customer_id: int) -> tup
     return int(row[0]), str(row[1])
 
 
+_OPERATION_SELECT = """
+    SELECT id, number, customer_id, closed, company_id, thread_id, folder_id
+    FROM partner_operations
+"""
+
+_OPERATION_NUMBER = re.compile(r"OP-[0-9]{4}-[0-9]{3}")
+
+
+def _operation(row: tuple[Any, ...]) -> Operation:
+    return Operation(
+        int(row[0]),
+        str(row[1]),
+        int(row[2]),
+        bool(row[3]),
+        int(row[4]),
+        None if row[5] is None else str(row[5]),
+        None if row[6] is None else str(row[6]),
+    )
+
+
 async def operations_of(conn: Conn, company_id: int, limit: int, offset: int) -> list[Operation]:
     """The company's operations, newest first, paged."""
     cur = await conn.execute(
-        """
-        SELECT id, number, customer_id, closed
-        FROM partner_operations
-        WHERE company_id = %s
-        ORDER BY id DESC
-        LIMIT %s OFFSET %s
-        """,
+        f"{_OPERATION_SELECT} WHERE company_id = %s ORDER BY id DESC LIMIT %s OFFSET %s",
         (company_id, limit, offset),
     )
-    return [Operation(int(i), str(n), int(c), bool(closed)) for i, n, c, closed in await cur.fetchall()]
+    return [_operation(row) for row in await cur.fetchall()]
+
+
+async def get_operation(conn: Conn, operation_id: int) -> Operation | None:
+    """The operation with its thread and folder, or None when absent (R-PD10)."""
+    cur = await conn.execute(f"{_OPERATION_SELECT} WHERE id = %s", (operation_id,))
+    row = await cur.fetchone()
+    return None if row is None else _operation(row)
+
+
+async def set_thread(conn: Conn, operation_id: int, thread_id: str | None) -> None:
+    """Store the operation's mail thread, or clear it with ``None`` (R-PD10)."""
+    await conn.execute(
+        "UPDATE partner_operations SET thread_id = %s WHERE id = %s", (thread_id, operation_id)
+    )
+
+
+async def set_folder(conn: Conn, operation_id: int, folder_id: str) -> None:
+    """Store the operation's Drive folder id (R-PD11)."""
+    await conn.execute(
+        "UPDATE partner_operations SET folder_id = %s WHERE id = %s", (folder_id, operation_id)
+    )
+
+
+async def operation_by_number(conn: Conn, number: str) -> Operation | None:
+    """The open operation with exactly that ``OP-YYYY-NNN`` number, else None (R-PD11)."""
+    if _OPERATION_NUMBER.fullmatch(number) is None:
+        return None
+    cur = await conn.execute(f"{_OPERATION_SELECT} WHERE number = %s AND NOT closed", (number,))
+    row = await cur.fetchone()
+    return None if row is None else _operation(row)
+
+
+async def operation_by_thread(conn: Conn, thread_id: str) -> Operation | None:
+    """The operation registered to that mail thread, else None (R-PD11)."""
+    cur = await conn.execute(
+        f"{_OPERATION_SELECT} WHERE thread_id = %s ORDER BY id DESC LIMIT 1", (thread_id,)
+    )
+    row = await cur.fetchone()
+    return None if row is None else _operation(row)
+
+
+async def operations_open(conn: Conn, company_id: int, limit: int, offset: int) -> list[Operation]:
+    """The company's open operations, newest first, paged (R-PD11)."""
+    cur = await conn.execute(
+        f"{_OPERATION_SELECT} WHERE company_id = %s AND NOT closed ORDER BY id DESC LIMIT %s OFFSET %s",
+        (company_id, limit, offset),
+    )
+    return [_operation(row) for row in await cur.fetchall()]
+
+
+async def company_by_address(conn: Conn, address: str) -> Company | None:
+    """The active company whose addresses hold ``address`` case-folded, else None (R-PD11)."""
+    cur = await conn.execute(
+        f"{_COMPANY_SELECT} JOIN partner_emails e ON e.company_id = c.id "
+        "WHERE c.active AND lower(e.address) = %s LIMIT 1",
+        (_normalize(address),),
+    )
+    row = await cur.fetchone()
+    return None if row is None else _company(row)
 
 
 async def operation_in_company(conn: Conn, operation_id: int, company_id: int) -> bool:
@@ -275,3 +362,71 @@ async def quote_in_company(conn: Conn, quote_id: int, company_id: int) -> bool:
     )
     row = await cur.fetchone()
     return bool(row is not None and row[0])
+
+
+async def hold_mail(conn: Conn, message_id: str, thread_id: str | None, company_id: int) -> None:
+    """Store a held mail; a second call leaves the existing row untouched (R-PD11)."""
+    await conn.execute(
+        """
+        INSERT INTO partner_mail (message_id, thread_id, company_id, state)
+        VALUES (%s, %s, %s, 'held')
+        ON CONFLICT (message_id) DO NOTHING
+        """,
+        (message_id, thread_id, company_id),
+    )
+
+
+async def file_mail(
+    conn: Conn, message_id: str, thread_id: str | None, company_id: int, operation_id: int
+) -> None:
+    """File a mail to an operation, moving a held mail once and leaving ignored or done mail (R-PD11)."""
+    await conn.execute(
+        """
+        INSERT INTO partner_mail (message_id, thread_id, company_id, operation_id, state)
+        VALUES (%s, %s, %s, %s, 'filed')
+        ON CONFLICT (message_id) DO UPDATE
+        SET state = 'filed',
+            operation_id = EXCLUDED.operation_id,
+            thread_id = COALESCE(EXCLUDED.thread_id, partner_mail.thread_id)
+        WHERE partner_mail.state = 'held' AND partner_mail.done_at IS NULL
+        """,
+        (message_id, thread_id, company_id, operation_id),
+    )
+
+
+async def ignore_mail(conn: Conn, message_id: str) -> None:
+    """Mark a mail ignored without clearing ``done_at``; a second call changes nothing (R-PD11)."""
+    await conn.execute(
+        "UPDATE partner_mail SET state = 'ignored' WHERE message_id = %s AND state <> 'ignored'",
+        (message_id,),
+    )
+
+
+async def mail_to_do(conn: Conn) -> list[Mail]:
+    """The filed mail not yet done, oldest first (R-PD11)."""
+    cur = await conn.execute(
+        """
+        SELECT message_id, thread_id, company_id, operation_id
+        FROM partner_mail
+        WHERE state = 'filed' AND done_at IS NULL
+        ORDER BY created_at, message_id
+        """
+    )
+    return [
+        Mail(
+            str(row[0]),
+            None if row[1] is None else str(row[1]),
+            int(row[2]),
+            None if row[3] is None else int(row[3]),
+        )
+        for row in await cur.fetchall()
+    ]
+
+
+async def mark_done(conn: Conn, message_id: str) -> None:
+    """Stamp ``done_at`` once on a filed mail; a second call changes nothing (R-PD11)."""
+    await conn.execute(
+        "UPDATE partner_mail SET done_at = now() "
+        "WHERE message_id = %s AND state = 'filed' AND done_at IS NULL",
+        (message_id,),
+    )
