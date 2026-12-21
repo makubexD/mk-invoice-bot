@@ -108,7 +108,7 @@ Each outcome's action is `filed`, `would-file` (dry run), `skipped`, `refused` o
 | `unreadable`    | `refused` | The message could not be read.                                                                                    |
 | `failed`        | `failed`  | A Drive, Sheets or Mail call failed for that item; the batch goes on and the command exits 1.                     |
 | `edited`        | `skipped` | Undo only: the book row was changed after filing, so it is not cleared.                                           |
-| `other folder`  | `skipped` | Undo only: the row's folder differs from the configured folder in the run; the file is not trashed.                |
+| `other folder`  | `skipped` | Undo only: the row's folder differs from the folder the dry run planned for that message; the file is not trashed. |
 | `other book`    | `skipped` | Undo only: the row's book or tab differs from the configured ones; the book row is not cleared.                    |
 
 ### Recovery after a crash or a `failed` outcome
@@ -122,13 +122,18 @@ FROM mailbox_filing_log
 WHERE batch_id = <batch> AND state = 'intent';
 ```
 
-For each row, check Drive for the file at `folder`/`name`, or the book for the row. Then do one of two things:
+For each row, check Drive for the file at `folder`/`name`, or the book for the row. Then do one of three things:
 
-- **The write did not happen:** trash the file by hand (or clear the book row by hand), then set the log row to
-  undone:
+- **Nothing is in Drive or the book for that row:** set the log row to undone:
   `UPDATE mailbox_filing_log SET state = 'undone', undone_at = now() WHERE id = <id>;`
-- **The write did happen:** set the log row to done by hand:
-  `UPDATE mailbox_filing_log SET state = 'done', done_at = now() WHERE id = <id>;`
+- **A file or row is there and you do not want it:** trash the file or clear the book row by hand, then set the log
+  row to undone as in the first case:
+  `UPDATE mailbox_filing_log SET state = 'undone', undone_at = now() WHERE id = <id>;`
+- **The write did happen and you want to keep it:** set the log row to done, and set `drive_file_id` to the Drive
+  file id (file row) or `sheet_row` to the row number (book row) in the same UPDATE:
+  `UPDATE mailbox_filing_log SET state = 'done', done_at = now(), drive_file_id = '<file id>' WHERE id = <id>;`
+  (or `sheet_row = <row number>` instead of `drive_file_id` for a book row). Without that id, undo can never reach
+  the row and reports it as interrupted or edited.
 
 Only then rerun the command. Until the row leaves state `intent`, later runs skip it as `interrupted`.
 
@@ -156,7 +161,9 @@ Undo works through the `mailbox_filing_log` rows of that batch, newest first:
   a run: a file the bot creates in the same moment would be logged too. Undo trashes only what the log says it
   created; a file that was already in the folder (`exists`) was never adopted and is never touched. A trash of a
   file that was already deleted from Drive shows as `gone` and the log row is stamped `undone`. A row whose folder
-  differs from the configured one is skipped with reason `other folder`, and its file is not trashed.
+  differs from the folder the dry run planned for that message is skipped with reason `other folder`, and its file
+  is not trashed. If the dry-run row of the run was deleted, undo skips every file row with a folder as `other
+  folder` and nothing is trashed, so keep dry-run rows until undo is done.
 - **Book row:** columns A to K are read. Columns A to G are cleared only when every cell still equals the value the
   log recorded, and columns H to K (notes) must all be empty. A row edited meanwhile or carrying a note is skipped
   with reason `edited` and left as it is. A row whose book or tab differs from the configured ones is skipped with
