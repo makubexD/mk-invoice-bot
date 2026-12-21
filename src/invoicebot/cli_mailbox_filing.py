@@ -236,9 +236,7 @@ async def _run_file(context: FilingContext, request: _FileRequest) -> int:
             request.expenses.mailbox_account,
             transport=context.transport,
         ) as (mailbox, folders, sheets, reader):
-            if request.apply and request.expenses.book.tab not in await sheets.tabs(
-                request.expenses.book.spreadsheet_id
-            ):
+            if request.expenses.book.tab not in await sheets.tabs(request.expenses.book.spreadsheet_id):
                 context.show(_MISSING_TAB_LINE)
                 return 1
             if request.apply:

@@ -507,9 +507,9 @@ async def _undo_file(
     target: UndoTarget,
     row: _LogRow,
     apply: bool,
-) -> UndoOutcome | None:
+) -> UndoOutcome:
     if row.folder != row.planned_folder:
-        return None
+        return UndoOutcome(row.message_id, "file", "skipped", "other folder")
     if not apply:
         return UndoOutcome(row.message_id, "file", "would-undo", "ok")
     if row.drive_file_id is None:
@@ -555,7 +555,7 @@ async def _undo_row(
     target: UndoTarget,
     row: _LogRow,
     apply: bool,
-) -> UndoOutcome | None:
+) -> UndoOutcome:
     if row.state == "intent":
         return UndoOutcome(row.message_id, row.kind, "skipped", "interrupted")
     if row.kind == "file":
@@ -600,7 +600,6 @@ async def undo_batch(
         except Exception as err:  # port boundary: one row's Drive or Sheets failure is its outcome
             outcomes.append(UndoOutcome(row.message_id, row.kind, "failed", type(err).__name__))
             continue
-        if outcome is not None:
-            outcomes.append(outcome)
+        outcomes.append(outcome)
     _log_undo(outcomes)
     return outcomes

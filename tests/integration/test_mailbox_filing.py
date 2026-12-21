@@ -18,7 +18,7 @@ from integration.expenses_fakes import FakeFolders, FakeSheet
 from invoicebot.kernel.files import FileText, MediaFile
 from invoicebot.kernel.storage import StorageRefused
 from invoicebot.modules.expenses import mailbox_filing
-from invoicebot.modules.expenses.mailbox_dry_run import ReportTarget, Run, scan
+from invoicebot.modules.expenses.mailbox_dry_run import MessageUnreadable, ReportTarget, Run, scan
 from invoicebot.modules.expenses.mailbox_filing import (
     FilingRun,
     FilingTarget,
@@ -205,6 +205,43 @@ class _GoneFolders(FakeFolders):
             self.calls.append(("trash_file", (file_id,)))
             raise StorageRefused("GoogleError") from GoogleError(404)
         await super().trash_file(file_id)
+
+
+class _RefusedFolders(FakeFolders):
+    """A FakeFolders whose next ``refused`` trash_file calls raise a Google 500 StorageRefused."""
+
+    def __init__(self, root_id: str) -> None:
+        super().__init__(root_id)
+        self.refused = 0
+
+    async def trash_file(self, file_id: str) -> None:
+        if self.refused:
+            self.refused -= 1
+            self.calls.append(("trash_file", (file_id,)))
+            raise StorageRefused("GoogleError") from GoogleError(500)
+        await super().trash_file(file_id)
+
+
+class _BrokenMailbox(_FakeMailbox):
+    """A FakeMailbox whose attachments raises ``error`` for one message."""
+
+    def __init__(
+        self,
+        message_id: str,
+        error: Exception,
+        messages: Sequence[_Message],
+        attachments: dict[str, list[_Attachment]],
+        blobs: dict[tuple[str, str], bytes],
+    ) -> None:
+        super().__init__(messages, attachments, blobs)
+        self._broken = message_id
+        self._error = error
+
+    async def attachments(self, message_id: str) -> list[_Attachment]:
+        if message_id == self._broken:
+            self.calls.append(("attachments", message_id))
+            raise self._error
+        return await super().attachments(message_id)
 
 
 async def _scan(pool: Pool, run_id: uuid.UUID, mailbox: _FakeMailbox, reader: _FakeReader) -> None:
@@ -1081,7 +1118,7 @@ async def test_undo_book_row_of_other_spreadsheet_is_skipped_and_sheet_not_writt
 
 
 async def test_undo_file_row_of_other_folder_is_left_alone(db_pool: Pool) -> None:
-    """R-9.16: a file log row whose folder differs from the plan is not trashed and left as is."""
+    """R-9.16: a file log row whose folder differs from the plan is skipped other folder and not trashed."""
     run_id = uuid.uuid4()
     batch_id = uuid.uuid4()
     folders = FakeFolders("root")
@@ -1096,7 +1133,112 @@ async def test_undo_file_row_of_other_folder_is_left_alone(db_pool: Pool) -> Non
 
     outcomes = await undo_batch(db_pool, _undo_target(folders, sheet), batch_id=batch_id, apply=True)
 
-    assert outcomes == [UndoOutcome("m-file", "book", "undone", "ok")]
+    assert outcomes == [
+        UndoOutcome("m-file", "book", "undone", "ok"),
+        UndoOutcome("m-file", "file", "skipped", "other folder"),
+    ]
     assert folders.trashed == []
     done_rows = await _log_done_rows(db_pool, batch_id)
     assert [(kind, state) for kind, state, _ in done_rows] == [("file", "done"), ("book", "undone")]
+
+
+async def test_trash_refused_for_one_file_is_failed_and_later_rows_are_still_undone(
+    db_pool: Pool,
+) -> None:
+    """R-9.16: a 500-style trash refusal is a failed outcome and the remaining rows are still undone."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    first = _invoice_message("m-one", xml_data=_xml("uno"))
+    second = _invoice_message("m-two", xml_data=_xml("dos"))
+    reader = _FakeReader(
+        {
+            _xml("uno"): _invoice_text(doc="F001-111"),
+            _xml("dos"): _invoice_text(doc="F001-222"),
+        }
+    )
+    mailbox = _mailbox([first, second])
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = _RefusedFolders("root")
+    sheet = FakeSheet()
+    await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-one", "m-two"], apply=True),
+    )
+    folders.refused = 1
+
+    outcomes = await undo_batch(db_pool, _undo_target(folders, sheet), batch_id=batch_id, apply=True)
+
+    assert outcomes == [
+        UndoOutcome("m-two", "book", "undone", "ok"),
+        UndoOutcome("m-two", "file", "failed", "StorageRefused"),
+        UndoOutcome("m-one", "book", "undone", "ok"),
+        UndoOutcome("m-one", "file", "undone", "ok"),
+    ]
+    assert len(folders.trashed) == 1
+    done_rows = await _log_done_rows(db_pool, batch_id)
+    assert [(kind, state) for kind, state, _ in done_rows] == [
+        ("file", "undone"),
+        ("book", "undone"),
+        ("file", "done"),
+        ("book", "undone"),
+    ]
+
+
+async def test_unreadable_message_is_refused_unreadable(db_pool: Pool) -> None:
+    """R-9.16: a mailbox read raising MessageUnreadable is refused with reason unreadable."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    message, files = _invoice_message("m-bad")
+    await _scan(db_pool, run_id, _mailbox([(message, files)]), _reader())
+    mailbox = _BrokenMailbox(
+        message.id,
+        MessageUnreadable("message exceeds the mailbox cap"),
+        [message],
+        {message.id: [_Attachment(sent.id, sent.name, len(sent.data)) for sent in files]},
+        {(message.id, sent.id): sent.data for sent in files},
+    )
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, _reader()),
+        _target(folders, sheet),
+        _run(run_id, batch_id, [message.id], apply=True),
+    )
+
+    assert outcomes == [Outcome("m-bad", "refused", "unreadable")]
+    assert [call for call in folders.calls if call[0] not in ("child",)] == []
+    assert sheet.writes == []
+    assert await _log_rows(db_pool, batch_id) == []
+
+
+async def test_mailbox_read_error_is_reported_failed(db_pool: Pool) -> None:
+    """R-9.16: a mailbox read raising another exception is reported failed with its type name."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    message, files = _invoice_message("m-bad")
+    await _scan(db_pool, run_id, _mailbox([(message, files)]), _reader())
+    mailbox = _BrokenMailbox(
+        message.id,
+        RuntimeError("mailbox down"),
+        [message],
+        {message.id: [_Attachment(sent.id, sent.name, len(sent.data)) for sent in files]},
+        {(message.id, sent.id): sent.data for sent in files},
+    )
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, _reader()),
+        _target(folders, sheet),
+        _run(run_id, batch_id, [message.id], apply=True),
+    )
+
+    assert outcomes == [Outcome("m-bad", "failed", "RuntimeError")]
+    assert [call for call in folders.calls if call[0] not in ("child",)] == []
+    assert sheet.writes == []
+    assert await _log_rows(db_pool, batch_id) == []

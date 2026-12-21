@@ -333,8 +333,38 @@ def test_mailbox_file_dry_run_writes_nothing_and_says_so_first(
     assert not [
         call for call in clients.folders.calls if call[0] in {"ensure_folder", "put_file", "trash_file"}
     ]
-    assert not [call for call in clients.sheets.calls if call[0] in {"write", "tabs"}]
+    assert clients.sheets.calls == [("tabs", BOOK_ID)]
+    assert not [call for call in clients.sheets.calls if call[0] == "write"]
     assert clients.opened == [("drive-account", "mailbox-account")]
+    assert pool.opened
+    assert pool.closed
+
+
+def test_mailbox_file_dry_run_refuses_a_missing_book_tab(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-9.16: a dry run with no book tab prints the missing-tab line, exits 1 and never calls file_batch."""
+    clients = _Clients(sheets=_Sheets(tabs=("2025",)))
+    shown: list[str] = []
+    pool = _use_pool(monkeypatch)
+    called: list[str] = []
+
+    async def fake_file_batch(pool: object, source: object, target: object, run: object) -> list[Outcome]:
+        called.append("file_batch")
+        return []
+
+    monkeypatch.setattr(filing_cli, "file_batch", fake_file_batch)
+    context = _context(clients, shown)
+
+    code = filing_cli.mailbox_file(context, _file_args(_batch(tmp_path)))
+
+    assert code == 1
+    assert shown == ["mailbox-file: the book tab is missing"]
+    assert not called
+    assert clients.sheets.calls == [("tabs", BOOK_ID)]
+    assert not [
+        call for call in clients.folders.calls if call[0] in {"ensure_folder", "put_file", "trash_file"}
+    ]
     assert pool.opened
     assert pool.closed
 
