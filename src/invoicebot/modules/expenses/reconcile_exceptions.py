@@ -27,6 +27,7 @@ ACTIONS: Final[dict[str, str]] = {
 _KIND_ORDER: Final[tuple[str, ...]] = tuple(ACTIONS)
 _HEADER: Final[tuple[str, ...]] = ("kind", "month", "reference", "action")
 CSV_NAME: Final = "reconcile_exceptions.csv"
+# shortcut: a statement counts per bank, not per account, so a USD statement hides a missing PEN one.
 _BANKS: Final[tuple[str, ...]] = ("bcp", "ibk")
 _EECC_COMPONENT: Final = "EECC"
 
@@ -41,21 +42,21 @@ class ExceptionRow:
     action: str
 
 
-def _truthy_text(value: Any) -> str:
+def _text_or_empty(value: Any) -> str:
     return value if isinstance(value, str) else ""
 
 
 def _reference(kind: str, detail: dict[str, Any]) -> str:
     """Return the detail field that identifies the finding, or an empty string when absent."""
     if kind == "orphan_row":
-        return _truthy_text(detail.get("parsed_doc"))
+        return _text_or_empty(detail.get("parsed_doc"))
     if kind == "orphan_file":
-        return _truthy_text(detail.get("drive_id"))
+        return _text_or_empty(detail.get("drive_id"))
     if kind in ("only_sheet", "only_db"):
-        return _truthy_text(detail.get("concept"))
+        return _text_or_empty(detail.get("concept"))
     if kind == "amount":
         sheet = detail.get("sheet")
-        return _truthy_text(sheet.get("concept")) if isinstance(sheet, dict) else ""
+        return _text_or_empty(sheet.get("concept")) if isinstance(sheet, dict) else ""
     return ""
 
 
@@ -132,12 +133,13 @@ async def run_exceptions(
 ) -> dict[str, int]:
     """Read the stored findings and statements, put the exceptions CSV and return counts (R-9.16).
 
-    Read-only on the database: only SELECTs run and the caller's transaction is left uncommitted.
+    Read-only on the database: only SELECTs run, so nothing is written to the database.
 
     Raises:
         CsvExists: ``reconcile_exceptions.csv`` already exists in ``csv_folder``.
         ValueError: ``first`` or ``last`` is not ``YYYY-MM`` or ``first`` is after ``last``.
     """
+    missing_months(first, last, set())  # fail fast on a bad range, before any Drive call
     if await folders.child(csv_folder, CSV_NAME) is not None:
         raise CsvExists(f"{CSV_NAME} already exists in that folder; remove it first")
     findings = await _stored_findings(conn, first, last)

@@ -31,6 +31,8 @@ def test_bank_of(folder_path: str, name: str, expected: str | None) -> None:
         ("03-2025.pdf", (2025, 3)),
         ("Estado marzo 2025.pdf", (2025, 3)),
         ("EECC Set 2024.pdf", (2024, 9)),
+        ("Estado setiembre 2024.pdf", (2024, 9)),
+        ("BCP_2019_03-2025.pdf", None),
         ("Estado septiembre 2024.pdf", (2024, 9)),
         ("Estado MARZO 2025.pdf", (2025, 3)),
         ("Estado febrero 2025.pdf", (2025, 2)),

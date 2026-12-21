@@ -39,6 +39,7 @@ _MONTHS: dict[str, int] = {
     "jul": 7,
     "ago": 8,
     "set": 9,
+    "setiembre": 9,
     "sep": 9,
     "oct": 10,
     "nov": 11,
@@ -72,13 +73,16 @@ def bank_of(folder_path: str, name: str) -> str | None:
 
 def period_of(name: str) -> tuple[int, int] | None:
     """Parse ``(year, month)`` from a statement file name, or None when unparseable."""
-    for pattern in _NUMERIC_PERIODS:
-        match = pattern.search(name)
-        if match is None:
-            continue
-        period = _checked_period(int(match.group("year")), int(match.group("month")))
-        if period is not None:
-            return period
+    numeric = {
+        period
+        for pattern in _NUMERIC_PERIODS
+        for match in pattern.finditer(name)
+        if (period := _checked_period(int(match.group("year")), int(match.group("month")))) is not None
+    }
+    if len(numeric) > 1:
+        return None  # two readings (an account number may look like a period): do not guess
+    if numeric:
+        return numeric.pop()
     folded = _fold(name)
     match = _MONTH_PERIOD.search(folded)
     if match is None:
