@@ -43,10 +43,17 @@ CSV_COLUMNS: tuple[str, ...] = (
     "serie_numero",
 )
 
+#: Files modified before this moment are historic: they count in totals and searches but never
+#: trigger reminders, bank matching, SUNAT checks or renames (R-9.16).
+HISTORIC_BEFORE = "2026-10-23 00:00 America/Lima"
+
 _UPSERT = """
 INSERT INTO reconcile_inventory
-    (drive_id, folder_path, name, modified_at, size_bytes, supplier_ruc, serie_numero)
-VALUES (%s, %s, %s, %s::timestamptz, %s, %s, %s)
+    (drive_id, folder_path, name, modified_at, size_bytes, supplier_ruc, serie_numero, historic)
+VALUES (
+    %s, %s, %s, %s::timestamptz, %s, %s, %s,
+    (%s::timestamptz IS NOT NULL AND %s::timestamptz < %s::timestamptz)
+)
 ON CONFLICT (drive_id) DO UPDATE SET
     folder_path = EXCLUDED.folder_path,
     name = EXCLUDED.name,
@@ -54,6 +61,7 @@ ON CONFLICT (drive_id) DO UPDATE SET
     size_bytes = EXCLUDED.size_bytes,
     supplier_ruc = EXCLUDED.supplier_ruc,
     serie_numero = EXCLUDED.serie_numero,
+    historic = EXCLUDED.historic,
     seen_at = now()
 """
 
@@ -267,6 +275,9 @@ async def run_inventory(
                     row.size_bytes,
                     row.supplier_ruc,
                     row.serie_numero,
+                    row.modified_at,
+                    row.modified_at,
+                    HISTORIC_BEFORE,
                 ),
             )
     if csv_folder is not None:
