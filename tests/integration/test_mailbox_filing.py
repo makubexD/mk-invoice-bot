@@ -17,6 +17,7 @@ from psycopg_pool import AsyncConnectionPool
 from integration.expenses_fakes import FakeFolders, FakeSheet
 from invoicebot.kernel.files import FileText, MediaFile
 from invoicebot.kernel.storage import StorageRefused
+from invoicebot.modules.expenses import mailbox_filing
 from invoicebot.modules.expenses.mailbox_dry_run import ReportTarget, Run, scan
 from invoicebot.modules.expenses.mailbox_filing import (
     FilingRun,
@@ -28,6 +29,7 @@ from invoicebot.modules.expenses.mailbox_filing import (
     file_batch,
     undo_batch,
 )
+from invoicebot.modules.expenses.mailbox_filing_plan import FilePlan
 from invoicebot.modules.expenses.settings import Account, BookSettings
 from invoicebot.sinks.google_api import GoogleError
 
@@ -187,7 +189,7 @@ def _run(run_id: uuid.UUID, batch_id: uuid.UUID, message_ids: Sequence[str], *, 
 
 
 def _undo_target(folders: FakeFolders, sheet: FakeSheet) -> UndoTarget:
-    return UndoTarget(trasher=folders, sheets=sheet)
+    return UndoTarget(trasher=folders, sheets=sheet, book=_BOOK)
 
 
 class _GoneFolders(FakeFolders):
@@ -965,3 +967,136 @@ async def test_trash_404_is_skipped_gone_and_later_rows_are_still_undone(db_pool
         ("book", "undone"),
     ]
     assert all(undone_at is not None for _, _, undone_at in done_rows)
+
+
+async def test_plan_with_missing_attachment_is_refused_and_leaves_no_log_row(
+    db_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-9.16: a plan whose file_position matches no attachment is refused and writes no log row."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+
+    def missing_attachment(
+        message_id: str,
+        stored: Sequence[Any],
+        fresh: Sequence[Any],
+        accounts: Sequence[Any],
+    ) -> list[FilePlan]:
+        return [
+            FilePlan(
+                message_id=message_id,
+                kind="invoice",
+                folder="Empresa/Facturas/2026",
+                name=_FILE_NAME,
+                file_position=99,
+                book=None,
+                book_skip="no book row",
+            )
+        ]
+
+    monkeypatch.setattr(mailbox_filing, "plan_message", missing_attachment)
+
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-file"], apply=True),
+    )
+
+    assert outcomes == [Outcome("m-file", "refused", "attachment missing")]
+    assert [call for call in folders.calls if call[0] not in ("child",)] == []
+    assert sheet.writes == []
+    assert await _log_rows(db_pool, batch_id) == []
+
+
+async def test_reapply_with_file_undone_and_book_done_reports_filed(db_pool: Pool) -> None:
+    """R-9.16: file row undone and book row done -> re-apply reports book row already filed."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+    await _apply_invoice(db_pool, run_id, batch_id, folders, sheet)
+    file_row = next(log_row for log_row in await _log_rows(db_pool, batch_id) if log_row[1] == "file")
+    await folders.trash_file(file_row[4])
+    folders.trashed.clear()
+    async with db_pool.connection() as conn, conn.transaction():
+        await conn.execute(
+            "UPDATE mailbox_filing_log SET state = 'undone', undone_at = now() "
+            "WHERE batch_id = %s AND kind = 'file'",
+            (batch_id,),
+        )
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-file"], apply=True),
+    )
+
+    assert outcomes == [Outcome("m-file", "filed", "book row already filed")]
+    folder_id = await _drive_folder_id(folders, "Empresa/Facturas/2026")
+    assert folders.files_in(folder_id) == {_FILE_NAME: _pdf("m-file")}
+    assert len(sheet.writes) == 1
+    rows = await _log_rows(db_pool, batch_id)
+    assert [(row[1], row[9]) for row in rows] == [
+        ("file", "undone"),
+        ("book", "done"),
+        ("file", "done"),
+    ]
+
+
+async def test_undo_book_row_of_other_spreadsheet_is_skipped_and_sheet_not_written(
+    db_pool: Pool,
+) -> None:
+    """R-9.16: a book log row of another spreadsheet is skipped other book and the sheet is not written."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+    await _apply_invoice(db_pool, run_id, batch_id, folders, sheet)
+    writes_after_apply = len(sheet.writes)
+    async with db_pool.connection() as conn, conn.transaction():
+        await conn.execute(
+            "UPDATE mailbox_filing_log SET spreadsheet_id = 'other-sheet-id' "
+            "WHERE batch_id = %s AND kind = 'book'",
+            (batch_id,),
+        )
+
+    outcomes = await undo_batch(db_pool, _undo_target(folders, sheet), batch_id=batch_id, apply=True)
+
+    assert outcomes == [
+        UndoOutcome("m-file", "book", "skipped", "other book"),
+        UndoOutcome("m-file", "file", "undone", "ok"),
+    ]
+    assert len(sheet.writes) == writes_after_apply
+    done_rows = await _log_done_rows(db_pool, batch_id)
+    assert [(kind, state) for kind, state, _ in done_rows] == [("file", "undone"), ("book", "done")]
+
+
+async def test_undo_file_row_of_other_folder_is_left_alone(db_pool: Pool) -> None:
+    """R-9.16: a file log row whose folder differs from the plan is not trashed and left as is."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+    await _apply_invoice(db_pool, run_id, batch_id, folders, sheet)
+    async with db_pool.connection() as conn, conn.transaction():
+        await conn.execute(
+            "UPDATE mailbox_filing_log SET folder = 'Empresa/Otra/2026' "
+            "WHERE batch_id = %s AND kind = 'file'",
+            (batch_id,),
+        )
+
+    outcomes = await undo_batch(db_pool, _undo_target(folders, sheet), batch_id=batch_id, apply=True)
+
+    assert outcomes == [UndoOutcome("m-file", "book", "undone", "ok")]
+    assert folders.trashed == []
+    done_rows = await _log_done_rows(db_pool, batch_id)
+    assert [(kind, state) for kind, state, _ in done_rows] == [("file", "done"), ("book", "undone")]

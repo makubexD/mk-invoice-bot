@@ -86,10 +86,16 @@ SET state = 'done', sheet_row = %s, done_at = now()
 WHERE id = %s
 """
 _SELECT_BATCH_SQL = """
-SELECT id, message_id, kind, drive_file_id, spreadsheet_id, tab, sheet_row, cells, state
-FROM mailbox_filing_log
-WHERE batch_id = %s AND state IN ('done', 'intent')
-ORDER BY id DESC
+SELECT l.id, l.message_id, l.kind, l.drive_file_id, l.spreadsheet_id, l.tab, l.sheet_row, l.cells, l.state,
+       l.folder,
+       (SELECT d.proposed_folder
+        FROM mailbox_dry_run d
+        WHERE d.run_id = l.run_id AND d.message_id = l.message_id
+          AND d.proposed_name = l.name AND d.status = 'ok'
+        LIMIT 1)
+FROM mailbox_filing_log l
+WHERE l.batch_id = %s AND l.state IN ('done', 'intent')
+ORDER BY l.id DESC
 """
 _MARK_UNDONE_SQL = """
 UPDATE mailbox_filing_log
@@ -135,10 +141,11 @@ class FilingTarget:
 
 @dataclass(frozen=True)
 class UndoTarget:
-    """Where undo trashes files and blanks book rows (R-9.16)."""
+    """Where undo trashes files and blanks book rows, and the book it may touch (R-9.16)."""
 
     trasher: Remover
     sheets: SheetValues
+    book: BookSettings
 
 
 @dataclass(frozen=True)
@@ -204,6 +211,8 @@ class _LogRow:
     sheet_row: int | None
     cells: list[Any] | None
     state: str
+    folder: str | None
+    planned_folder: str | None
 
 
 def _segments(folder: str | None) -> list[str]:
@@ -279,15 +288,17 @@ async def _insert_book_intent(batch: _Batch, plan: FilePlan, cells: BookCells) -
     return None if found is None else int(found[0])
 
 
-async def _file_drive(batch: _Batch, plan: FilePlan, files: Sequence[MailAttachment]) -> bool:
-    """Store the intent row, then create the folder path, put the PDF and mark it done (R-9.16)."""
+async def _file_drive(batch: _Batch, plan: FilePlan, files: Sequence[MailAttachment]) -> bool | Outcome:
+    """Create the folder path, put the PDF and mark it done, refusing a missing attachment (R-9.16)."""
+    attachment = next((item for item in files if item.position == plan.file_position), None)
+    if attachment is None:
+        return Outcome(plan.message_id, "refused", "attachment missing")
     log_id = await _insert_file_intent(batch, plan)
     if log_id is None:
         return False
     folder_id = batch.target.root_folder_id
     for name in _segments(plan.folder):
         folder_id = await batch.target.filer.ensure_folder(folder_id, name)
-    attachment = next(item for item in files if item.position == plan.file_position)
     drive_file_id = await batch.target.filer.put_file(
         folder_id, plan.name, attachment.file.data, attachment.file.mime
     )
@@ -340,10 +351,13 @@ async def _file_new(batch: _Batch, plan: FilePlan, files: Sequence[MailAttachmen
     if not batch.run.apply:
         reason = "file and book row" if plan.book is not None else "file"
         return Outcome(plan.message_id, "would-file", reason)
-    if not await _file_drive(batch, plan, files):
+    written = await _file_drive(batch, plan, files)
+    if isinstance(written, Outcome):
+        return written
+    if not written:
         return Outcome(plan.message_id, "skipped", "already filed")
     if plan.book is not None and not await _file_book(batch, plan, plan.book):
-        return Outcome(plan.message_id, "skipped", "already filed")
+        return Outcome(plan.message_id, "filed", "book row already filed")
     return Outcome(plan.message_id, "filed", plan.book_skip or "ok")
 
 
@@ -441,6 +455,8 @@ async def _load_batch_rows(conn: AsyncConnection[Any], batch_id: uuid.UUID) -> l
             sheet_row=found[6],
             cells=found[7],
             state=found[8],
+            folder=found[9],
+            planned_folder=found[10],
         )
         for found in await cur.fetchall()
     ]
@@ -491,7 +507,9 @@ async def _undo_file(
     target: UndoTarget,
     row: _LogRow,
     apply: bool,
-) -> UndoOutcome:
+) -> UndoOutcome | None:
+    if row.folder != row.planned_folder:
+        return None
     if not apply:
         return UndoOutcome(row.message_id, "file", "would-undo", "ok")
     if row.drive_file_id is None:
@@ -515,6 +533,8 @@ async def _undo_book(
 ) -> UndoOutcome:
     if row.spreadsheet_id is None or row.tab is None or row.sheet_row is None or row.cells is None:
         return UndoOutcome(row.message_id, "book", "skipped", "edited")
+    if row.spreadsheet_id != target.book.spreadsheet_id or row.tab != target.book.tab:
+        return UndoOutcome(row.message_id, "book", "skipped", "other book")
     rows = await target.sheets.read(
         row.spreadsheet_id, row.tab, row.sheet_row, row.sheet_row, "A", book.LAST_SCANNED_COL
     )
@@ -535,7 +555,7 @@ async def _undo_row(
     target: UndoTarget,
     row: _LogRow,
     apply: bool,
-) -> UndoOutcome:
+) -> UndoOutcome | None:
     if row.state == "intent":
         return UndoOutcome(row.message_id, row.kind, "skipped", "interrupted")
     if row.kind == "file":
@@ -574,10 +594,13 @@ async def undo_batch(
     outcomes: list[UndoOutcome] = []
     for row in rows:
         try:
-            outcomes.append(await _undo_row(pool, target, row, apply))
+            outcome = await _undo_row(pool, target, row, apply)
         except _ABORT_ERRORS:
             raise
         except Exception as err:  # port boundary: one row's Drive or Sheets failure is its outcome
             outcomes.append(UndoOutcome(row.message_id, row.kind, "failed", type(err).__name__))
+            continue
+        if outcome is not None:
+            outcomes.append(outcome)
     _log_undo(outcomes)
     return outcomes

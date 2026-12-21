@@ -284,7 +284,7 @@ async def _run_unfile(
         ) as (_mailbox, folders, sheets, _reader):
             outcomes = await undo_batch(
                 pool,
-                UndoTarget(trasher=folders, sheets=sheets),
+                UndoTarget(trasher=folders, sheets=sheets, book=expenses.book),
                 batch_id=request.batch_id,
                 apply=request.apply,
             )
