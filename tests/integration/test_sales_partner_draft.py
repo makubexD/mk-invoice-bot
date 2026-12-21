@@ -327,6 +327,36 @@ async def test_customer_threads_lists_the_customers_request_threads_newest_first
         assert await sales_api.customer_threads(conn, customer_id) == ["t-new", "t-old"]
 
 
+async def test_customer_thread_lines_carry_the_newest_contact_and_date_per_thread(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-PD10: the customer's lines carry the newest contact and date of each thread, newest first."""
+    rig = _rig(db_pool, tmp_path)
+    _quote_id, _version_id, customer_id = await _seed(db_pool, rig, pre_write=False)
+    older = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+    newer = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
+    other = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
+    async with db_pool.connection() as conn:
+        for index, (thread, contact, when) in enumerate(
+            (
+                ("t-old", "antiguo@example.com", older),
+                ("t-new", "nuevo@example.com", other),
+                ("t-old", "ultimo@example.com", newer),
+            )
+        ):
+            await conn.execute(
+                "INSERT INTO sales_mail_requests"
+                " (message_id, thread_id, customer_id, contact, lines, asked_to, created_at)"
+                " VALUES (%s, %s, %s, %s, '[]', 'o', %s)",
+                (f"m-line-{index}", thread, customer_id, contact, when),
+            )
+        lines = await sales_api.customer_thread_lines(conn, customer_id)
+    assert [(line.thread_id, line.contact, line.created_at) for line in lines] == [
+        ("t-old", "ultimo@example.com", newer),
+        ("t-new", "nuevo@example.com", other),
+    ]
+
+
 async def test_send_button_is_the_ve_send_button() -> None:
     """R-PD10: the exported send button is the existing ``ven_send`` screen."""
     button = sales_api.send_button(7, "Enviar")

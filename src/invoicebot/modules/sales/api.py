@@ -86,6 +86,17 @@ _CUSTOMER_THREADS_SQL = """
     ORDER BY created_at DESC, message_id DESC
     LIMIT 8
 """
+_CUSTOMER_THREAD_LINES_SQL = """
+    SELECT thread_id, contact, created_at
+    FROM (
+        SELECT DISTINCT ON (thread_id) thread_id, contact, created_at, message_id
+        FROM sales_mail_requests
+        WHERE customer_id = %s
+        ORDER BY thread_id, created_at DESC, message_id DESC
+    ) newest
+    ORDER BY created_at DESC, message_id DESC
+    LIMIT 8
+"""
 _CURRENT_VERSION_SQL = """
     SELECT v.id, v.state, v.markup_method, v.markup_pct
     FROM sales_quotes q
@@ -97,6 +108,7 @@ __all__ = [
     "ApprovedDraft",
     "By",
     "CurrentVersion",
+    "CustomerThread",
     "Document",
     "DraftWriter",
     "IncomingMail",
@@ -187,6 +199,15 @@ class IncomingMail(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class CustomerThread:
+    """One of a customer's mail request threads with its newest contact and date (R-PD10)."""
+
+    thread_id: str
+    contact: str
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class CurrentVersion:
     """The quotation's current version: its id, approval state and markup (R-PD6, R-PD8)."""
 
@@ -251,6 +272,12 @@ async def customer_threads(conn: AsyncConnection[Any], customer_id: int) -> list
     """The threads of the customer's mail requests, newest first, at most eight (R-PD10)."""
     cur = await conn.execute(_CUSTOMER_THREADS_SQL, (customer_id,))
     return [str(row[0]) for row in await cur.fetchall()]
+
+
+async def customer_thread_lines(conn: AsyncConnection[Any], customer_id: int) -> list[CustomerThread]:
+    """The customer's request threads with their newest contact and date, newest first, at most eight."""
+    cur = await conn.execute(_CUSTOMER_THREAD_LINES_SQL, (customer_id,))
+    return [CustomerThread(str(row[0]), str(row[1]), row[2]) for row in await cur.fetchall()]
 
 
 async def is_cancelled(conn: AsyncConnection[Any], number: str) -> bool:

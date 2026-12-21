@@ -23,7 +23,7 @@ from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.screens import ScreenTable
 from invoicebot.kernel.wiring import CallableSlot
 from invoicebot.modules.partner import approve as approve_mod
-from invoicebot.modules.partner import ids, store, texts_es
+from invoicebot.modules.partner import ids, store, texts_es, thread_pick
 from invoicebot.modules.partner.store import EmailChecker
 from invoicebot.modules.sales import api as sales_api
 from invoicebot.sunat.port import SunatPort
@@ -179,6 +179,10 @@ class _OwnerScreens:
         table.screen("typerate")(self.typerate)
         table.screen("return")(self.return_note)
         table.screen("reject")(self.reject)
+        table.screen("nothread")(self.nothread)
+        table.screen("pickthread")(self.pickthread)
+        table.screen("setthread")(self.setthread)
+        table.screen("newmail")(self.newmail)
         table.step(STEP_NEW_NAME)(self.typed_new_name)
         table.step(STEP_ADD_EMAIL)(self.typed_email)
         table.step(STEP_RENAME)(self.typed_rename)
@@ -523,6 +527,42 @@ class _OwnerScreens:
             await ctx.reply(texts_es.ALREADY_DECIDED)
             return
         await ctx.notify(quote.created_by, texts_es.REJECTED, number=quote.number)
+
+    async def nothread(self, ctx: ModuleContext, seams: OwnerSeams, _msg: InboundMessage, arg: str) -> None:
+        """No es este hilo: offer another thread or a new mail (R-PD10)."""
+        quote_id = _number(arg)
+        if ctx.role != "owner" or quote_id is None:
+            await self._refuse(ctx, ctx.texts[texts_es.NOT_THIS_THREAD])
+            return
+        await thread_pick.nothread(ctx, seams.draft_writer, quote_id)
+
+    async def pickthread(self, ctx: ModuleContext, seams: OwnerSeams, _msg: InboundMessage, arg: str) -> None:
+        """Elegir hilo: list the customer's registered threads (R-PD10)."""
+        quote_id = _number(arg)
+        if ctx.role != "owner" or quote_id is None:
+            await self._refuse(ctx, ctx.texts[texts_es.PICK_THREAD])
+            return
+        await thread_pick.pickthread(ctx, seams.draft_writer, quote_id)
+
+    async def setthread(self, ctx: ModuleContext, seams: OwnerSeams, _msg: InboundMessage, arg: str) -> None:
+        """Elegir hilo: store the picked thread and rewrite the draft in it (R-PD10)."""
+        if ctx.role != "owner":
+            await self._refuse(ctx, ctx.texts[texts_es.PICK_THREAD])
+            return
+        quote_part, _, index_part = arg.partition("-")
+        quote_id = _number(quote_part)
+        if quote_id is None:
+            await ctx.reply(texts_es.THREAD_REFUSED)
+            return
+        await thread_pick.setthread(ctx, seams.draft_writer, quote_id, _number(index_part))
+
+    async def newmail(self, ctx: ModuleContext, seams: OwnerSeams, _msg: InboundMessage, arg: str) -> None:
+        """Correo nuevo: rewrite the draft with no thread (R-PD10)."""
+        quote_id = _number(arg)
+        if ctx.role != "owner" or quote_id is None:
+            await self._refuse(ctx, ctx.texts[texts_es.NEW_MAIL])
+            return
+        await thread_pick.newmail(ctx, seams.draft_writer, quote_id)
 
     async def typed_note(
         self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, text: str
