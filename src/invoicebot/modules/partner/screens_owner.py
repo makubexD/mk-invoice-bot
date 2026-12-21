@@ -7,6 +7,7 @@ config admin reaches these screens.
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final
@@ -63,12 +64,28 @@ def _offset(arg: str) -> int:
     return value if value is not None else 0
 
 
+def _state_company(state: Mapping[str, Any] | None) -> int | None:
+    """The company id kept by a step state, or None when it lost it."""
+    if state is None:
+        return None
+    value = state.get("company_id")
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
 def _focus_company(ctx: ModuleContext) -> int | None:
     """The company id kept by the open typed step, or None when the state lost it."""
-    if ctx.focus is None:
-        return None
-    value = ctx.focus.state.get("company_id")
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
+    return _state_company(None if ctx.focus is None else ctx.focus.state)
+
+
+def _has_customer(state: Mapping[str, Any] | None, customer_id: int) -> bool:
+    """Whether the customer id is one of the search results the step state holds."""
+    customers = None if state is None else state.get("customers")
+    return isinstance(customers, Mapping) and str(customer_id) in customers
+
+
+def _address_hash(address: str) -> str:
+    """Short stable id of an address for its remove button (R-PD14)."""
+    return hashlib.sha1(address.encode("utf-8"), usedforsecurity=False).hexdigest()[:10]
 
 
 def _customer_name(state: Mapping[str, Any] | None, customer_id: int) -> str:
@@ -141,14 +158,19 @@ class _OwnerScreens:
 
     async def _show_card(self, ctx: ModuleContext, company: store.Company) -> None:
         emails = await store.company_emails(ctx.conn, company.id)
-        rows = (
-            self._button("addemail", ctx.texts[texts_es.ADD_EMAIL_BUTTON], company.id),
-            self._button("rmemail", ctx.texts[texts_es.REMOVE_EMAIL_BUTTON], company.id),
-            self._button("rename", ctx.texts[texts_es.RENAME_BUTTON], company.id),
-            self._button("deactivate", ctx.texts[texts_es.DEACTIVATE_BUTTON], company.id),
-            self._button("assign", ctx.texts[texts_es.ASSIGN_BUTTON], company.id),
-            self._button("companies", ctx.texts[texts_es.BACK], 0),
-        )
+        back = self._button("companies", ctx.texts[texts_es.BACK], 0)
+        rows: tuple[Button, ...]
+        if company.active:
+            rows = (
+                self._button("addemail", ctx.texts[texts_es.ADD_EMAIL_BUTTON], company.id),
+                self._button("rmemail", ctx.texts[texts_es.REMOVE_EMAIL_BUTTON], company.id),
+                self._button("rename", ctx.texts[texts_es.RENAME_BUTTON], company.id),
+                self._button("deactivate", ctx.texts[texts_es.DEACTIVATE_BUTTON], company.id),
+                self._button("assign", ctx.texts[texts_es.ASSIGN_BUTTON], company.id),
+                back,
+            )
+        else:
+            rows = (back,)
         listed = ", ".join(emails) if emails else _NONE_LISTED
         await ctx.reply(texts_es.COMPANY_CARD, buttons=rows, name=company.name, list=listed)
 
@@ -158,8 +180,8 @@ class _OwnerScreens:
             await self._show_card(ctx, company)
             return
         rows = [
-            self._button("rm", address, f"{company.id}_{index}", description=address)
-            for index, address in enumerate(emails)
+            self._button("rm", address, f"{company.id}_{_address_hash(address)}", description=address)
+            for address in emails
         ]
         rows.append(self._back_to_card(ctx, company.id))
         await ctx.reply(texts_es.CHOOSE_EMAIL, buttons=tuple(rows))
@@ -209,16 +231,16 @@ class _OwnerScreens:
     ) -> None:
         """Remove the picked address and show the card (R-PD14)."""
         await ctx.close_focus()
-        company_part, _, index_part = arg.partition("_")
+        company_part, _, digest = arg.partition("_")
         found = await self._company_or_refuse(ctx, _number(company_part))
         if found is None:
             return
         emails = await store.company_emails(ctx.conn, found.id)
-        index = _number(index_part)
-        if index is None or index >= len(emails):
+        address = next((one for one in emails if _address_hash(one) == digest), None)
+        if address is None:
             await self._show_remove_picker(ctx, found)
             return
-        await store.remove_email(ctx.conn, found.id, emails[index])
+        await store.remove_email(ctx.conn, found.id, address)
         updated = await store.get_company(ctx.conn, found.id)
         if updated is not None:
             await self._show_card(ctx, updated)
@@ -326,15 +348,24 @@ class _OwnerScreens:
 
     async def customer(self, ctx: ModuleContext, _seams: OwnerSeams, _msg: InboundMessage, arg: str) -> None:
         """Create the operation for the company and chosen customer (PD-093, R-PD2)."""
-        state = None if ctx.focus is None else ctx.focus.state
+        focus = ctx.focus
+        state = None if focus is None else focus.state
         await ctx.close_focus()
         company_part, _, customer_part = arg.partition("_")
-        found = await self._company_or_refuse(ctx, _number(company_part))
-        if found is None:
-            return
+        company_id = _number(company_part)
         customer_id = _number(customer_part)
-        if customer_id is None:
+        if (
+            focus is None
+            or focus.step != STEP_SEARCH
+            or company_id is None
+            or _state_company(state) != company_id
+            or customer_id is None
+            or not _has_customer(state, customer_id)
+        ):
             await self._refuse(ctx)
+            return
+        found = await self._company_or_refuse(ctx, company_id)
+        if found is None:
             return
         customer = _customer_name(state, customer_id)
         _, number = await store.create_operation(ctx.conn, found.id, customer_id)

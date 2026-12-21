@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -145,6 +146,10 @@ def _press(screen: str, arg: object = "") -> str:
     return f"{PREFIX}{screen}{suffix}"
 
 
+def _address_hash(address: str) -> str:
+    return hashlib.sha1(address.encode(), usedforsecurity=False).hexdigest()[:10]
+
+
 def _button_named(reply: OutboundMessage, title: str) -> Button:
     matches = [button for button in reply.buttons if button.title == title]
     assert matches, [button.title for button in reply.buttons]
@@ -253,7 +258,7 @@ async def test_remove_email_picks_one_address_and_shows_card(db_pool: Pool) -> N
     [picked] = await _send(db_pool, door, _msg(button_id=_press("rmemail", company_id)))
     assert picked.rule_id == texts_es.CHOOSE_EMAIL
     remove = _button_named(picked, "dos@ejemplo.test")
-    assert remove.id == _press("rm", f"{company_id}_0")
+    assert remove.id == _press("rm", f"{company_id}_{_address_hash('dos@ejemplo.test')}")
     [card] = await _send(db_pool, door, _msg(button_id=remove.id))
 
     assert card.rule_id == texts_es.COMPANY_CARD
@@ -364,3 +369,79 @@ async def test_bad_typed_values_answer_their_pd_text(db_pool: Pool) -> None:
     async with db_pool.connection() as conn:
         [company] = await store.list_companies(conn)
     assert company.name == "Empresa Validación S.A.C."
+
+
+async def test_second_customer_press_creates_one_operation(db_pool: Pool) -> None:
+    """R-PD2: pressing one customer button twice creates one operation and refuses the stale press."""
+    company_id = await _company(db_pool, "Empresa Doble S.A.C.")
+    seams = _seams(customers=((501, "Cliente Ejemplo S.A.C."),))
+    door = _door(_module(seams))
+
+    await _send(db_pool, door, _msg(button_id=_press("assign", company_id)))
+    [results] = await _send(db_pool, door, _msg("Cliente"))
+    [created] = await _send(db_pool, door, _msg(button_id=results.buttons[0].id))
+    assert created.rule_id == texts_es.OPERATION_CREATED
+
+    [again] = await _send(db_pool, door, _msg(button_id=results.buttons[0].id))
+
+    assert again.rule_id == texts_es.OWNER_ONLY
+    async with db_pool.connection() as conn:
+        operations = await store.operations_of(conn, company_id, 5, 0)
+    assert len(operations) == 1
+
+
+async def test_customer_not_in_search_results_is_refused(db_pool: Pool) -> None:
+    """R-PD2: a customer button not among the shown results is refused and creates no operation."""
+    company_id = await _company(db_pool, "Empresa Ajena S.A.C.")
+    seams = _seams(customers=((501, "Cliente Ejemplo S.A.C."),))
+    door = _door(_module(seams))
+
+    await _send(db_pool, door, _msg(button_id=_press("assign", company_id)))
+    await _send(db_pool, door, _msg("Cliente"))
+    [refused] = await _send(db_pool, door, _msg(button_id=_press("customer", f"{company_id}_502")))
+
+    assert refused.rule_id == texts_es.OWNER_ONLY
+    async with db_pool.connection() as conn:
+        assert await store.operations_of(conn, company_id, 5, 0) == []
+
+
+async def test_inactive_company_card_has_only_addresses_and_back(db_pool: Pool) -> None:
+    """R-PD14: an inactive company's card offers only the back button and no assign or edit actions."""
+    company_id = await _company(db_pool, "Empresa Apagada S.A.C.")
+    async with db_pool.connection() as conn:
+        await store.deactivate_company(conn, company_id)
+        await conn.commit()
+    door = _door(_module(_seams()))
+
+    [card] = await _send(db_pool, door, _msg(button_id=_press("company", company_id)))
+
+    assert card.rule_id == texts_es.COMPANY_CARD
+    assert [button.id for button in card.buttons] == [_press("companies", 0)]
+    assert _press("assign", company_id) not in {button.id for button in card.buttons}
+
+
+async def test_stale_remove_button_removes_only_its_address(db_pool: Pool) -> None:
+    """R-PD14: a remove button pressed after the address list changed removes only its own address."""
+    company_id = await _company(db_pool, "Empresa Cambiada S.A.C.")
+    async with db_pool.connection() as conn:
+        assert await store.add_email(conn, company_id, "uno@ejemplo.test", _never_taken) is None
+        assert await store.add_email(conn, company_id, "dos@ejemplo.test", _never_taken) is None
+        await conn.commit()
+    door = _door(_module(_seams()))
+
+    [picked] = await _send(db_pool, door, _msg(button_id=_press("rmemail", company_id)))
+    stale = _button_named(picked, "uno@ejemplo.test")
+    async with db_pool.connection() as conn:
+        assert await store.add_email(conn, company_id, "aaa@ejemplo.test", _never_taken) is None
+        await conn.commit()
+    [card] = await _send(db_pool, door, _msg(button_id=stale.id))
+
+    assert card.rule_id == texts_es.COMPANY_CARD
+    assert "uno@ejemplo.test" not in card.text
+    assert "aaa@ejemplo.test" in card.text
+    assert "dos@ejemplo.test" in card.text
+    async with db_pool.connection() as conn:
+        assert await store.company_emails(conn, company_id) == ["aaa@ejemplo.test", "dos@ejemplo.test"]
+
+    [picker] = await _send(db_pool, door, _msg(button_id=stale.id))
+    assert picker.rule_id == texts_es.CHOOSE_EMAIL
