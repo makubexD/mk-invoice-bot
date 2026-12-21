@@ -16,7 +16,10 @@ from psycopg.rows import class_row
 
 from invoicebot.channels.base import Button
 from invoicebot.kernel import numbers
-from invoicebot.modules.sales import documents, figures, ids, mail_records, payments, records, rights
+from invoicebot.kernel.igv import igv_section
+from invoicebot.kernel.setting_store import stored_settings
+from invoicebot.modules.catalog import api as catalog_api
+from invoicebot.modules.sales import documents, figures, ids, mail_records, payments, pricing, records, rights
 from invoicebot.modules.sales.approval import (
     Rate,
     approve,
@@ -105,6 +108,7 @@ __all__ = [
     "rate_line",
     "reject",
     "release",
+    "reread_cost",
     "return_to_draft",
     "sale",
     "sale_lines",
@@ -238,6 +242,25 @@ async def quote_lines(conn: AsyncConnection[Any], quote_id: int) -> list[QuoteLi
     async with conn.cursor(row_factory=class_row(QuoteLine)) as cur:
         await cur.execute(_QUOTE_LINES_SQL, (quote_id,))
         return await cur.fetchall()
+
+
+async def reread_cost(conn: AsyncConnection[Any], product_id: int | None, text: str) -> Decimal | None:
+    """The catalog cost of a copied line under R-Q26, or None when it has no usable cost (R-PD5).
+
+    A line without a product or whose catalog prices cannot be converted has no new cost, so the
+    caller keeps the copied cost. A dollar price carries no rate here (the rate is frozen only at
+    approval, R-PD7), so it gives no cost as well.
+    """
+    if product_id is None or not text.strip():
+        return None
+    try:
+        found = await catalog_api.cost_prices(conn, frozenset({ids.AREA}), product_id)
+    except LookupError:
+        return None
+    section = igv_section()
+    section.load(await stored_settings(conn))
+    cost = pricing.line_cost(found, section.current.igv_pct, {})
+    return None if cost is None else cost.cost_pen
 
 
 async def set_markup(

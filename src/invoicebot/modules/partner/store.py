@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -39,6 +40,17 @@ class Operation:
     number: str
     customer_id: int
     closed: bool
+
+
+@dataclass(frozen=True)
+class PastQuote:
+    """One past quotation of a company's operations, with its current version's total."""
+
+    id: int
+    number: str
+    customer_id: int
+    currency: str
+    total: Decimal
 
 
 def _normalize(address: str) -> str:
@@ -190,6 +202,26 @@ async def operation_customer(conn: Conn, operation_id: int, company_id: int) -> 
     )
     row = await cur.fetchone()
     return None if row is None else int(row[0])
+
+
+async def past_quotes(conn: Conn, company_id: int, limit: int, offset: int) -> list[PastQuote]:
+    """The quotations of any operation of the company, newest first, paged (R-PD5)."""
+    cur = await conn.execute(
+        """
+        SELECT q.id, q.number, q.customer_id, q.currency, v.total
+        FROM sales_quotes q
+        JOIN partner_operations o ON o.id = q.operation_id
+        JOIN sales_versions v ON v.quote_id = q.id AND v.version = q.current_version
+        WHERE o.company_id = %s
+        ORDER BY q.id DESC
+        LIMIT %s OFFSET %s
+        """,
+        (company_id, limit, offset),
+    )
+    return [
+        PastQuote(int(qid), str(number), int(customer), str(currency), total)
+        for qid, number, customer, currency, total in await cur.fetchall()
+    ]
 
 
 async def quote_in_company(conn: Conn, quote_id: int, company_id: int) -> bool:

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Final
 
 from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.kernel.amounts import money
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.screens import page_turns
 from invoicebot.modules.catalog import api as catalog_api
@@ -72,6 +73,21 @@ def _turns(ctx: ModuleContext, offset: int, has_more: bool) -> tuple[Button, ...
     more = button("new", ctx.texts[texts_es.MORE], offset + _PAGE)
     turns = page_turns(offset, has_more, more, back)
     return turns if offset else (*turns, back)
+
+
+def _copy_turns(ctx: ModuleContext, operation_id: int, offset: int, has_more: bool) -> tuple[Button, ...]:
+    """The past quotations' "Más" and "Volver" buttons, keeping the chosen operation (R-PD5)."""
+    back = _back(ctx)
+    more = button("copy", ctx.texts[texts_es.MORE], f"{operation_id}_{offset + _PAGE}")
+    turns = page_turns(offset, has_more, more, back)
+    return turns if offset else (*turns, back)
+
+
+def _copy_arg(arg: str) -> tuple[int | None, int]:
+    """The chosen operation id and page offset of a copy button; the offset defaults to the first page."""
+    operation_text, _, offset_text = arg.partition("_")
+    offset = _number(offset_text) if offset_text else 0
+    return _number(operation_text), offset or 0
 
 
 def _done_button(ctx: ModuleContext, operation_id: int) -> Button:
@@ -166,12 +182,94 @@ async def _pick(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: st
 
 @screen("copy")
 async def _copy(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    """Copy a past quotation: placeholder until step 9 answers PD-027 (R-PD5)."""
-    checked = await _checked_operation(ctx, _number(arg))
+    """Copy a past quotation: list the company's past quotations, five to a page (PD-021, R-PD5)."""
+    operation_id, offset = _copy_arg(arg)
+    checked = await _checked_operation(ctx, operation_id)
     if checked is None:
         return
+    company, operation_id = checked
     await ctx.close_focus()
-    await ctx.reply(texts_es.NOTHING_TO_COPY)
+    found = await store.past_quotes(ctx.conn, company, _PAGE + 1, offset)
+    if not found and offset:
+        offset, found = 0, await store.past_quotes(ctx.conn, company, _PAGE + 1, 0)
+    page = found[:_PAGE]
+    if not page:
+        await ctx.reply(texts_es.NOTHING_TO_COPY, buttons=(_back(ctx),))
+        return
+    lines = []
+    buttons = []
+    for one in page:
+        customer = await _customer_name(ctx, one.customer_id)
+        lines.append(f"{one.number} · {customer} · {money(one.total, one.currency)}")
+        buttons.append(button("pastpick", one.number, f"{operation_id}_{one.id}"))
+    turns = _copy_turns(ctx, operation_id, offset, len(found) > _PAGE)
+    await ctx.reply(texts_es.PICK_PAST, buttons=(*buttons, *turns), lines="\n".join(lines))
+
+
+def _copied_line(old: sales_api.QuoteLine, cost: Decimal | None) -> sales_api.Line:
+    """A new line from a past one: text, quantity and product stay; the cost is re-read or kept old."""
+    if cost is None:
+        return sales_api.Line(
+            old.text,
+            old.quantity,
+            product_id=old.product_id,
+            unit=old.unit,
+            cost_pen=old.cost_pen,
+            cost_old=True,
+        )
+    return sales_api.Line(
+        old.text,
+        old.quantity,
+        product_id=old.product_id,
+        unit=old.unit,
+        cost_pen=cost,
+    )
+
+
+@screen("pastpick")
+async def _pastpick(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """Copy the picked quotation into a new draft for the chosen operation (PD-026, R-PD5)."""
+    operation_text, _, quote_text = arg.partition("_")
+    checked = await _checked_operation(ctx, _number(operation_text))
+    if checked is None:
+        return
+    company, operation_id = checked
+    quote_id = _number(quote_text)
+    if quote_id is None or not await store.quote_in_company(ctx.conn, quote_id, company):
+        await ctx.reply(texts_es.OWNER_ONLY, action=_VIEW_ACTION)
+        return
+    await ctx.close_focus()
+    customer_id = await store.operation_customer(ctx.conn, operation_id, company)
+    if customer_id is None:
+        await ctx.reply(texts_es.OWNER_ONLY, action=_VIEW_ACTION)
+        return
+    old_lines = await sales_api.quote_lines(ctx.conn, quote_id)
+    lines = []
+    kept = []
+    for old in old_lines:
+        cost = None
+        if old.product_id is not None:
+            cost = await sales_api.reread_cost(ctx.conn, old.product_id, old.text)
+        copied = _copied_line(old, cost)
+        lines.append(copied)
+        if copied.cost_old:
+            kept.append(old.text)
+    quote = await sales_api.start_quote(
+        ctx.conn,
+        ctx.person,
+        ctx.now,
+        seams.series(ctx.timezone),
+        customer_id=customer_id,
+        operation_id=operation_id,
+        lines=lines,
+    )
+    if kept:
+        await ctx.reply(texts_es.KEPT_COSTS, lines="\n".join(kept))
+    supplier_cost = sum(
+        (line.quantity * line.cost_pen for line in lines if line.cost_pen is not None),
+        Decimal("0"),
+    ).quantize(_CENT, rounding=ROUND_HALF_UP)
+    await ctx.reply(texts_es.ASK_METHOD, number=quote.number, cost=money(supplier_cost, "PEN"))
 
 
 @screen("supplier")
