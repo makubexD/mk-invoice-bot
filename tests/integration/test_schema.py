@@ -123,6 +123,7 @@ EXPECTED_TABLES = {
     "purchases_payments",
     "purchases_requests",
     "purchases_versions",
+    "reconcile_inventory",
     "sales_events",
     "sales_lines",
     "sales_mail_requests",

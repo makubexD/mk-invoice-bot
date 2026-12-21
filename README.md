@@ -65,55 +65,56 @@ The app reads these environment variables (names only; see
 
 The `invoicebot` command (inside the container, or `uv run invoicebot`):
 
-| Command                                      | What it does                                                                                  |
-| -------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `invoicebot portal-test <key> --sample <f>`  | Runs one portal fetch on a sample invoice                                                     |
-| `invoicebot auth-microsoft --account <a>`    | Signs a Microsoft account in and resumes the invoices it holds                                |
-| `invoicebot auth-google --account <a>`       | Signs a Google account in and resumes the invoices it holds                                   |
-| `invoicebot google-setup --flow <f>`         | Creates or checks a flow's Drive folder and spreadsheet                                       |
-| `invoicebot catalog-load --drive <id>`       | Loads the catalog from the configured Drive folders and mailbox; `--dry-run` saves nothing    |
-| `invoicebot catalog-import --file <f>`       | Loads the catalog from a reviewed seed file, reading nothing else; `--dry-run` saves nothing  |
-| `invoicebot expenses-book-load`              | Loads the bank book into the database and compares its totals; `--dry-run` saves nothing      |
-| `invoicebot rehearse send\|replies`          | Runs the dev-only console channel and prints its replies (D165)                               |
-| `invoicebot invoice forget <id>`             | Forgets a finished invoice; changes nothing without `--yes` (D196)                            |
-| `invoicebot reset`                           | Wipes every invoice, its drive folders and host files; changes nothing without `--yes` (D229) |
+| Command                                      | What it does                                                                                                    |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `invoicebot portal-test <key> --sample <f>`  | Runs one portal fetch on a sample invoice                                                                       |
+| `invoicebot auth-microsoft --account <a>`    | Signs a Microsoft account in and resumes the invoices it holds                                                  |
+| `invoicebot auth-google --account <a>`       | Signs a Google account in and resumes the invoices it holds                                                     |
+| `invoicebot google-setup --flow <f>`         | Creates or checks a flow's Drive folder and spreadsheet                                                         |
+| `invoicebot catalog-load --drive <id>`       | Loads the catalog from the configured Drive folders and mailbox; `--dry-run` saves nothing                      |
+| `invoicebot catalog-import --file <f>`       | Loads the catalog from a reviewed seed file, reading nothing else; `--dry-run` saves nothing                    |
+| `invoicebot expenses-book-load`              | Loads the bank book into the database and compares its totals; `--dry-run` saves nothing                        |
+| `invoicebot reconcile-inventory`             | Lists the old Drive tree read-only into `reconcile_inventory`; `--csv-folder <id>` also writes a CSV            |
+| `invoicebot rehearse send\|replies`          | Runs the dev-only console channel and prints its replies (D165)                                                 |
+| `invoicebot invoice forget <id>`             | Forgets a finished invoice; changes nothing without `--yes` (D196)                                              |
+| `invoicebot reset`                           | Wipes every invoice, its drive folders and host files; changes nothing without `--yes` (D229)                   |
 | `invoicebot module on\|off\|original <name>` | Turns an ERP module on, off or back to erp.yaml's choice for the next start, audited; a dry run without `--yes` |
-| `invoicebot telegram ids\|webhook\|commands` | Lists sender ids; manages the webhook and menu (D186, D187)                                   |
-| `invoicebot whatsapp webhook`                | Reads or sets the WhatsApp callback (D237)                                                    |
+| `invoicebot telegram ids\|webhook\|commands` | Lists sender ids; manages the webhook and menu (D186, D187)                                                     |
+| `invoicebot whatsapp webhook`                | Reads or sets the WhatsApp callback (D237)                                                                      |
 
 Scripts in `scripts/`. The Python ones run with `uv run python scripts/<name>`;
 `restore_drill.sh` runs with bash on the host and `laptop_agent.ps1` with
 PowerShell on the laptop:
 
-| Script               | What it does                                                    |
-| -------------------- | --------------------------------------------------------------- |
-| `check_config.py`    | Validates the runtime config and the store directory            |
-| `check_config_drift.py` | Lists repo store and portal keys a live config folder lacks  |
-| `secrets_edit.py`    | Edits the age-encrypted secrets file without leaving plaintext  |
-| `import_padron.py`   | Imports SUNAT's padrón ZIP into the database                    |
-| `import_claims.py`   | Registers the owner's existing sent, unpaid claim folders       |
-| `restore_drill.sh`   | Restores a nightly backup into an empty database and checks it  |
-| `memprofile.py`      | Reports peak memory and latency over synthetic invoices         |
-| `make_golden.py`     | Draws synthetic receipts with their expected JSON               |
-| `accuracy_report.py` | Reports a golden set's accuracy without exposing its invoices   |
-| `laptop_agent.ps1`   | Sends flow B mail through Outlook classic on the owner's laptop |
+| Script                  | What it does                                                    |
+| ----------------------- | --------------------------------------------------------------- |
+| `check_config.py`       | Validates the runtime config and the store directory            |
+| `check_config_drift.py` | Lists repo store and portal keys a live config folder lacks     |
+| `secrets_edit.py`       | Edits the age-encrypted secrets file without leaving plaintext  |
+| `import_padron.py`      | Imports SUNAT's padrón ZIP into the database                    |
+| `import_claims.py`      | Registers the owner's existing sent, unpaid claim folders       |
+| `restore_drill.sh`      | Restores a nightly backup into an empty database and checks it  |
+| `memprofile.py`         | Reports peak memory and latency over synthetic invoices         |
+| `make_golden.py`        | Draws synthetic receipts with their expected JSON               |
+| `accuracy_report.py`    | Reports a golden set's accuracy without exposing its invoices   |
+| `laptop_agent.ps1`      | Sends flow B mail through Outlook classic on the owner's laptop |
 
 The day-to-day procedures (re-authorizing, adding a portal, rotating secrets,
 restoring) are in [the manual](docs/manual/README.md).
 
 ## Layout
 
-| Path                 | Holds                                                                                |
-| -------------------- | ------------------------------------------------------------------------------------ |
-| `src/invoicebot/`    | The app; one package per job, drawn in [the architecture page](docs/architecture.md) |
-| `tests/unit/`        | Tests without database or network                                                    |
-| `tests/integration/` | Tests against a real Postgres                                                        |
-| `migrations/`        | Alembic revisions, plain SQL, expand only                                            |
-| `config/`            | `example.yaml`, parsing rules, portal and store files                                |
-| `deploy/`            | Dockerfile, Compose files, deploy and rollback scripts                               |
-| `scripts/`           | Operator scripts (table above)                                                       |
-| `specs/`             | The specs: the source of truth                                                       |
-| `docs/`              | Roadmap, open plans, architecture, operator manual (`manual/`); finished plans in `archive/`             |
+| Path                 | Holds                                                                                        |
+| -------------------- | -------------------------------------------------------------------------------------------- |
+| `src/invoicebot/`    | The app; one package per job, drawn in [the architecture page](docs/architecture.md)         |
+| `tests/unit/`        | Tests without database or network                                                            |
+| `tests/integration/` | Tests against a real Postgres                                                                |
+| `migrations/`        | Alembic revisions, plain SQL, expand only                                                    |
+| `config/`            | `example.yaml`, parsing rules, portal and store files                                        |
+| `deploy/`            | Dockerfile, Compose files, deploy and rollback scripts                                       |
+| `scripts/`           | Operator scripts (table above)                                                               |
+| `specs/`             | The specs: the source of truth                                                               |
+| `docs/`              | Roadmap, open plans, architecture, operator manual (`manual/`); finished plans in `archive/` |
 
 The packages under `src/invoicebot/`:
 
@@ -142,6 +143,6 @@ and the code and tests cite their IDs (`R-1.8`, `BR-S01`).
 | 6   | [specs/06-business-rules.md](specs/06-business-rules.md)       | Business rules (BR-\*), user messages, capability gaps and owner alerts |
 | 7   | [specs/07-foundation-review.md](specs/07-foundation-review.md) | Review of existing open-source agents; patterns reused (no code copied) |
 | –   | [docs/architecture.md](docs/architecture.md)                   | Diagrams: components, state machine, flows, deploy                      |
-| –   | [docs/manual/](docs/manual/README.md)                           | Operating procedures                                                    |
+| –   | [docs/manual/](docs/manual/README.md)                          | Operating procedures                                                    |
 | –   | [deploy/README.md](deploy/README.md)                           | Building, deploying and running the live host                           |
 | –   | [docs/plan-mvp.md](docs/plan-mvp.md)                           | The roadmap; finished phase plans are in [docs/archive/](docs/archive/) |
