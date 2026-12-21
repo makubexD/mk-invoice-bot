@@ -158,6 +158,56 @@ filing procedure: dry run, batch file shape, `--apply`, undo, what `exists`, `ed
 Test: `uv run ruff format --check` is not needed for markdown; run `npx prettier --check docs/runbook.md` if the repo
 formats docs.
 
+## Review fixes (PR #663)
+
+Decision: `file_batch` and `undo_batch` keep taking the pool and commit one short transaction per log write (the intent
+row must commit before the Drive or Sheets write). This deviates from "caller owns the transaction" on purpose, as
+step 5 and the module docstring say. Deferred: a Postgres advisory lock shared with the bot's book code, and a
+create-only Drive upload; the runbook says to stop the bot during `--apply` instead.
+
+## Step 8: a failed book row is retried or reported `[worker]`
+
+Files: `src/invoicebot/modules/expenses/mailbox_filing.py`, `tests/integration/test_mailbox_filing.py`. In `_file_one`, when
+`plan.book` is set, also read the `kind='book'` log state. File done and book `intent`: skipped with reason
+`interrupted`. File done and no book row logged: file only the book row (intent row, write, mark done), outcome
+`filed`. Both done: `already filed`. Also make the insert of an intent row `ON CONFLICT DO NOTHING RETURNING id`;
+no id back means skipped `already filed`, not an abort. Tests (real crash order, fakes at the ports): a fake Drive
+`put_file` that raises leaves the file row `intent` and a rerun reports `interrupted`; a fake sheet `write` that raises
+leaves the book row `intent` and a rerun reports `interrupted`; file done with no book row is completed by a rerun.
+Test: `uv run pytest -q tests/integration/test_mailbox_filing.py tests/unit/test_mailbox_filing_plan.py`.
+
+## Step 9: undo is complete and keeps going `[worker]`
+
+Files: `src/invoicebot/modules/expenses/mailbox_filing.py`, `src/invoicebot/cli_mailbox_filing.py`,
+`tests/integration/test_mailbox_filing.py`, `tests/unit/test_cli_mailbox_filing.py`. (1) The edited-cell check in
+undo reads columns A to K (`book._LAST_SCANNED_COL` is K; use the public name or add one) and any value in H to K
+makes the row `edited`, left as it is. (2) In `file_batch` and `undo_batch` an exception from Drive, Sheets or Mail for one
+message or row becomes an outcome with action `failed` and the exception class name as reason, and the loop goes on;
+a `trash_file` 404 (find how the Google error exposes its status) is skipped with reason `gone` and the log row is
+marked undone. Database errors still abort. The CLI summary counts `failed` and exits 1 when any outcome failed.
+Tests: note in column I blocks the blank; a failing put_file for one message does not stop the second; a 404 on trash
+is `gone` and later rows are still undone; exit 1 with a failed outcome.
+Test: `uv run pytest -q tests/integration/test_mailbox_filing.py tests/unit/test_cli_mailbox_filing.py`.
+
+## Step 10: mail-derived text is checked `[worker]`
+
+Files: `src/invoicebot/modules/expenses/mailbox_filing_plan.py` (or `mailbox_dry_run.py` where `_invoice_rows` builds
+the row), `tests/unit/test_mailbox_filing_plan.py`. A document number must match `[A-Z0-9]{1,4}-[0-9]{1,8}` and the
+issuer `[0-9]{11}`; anything else makes the row `needs-human` with reason `xml unreadable`, never a file name. The
+concept text goes through `invoicebot.text.escape_formula`. Synthetic values only. Tests: a number with a newline, a
+number with `/`, a 12-digit issuer, an over-long number each give `needs-human`; a concept that starts with `=` is
+escaped; a valid pair still plans.
+Test: `uv run pytest -q tests/unit/test_mailbox_filing_plan.py tests/unit/test_mailbox_dry_run.py`.
+
+## Step 11: runbook and one constant `[worker]`
+
+Files: `docs/mailbox-filing.md`, `src/invoicebot/cli_mailbox_filing.py`, `src/invoicebot/modules/expenses/mailbox_filing_plan.py`.
+Runbook: stop the bot (or at least the expenses module) during `--apply` of either command, because the book lock is
+in-process and `put_file` reuses a same-named file; approve a message id only after checking its sender, the sender
+header can be forged; a failed outcome and what to do; a message older than the search window is refused as `gone`.
+Code: the 64 KiB batch cap is one constant, imported by the CLI; open the batch file once and read at most the cap plus 1 byte.
+Test: `uv run pytest -q tests/unit/test_cli_mailbox_filing.py` and `npx prettier --check docs/mailbox-filing.md`.
+
 ## Finish
 
 Own tests, `ruff check`, `ruff format --check`, `mypy src`, `lint-imports`; PR; `py-code-reviewer` (opus, medium) and
