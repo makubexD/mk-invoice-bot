@@ -136,6 +136,10 @@ EXPECTED_TABLES = {
     "sales_receipts",
     "sales_shares",
     "sales_versions",
+    "partner_companies",
+    "partner_emails",
+    "partner_operation_counters",
+    "partner_operations",
 }
 
 INSERT_MESSAGE = """
