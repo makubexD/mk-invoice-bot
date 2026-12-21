@@ -5,11 +5,12 @@ The counts, sums and row numbers go to the terminal only (R-9.16: no data in a l
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 
 import httpx
+import psycopg
 
 from invoicebot.auth.google_oauth import GoogleTokens, oauth_clients
 from invoicebot.auth.msal_cache import AuthRequired
@@ -20,6 +21,7 @@ from invoicebot.erp_google.sheets import GoogleSheetRows
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.storage import Folders, SheetValues, StorageUnavailable
 from invoicebot.modules.expenses import api
+from invoicebot.modules.expenses.reconcile_compare import CsvExists, SheetSpec, run_compare
 from invoicebot.secrets import SecretStore, load_identity
 from invoicebot.settings import Settings
 from invoicebot.sinks.google_api import GoogleError
@@ -145,4 +147,50 @@ async def run_load(
         return 1
     for line in report_lines(report, dry_run=run.dry_run):
         show(line)
+    return 0
+
+
+_COMPARE_FAILED = "reconcile-compare: the comparison could not run ({kind})"
+
+
+@dataclass(frozen=True)
+class CompareRun:
+    """What one ``reconcile-compare`` run was asked to do."""
+
+    month: str
+    specs: Sequence[SheetSpec]
+    csv_folder: str
+
+
+async def run_compare_command(
+    settings: Settings,
+    cfg: Config,
+    erp: ErpConfig,
+    run: CompareRun,
+    *,
+    opener: Opener,
+    show: Callable[[str], None],
+) -> int:
+    """Compare the old sheets with the database for ``run.month`` (R-9.16); 0 done, 1 when it could not run.
+
+    The sheets are only read; the findings go to ``reconcile_compare`` and one CSV to ``run.csv_folder``.
+    """
+    if settings.database_url is None:
+        raise ValueError("reconcile-compare needs DATABASE_URL")
+    account = api.account_of_erp(erp)
+    pool = create_pool(settings.database_url)
+    await pool.open(wait=True)
+    try:
+        async with opener(settings, cfg, account) as (folders, sheets), pool.connection() as conn:
+            counts = await run_compare(conn, sheets, run.specs, run.month, folders, run.csv_folder)
+    except CsvExists as err:
+        show(str(err))
+        return 1
+    except (AuthRequired, GoogleError, StorageUnavailable, httpx.HTTPError, psycopg.Error) as err:
+        show(_COMPARE_FAILED.format(kind=type(err).__name__))
+        return 1
+    finally:
+        await pool.close()
+    for kind, count in counts.items():
+        show(f"{kind}: {count}")
     return 0
