@@ -129,14 +129,15 @@ async def test_a_euro_quotation_offers_no_cash(db_pool: Pool, tmp_path: Path) ->
 
 @pytest.mark.parametrize("amount", ["", "abc", "-5", "0", "S/ 100", "99999999999"])
 async def test_a_bad_amount_is_asked_again(db_pool: Pool, tmp_path: Path, amount: str) -> None:
-    """R-Q40: only an amount in the quotation's currency."""
+    """R-Q40: only an amount in the quotation's currency; the reply says what to type and keeps Volver."""
     quote = await add_quote(db_pool, "COT-2027-007")
     chat = pay_chat(db_pool, tmp_path, "telegram")
     await chat.press(f"ven_pay_{quote}")
 
     replies = await chat.send(amount or " .")
 
-    assert replies[-1].rule_id == "VE-054"
+    assert replies[-1].rule_id == "VE-539"
+    assert replies[-1].buttons
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
