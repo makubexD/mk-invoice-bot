@@ -289,6 +289,8 @@ _DATA_TITLES = frozenset(
         "modules.tax.screens_refunds: month_label(month)",
         "modules.tax.screens_refunds: str(n)",
         "modules.tax.summary: _title(one)",
+        # The button label the caller hands to the shared button helper.
+        "modules.partner.screens_owner: title",
         "modules.purchases.api: title",
         "modules.purchases.changes: await supplier_name(ctx, other.supplier_id)",
         "modules.purchases.compare: name",
