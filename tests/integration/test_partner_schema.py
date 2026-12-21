@@ -30,6 +30,9 @@ async def test_two_operations_get_consecutive_numbers_for_the_year(db_pool: Pool
         row = await cur.fetchone()
         assert row is not None
         year = int(row[0])
+        cur = await conn.execute("SELECT last FROM partner_operation_counters WHERE year = %s", (year,))
+        counter_row = await cur.fetchone()
+        last = int(counter_row[0]) if counter_row is not None else 0
         cur = await conn.execute(
             "INSERT INTO partner_companies (name) VALUES ('Empresa Uno Inventada S.A.C.') RETURNING id"
         )
@@ -45,7 +48,7 @@ async def test_two_operations_get_consecutive_numbers_for_the_year(db_pool: Pool
             inserted = await cur.fetchone()
             assert inserted is not None
             numbers.append(inserted[0])
-    assert numbers == [f"OP-{year}-001", f"OP-{year}-002"]
+    assert numbers == [f"OP-{year}-{last + 1:03d}", f"OP-{year}-{last + 2:03d}"]
 
 
 async def test_address_is_unique_ignoring_case_and_stored_lower_case(db_pool: Pool) -> None:
