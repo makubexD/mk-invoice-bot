@@ -6,7 +6,6 @@ row's own month or of one of the two before it (private note a6).
 
 from __future__ import annotations
 
-import re
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -28,8 +27,6 @@ type Children = Callable[[str], Awaitable[list[DriveItem]]]
 type Month = tuple[int, int]
 #: A folder's number and its folded short name: what a book concept and a folder are matched by.
 type Key = tuple[int, str]
-
-_PENDING = re.compile(r"(?<![\s\-_(])[\s\-_(]*(?<![^\W_])(?:FACTURA\s+)?PENDIENTE(?!\w)\)?", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -102,7 +99,7 @@ def _key(name: str) -> Key | None:
     number = names.nn_prefix(name)
     if number is None:
         return None
-    return number, book_owner.fold_name(_PENDING.sub("", names.short_name_of(name)))
+    return number, book_owner.fold_name(names.PENDING_MARK.sub("", names.short_name_of(name)))
 
 
 async def _rows(conn: Conn, year: int, month: int) -> list[BookRow]:
