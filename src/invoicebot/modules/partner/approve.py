@@ -25,21 +25,30 @@ from invoicebot.sunat.port import SunatPort, SunatUnavailable
 
 Conn = AsyncConnection[Any]
 
-#: A typed rate: digits with an optional `,` or `.` decimal part (R-PD8).
-_RATE = re.compile(r"^\d+(?:[.,]\d+)?$")
+#: A typed rate: ASCII digits with at most six decimal places (R-PD8).
+_RATE = re.compile(r"^[0-9]+(?:[.,][0-9]{1,6})?$")
+#: The smallest accepted typed rate and the exclusive upper bound (R-PD8).
+_RATE_MIN = Decimal("0.5")
+_RATE_MAX = Decimal("1000")
+#: How a rate is kept: six decimals (R-PD8).
+_RATE_STORAGE_QUANTUM = Decimal("0.000001")
 #: How a frozen rate is shown: four decimals in Spanish style, as ``3,7500`` (R-PD8).
 _RATE_QUANTUM = Decimal("0.0001")
 #: The ``{source}`` of PD-042 for each frozen source (R-PD8).
 _SOURCE_TEXTS = {"sunat": "venta SUNAT", "typed": "aplicado"}
 
 
+def _six_decimals(value: Decimal) -> Decimal:
+    return value.quantize(_RATE_STORAGE_QUANTUM, rounding=ROUND_HALF_UP)
+
+
 def parse_rate(text: str) -> Decimal | None:
-    """R-PD8: a typed rate above 0 and below 1000 with `,` or `.`; anything else is None."""
+    """R-PD8: a typed rate from 0.5 to below 1000, ASCII digits, at most 6 decimals; else None."""
     cleaned = text.strip()
     if not _RATE.fullmatch(cleaned):
         return None
-    value = Decimal(cleaned.replace(",", "."))
-    return value if 0 < value < 1000 else None
+    value = _six_decimals(Decimal(cleaned.replace(",", ".")))
+    return value if _RATE_MIN <= value < _RATE_MAX else None
 
 
 def rate_text(rate: Decimal) -> str:
@@ -78,7 +87,8 @@ async def approve_with_rate(ctx: ModuleContext, version_id: int, rate: Rate) -> 
         await ctx.reply(texts_es.ALREADY_DECIDED)
         return
     lines = await sales_api.quote_lines(ctx.conn, quote.id)
-    prices, total = _unit_prices(lines, version, rate.value)
+    priced_rate = _six_decimals(rate.value)
+    prices, total = _unit_prices(lines, version, priced_rate)
     if not await sales_api.approve(
         ctx.conn, version_id, by=ctx.person, rate=rate, prices=prices, total=total
     ):
@@ -124,4 +134,4 @@ async def approve_version(
         return
     async with task.transaction() as conn:
         ctx = await task.message_context(conn, msg)
-        await approve_with_rate(ctx, version_id, Rate(value, today, "sunat"))
+        await approve_with_rate(ctx, version_id, Rate(_six_decimals(value), today, "sunat"))

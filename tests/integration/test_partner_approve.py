@@ -28,6 +28,7 @@ from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import Module, Registry
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.modules.partner import api, ids, store, texts_es
+from invoicebot.modules.partner import approve as approve_mod
 from invoicebot.modules.partner import module as partner_module
 from invoicebot.modules.sales import api as sales_api
 from invoicebot.sunat.fake import FakeSunat
@@ -332,6 +333,66 @@ async def test_typed_rate_is_accepted_and_out_of_bounds_refused(db_pool: Pool, t
     assert rate_source == "typed"
 
 
+@pytest.mark.parametrize("text", ["0,4", "0,0000001", "3,1234567", "٣,٧"])
+async def test_parse_rate_refuses_out_of_bounds_decimals_and_non_ascii(text: str) -> None:
+    """R-PD8: parse_rate refuses below 0.5, more than 6 decimals and non-ASCII digits."""
+    assert approve_mod.parse_rate(text) is None
+
+
+@pytest.mark.parametrize(("text", "expected"), [("3,75", Decimal("3.75")), ("3.7512", Decimal("3.7512"))])
+async def test_parse_rate_accepts_rates_in_bounds(text: str, expected: Decimal) -> None:
+    """R-PD8: parse_rate accepts a typed rate from 0.5 to below 1000 with at most 6 decimals."""
+    assert approve_mod.parse_rate(text) == expected
+
+
+async def test_preview_shows_rate_with_four_decimals(db_pool: Pool, tmp_path: Path) -> None:
+    """R-PD7: the preview shows the rate in four-decimal Spanish style, as 3,7500."""
+    chat = _chat(db_pool, tmp_path, "ana")
+    ana = await chat.ready()
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM k_grants WHERE profile_id = %s", (ana,))
+        await kernel_store.grant(conn, ana, ids.AREA, OWNER, NOW)
+        company = await store.create_company(conn, COMPANY)
+        await store.set_person_company(conn, ana, company)
+        operation_id, _ = await store.create_operation(conn, company, 401)
+        quote = await sales_api.start_quote(
+            conn, ana, NOW, SERIES, customer_id=401, operation_id=operation_id, lines=[MANTEL]
+        )
+        version = await sales_api.current_version(conn, quote.id)
+        assert version is not None
+        await sales_api.set_markup(conn, version.id, "on_total", Decimal("15"), [])
+        await conn.commit()
+    chat.at(NOW)
+    preview = _rule(await chat.press(f"{ids.PREFIX}preview_{quote.id}"), texts_es.PREVIEW)
+    assert "T.C. 3,7500" in preview.text
+
+
+async def test_detail_refuses_a_non_partner_version_with_pd070(db_pool: Pool, tmp_path: Path) -> None:
+    """R-PD2: Ver detalle on a quotation without an operation answers PD-070."""
+    owner = _chat(db_pool, tmp_path, OWNER)
+    profile_id = await owner.ready()
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "INSERT INTO sales_quotes (number, customer_id, currency, created_by) "
+            "VALUES ('COT-NOPARTNER-1', 401, 'USD', %s) RETURNING id",
+            (profile_id,),
+        )
+        quote_row = await cur.fetchone()
+        assert quote_row is not None
+        cur = await conn.execute(
+            "INSERT INTO sales_versions (quote_id, version, language, terms, validity_days) "
+            "VALUES (%s, 1, 'es', 'Terminos ejemplo', 15) RETURNING id",
+            (int(quote_row[0]),),
+        )
+        version_row = await cur.fetchone()
+        assert version_row is not None
+        version_id = int(version_row[0])
+        await conn.commit()
+    owner.at(NOW)
+    [refused] = await owner.press(f"{ids.OWNER_PREFIX}detail_{version_id}")
+    assert refused.rule_id == texts_es.OWNER_ONLY
+
+
 def _owner_module(sunat: FakeSunat) -> Module:
     """A module that reaches the owner table under the colaborador area, to test the refusal."""
     table = api.owner_table(PREFIX)
@@ -409,6 +470,7 @@ async def test_collaborator_pressing_each_owner_button_gets_pd070(db_pool: Pool)
         await conn.commit()
 
     door = _owner_door(_owner_module(FakeSunat({}, {})))
+    actions = {"approve": "Aprobar", "return": "Devolver con nota", "reject": "Rechazar"}
     for screen in ("approve", "return", "reject", "typerate"):
         msg = InboundMessage(
             channel="telegram",
@@ -420,5 +482,8 @@ async def test_collaborator_pressing_each_owner_button_gets_pd070(db_pool: Pool)
         )
         [refused] = await _owner_send(db_pool, door, msg)
         assert refused.rule_id == texts_es.OWNER_ONLY
+        if screen in actions:
+            assert actions[screen] in refused.text
+            assert "ver eso" not in refused.text
 
     assert await _state(db_pool, version.id) == "pending_approval"

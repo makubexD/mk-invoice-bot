@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from typing import Any, Final
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel import screens as kernel_screens
 from invoicebot.kernel.amounts import money
 from invoicebot.kernel.registry import ModuleContext
-from invoicebot.modules.partner import margin, store, texts_es
+from invoicebot.modules.partner import approve, margin, store, texts_es
 from invoicebot.modules.partner.screens import (
     TABLE,
     Seams,
@@ -31,8 +31,6 @@ LINE_STEP = "partner_markup_line"
 _VIEW_ACTION: Final = "ver eso"
 #: A number in a button is an id; more digits than this overflows the database's bigint.
 _DIGITS_MAX = 18
-#: Rate rounding (R-PD7).
-_RATE_QUANTUM = Decimal("0.01")
 
 
 async def _company(ctx: ModuleContext) -> int | None:
@@ -100,12 +98,6 @@ def _priced(lines: Sequence[sales_api.QuoteLine]) -> list[approval.PricedLine]:
     return [approval.PricedLine(line.quantity, line.cost_pen, line.markup_pct) for line in lines]
 
 
-def _rate_text(rate: Decimal) -> str:
-    """The rate with two decimals in Spanish comma style, as ``3,75``."""
-    rounded = rate.quantize(_RATE_QUANTUM, rounding=ROUND_HALF_UP)
-    return format(rounded, "f").replace(".", ",")
-
-
 async def _show_method(ctx: ModuleContext, quote: sales_api.Quote) -> None:
     """PD-030: ask per product or on the total, with both method buttons (R-PD6)."""
     lines = await sales_api.quote_lines(ctx.conn, quote.id)
@@ -170,7 +162,7 @@ async def _show_preview(ctx: ModuleContext, seams: Seams, quote: sales_api.Quote
         number=quote.number,
         cost=money(approval.supplier_cost(priced), "PEN"),
         margin=approval.margin_text(version.markup_method, version.markup_pct),
-        rate=_rate_text(rate),
+        rate=approve.rate_text(rate),
         total=money(total, "USD"),
     )
 

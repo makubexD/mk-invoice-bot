@@ -189,8 +189,8 @@ class _OwnerScreens:
     def _back_to_card(self, ctx: ModuleContext, company_id: int) -> Button:
         return self._button("company", ctx.texts[texts_es.BACK], company_id)
 
-    async def _refuse(self, ctx: ModuleContext) -> None:
-        await ctx.reply(texts_es.OWNER_ONLY, action=_VIEW_ACTION)
+    async def _refuse(self, ctx: ModuleContext, action: str = _VIEW_ACTION) -> None:
+        await ctx.reply(texts_es.OWNER_ONLY, action=action)
 
     async def _company_or_refuse(
         self, ctx: ModuleContext, company_id: int | None, *, active_only: bool = True
@@ -449,6 +449,9 @@ class _OwnerScreens:
         if quote is None or version is None:
             await self._refuse(ctx)
             return
+        if not await sales_api.guarded(ctx.conn, quote.id):
+            await self._refuse(ctx)
+            return
         lines = await sales_api.quote_lines(ctx.conn, quote.id)
         listed = "\n".join(_detail_line(line, version) for line in lines)
         await ctx.reply(
@@ -463,7 +466,7 @@ class _OwnerScreens:
         """Aprobar: read the SUNAT rate after the commit and approve the pending version (R-PD8)."""
         version_id = _number(arg)
         if ctx.role != "owner" or version_id is None:
-            await self._refuse(ctx)
+            await self._refuse(ctx, ctx.texts[texts_es.APPROVE_BUTTON])
             return
         ctx.after_commit(
             partial(
@@ -490,7 +493,7 @@ class _OwnerScreens:
         """Devolver con nota: ask the note for the collaborator who made the quotation (R-PD8)."""
         version_id = _number(arg)
         if ctx.role != "owner" or version_id is None:
-            await self._refuse(ctx)
+            await self._refuse(ctx, ctx.texts[texts_es.RETURN_BUTTON])
             return
         quote_id = await store.quote_of_version(ctx.conn, version_id)
         quote = None if quote_id is None else await sales_api.get_quote(ctx.conn, quote_id)
@@ -505,7 +508,7 @@ class _OwnerScreens:
         """Rechazar: reject the pending version and tell the collaborator (R-PD8)."""
         version_id = _number(arg)
         if ctx.role != "owner" or version_id is None:
-            await self._refuse(ctx)
+            await self._refuse(ctx, ctx.texts[texts_es.REJECT_BUTTON])
             return
         quote_id = await store.quote_of_version(ctx.conn, version_id)
         quote = None if quote_id is None else await sales_api.get_quote(ctx.conn, quote_id)
