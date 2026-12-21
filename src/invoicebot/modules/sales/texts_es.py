@@ -328,6 +328,8 @@ SALES = Catalog(
         ),
         "VE-540": "¿Precio de {product} ({currency})? Último precio: {last}",
         "VE-541": "Usar último",
+        "VE-542": "Margen aplicado: {method}\nT.C. venta SUNAT {rate} del {date}",
+        "VE-543": "Margen aplicado: {method}\nT.C. aplicado {rate} del {date}",
     },
     title="Ventas",
     kinds={
@@ -509,6 +511,7 @@ SALES = Catalog(
         "cost": ("costo de compra", "S/ 700.00"),
         "suppliers": ("proveedores", "Bebidas Alfa"),
         "margin": ("margen en %", "10"),
+        "method": ("método y porcentaje del margen", "12 % sobre el total"),
         "rate": ("tipo de cambio", "3.500"),
         "prices": ("precios sugeridos", "Gaseosa A 1.00 · Gaseosa B 2.00 USD"),
         "total": ("total", "USD 1,200.00"),

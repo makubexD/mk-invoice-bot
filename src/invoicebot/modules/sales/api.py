@@ -12,6 +12,16 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
 from invoicebot.modules.sales import documents, figures, ids, mail_records, payments, records, rights
+from invoicebot.modules.sales.approval import (
+    Rate,
+    approve,
+    guarded,
+    move,
+    rate_line,
+    reject,
+    return_to_draft,
+    set_operation,
+)
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.documents import Document
 from invoicebot.modules.sales.drive import pdf_link
@@ -36,30 +46,38 @@ from invoicebot.modules.sales.screens import button
 __all__ = [
     "By",
     "Document",
+    "Rate",
     "Sale",
     "SaleLine",
     "SaleVersion",
     "accepted_sales",
     "adopt",
+    "approve",
     "card_button",
     "close_versions",
     "containers",
     "discard",
     "figures",
     "filed_documents",
+    "guarded",
     "hold",
     "is_cancelled",
     "line_amount",
     "may_change",
+    "move",
     "new_version_button",
     "next_version",
     "payment_button",
     "pdf_link",
+    "rate_line",
+    "reject",
     "release",
+    "return_to_draft",
     "sale",
     "sale_lines",
     "sale_versions",
     "sending",
+    "set_operation",
     "thread_link",
 ]
 

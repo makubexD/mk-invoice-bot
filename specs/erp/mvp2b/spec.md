@@ -543,6 +543,8 @@ The template of R-Q8 is not a text of this table (E-D131).
 | VE-539 | No entendí ese monto. Escribe solo el número en {currency}, mayor que 0 (por ejemplo 150.50).                                                                                 |
 | VE-540 | ¿Precio de {product} ({currency})? Último precio: {last}                                                                                                                      |
 | VE-541 | Usar último                                                                                                                                                                   |
+| VE-542 | Margen aplicado: {method}\nT.C. venta SUNAT {rate} del {date}                                                                                                                 |
+| VE-543 | Margen aplicado: {method}\nT.C. aplicado {rate} del {date}                                                                                                                    |
 
 Values. VE-014 and VE-201 to VE-205: `{contact}` is the name of the customer's contact who wrote, else the customer's
 short name. VE-018 `{prices}` is `Gaseosa A 1.00 · Gaseosa B 2.00 USD`. VE-051 `{valid}` is ` · vence {date}` while
