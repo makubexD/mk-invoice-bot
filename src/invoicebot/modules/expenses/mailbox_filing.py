@@ -420,7 +420,16 @@ async def _file_plan(batch: _Batch, plan: FilePlan, files: Sequence[MailAttachme
         return Outcome(plan.message_id, "failed", type(err).__name__)
 
 
-async def _file_message(batch: _Batch, message_id: str, head: MailboxHead | None) -> list[Outcome]:
+@dataclass(frozen=True)
+class _Planned:
+    """One plan ready to file with the message's attachments (R-9.16)."""
+
+    plan: FilePlan
+    files: Sequence[MailAttachment]
+
+
+async def _plan_message(batch: _Batch, message_id: str, head: MailboxHead | None) -> list[Outcome | _Planned]:
+    """Read and plan one message, reporting a refused or failed one as its outcome (R-9.16)."""
     if head is None:
         return [Outcome(message_id, "refused", "gone")]
     try:
@@ -442,7 +451,7 @@ async def _file_message(batch: _Batch, message_id: str, head: MailboxHead | None
         plans = plan_message(message_id, batch.stored, mail.rows, batch.target.accounts)
     except Refused as err:
         return [Outcome(message_id, "refused", err.reason)]
-    return [await _file_plan(batch, plan, mail.files) for plan in plans]
+    return [_Planned(plan, mail.files) for plan in plans]
 
 
 def _log_batch(outcomes: Sequence[Outcome]) -> None:
@@ -474,9 +483,15 @@ async def file_batch(
         inventory = await load_inventory(conn)
     heads = {head.id: head for head in await source.mailbox.search("", SEARCH_TOP)}
     batch = _Batch(pool, source, target, run, stored, inventory)
-    outcomes: list[Outcome] = []
+    entries: list[Outcome | _Planned] = []
     for message_id in run.message_ids:
-        outcomes.extend(await _file_message(batch, message_id, heads.get(message_id)))
+        entries.extend(await _plan_message(batch, message_id, heads.get(message_id)))
+    outcomes: list[Outcome] = []
+    for entry in entries:
+        if isinstance(entry, Outcome):
+            outcomes.append(entry)
+        else:
+            outcomes.append(await _file_plan(batch, entry.plan, entry.files))
     _log_batch(outcomes)
     return outcomes
 

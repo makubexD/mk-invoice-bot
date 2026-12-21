@@ -135,6 +135,9 @@ def test_stored_equal_to_fresh_gives_plans() -> None:
                 concept="(20000000001) -- F001-123",
                 out_pen=_TOTAL,
                 out_usd=None,
+                issuer=_RUC,
+                doc=_DOC,
+                received=_RECEIVED,
             ),
             book_skip="",
         )
@@ -190,6 +193,15 @@ def test_duplicate_and_needs_human_rows_are_not_planned() -> None:
     plans = plan_message(_MESSAGE_ID, rows, rows, [_PEN_ACCOUNT])
 
     assert [plan.name for plan in plans] == [_NAME]
+
+
+def test_invoice_book_cells_carry_issuer_doc_and_received() -> None:
+    """R-9.16: an ok invoice row's book cells carry its issuer, doc and received date."""
+    plans = plan_message(_MESSAGE_ID, [_invoice_row()], [_invoice_row()], [_PEN_ACCOUNT])
+
+    book = plans[0].book
+    assert book is not None
+    assert (book.issuer, book.doc, book.received) == (_RUC, _DOC, _RECEIVED)
 
 
 def test_pen_invoice_book_cells_put_the_total_in_column_e() -> None:
