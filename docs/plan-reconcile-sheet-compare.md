@@ -49,15 +49,55 @@ and a quote is quoted by the csv module.
 
 Test: `uv run pytest -q tests/unit/test_sheet_compare_report.py`
 
-## Step 4: table and script `[inline: reads private sheets and Drive, live wiring]`
+## Step 4: match files to rows by document number `[worker]`
 
-Files: `migrations/versions/<next>_reconcile_compare.py`, `scripts/reconcile_sheet_compare.py`.
+Files: `src/invoicebot/modules/expenses/sheet_compare.py`, `tests/unit/test_sheet_compare.py`,
+`tests/unit/test_sheet_compare_report.py`.
 
-Migration (plain SQL, expand only): table `reconcile_compare(month text, kind text, detail jsonb, created_at timestamptz
-default now())`. The script takes `--month YYYY-MM`, reads the two tabs through `SheetValues.read` only (no write method
-is called), reads `expenses_book_rows` and `reconcile_inventory` (stub columns until 1220-2040 merges), builds the
-comparison, inserts findings and uploads the CSV to the private Drive folder from settings. It never touches the old
-sheets' cells.
+Finding: `expenses_book_rows.parsed_doc` holds the document number only (`F001-123`, from `names.parse_concept`), never
+the RUC, and the inventory's `serie_numero` is the same shape. `compare_files` must key on `serie_numero` alone and
+`InventoryFile.ruc` goes away (no caller). Update the tests; add a case where two suppliers' files share a number, which
+now count as one key.
 
-Test: `uv run pytest -q tests/unit/test_sheet_compare.py` plus a read-only assertion that the script module imports no
-`append`/`write` call of `SheetValues` (grep in review).
+Test: `uv run pytest -q tests/unit/test_sheet_compare.py tests/unit/test_sheet_compare_report.py`
+
+## Step 5: table `[worker]`
+
+Files: `migrations/versions/0080_reconcile_compare.py`, `tests/integration/test_schema.py` (list the table if that file
+lists tables).
+
+Plain SQL through `op.execute`, expand only, same style as `0078_reconcile_inventory.py`: table
+`reconcile_compare(id bigint generated always as identity primary key, month text not null, kind text not null,
+detail jsonb not null, created_at timestamptz not null default now())`; `downgrade` drops it.
+
+Test: `uv run pytest -q tests/integration/test_schema.py`
+
+## Step 6: run module `[worker]`
+
+Files: `src/invoicebot/ops/reconcile_compare.py`, `tests/unit/test_reconcile_compare.py`,
+`tests/integration/test_ops_reconcile_compare.py`.
+
+`SheetSpec(spreadsheet_id, tab, first_row)`; `sheet_lines(cells, tab, first_row)` turns rows of columns A to G (the
+book layout: A code, B date text via `names.parse_date_text`, C concept, D to G in/out PEN/USD) into `SheetLine`s,
+skipping rows whose date does not parse; amount is in minus out of the first currency that has a value. `db_lines(conn,
+month)` reads `expenses_book_rows` of that month the same way into `DbLine`s. `inventory_files(conn, month)` reads
+`reconcile_inventory` rows whose `modified_at` falls in the month and that have a `serie_numero`
+(`# shortcut: the folder path carries no month; modified_at stands in until the owner says how the tree is laid out`).
+`doc_rows(conn, month)` reads rows with a `parsed_doc` in the month.
+`async run_compare(conn, sheets: SheetValues, specs, month, folders, csv_folder)`: reads each tab only through
+`SheetValues.read`, builds the comparison and the orphans, inserts one `reconcile_compare` row per finding in one
+transaction, puts `report_csv` in `csv_folder` as `reconcile_compare_<month>.csv` (refuse an existing file, as
+`run_inventory` does), returns the counts per kind. No `SheetValues` method but `read` is called.
+
+Cases: parsing skips a bad date and keeps others; the month filter; findings land in the table; a fake `SheetValues`
+that raises on any method but `read`; an existing CSV is refused; a second run for the same month adds nothing twice
+(delete the month's rows first inside the same transaction).
+
+Test: `uv run pytest -q tests/unit/test_reconcile_compare.py tests/integration/test_ops_reconcile_compare.py`
+
+## Step 7: command `[inline: cli.py wiring over the owner's Google account]`
+
+Files: `src/invoicebot/cli.py`, `tests/unit/test_cli_reconcile_compare.py`.
+
+`reconcile-compare --month YYYY-MM --sheet SPREADSHEET_ID:TAB:FIRST_ROW (twice) --csv-folder ID`, wired like
+`reconcile-inventory`. Not run live here: the old sheets' ids are owner data.
