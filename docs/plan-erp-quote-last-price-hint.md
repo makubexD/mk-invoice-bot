@@ -36,7 +36,7 @@ are free), one row each in the spec text table, and a line in `docs/copy-questio
 ## Step 3: the hint on the price question `[worker]`
 
 Files: `src/invoicebot/modules/sales/screens_prices.py`, `tests/integration/test_sales_prices.py`. `_ask_price` takes
-the line (not its name): with a hint it replies VE-539 with `last` as `drafts.money(quote.currency, price)` and the
+the line (not its name): with a hint it replies VE-540 with `last` as `drafts.money(quote.currency, price)` and the
 buttons "Usar último" (screen `hint`, arg `<quote>_<token>` as the screen `one` uses) and `_reprice_button`; without
 one it replies VE-028 as today. New `@screen("hint")` finds the line by token, re-reads the hint and saves it through
 `_save`; no hint now: ask VE-028. Tests, both channels: (a) a product sold before at 8 to the same customer: the price
