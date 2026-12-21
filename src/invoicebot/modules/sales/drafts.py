@@ -33,11 +33,12 @@ type Then = Callable[[ModuleContext, records.Quote], Awaitable[None]]
 type Written = Literal["written", "edited", "failed"]
 
 
-async def draft(ctx: ModuleContext, quote_id: int) -> records.Quote | None:
+async def draft(ctx: ModuleContext, quote_id: int, *, for_edit: bool = False) -> records.Quote | None:
     """The quotation, locked, when this person may change its draft version now (R-Q49, R-E20).
 
-    While its mail is on its way nothing may change it, and VE-015 says so. A guarded quotation
-    whose version is pending, approved or rejected is locked, and VE-545 says so (R-PD4, R-PD8).
+    While its mail is on its way nothing may change it, and VE-015 says so. For an editing screen
+    (``for_edit``), a guarded quotation whose version is pending, approved or rejected is locked,
+    and VE-545 says so (R-PD4, R-PD8).
     """
     quote = await records.get_quote(ctx.conn, quote_id, lock=True)
     if quote is None:
@@ -51,7 +52,7 @@ async def draft(ctx: ModuleContext, quote_id: int) -> records.Quote | None:
     if await mail_records.pending(ctx.conn, quote):
         await ctx.reply("VE-015", number=quote.number)
         return None
-    if await _locked_by_approval(ctx, quote):
+    if for_edit and await _locked_by_approval(ctx, quote):
         await ctx.reply("VE-545")
         return None
     return quote
@@ -65,22 +66,24 @@ async def _locked_by_approval(ctx: ModuleContext, quote: records.Quote) -> bool:
 
 
 async def draft_or_card(
-    ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str
+    ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str, *, for_edit: bool = False
 ) -> records.Quote | None:
     """``draft`` for a button's argument; a press on a quotation no longer a draft shows its card (R-Q38)."""
     if not arg.isdecimal():
         return None
-    quote = await draft(ctx, int(arg))
+    quote = await draft(ctx, int(arg), for_edit=for_edit)
     if quote is None and await _left_draft(ctx, int(arg)):
         await SCREENS["open"](ctx, seams, msg, arg)
     return quote
 
 
-async def focused(ctx: ModuleContext, seams: Seams, msg: InboundMessage) -> records.Quote | None:
+async def focused(
+    ctx: ModuleContext, seams: Seams, msg: InboundMessage, *, for_edit: bool = False
+) -> records.Quote | None:
     """The draft the open focus names; one that left draft shows its card, which ends the focus."""
     if ctx.focus is None:
         return None
-    return await draft_or_card(ctx, seams, msg, str(ctx.focus.state.get("quote")))
+    return await draft_or_card(ctx, seams, msg, str(ctx.focus.state.get("quote")), for_edit=for_edit)
 
 
 async def _left_draft(ctx: ModuleContext, quote_id: int) -> bool:

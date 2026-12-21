@@ -32,7 +32,7 @@ _OFFER_ROWS = 7
 @screen("lines")
 async def _lines(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     """Ask for the lines again; a press on what is no longer a draft shows its card (R-Q38, R-K46)."""
-    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is not None:
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg, for_edit=True)) is not None:
         await ask_lines(ctx, quote)
 
 
@@ -56,7 +56,7 @@ async def _buy(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) 
 
 @step(LINES)
 async def _typed(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
-    quote = await drafts.focused(ctx, seams, msg)
+    quote = await drafts.focused(ctx, seams, msg, for_edit=True)
     if quote is None:
         return
     typed = typed_lines.parse("\n".join(msg.text_lines) or text)
@@ -205,7 +205,7 @@ async def _target(
     quote_id, _, token = arg.partition("_")
     if not (quote_id.isdecimal() and token.isdecimal()):
         return None
-    quote = await drafts.draft_or_card(ctx, seams, msg, quote_id)
+    quote = await drafts.draft_or_card(ctx, seams, msg, quote_id, for_edit=True)
     if quote is None:
         return None
     kept = await drafts.lines_of(ctx, quote)

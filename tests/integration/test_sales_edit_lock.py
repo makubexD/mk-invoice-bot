@@ -124,6 +124,45 @@ async def test_an_unguarded_quotation_is_editable_in_every_state(desk: Desk, ver
     assert _ids(replies) == ["VE-033"]
 
 
+@pytest.mark.parametrize(
+    "press", ["lines", "price", "terms", "validity", "qty", "unline", "lang", "readdr", "resume"]
+)
+async def test_each_editing_screen_family_is_locked(desk: Desk, press: str) -> None:
+    """R-PD4, R-PD8: every screen family that changes the quotation answers VE-545 and changes nothing."""
+    await _guard(desk, "pending_approval")
+    before = await _snapshot(desk)
+
+    replies = await desk.press(press)
+
+    assert _ids(replies) == ["VE-545"]
+    assert await _snapshot(desk) == before
+    assert await desk.sql("SELECT count(*) FROM k_focus") == [(0,)]
+
+
+async def test_a_line_action_on_a_locked_quotation_is_refused(desk: Desk) -> None:
+    """R-PD4: a line button carrying a line token answers VE-545 and changes nothing."""
+    await _guard(desk, "pending_approval")
+    before = await _snapshot(desk)
+
+    replies = await desk.chat.press(f"ven_drop_{desk.quote_id}_1")
+
+    assert _ids(replies) == ["VE-545"]
+    assert await _snapshot(desk) == before
+
+
+async def test_typing_after_the_version_was_locked_is_refused(desk: Desk) -> None:
+    """R-PD4: a focus opened before the submission answers VE-545 on the typed answer."""
+    await _guard(desk, "draft")
+    assert _ids(await desk.press("terms")) == ["VE-030"]
+    await desk.sql("UPDATE sales_versions SET state = 'pending_approval' WHERE quote_id = %s", desk.quote_id)
+    before = await _snapshot(desk)
+
+    replies = await desk.chat.send("Crédito 30 días")
+
+    assert _ids(replies) == ["VE-545"]
+    assert await _snapshot(desk) == before
+
+
 async def test_new_version_copies_the_markup_fields_and_starts_in_draft(desk: Desk) -> None:
     """R-PD8: a new version copies markup and line markers, stays draft with no approver."""
     await _guard(desk, "approved")

@@ -57,14 +57,14 @@ class _Terms:
 @screen("price")
 async def _price(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     """ "Poner precios ya": suggest with the usual margin."""
-    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is not None:
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg, for_edit=True)) is not None:
         _suggest_after_commit(ctx, seams, msg, quote, _Terms(seams.settings.current.margin_pct))
 
 
 @screen("reprice")
 async def _reprice(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     """Back to the price summary with the margin and rate it had; without costs, to the lines (R-K46)."""
-    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is None:
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg, for_edit=True)) is None:
         return
     await ctx.close_focus()
     version = await records.current_version(ctx.conn, quote)
@@ -79,7 +79,7 @@ async def _reprice(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: s
 
 @screen("adjust")
 async def _adjust(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
-    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is None:
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg, for_edit=True)) is None:
         return
     await ctx.set_focus(ADJUST, {"quote": quote.id})
     await ctx.reply(
@@ -90,7 +90,7 @@ async def _adjust(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
 
 @step(ADJUST)
 async def _adjusted(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
-    quote = await drafts.focused(ctx, seams, msg)
+    quote = await drafts.focused(ctx, seams, msg, for_edit=True)
     if quote is None:
         return
     typed = [typed_lines.number(part.rstrip("%")) for part in text.split()]
@@ -109,7 +109,7 @@ async def _adjusted(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text:
 @step(RATE)
 async def _rated(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
     """VE-020 asked for the T.C.: one typed number is the rate, the margin stays as it was (R-Q27)."""
-    quote = await drafts.focused(ctx, seams, msg)
+    quote = await drafts.focused(ctx, seams, msg, for_edit=True)
     if quote is None:
         return
     rate = typed_lines.number(text.strip())
@@ -124,7 +124,7 @@ async def _rated(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: st
 @screen("suggested")
 async def _use_suggested(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     """ "Usar sugerido": from the margin and rate the suggestion was shown with."""
-    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is None:
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg, for_edit=True)) is None:
         return
     version = await records.current_version(ctx.conn, quote)
     margin, rate = version.margin_pct, version.rate
@@ -142,7 +142,7 @@ async def _use_suggested(ctx: ModuleContext, seams: Seams, msg: InboundMessage, 
 async def _type_one(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     """ "Escribir precio" of the line ``<quote>_<token>`` names (R-Q29)."""
     quote_id, _, token = arg.partition("_")
-    if (quote := await drafts.draft_or_card(ctx, seams, msg, quote_id)) is None:
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, quote_id, for_edit=True)) is None:
         return
     for line in await drafts.lines_of(ctx, quote):
         if str(drafts.token(line)) == token:
@@ -185,7 +185,7 @@ async def _last_price(ctx: ModuleContext, quote: records.Quote, line: records.Li
 async def _use_hint(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     """ "Usar último" of the line ``<quote>_<token>``: re-read its hint now and save it (R-Q27)."""
     quote_id, _, token = arg.partition("_")
-    if (quote := await drafts.draft_or_card(ctx, seams, msg, quote_id)) is None:
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, quote_id, for_edit=True)) is None:
         return
     kept = await drafts.lines_of(ctx, quote)
     line = next((one for one in kept if str(drafts.token(one)) == token), None)
@@ -205,7 +205,7 @@ async def _use_hint(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: 
 
 @screen("typed")
 async def _type_all(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
-    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg)) is None:
+    if (quote := await drafts.draft_or_card(ctx, seams, msg, arg, for_edit=True)) is None:
         return
     await ctx.set_focus(PRICES, {"quote": quote.id})
     await ctx.reply("VE-023", buttons=(_reprice_button(ctx, quote.id),))
@@ -214,7 +214,7 @@ async def _type_all(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: 
 @step(PRICES)
 async def _typed_all(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
     """Take "<producto> a <precio>" lines; what matches no line is asked again."""
-    if (quote := await drafts.focused(ctx, seams, msg)) is None:
+    if (quote := await drafts.focused(ctx, seams, msg, for_edit=True)) is None:
         return
     kept = await drafts.lines_of(ctx, quote)
     understood = True
@@ -234,7 +234,7 @@ async def _typed_all(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text
 
 @step(ONE)
 async def _typed_one(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
-    if (quote := await drafts.focused(ctx, seams, msg)) is None or ctx.focus is None:
+    if (quote := await drafts.focused(ctx, seams, msg, for_edit=True)) is None or ctx.focus is None:
         return
     kept = await drafts.lines_of(ctx, quote)
     name = str(ctx.focus.state.get("line"))
@@ -364,7 +364,7 @@ async def _suggest(
     costs = {one: pricing.line_cost(prices, igv, usd_rates) for one, prices in found.items()}
     async with task.transaction() as conn:
         ctx = await task.message_context(conn, msg)
-        if (current := await drafts.draft(ctx, quote.id)) is None:
+        if (current := await drafts.draft(ctx, quote.id, for_edit=True)) is None:
             return
         kept = []
         for line in await drafts.lines_of(ctx, current):
