@@ -3,6 +3,7 @@
 Every function takes the caller's connection and never commits; the caller owns the transaction.
 """
 
+from invoicebot.modules.partner.screens_owner import OwnerSeams, owner_table
 from invoicebot.modules.partner.store import (
     Company,
     EmailChecker,
@@ -21,6 +22,7 @@ from invoicebot.modules.partner.store import (
 __all__ = [
     "Company",
     "EmailChecker",
+    "OwnerSeams",
     "add_email",
     "company_emails",
     "create_company",
@@ -28,6 +30,7 @@ __all__ = [
     "deactivate_company",
     "get_company",
     "list_companies",
+    "owner_table",
     "remove_email",
     "rename_company",
     "set_person_company",
