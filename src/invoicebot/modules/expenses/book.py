@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Collection
+from collections.abc import AsyncIterator, Callable, Collection
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal
@@ -14,6 +15,7 @@ from psycopg import AsyncConnection
 from psycopg.rows import class_row
 
 from invoicebot.kernel import store
+from invoicebot.kernel.advisory import BOOK_FILING_LOCK, held_shared
 from invoicebot.kernel.storage import Cell, SheetValues
 from invoicebot.modules.expenses import expenses, matching, names
 from invoicebot.modules.expenses.audit import audit_change
@@ -26,6 +28,17 @@ Conn = AsyncConnection[Any]
 
 #: Every function that reads or writes the book holds this, so the bot's own book work never interleaves.
 BOOK_LOCK = asyncio.Lock()
+
+
+@asynccontextmanager
+async def book_guard(tx: Tx) -> AsyncIterator[None]:
+    """Hold the bot's book lock and the shared filing advisory lock for one book write (R-9.16).
+
+    Raises ``BookLocked`` when an exclusive filing run holds the advisory lock, so nothing is written.
+    """
+    async with BOOK_LOCK, held_shared(tx, BOOK_FILING_LOCK):
+        yield
+
 
 _FIRST_COL = "A"
 _LAST_BOT_COL = "G"
@@ -294,7 +307,7 @@ async def append_pending(tx: Tx, sheets: SheetValues, book: BookSettings, now: d
     """
     written: list[int] = []
     held: list[int] = []
-    async with BOOK_LOCK:
+    async with book_guard(tx):
         for row_id in await _pending(tx):
             row = await _fresh(tx, row_id, "pending")
             if row is None:
@@ -397,7 +410,7 @@ async def rewrite_expense(
     guessed. ``StorageUnavailable`` stops the run, and the next run retries the row.
     """
     result = RewriteResult([], [], [])
-    async with BOOK_LOCK:
+    async with book_guard(tx):
         for row_id in await _present_ids(tx, expense_id):
             row = await _fresh(tx, row_id, "present")
             if row is None:
@@ -427,7 +440,7 @@ async def rewrite_at(
     tx: Tx, sheets: SheetValues, book: BookSettings, book_row_id: int, sheet_row: int, now: datetime
 ) -> bool:
     """Rewrite the row at ``sheet_row``, the owner's pick among matches; False if it no longer fits."""
-    async with BOOK_LOCK:
+    async with book_guard(tx):
         row = await _fresh(tx, book_row_id, "present")
         if row is None:
             return False
@@ -911,7 +924,7 @@ async def _correct(
     now: datetime,
 ) -> Correction:
     """Change a no-expense bot row on the sheet when it is there; a missing or repeated row is reported."""
-    async with BOOK_LOCK:
+    async with book_guard(tx):
         row = await _kind_row(tx, row_id, change.kind)
         if row is not None and row.state == "pending" and row.sheet_row is not None:
             _, held = await settle_earlier_attempt(tx, sheets, book, row, now)
