@@ -1,0 +1,448 @@
+"""R-9.16: the reconcile comparison command against Postgres: findings, reruns and the CSV."""
+
+from __future__ import annotations
+
+import csv
+import io
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from typing import Any
+
+import pytest
+from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
+
+from invoicebot.kernel.storage import Cell
+from invoicebot.modules.expenses.reconcile_compare import (
+    CsvExists,
+    SheetSpec,
+    db_lines,
+    doc_rows,
+    inventory_files,
+    run_compare,
+)
+
+type Conn = AsyncConnection[Any]
+type Pool = AsyncConnectionPool[Conn]
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+CSV_FOLDER = "csv-folder-id"
+
+
+class _ReadOnlySheets:
+    """A ``SheetValues`` fake: only ``read`` exists; touching any other member raises."""
+
+    def __init__(self, rows: dict[tuple[str, str], list[list[Cell]]]) -> None:
+        self._rows = rows
+        self.calls: list[tuple[str, str, int, int | None, str, str]] = []
+
+    async def read(
+        self,
+        spreadsheet_id: str,
+        tab: str,
+        first_row: int,
+        last_row: int | None,
+        first_col: str,
+        last_col: str,
+    ) -> list[list[Cell]]:
+        """Record the read call and return the seeded rows of that tab."""
+        self.calls.append((spreadsheet_id, tab, first_row, last_row, first_col, last_col))
+        return [list(row) for row in self._rows.get((spreadsheet_id, tab), [])]
+
+    def __getattr__(self, name: str) -> Any:
+        """Refuse any method other than ``read``."""
+        raise AssertionError(f"SheetValues.{name} must not be called")
+
+
+@dataclass(frozen=True)
+class _Entry:
+    id: str
+
+
+class _Folders:
+    """A Drive folder fake with only ``child`` and ``put_file``."""
+
+    def __init__(self, existing: dict[tuple[str, str], str] | None = None) -> None:
+        self._existing = dict(existing or {})
+        self.calls: list[tuple[str, ...]] = []
+        self.files: dict[tuple[str, str], bytes] = {}
+
+    async def child(self, parent_id: str, name: str) -> _Entry | None:
+        """Return the seeded or previously put entry called ``name``, or None."""
+        self.calls.append(("child", parent_id, name))
+        if (parent_id, name) in self._existing:
+            return _Entry(self._existing[(parent_id, name)])
+        if (parent_id, name) in self.files:
+            return _Entry(f"{parent_id}/{name}")
+        return None
+
+    async def put_file(self, folder_id: str, name: str, data: bytes, mime: str) -> str:
+        """Record the uploaded file and return a synthetic id."""
+        self.calls.append(("put_file", folder_id, name, mime))
+        self.files[(folder_id, name)] = data
+        return f"{folder_id}/{name}"
+
+
+@dataclass(frozen=True)
+class _Row:
+    """One ``expenses_book_rows`` row to seed."""
+
+    day: date
+    concept: str
+    in_pen: Decimal | None = None
+    out_pen: Decimal | None = None
+    in_usd: Decimal | None = None
+    out_usd: Decimal | None = None
+    state: str = "present"
+    parsed_doc: str | None = None
+
+
+async def _clear(conn: Conn, prefix: str, month: str) -> None:
+    await conn.execute("DELETE FROM reconcile_compare WHERE month = %s", (month,))
+    await conn.execute("DELETE FROM reconcile_inventory WHERE drive_id LIKE %s", (f"{prefix}%",))
+    await conn.execute("DELETE FROM expenses_book_rows WHERE idem_key LIKE %s", (f"{prefix}%",))
+
+
+async def _book_row(conn: Conn, key: str, row: _Row) -> int:
+    cur = await conn.execute(
+        "INSERT INTO expenses_book_rows "
+        "(origin, idem_key, sheet_code, row_date, date_text, concept, in_pen, out_pen, in_usd, out_usd, "
+        "state, parsed_doc) "
+        "VALUES ('owner', %s, 'BCP', %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+        (
+            key,
+            row.day,
+            row.day.strftime("%d/%m/%Y"),
+            row.concept,
+            row.in_pen,
+            row.out_pen,
+            row.in_usd,
+            row.out_usd,
+            row.state,
+            row.parsed_doc,
+        ),
+    )
+    found = await cur.fetchone()
+    assert found is not None
+    return int(found[0])
+
+
+async def _inventory_row(
+    conn: Conn, drive_id: str, *, modified_at: str | None, serie_numero: str | None
+) -> None:
+    await conn.execute(
+        "INSERT INTO reconcile_inventory (drive_id, folder_path, name, modified_at, serie_numero) "
+        "VALUES (%s, 'Empresa/Facturas/2025', %s, %s::timestamptz, %s)",
+        (drive_id, f"{drive_id}.pdf", modified_at, serie_numero),
+    )
+
+
+async def test_run_compare_stores_findings_and_puts_the_csv(db_pool: Pool) -> None:
+    """R-9.16: every finding lands in reconcile_compare and the CSV reports them in kind order."""
+    prefix = "rc-test-1-"
+    month = "2025-07"
+    async with db_pool.connection() as conn:
+        async with conn.transaction():
+            await _clear(conn, prefix, month)
+            await _book_row(
+                conn,
+                f"{prefix}match",
+                _Row(date(2025, 7, 10), "Compra papel", in_pen=Decimal("100.00")),
+            )
+            await _book_row(
+                conn,
+                f"{prefix}amount",
+                _Row(date(2025, 7, 11), "Flete", out_pen=Decimal("40.00")),
+            )
+            await _book_row(
+                conn,
+                f"{prefix}only-db",
+                _Row(date(2025, 7, 14), "Luz", out_pen=Decimal("80.00")),
+            )
+            await _book_row(
+                conn,
+                f"{prefix}gone",
+                _Row(
+                    date(2025, 7, 15),
+                    "Compra papel",
+                    in_pen=Decimal("100.00"),
+                    state="gone",
+                ),
+            )
+            await _book_row(
+                conn,
+                f"{prefix}august",
+                _Row(date(2025, 8, 1), "Compra papel", in_pen=Decimal("100.00")),
+            )
+            orphan_row_id = await _book_row(
+                conn,
+                f"{prefix}orphan-row",
+                _Row(
+                    date(2025, 7, 16),
+                    "(01_Foo) -- F001-998",
+                    in_pen=Decimal("50.00"),
+                    parsed_doc="F001-998",
+                ),
+            )
+            await _book_row(
+                conn,
+                f"{prefix}matched-doc",
+                _Row(
+                    date(2025, 7, 17),
+                    "Documento con archivo",
+                    in_pen=Decimal("5.00"),
+                    parsed_doc="F001-777",
+                ),
+            )
+            await _inventory_row(
+                conn,
+                f"{prefix}file-orphan",
+                modified_at="2025-07-05T12:00:00Z",
+                serie_numero="F001-200",
+            )
+            await _inventory_row(
+                conn,
+                f"{prefix}file-match",
+                modified_at="2025-07-06T12:00:00Z",
+                serie_numero="F001-777",
+            )
+            await _inventory_row(
+                conn,
+                f"{prefix}file-august",
+                modified_at="2025-08-06T12:00:00Z",
+                serie_numero="F001-300",
+            )
+            await _inventory_row(
+                conn,
+                f"{prefix}file-null",
+                modified_at="2025-07-07T12:00:00Z",
+                serie_numero=None,
+            )
+
+        gastos: list[list[Cell]] = [
+            ["BCP", "10/07/2025", "Compra papel", Decimal("100.00"), None, None, None],
+            ["BCP", "11/07/2025", "Flete", None, Decimal("50.00"), None, None],
+            ["BCP", "fecha mala", "Ignorada", Decimal("10.00"), None, None, None],
+            ["BCP", "12/07/2025", "Servicio", None, None, Decimal("20.00"), None],
+            ["BCP", "16/07/2025", "(01_Foo) -- F001-998", Decimal("50.00"), None, None, None],
+            ["BCP", "17/07/2025", "Documento con archivo", Decimal("5.00"), None, None, None],
+        ]
+        movimientos: list[list[Cell]] = [
+            ["BCP", "13/07/2025", "Cobro", Decimal("30.00"), None, None, None],
+        ]
+        sheets = _ReadOnlySheets({("sheet-1", "Gastos"): gastos, ("sheet-1", "Movimientos RK"): movimientos})
+        folders = _Folders()
+        specs = [SheetSpec("sheet-1", "Gastos", 7), SheetSpec("sheet-1", "Movimientos RK", 7)]
+
+        counts = await run_compare(conn, sheets, specs, month, folders, CSV_FOLDER)
+
+        cur = await conn.execute(
+            "SELECT kind, detail FROM reconcile_compare WHERE month = %s ORDER BY id", (month,)
+        )
+        stored = await cur.fetchall()
+
+        assert counts == {
+            "only_sheet": 2,
+            "only_db": 1,
+            "amount": 1,
+            "orphan_file": 1,
+            "orphan_row": 1,
+        }
+        assert sheets.calls == [
+            ("sheet-1", "Gastos", 7, None, "A", "G"),
+            ("sheet-1", "Movimientos RK", 7, None, "A", "G"),
+        ]
+        assert [kind for kind, _ in stored] == [
+            "only_sheet",
+            "only_sheet",
+            "only_db",
+            "amount",
+            "orphan_file",
+            "orphan_row",
+        ]
+        assert stored[0][1]["tab"] == "Gastos"
+        assert stored[0][1]["sheet_row"] == 10
+        assert stored[0][1]["amount"] == "20.00"
+        assert stored[0][1]["currency"] == "USD"
+        assert stored[1][1]["tab"] == "Movimientos RK"
+        assert stored[1][1]["sheet_row"] == 7
+        assert stored[2][1]["concept"] == "Luz"
+        assert stored[2][1]["amount"] == "-80.00"
+        assert stored[3][1]["sheet"]["sheet_row"] == 8
+        assert stored[3][1]["sheet"]["amount"] == "-50.00"
+        assert stored[3][1]["db"]["amount"] == "-40.00"
+        assert stored[4][1] == {
+            "drive_id": f"{prefix}file-orphan",
+            "serie_numero": "F001-200",
+            "year": 2025,
+            "month": 7,
+        }
+        assert stored[5][1] == {"id": orphan_row_id, "parsed_doc": "F001-998"}
+
+        data = folders.files[(CSV_FOLDER, f"reconcile_compare_{month}.csv")]
+        lines = list(csv.reader(io.StringIO(data.decode("utf-8"))))
+        assert len(lines) == 7
+        assert [line[0] for line in lines[1:]] == [
+            "only_sheet",
+            "only_sheet",
+            "only_db",
+            "amount",
+            "orphan_file",
+            "orphan_row",
+        ]
+        assert [call[0] for call in folders.calls] == ["child", "put_file"]
+        assert folders.calls[-1][3] == "text/csv"
+
+        async with conn.transaction():
+            await _clear(conn, prefix, month)
+
+
+async def test_run_compare_twice_replaces_only_that_months_rows(db_pool: Pool) -> None:
+    """R-9.16: a second run of the same month replaces its rows; another month's rows stay."""
+    prefix = "rc-test-2-"
+    month = "2025-10"
+    other_month = "2020-01"
+    async with db_pool.connection() as conn:
+        async with conn.transaction():
+            await _clear(conn, prefix, month)
+            await conn.execute("DELETE FROM reconcile_compare WHERE month = %s", (other_month,))
+            await conn.execute(
+                "INSERT INTO reconcile_compare (month, kind, detail) VALUES (%s, 'only_sheet', '{}'::jsonb)",
+                (other_month,),
+            )
+            await _book_row(conn, f"{prefix}row", _Row(date(2025, 10, 3), "Compra", in_pen=Decimal("7.00")))
+
+        sheets = _ReadOnlySheets(
+            {("sheet-1", "Gastos"): [["BCP", "04/10/2025", "Extra", Decimal("9.00"), None, None, None]]}
+        )
+        specs = [SheetSpec("sheet-1", "Gastos", 7)]
+        first = await run_compare(conn, sheets, specs, month, _Folders(), CSV_FOLDER)
+        second = await run_compare(conn, sheets, specs, month, _Folders(), "csv-folder-2")
+
+        cur = await conn.execute(
+            "SELECT month, kind FROM reconcile_compare WHERE month = ANY(%s) ORDER BY month, id",
+            ([month, other_month],),
+        )
+        stored = await cur.fetchall()
+
+        assert (
+            first
+            == second
+            == {
+                "only_sheet": 1,
+                "only_db": 1,
+                "amount": 0,
+                "orphan_file": 0,
+                "orphan_row": 0,
+            }
+        )
+        assert stored == [(other_month, "only_sheet"), (month, "only_sheet"), (month, "only_db")]
+
+        async with conn.transaction():
+            await _clear(conn, prefix, month)
+            await conn.execute("DELETE FROM reconcile_compare WHERE month = %s", (other_month,))
+
+
+async def test_run_compare_refuses_an_existing_csv(db_pool: Pool) -> None:
+    """R-9.16: an existing CSV in the folder raises CsvExists and stores no findings."""
+    prefix = "rc-test-3-"
+    month = "2025-12"
+    csv_name = f"reconcile_compare_{month}.csv"
+    async with db_pool.connection() as conn:
+        async with conn.transaction():
+            await _clear(conn, prefix, month)
+            await _book_row(conn, f"{prefix}row", _Row(date(2025, 12, 1), "Compra", in_pen=Decimal("7.00")))
+        sheets = _ReadOnlySheets({("sheet-1", "Gastos"): []})
+        folders = _Folders({(CSV_FOLDER, csv_name): "existing-file"})
+
+        with pytest.raises(CsvExists, match=csv_name):
+            await run_compare(conn, sheets, [SheetSpec("sheet-1", "Gastos", 7)], month, folders, CSV_FOLDER)
+
+        cur = await conn.execute("SELECT count(*) FROM reconcile_compare WHERE month = %s", (month,))
+        found = await cur.fetchone()
+        assert found == (0,)
+        assert folders.files == {}
+        assert all(call[0] == "child" for call in folders.calls)
+
+        async with conn.transaction():
+            await _clear(conn, prefix, month)
+
+
+async def test_readers_filter_the_month_and_documentless_rows(db_pool: Pool) -> None:
+    """R-9.16: db lines skip gone and other-month rows; files and doc rows filter too."""
+    prefix = "rc-test-4-"
+    month = "2025-09"
+    async with db_pool.connection() as conn:
+        async with conn.transaction():
+            await _clear(conn, prefix, month)
+            present = await _book_row(
+                conn, f"{prefix}present", _Row(date(2025, 9, 2), "A", in_pen=Decimal("10.00"))
+            )
+            pending = await _book_row(
+                conn,
+                f"{prefix}pending",
+                _Row(date(2025, 9, 3), "B", in_usd=Decimal("5.00"), state="pending"),
+            )
+            await _book_row(
+                conn,
+                f"{prefix}gone",
+                _Row(date(2025, 9, 4), "C", in_pen=Decimal("1.00"), state="gone"),
+            )
+            await _book_row(
+                conn,
+                f"{prefix}october",
+                _Row(date(2025, 10, 1), "D", in_pen=Decimal("2.00")),
+            )
+            doc = await _book_row(
+                conn,
+                f"{prefix}doc",
+                _Row(date(2025, 9, 5), "E", in_pen=Decimal("3.00"), parsed_doc="F009-1"),
+            )
+            await _book_row(
+                conn,
+                f"{prefix}doc-october",
+                _Row(date(2025, 10, 2), "F", in_pen=Decimal("4.00"), parsed_doc="F009-2"),
+            )
+            await _inventory_row(
+                conn, f"{prefix}file", modified_at="2025-09-15T10:00:00Z", serie_numero="F001-1"
+            )
+            await _inventory_row(
+                conn, f"{prefix}file-oct", modified_at="2025-10-01T00:00:00Z", serie_numero="F001-2"
+            )
+            await _inventory_row(
+                conn, f"{prefix}file-null", modified_at="2025-09-16T10:00:00Z", serie_numero=None
+            )
+
+        lines = await db_lines(conn, month)
+        docs = await doc_rows(conn, month)
+        files = await inventory_files(conn, month)
+
+        assert [line.id for line in lines] == [present, pending, doc]
+        assert [(line.amount, line.currency) for line in lines] == [
+            (Decimal("10.00"), "PEN"),
+            (Decimal("5.00"), "USD"),
+            (Decimal("3.00"), "PEN"),
+        ]
+        assert [(row.id, row.parsed_doc) for row in docs] == [(doc, "F009-1")]
+        assert [(file.drive_id, file.serie_numero, file.year, file.month) for file in files] == [
+            (f"{prefix}file", "F001-1", 2025, 9)
+        ]
+
+        async with conn.transaction():
+            await _clear(conn, prefix, month)
+
+
+@pytest.mark.parametrize("month", ["2025-7", "2025-13", "2025-00", "julio", "2025-07-01"])
+async def test_month_must_be_yyyy_mm(db_pool: Pool, month: str) -> None:
+    """R-9.16: a month not in YYYY-MM shape raises ValueError before any read or write."""
+    async with db_pool.connection() as conn:
+        with pytest.raises(ValueError, match="YYYY-MM"):
+            await db_lines(conn, month)
+        with pytest.raises(ValueError, match="YYYY-MM"):
+            await doc_rows(conn, month)
+        with pytest.raises(ValueError, match="YYYY-MM"):
+            await inventory_files(conn, month)
+        with pytest.raises(ValueError, match="YYYY-MM"):
+            await run_compare(conn, _ReadOnlySheets({}), [], month, _Folders(), CSV_FOLDER)
