@@ -1,0 +1,34 @@
+"""The partner module as other modules see it (R-PD14); they import nothing else of the partner.
+
+Every function takes the caller's connection and never commits; the caller owns the transaction.
+"""
+
+from invoicebot.modules.partner.store import (
+    Company,
+    EmailChecker,
+    add_email,
+    company_emails,
+    create_company,
+    create_operation,
+    deactivate_company,
+    get_company,
+    list_companies,
+    remove_email,
+    rename_company,
+    set_person_company,
+)
+
+__all__ = [
+    "Company",
+    "EmailChecker",
+    "add_email",
+    "company_emails",
+    "create_company",
+    "create_operation",
+    "deactivate_company",
+    "get_company",
+    "list_companies",
+    "remove_email",
+    "rename_company",
+    "set_person_company",
+]

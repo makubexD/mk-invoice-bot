@@ -21,6 +21,17 @@ TAKEN = "taken"
 
 
 @dataclass(frozen=True)
+class Company:
+    """A partner company with how many people and addresses it has."""
+
+    id: int
+    name: str
+    active: bool
+    people: int
+    emails: int
+
+
+@dataclass(frozen=True)
 class Operation:
     """One partner operation of a company."""
 
@@ -41,6 +52,39 @@ async def create_company(conn: Conn, name: str) -> int:
     if row is None:
         raise RuntimeError("the inserted partner company vanished inside the transaction")
     return int(row[0])
+
+
+_COMPANY_SELECT = """
+    SELECT c.id, c.name, c.active,
+           (SELECT count(*) FROM k_people p WHERE p.partner_company_id = c.id),
+           (SELECT count(*) FROM partner_emails e WHERE e.company_id = c.id)
+    FROM partner_companies c
+"""
+
+
+def _company(row: tuple[Any, ...]) -> Company:
+    return Company(int(row[0]), str(row[1]), bool(row[2]), int(row[3]), int(row[4]))
+
+
+async def list_companies(conn: Conn) -> list[Company]:
+    """All partner companies, active first then by name, with their people and address counts (R-PD14)."""
+    cur = await conn.execute(f"{_COMPANY_SELECT} ORDER BY c.active DESC, c.name, c.id")
+    return [_company(row) for row in await cur.fetchall()]
+
+
+async def get_company(conn: Conn, company_id: int) -> Company | None:
+    """The company, active or not, with its people and address counts; ``None`` when absent (R-PD14)."""
+    cur = await conn.execute(f"{_COMPANY_SELECT} WHERE c.id = %s", (company_id,))
+    row = await cur.fetchone()
+    return None if row is None else _company(row)
+
+
+async def company_emails(conn: Conn, company_id: int) -> list[str]:
+    """The company's addresses, sorted (R-PD14)."""
+    cur = await conn.execute(
+        "SELECT address FROM partner_emails WHERE company_id = %s ORDER BY address", (company_id,)
+    )
+    return [str(row[0]) for row in await cur.fetchall()]
 
 
 async def rename_company(conn: Conn, company_id: int, name: str) -> None:
