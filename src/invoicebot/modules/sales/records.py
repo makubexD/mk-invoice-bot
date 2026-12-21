@@ -182,15 +182,17 @@ _SET_PAY_STATE_SQL = """
 # A discarded version's number is not used again (R-E20).
 _NEW_VERSION_SQL = """
     INSERT INTO sales_versions
-        (quote_id, version, language, terms, validity_days, margin_pct, rate, total)
+        (quote_id, version, language, terms, validity_days, margin_pct, markup_method, markup_pct,
+         rate, total)
     SELECT quote_id, (SELECT max(m.version) + 1 FROM sales_versions m WHERE m.quote_id = o.quote_id),
-           language, terms, validity_days, margin_pct, rate, total
+           language, terms, validity_days, margin_pct, markup_method, markup_pct, rate, total
     FROM sales_versions o WHERE id = %s
     RETURNING id, version
 """
 _COPY_LINES_SQL = """
-    INSERT INTO sales_lines (version_id, position, text, quantity, product_id, unit, price, cost_pen)
-    SELECT %s, position, text, quantity, product_id, unit, price, cost_pen
+    INSERT INTO sales_lines
+        (version_id, position, text, quantity, product_id, unit, price, cost_pen, markup_pct, cost_old)
+    SELECT %s, position, text, quantity, product_id, unit, price, cost_pen, markup_pct, cost_old
     FROM sales_lines WHERE version_id = %s
 """
 #: A held quotation ``q`` working on a version after the agreed one, the versions open

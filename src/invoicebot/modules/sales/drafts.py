@@ -15,7 +15,7 @@ from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.expenses import api as expenses_api
-from invoicebot.modules.sales import drive, mail_draft, mail_records, proforma, records, rights
+from invoicebot.modules.sales import approval, drive, mail_draft, mail_records, proforma, records, rights
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.screens import SCREENS, Seams, files_of
 
@@ -23,6 +23,9 @@ logger = logging.getLogger(__name__)
 
 #: A listing is cut here, so it fits a message with buttons together with its text (R-Q19).
 _LISTING_MAX = 700
+
+#: The approval states that lock a guarded quotation's editing (R-PD4, R-PD8).
+_LOCKED_STATES = frozenset({"pending_approval", "approved", "rejected"})
 
 #: What a screen asks or shows once the file is written.
 type Then = Callable[[ModuleContext, records.Quote], Awaitable[None]]
@@ -33,7 +36,8 @@ type Written = Literal["written", "edited", "failed"]
 async def draft(ctx: ModuleContext, quote_id: int) -> records.Quote | None:
     """The quotation, locked, when this person may change its draft version now (R-Q49, R-E20).
 
-    While its mail is on its way nothing may change it, and VE-015 says so.
+    While its mail is on its way nothing may change it, and VE-015 says so. A guarded quotation
+    whose version is pending, approved or rejected is locked, and VE-545 says so (R-PD4, R-PD8).
     """
     quote = await records.get_quote(ctx.conn, quote_id, lock=True)
     if quote is None:
@@ -47,7 +51,17 @@ async def draft(ctx: ModuleContext, quote_id: int) -> records.Quote | None:
     if await mail_records.pending(ctx.conn, quote):
         await ctx.reply("VE-015", number=quote.number)
         return None
+    if await _locked_by_approval(ctx, quote):
+        await ctx.reply("VE-545")
+        return None
     return quote
+
+
+async def _locked_by_approval(ctx: ModuleContext, quote: records.Quote) -> bool:
+    """Whether the guarded quotation's current version waits for or received the owner's decision."""
+    if not await approval.guarded(ctx.conn, quote.id):
+        return False
+    return await approval.current_state(ctx.conn, quote.id) in _LOCKED_STATES
 
 
 async def draft_or_card(

@@ -331,6 +331,10 @@ SALES = Catalog(
         "VE-542": "Margen aplicado: {method}\nT.C. venta SUNAT {rate} del {date}",
         "VE-543": "Margen aplicado: {method}\nT.C. aplicado {rate} del {date}",
         "VE-544": "Esta cotización necesita la aprobación del dueño antes de enviarse.",
+        "VE-545": (
+            "Esta cotización está bloqueada: espera la aprobación del dueño o ya se decidió. "
+            "Para cambiarla hace falta una nueva versión."
+        ),
     },
     title="Ventas",
     kinds={
