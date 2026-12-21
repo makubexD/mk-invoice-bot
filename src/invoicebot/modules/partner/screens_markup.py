@@ -6,11 +6,11 @@ from collections.abc import Mapping, Sequence
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Final
 
-from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel import screens as kernel_screens
-from invoicebot.kernel.amounts import money, plain
+from invoicebot.kernel.amounts import money
 from invoicebot.kernel.registry import ModuleContext
-from invoicebot.modules.partner import ids, margin, store, texts_es
+from invoicebot.modules.partner import margin, store, texts_es
 from invoicebot.modules.partner.screens import (
     TABLE,
     Seams,
@@ -19,6 +19,7 @@ from invoicebot.modules.partner.screens import (
     person_name,
 )
 from invoicebot.modules.sales import api as sales_api
+from invoicebot.modules.sales import approval
 from invoicebot.sunat.port import SunatPortError
 
 screen, step = TABLE.screen, TABLE.step
@@ -30,8 +31,7 @@ LINE_STEP = "partner_markup_line"
 _VIEW_ACTION: Final = "ver eso"
 #: A number in a button is an id; more digits than this overflows the database's bigint.
 _DIGITS_MAX = 18
-#: Amount and rate rounding (R-PD7).
-_CENT = Decimal("0.01")
+#: Rate rounding (R-PD7).
 _RATE_QUANTUM = Decimal("0.01")
 
 
@@ -95,43 +95,15 @@ async def _checked_step(
     return checked
 
 
-def _supplier_cost(lines: Sequence[sales_api.QuoteLine]) -> Decimal:
-    """The supplier cost of the quotation in PEN: the sum of each line's cost times its quantity."""
-    total = sum(
-        (line.quantity * line.cost_pen for line in lines if line.cost_pen is not None),
-        Decimal("0"),
-    )
-    return total.quantize(_CENT, rounding=ROUND_HALF_UP)
+def _priced(lines: Sequence[sales_api.QuoteLine]) -> list[approval.PricedLine]:
+    """The lines' quantity, cost and own markup for the cover's figures (R-PD7)."""
+    return [approval.PricedLine(line.quantity, line.cost_pen, line.markup_pct) for line in lines]
 
 
 def _rate_text(rate: Decimal) -> str:
     """The rate with two decimals in Spanish comma style, as ``3,75``."""
     rounded = rate.quantize(_RATE_QUANTUM, rounding=ROUND_HALF_UP)
     return format(rounded, "f").replace(".", ",")
-
-
-def _margin_text(version: sales_api.CurrentVersion) -> str:
-    """The markup wording of the preview (R-PD6)."""
-    if version.markup_method == "on_total":
-        pct = version.markup_pct if version.markup_pct is not None else Decimal("0")
-        return f"{plain(pct)} % sobre el total"
-    return "por producto"
-
-
-def _preview_total(
-    lines: Sequence[sales_api.QuoteLine], version: sales_api.CurrentVersion, rate: Decimal
-) -> Decimal:
-    """The estimated total in USD, as the sum of the rounded line totals (R-PD7)."""
-    totals = []
-    for line in lines:
-        pct = version.markup_pct if version.markup_method == "on_total" else line.markup_pct
-        unit = margin.unit_price_usd(
-            line.cost_pen if line.cost_pen is not None else Decimal("0"),
-            pct if pct is not None else Decimal("0"),
-            rate,
-        )
-        totals.append(margin.line_total(line.quantity, unit))
-    return margin.quote_total(totals)
 
 
 async def _show_method(ctx: ModuleContext, quote: sales_api.Quote) -> None:
@@ -145,7 +117,7 @@ async def _show_method(ctx: ModuleContext, quote: sales_api.Quote) -> None:
         texts_es.ASK_METHOD,
         buttons=buttons,
         number=quote.number,
-        cost=money(_supplier_cost(lines), "PEN"),
+        cost=money(approval.supplier_cost(_priced(lines)), "PEN"),
     )
 
 
@@ -187,7 +159,8 @@ async def _show_preview(ctx: ModuleContext, seams: Seams, quote: sales_api.Quote
         )
         return
     lines = await sales_api.quote_lines(ctx.conn, quote.id)
-    total = _preview_total(lines, version, rate)
+    priced = _priced(lines)
+    total = approval.preview_total(priced, version.markup_method, version.markup_pct, rate)
     await ctx.reply(
         texts_es.PREVIEW,
         buttons=(
@@ -195,8 +168,8 @@ async def _show_preview(ctx: ModuleContext, seams: Seams, quote: sales_api.Quote
             button("submit", ctx.texts[texts_es.SUBMIT_BUTTON], quote.id),
         ),
         number=quote.number,
-        cost=money(_supplier_cost(lines), "PEN"),
-        margin=_margin_text(version),
+        cost=money(approval.supplier_cost(priced), "PEN"),
+        margin=approval.margin_text(version.markup_method, version.markup_pct),
         rate=_rate_text(rate),
         total=money(total, "USD"),
     )
@@ -251,11 +224,6 @@ async def _preview(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: 
     await _show_preview(ctx, seams, quote)
 
 
-def _owner_button(ctx: ModuleContext, screen: str, text_id: str, version_id: int) -> Button:
-    """One owner-table button carrying the version id (R-PD8)."""
-    return Button(id=f"{ids.OWNER_PREFIX}{screen}_{version_id}", title=ctx.texts[text_id])
-
-
 @screen("submit")
 async def _submit(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """Enviar al dueño: lock the draft as pending and notify the owner (R-PD4)."""
@@ -281,26 +249,18 @@ async def _submit(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: s
     if not await sales_api.move(ctx.conn, version.id, "draft", "pending_approval"):
         await ctx.reply(texts_es.ALREADY_DECIDED)
         return
-    buttons = tuple(
-        _owner_button(ctx, screen, text_id, version.id)
-        for screen, text_id in (
-            ("detail", texts_es.DETAIL_BUTTON),
-            ("approve", texts_es.APPROVE_BUTTON),
-            ("return", texts_es.RETURN_BUTTON),
-            ("reject", texts_es.REJECT_BUTTON),
-        )
-    )
+    priced = _priced(lines)
     await ctx.reply(texts_es.SUBMITTED, number=quote.number)
     await ctx.notify(
         seams.roles.owner_profile,
-        texts_es.ASK_APPROVAL,
-        buttons=buttons,
+        approval.APPROVAL_TEXT,
+        buttons=approval.owner_buttons(ctx.texts, version.id),
         person=await person_name(ctx),
         company=await company_name(ctx, company),
         number=quote.number,
-        cost=money(_supplier_cost(lines), "PEN"),
-        margin=_margin_text(version),
-        total=money(_preview_total(lines, version, rate), "USD"),
+        cost=money(approval.supplier_cost(priced), "PEN"),
+        margin=approval.margin_text(version.markup_method, version.markup_pct),
+        total=money(approval.preview_total(priced, version.markup_method, version.markup_pct, rate), "USD"),
     )
 
 

@@ -10,6 +10,7 @@ import asyncio
 import logging
 from dataclasses import dataclass, replace
 from datetime import datetime
+from decimal import Decimal
 from functools import partial
 from zoneinfo import ZoneInfo
 
@@ -22,6 +23,7 @@ from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.sales import (
+    approval,
     drafts,
     drive,
     ids,
@@ -34,6 +36,7 @@ from invoicebot.modules.sales import (
 )
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.screens import SCREENS, Seams, button, files_of, screen, step
+from invoicebot.sunat.port import SunatPortError
 
 logger = logging.getLogger(__name__)
 
@@ -152,15 +155,22 @@ async def _prepare(task: TaskContext, seams: Seams, msg: InboundMessage, claim: 
     quote, customer = claim.quote, claim.customer
     files = files_of(task, seams)
     names = drive.Customer(customer.short_name, customer.legal_name or customer.short_name)
+    saved = await _approved_snapshot(task, quote.id)
     edit = await drive.write_file(files, quote.id, claim.by, names)
     if edit is not None:
-        await _show_edit(task, msg, claim, edit)
+        await _show_edit(task, seams, msg, claim, edit, saved)
         return
     pdf = await drive.save_pdf(files, quote.id)
     async with seams.mail_turns.of(quote.id):
         gone = await _hand_over(task, seams, claim, MediaFile(pdf.data, _PDF_MIME, pdf.name))
     if gone is not None:
         await _already_left(task, seams, msg, claim, gone)
+
+
+async def _approved_snapshot(task: TaskContext, quote_id: int) -> approval.ApprovedSnapshot | None:
+    """The guarded approved version before a hand edit could touch it (R-PD10)."""
+    async with task.transaction() as conn:
+        return await approval.snapshot_approved(conn, quote_id)
 
 
 async def _already_left(
@@ -176,13 +186,45 @@ async def _already_left(
         await ctx.reply("VE-041")
 
 
-async def _show_edit(task: TaskContext, msg: InboundMessage, claim: _Claim, edit: proforma.HandEdit) -> None:
-    """VE-040: the record took what the file says, and nothing leaves until it is pressed again."""
+async def _show_edit(
+    task: TaskContext,
+    seams: Seams,
+    msg: InboundMessage,
+    claim: _Claim,
+    edit: proforma.HandEdit,
+    saved: approval.ApprovedSnapshot | None,
+) -> None:
+    """VE-040: the record took the file's edit; a guarded approval drops to a pending version (R-PD10)."""
     quote = claim.quote
+    partner = task.as_module("partner") if saved is not None else None
+    rate = None if partner is None else await _today_rate(seams, task)
     async with task.transaction() as conn:
         ctx = await task.message_context(conn, msg)
-        await records.get_quote(conn, quote.id, lock=True)
+        locked = await records.get_quote(conn, quote.id, lock=True)
         await mail_records.release(conn, quote.id, quote.current_version)
+        if saved is not None and locked is not None and locked.current_version == saved.version:
+            new_id = await approval.new_pending_version(conn, By(ctx.person, ctx.now), locked, saved)
+            if partner is not None:
+                notice = await approval.owner_notice(conn, quote.id, rate)
+                await partner.notify(
+                    conn,
+                    seams.roles.owner_profile,
+                    approval.APPROVAL_TEXT,
+                    buttons=approval.owner_buttons(partner.texts, new_id),
+                    person=notice.person,
+                    company=notice.company,
+                    number=notice.number,
+                    cost=notice.cost,
+                    margin=notice.margin,
+                    total=notice.total,
+                )
+            offer = (
+                button("pdf", ctx.texts["VE-133"], quote.id),
+                button("card", ctx.texts["VE-143"], quote.id),
+            )
+            total = drafts.money(quote.currency, edit.total)
+            await ctx.reply("VE-040", buttons=offer, lines=drafts.listing(edit.lines), total=total)
+            return
         buttons = (
             button("send", ctx.texts["VE-142"], quote.id),
             button("pdf", ctx.texts["VE-133"], quote.id),
@@ -190,6 +232,15 @@ async def _show_edit(task: TaskContext, msg: InboundMessage, claim: _Claim, edit
         )
         total = drafts.money(quote.currency, edit.total)
         await ctx.reply("VE-040", buttons=buttons, lines=drafts.listing(edit.lines), total=total)
+
+
+async def _today_rate(seams: Seams, task: TaskContext) -> Decimal | None:
+    """Today's SUNAT rate for the owner's notice; None when it cannot be read (R-PD10)."""
+    today = task.now().astimezone(ZoneInfo(task.timezone)).date()
+    try:
+        return await seams.sunat.exchange_rate(today)
+    except SunatPortError:
+        return None
 
 
 async def _hand_over(task: TaskContext, seams: Seams, claim: _Claim, pdf: MediaFile) -> ReadMail | None:
