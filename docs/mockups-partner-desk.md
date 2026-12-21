@@ -14,14 +14,14 @@ operations. They build and draft; the owner approves and sends.
 - A partner sees only the operations and quotations of the partner company. Never bank data, settings, the
   owner's other customers or the mailbox.
 - A partner never approves, never sends from the owner's mailbox, never changes settings.
-- Every quotation and every thread reply waits for the owner's tap (`Aprobar`) before anything leaves.
+- Every quotation waits for the owner's `Aprobar`, and every thread reply for the owner's `Enviar`, before anything leaves.
 - Supplier costs are shown to partners (decision 1). Supplier quotes in soles (PEN), customer prices in USD.
 
 ## 1. What exists and what is missing (for the owner)
 
 | Need | Today | Gap |
 | --- | --- | --- |
-| Limit a person | Permisos grants whole areas only | No "partner" limit by company: new area `socio` (PD-001) |
+| Limit a person | Permisos grants whole areas only | No "partner" limit by company: new guest area `colaborador` (PD-001) |
 | Hand work over | "Dejar a cargo" (R-K20) | Not enough: it gives another person's areas, not a company scope |
 | Start from a past quotation | "Copiar para otro" only from a card, other customer only | Choice blank / past / supplier quote at "Nueva cotización" |
 | See only own company | Quotations scoped by creator (R-Q49) | Scope by company needed |
@@ -54,10 +54,10 @@ OP-2026-009 · Cliente Ejemplo SAC · sin cotización
 ```text
 PD-020
 ¿Cómo empiezas la cotización?
-[En blanco] [Copiar una anterior] [Desde la cotización del proveedor]
+[Copiar una anterior] [En blanco] [Desde la cotización del proveedor]
 ```
 
-Default highlight: `Copiar una anterior`.
+The first button, `Copiar una anterior`, is the default (a button list has no highlight; order is the default).
 
 ```text
 PD-021   (copy: pick one of the company's past quotations, newest first)
@@ -123,7 +123,7 @@ Costo S/ 9 400,00 · margen 12 % sobre el total · total estimado USD 2 807,47
 
 ```text
 PD-042   (owner taps Aprobar)
-Aprobada. T.C. venta SUNAT del 21/12/2026: 3,7500. Total fijo: USD 2 800,00.
+Aprobada. T.C. venta SUNAT del 21/12/2026: 3,7500. Total fijo: USD 2 807,47.
 Preparo el PDF y el borrador de respuesta.
 ```
 
@@ -159,8 +159,8 @@ Cotización COT-2026-014 · 21/12/2026
 Cliente Ejemplo SAC
 (lines in USD)
 Margen aplicado: 12 % sobre el total
-T.C. venta SUNAT 3,7500 del 21/12/2026 (S/ por USD)
-Total: USD 2 800,00
+T.C. venta SUNAT 3,7500 del 21/12/2026
+Total: USD 2 807,47
 ```
 
 The rate and its date are frozen on the record when the owner approves. The supplier cost in PEN is never on the
@@ -171,7 +171,7 @@ printed PDF (the customer must not see the supplier cost; the partner sees it on
 ```text
 PD-050   (to the owner, after approval)
 Encontré el hilo de correo de OP-2026-007: «Solicitud cotización mantelería» (Cliente Ejemplo SAC, 3 correos).
-Dejé un borrador de respuesta con COT-2026-014.pdf adjunto.
+Dejé un borrador de respuesta con COT-2026-014.pdf adjunto (si lo envías, reemplaza lo que hayas editado en Gmail).
 [Ver borrador] [Enviar] [No es este hilo]
 ```
 
@@ -183,7 +183,7 @@ No encontré un hilo formal para OP-2026-007. Dejé el borrador sin hilo.
 
 ```text
 PD-052   (after the owner's Enviar)
-Enviado. El hilo, COT-2026-014 y los pagos de Hosteleria Ejemplo SL de esta operación quedan enlazados.
+Enviado. El hilo, COT-2026-014 y los pagos del cliente en ese hilo quedan enlazados.
 ```
 
 The send switch (`mail.send_enabled`) still applies: with it off the mail stays a Gmail draft and the reply says so
@@ -218,15 +218,53 @@ typed command or an old button.
 
 ```text
 PD-080
-Permisos de Pablo Ejemplo: socio de Hosteleria Ejemplo SL.
-[Quitar socio] [Volver]
+Permisos de Pablo Ejemplo: colaborador de Hosteleria Ejemplo SL.
+[Quitar colaborador] [Volver]
 ```
 
-`Dar socio` asks for the company (a short list of the partner companies the owner created) and then the person is
+`Dar colaborador` asks for the company (a short list of the partner companies the owner created) and then the person is
 limited to it.
 
 ## Open questions for the owner
 
-1. Name of the area in menus: "Socio" or "Socios"?
-2. May a partner see the amounts received (the partner company's payment) on the linked quotation, or only that it is linked?
+1. Menu name: "Colaborador" or another word?
+2. May a partner see the amounts received (the customer's payment) on the linked quotation, or only that it is linked?
 3. After `Devolver con nota`, does the partner get a WhatsApp/Telegram notice, or only the next time they open the bot?
+
+## Additions after review (2026-12-21)
+
+```text
+PD-047   (owner taps Rechazar; to the partner)
+Ana rechazó COT-2026-014. No sale nada.
+```
+
+```text
+PD-048   (typed rate at approval; printed on the PDF)
+T.C. aplicado 3,7500 del 21/12/2026
+```
+
+The PDF words a SUNAT rate "T.C. venta SUNAT" and a typed rate "T.C. aplicado", so a typed rate is never shown as SUNAT's.
+
+```text
+PD-090   (owner: partner companies, from Permisos)
+Empresas colaboradoras:
+Hosteleria Ejemplo SL · 2 personas · 2 correos
+[Nueva empresa] [Hosteleria Ejemplo SL] [Volver]
+```
+
+```text
+PD-091   (company card)
+Hosteleria Ejemplo SL
+Correos: pablo@ejemplo.test, marta@ejemplo.test
+[Añadir correo] [Quitar correo] [Cambiar nombre] [Desactivar] [Asignar operación] [Volver]
+```
+
+`Asignar operación` asks for the customer and creates `OP-YYYY-NNN`. An address already on a customer card, a
+forwarder or another company is refused: `PD-092 Ese correo ya está en uso.`
+
+Rules added: a collaborator's quotation is locked while it waits for approval; `Enviar` works only on an approved
+version, for the owner and the admin alike; a hand edit of the proforma file after approval sends it back to the
+owner. Notices about customers' mail never go to a collaborator.
+
+Open question 4 for the owner: printing the markup % lets the customer work back to the supplier cost. Print the
+method only, or the method and the %?
