@@ -16,10 +16,15 @@ from invoicebot.cli import main
 from invoicebot.erp_google.drive_walk import WalkedFile, walk
 from invoicebot.ops.reconcile_inventory import (
     CSV_COLUMNS,
+    CSV_NAME,
+    CsvExists,
+    CsvFolderRefused,
+    InventoryRow,
     collect_inventory,
     count_lines,
     inventory_counts,
     inventory_csv,
+    run_inventory,
 )
 from invoicebot.settings import Settings
 
@@ -104,6 +109,27 @@ class _Folders:
         """Record the CSV write and return a synthetic id."""
         self.calls.append(("put_file", folder_id, name, mime))
         return "synthetic-csv-id"
+
+
+class _Transaction:
+    async def __aenter__(self) -> _Transaction:
+        return self
+
+    async def __aexit__(self, *args: object) -> bool:
+        return False
+
+
+class _Conn:
+    """A fake connection that counts the upserts run in its transactions."""
+
+    def __init__(self) -> None:
+        self.executed = 0
+
+    def transaction(self) -> _Transaction:
+        return _Transaction()
+
+    async def execute(self, *args: object) -> None:
+        self.executed += 1
 
 
 def _walker(files: dict[str, tuple[WalkedFile, ...]]) -> Callable[[str], AsyncIterator[WalkedFile]]:
@@ -260,3 +286,40 @@ def test_reconcile_inventory_without_an_expenses_section_exits_2(
 
     assert exited.value.code == 2
     assert "erp.yaml cannot be read for the inventory (ValueError)" in capsys.readouterr().err
+
+
+def test_inventory_csv_escapes_formula_names() -> None:
+    """R-9.16: a name starting with '=' or '@' gets a leading apostrophe in the CSV."""
+    rows = [
+        InventoryRow("synthetic-eq", "Empresa/Facturas/2024", "=SUM(A1)", None, None, None, None),
+        InventoryRow("synthetic-at", "Empresa/Facturas/2024", "@cmd", None, None, None, None),
+    ]
+
+    parsed = list(csv.reader(io.StringIO(inventory_csv(rows).decode("utf-8"))))
+
+    assert [line[2] for line in parsed[1:]] == ["'=SUM(A1)", "'@cmd"]
+
+
+async def test_inventory_csv_refuses_a_folder_inside_the_old_tree() -> None:
+    """R-9.16: a csv_folder that is Empresa, a top folder or a Facturas year is refused unwritten."""
+    for csv_folder in ("empresa", "facturas", "facturas-2024", "eecc", "exportaciones"):
+        folders = _Folders(TREE)
+        conn = _Conn()
+
+        with pytest.raises(CsvFolderRefused, match="outside Empresa"):
+            await run_inventory(conn, folders, _walker(FILES), csv_folder=csv_folder)
+
+        assert conn.executed == 0
+        assert not any(call[0] == "put_file" for call in folders.calls)
+
+
+async def test_inventory_refuses_an_existing_csv_before_writing() -> None:
+    """R-9.16: when reconcile_inventory.csv is already in csv_folder, nothing is written."""
+    folders = _Folders({**TREE, ("csv-folder", CSV_NAME): "existing-csv"})
+    conn = _Conn()
+
+    with pytest.raises(CsvExists, match="remove it first"):
+        await run_inventory(conn, folders, _walker(FILES), csv_folder="csv-folder")
+
+    assert conn.executed == 0
+    assert not any(call[0] == "put_file" for call in folders.calls)

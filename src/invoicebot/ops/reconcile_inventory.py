@@ -19,6 +19,7 @@ from psycopg import AsyncConnection
 from invoicebot.config.models import GOOGLE_DRIVE_ROOT_ID
 from invoicebot.erp_google.drive_walk import WalkedFile
 from invoicebot.ops.reconcile_names import parse_name
+from invoicebot.text import escape_formula
 
 #: Folder names of the old tree (one-off command, so constants instead of settings).
 COMPANY_FOLDER = "Empresa"
@@ -81,6 +82,18 @@ class InventoryFolders(Protocol):
 type Walker = Callable[[str], AsyncIterator[WalkedFile]]
 
 
+class MissingFolder(ValueError):
+    """The old Drive tree lacks one of the folders the inventory reads."""
+
+
+class CsvExists(ValueError):
+    """The inventory CSV already exists in the chosen folder."""
+
+
+class CsvFolderRefused(ValueError):
+    """The CSV folder is one of the old tree's folders, not a private folder."""
+
+
 @dataclass(frozen=True)
 class InventoryRow:
     """One file of the old tree as the inventory table stores it."""
@@ -114,35 +127,51 @@ async def _rows_under(walker: Walker, root_id: str, prefix: str) -> list[Invento
     return [_row(walked, prefix) async for walked in walker(root_id)]
 
 
-async def _facturas_rows(folders: InventoryFolders, walker: Walker, facturas_id: str) -> list[InventoryRow]:
-    """Return the rows of the ``FACTURAS_YEARS`` folders under ``Facturas``, skipping missing years."""
+async def _facturas_rows(
+    folders: InventoryFolders, walker: Walker, facturas_id: str
+) -> tuple[list[InventoryRow], set[str]]:
+    """Return the rows of the ``FACTURAS_YEARS`` folders and their ids, skipping missing years."""
     rows: list[InventoryRow] = []
+    folder_ids: set[str] = set()
     for year in FACTURAS_YEARS:
         found = await folders.child(facturas_id, year)
         if found is None:
             continue
+        folder_ids.add(found.id)
         rows.extend(await _rows_under(walker, found.id, f"{COMPANY_FOLDER}/{FACTURAS_FOLDER}/{year}"))
-    return rows
+    return rows, folder_ids
+
+
+async def _collect_inventory(
+    folders: InventoryFolders, walker: Walker
+) -> tuple[list[InventoryRow], set[str]]:
+    """Return the rows and the ids of ``Empresa``, its top folders and the ``Facturas`` years."""
+    empresa = await folders.child(GOOGLE_DRIVE_ROOT_ID, COMPANY_FOLDER)
+    if empresa is None:
+        raise MissingFolder(f"{COMPANY_FOLDER} folder not found")
+    rows: list[InventoryRow] = []
+    folder_ids = {empresa.id}
+    for top_folder in TOP_FOLDERS:
+        found = await folders.child(empresa.id, top_folder)
+        if found is None:
+            raise MissingFolder(f"{COMPANY_FOLDER}/{top_folder} folder not found")
+        folder_ids.add(found.id)
+        if top_folder == FACTURAS_FOLDER:
+            facturas_rows, year_ids = await _facturas_rows(folders, walker, found.id)
+            rows.extend(facturas_rows)
+            folder_ids.update(year_ids)
+        else:
+            rows.extend(await _rows_under(walker, found.id, f"{COMPANY_FOLDER}/{top_folder}"))
+    return rows, folder_ids
 
 
 async def collect_inventory(folders: InventoryFolders, walker: Walker) -> list[InventoryRow]:
     """Return every file under ``Empresa``'s three trees, parsed for the inventory (R-9.16).
 
     Raises:
-        ValueError: ``Empresa`` or one of its three top folders is missing.
+        MissingFolder: ``Empresa`` or one of its three top folders is missing.
     """
-    empresa = await folders.child(GOOGLE_DRIVE_ROOT_ID, COMPANY_FOLDER)
-    if empresa is None:
-        raise ValueError(f"{COMPANY_FOLDER} folder not found")
-    rows: list[InventoryRow] = []
-    for top_folder in TOP_FOLDERS:
-        found = await folders.child(empresa.id, top_folder)
-        if found is None:
-            raise ValueError(f"{COMPANY_FOLDER}/{top_folder} folder not found")
-        if top_folder == FACTURAS_FOLDER:
-            rows.extend(await _facturas_rows(folders, walker, found.id))
-        else:
-            rows.extend(await _rows_under(walker, found.id, f"{COMPANY_FOLDER}/{top_folder}"))
+    rows, _ = await _collect_inventory(folders, walker)
     return rows
 
 
@@ -180,8 +209,8 @@ def inventory_csv(rows: Sequence[InventoryRow]) -> bytes:
         writer.writerow(
             (
                 row.drive_id,
-                row.folder_path,
-                row.name,
+                escape_formula(row.folder_path),
+                escape_formula(row.name),
                 row.modified_at or "",
                 "" if row.size_bytes is None else row.size_bytes,
                 row.supplier_ruc or "",
@@ -200,10 +229,16 @@ async def run_inventory(
 ) -> dict[tuple[str, str | None], int]:
     """Record the inventory of the old Drive tree and return counts per top folder and year (R-9.16).
 
+    Rows of files deleted from Drive stay in the table; ``seen_at`` tells them apart.
     Rows are upserted in one transaction by ``drive_id``; the CSV goes to ``csv_folder`` when
     given. Drive is only read, apart from creating that CSV file (R-G10).
     """
-    rows = await collect_inventory(folders, walker)
+    rows, folder_ids = await _collect_inventory(folders, walker)
+    if csv_folder is not None:
+        if csv_folder in folder_ids:
+            raise CsvFolderRefused("the CSV folder must be a private folder outside Empresa")
+        if await folders.child(csv_folder, CSV_NAME) is not None:
+            raise CsvExists(f"{CSV_NAME} already exists in that folder; remove it first")
     async with conn.transaction():
         for row in rows:
             await conn.execute(

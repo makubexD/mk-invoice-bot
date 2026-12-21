@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from invoicebot.erp_google.drive_walk import WalkedFile, walk
+from invoicebot.sinks.google_api import GoogleError
 from invoicebot.sinks.google_drive import FOLDER_MIME
 
 pytestmark = pytest.mark.asyncio
@@ -165,3 +166,26 @@ async def test_walk_sends_only_get_requests() -> None:
 
     assert len(walked) == 1
     assert methods == ["GET", "GET"]
+
+
+async def test_walk_stops_on_a_repeated_next_page_token() -> None:
+    """R-G2: a nextPageToken seen before is a GoogleError, not an endless loop."""
+
+    def respond(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "files": [
+                    {
+                        "id": "synthetic-f1",
+                        "name": "a.pdf",
+                        "mimeType": "application/pdf",
+                        "size": "1",
+                    }
+                ],
+                "nextPageToken": "same-token",
+            },
+        )
+
+    with pytest.raises(GoogleError):
+        await _walk(respond)

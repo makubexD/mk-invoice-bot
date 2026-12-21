@@ -38,6 +38,8 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
+import psycopg
+import psycopg_pool
 import yaml
 from pydantic import TypeAdapter, ValidationError
 
@@ -134,7 +136,14 @@ from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
 from invoicebot.modules.catalog.api import CatalogSettings
 from invoicebot.modules.expenses.settings import ExpenseSettings
 from invoicebot.ops.forget import ForgetRefused, ForgetRequest, forget
-from invoicebot.ops.reconcile_inventory import Walker, count_lines, run_inventory
+from invoicebot.ops.reconcile_inventory import (
+    CsvExists,
+    CsvFolderRefused,
+    MissingFolder,
+    Walker,
+    count_lines,
+    run_inventory,
+)
 from invoicebot.ops.reset import reset
 from invoicebot.pipeline.commands import menu_entries
 from invoicebot.pipeline.intake_config import admin_profiles, intake_settings
@@ -290,7 +299,10 @@ def _add_reconcile_parser(subparsers: argparse._SubParsersAction[argparse.Argume
     )
     reconcile.add_argument(
         "--csv-folder",
-        help="Drive folder id where reconcile_inventory.csv is written; none, no CSV is written",
+        help=(
+            "Drive folder id where reconcile_inventory.csv is written; must be a private folder "
+            "outside Empresa; none, no CSV is written"
+        ),
     )
 
 
@@ -721,14 +733,25 @@ async def _run_reconcile_inventory(
     if settings.database_url is None:
         raise ValueError("reconcile-inventory needs DATABASE_URL")
     pool = create_pool(settings.database_url)
-    await pool.open(wait=True)
     try:
+        await pool.open(wait=True)
         async with (
             _open_reconcile_drive(settings, cfg, account, transport=transport) as (folders, walker),
             pool.connection() as conn,
         ):
             counts = await run_inventory(conn, folders, walker, csv_folder=csv_folder)
-    except (AuthRequired, GoogleError, StorageUnavailable, ValueError, httpx.HTTPError) as err:
+    except (MissingFolder, CsvExists, CsvFolderRefused) as err:
+        show(str(err))
+        return 1
+    except (
+        AuthRequired,
+        GoogleError,
+        StorageUnavailable,
+        ValueError,
+        httpx.HTTPError,
+        psycopg.Error,
+        psycopg_pool.PoolTimeout,
+    ) as err:
         show(_INVENTORY_FAILED.format(kind=type(err).__name__))
         return 1
     finally:

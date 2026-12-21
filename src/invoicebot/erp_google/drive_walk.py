@@ -53,7 +53,11 @@ def _size(raw: dict[str, object]) -> int | None:
 
 
 def _listed(raw: object) -> _Listed:
-    """Return one listed entry, refusing a shape Google should never send."""
+    """Return one listed entry, refusing a shape Google should never send.
+
+    shortcut: a missing ``modifiedTime`` is stored as None and shortcuts are listed as plain
+    files, because the walk does not resolve them.
+    """
     if not isinstance(raw, dict) or not isinstance(name := raw.get("name"), str):
         raise GoogleError()
     modified = raw.get("modifiedTime")
@@ -77,8 +81,9 @@ async def _list(http: httpx.AsyncClient, tokens: TokenSource, account: str, pare
         "spaces": "drive",
     }
     entries: list[_Listed] = []
-    async with storage_errors():
-        while True:
+    seen_tokens: set[str] = set()
+    while True:
+        async with storage_errors():
             response = await http.get(
                 f"{DRIVE_URL}/files",
                 params=params,
@@ -91,10 +96,13 @@ async def _list(http: httpx.AsyncClient, tokens: TokenSource, account: str, pare
             if not isinstance(files, list):
                 raise GoogleError()
             entries.extend(_listed(raw) for raw in files)
-            token = body.get("nextPageToken")
-            if not isinstance(token, str) or not token:
-                return entries
-            params["pageToken"] = token
+        token = body.get("nextPageToken")
+        if not isinstance(token, str) or not token:
+            return entries
+        if token in seen_tokens:
+            raise GoogleError()
+        seen_tokens.add(token)
+        params["pageToken"] = token
 
 
 async def _walk_folder(

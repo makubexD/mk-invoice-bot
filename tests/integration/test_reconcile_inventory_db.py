@@ -13,7 +13,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from integration.expenses_fakes import FakeFolders
 from invoicebot.erp_google.drive_walk import WalkedFile
-from invoicebot.ops.reconcile_inventory import CSV_NAME, run_inventory
+from invoicebot.ops.reconcile_inventory import CSV_NAME, CsvExists, run_inventory
 
 type Conn = AsyncConnection[Any]
 type Pool = AsyncConnectionPool[Conn]
@@ -32,7 +32,7 @@ def _walker(files: dict[str, tuple[WalkedFile, ...]]) -> Callable[[str], AsyncIt
 
 
 async def test_reconcile_inventory_upserts_once_and_writes_one_line_per_file(db_pool: Pool) -> None:
-    """R-9.16: a second run upserts by drive_id without duplicating rows and writes one CSV line per file."""
+    """R-9.16: reruns upsert by drive_id, and a rerun with the existing CSV is refused unwritten."""
     folders = FakeFolders("root")
     folders.mkdir("root/Empresa")
     folders.mkdir("root/Empresa/Facturas")
@@ -79,7 +79,9 @@ async def test_reconcile_inventory_upserts_once_and_writes_one_line_per_file(db_
         async with conn.transaction():
             await conn.execute("DELETE FROM reconcile_inventory WHERE drive_id LIKE 'reconcile-test-%'")
         first = await run_inventory(conn, folders, walker, csv_folder=csv_folder)
-        second = await run_inventory(conn, folders, walker, csv_folder=csv_folder)
+        second = await run_inventory(conn, folders, walker)
+        with pytest.raises(CsvExists):
+            await run_inventory(conn, folders, walker, csv_folder=csv_folder)
         async with conn.transaction():
             cur = await conn.execute(
                 """
