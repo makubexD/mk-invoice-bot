@@ -108,7 +108,9 @@ jobs:
 
       # Here and not in `ci`: they run on every push and PR (R-9.17), a docs-only one too.
       - name: Audit dependencies
-        run: uv run pip-audit
+        # # GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940): Pillow ImageMath INT32_MIN / -1; no fixed release as of 2026-12-21, and src never uses ImageMath.
+        # Remove this ignore once a patched Pillow ships.
+        run: uv run pip-audit --ignore-vuln GHSA-rr9w-vmjp-9cg9
 
       - name: Bandit
         run: uv run bandit -r src -q
