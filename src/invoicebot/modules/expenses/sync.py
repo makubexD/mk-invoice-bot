@@ -59,6 +59,12 @@ async def run(env: ExpensesEnv, task: TaskContext, *, itf_on: bool = False) -> N
     refused: list[str] = []
     unavailable = False
     async with env.lock:
+        if env.settings.book.old_book_archived and not await _archive_allowed(task):
+            logger.error(
+                "expenses sync: old_book_archived is on but the last monthly check did not match; "
+                "nothing was synced"
+            )
+            raise TaskDegraded("old book archived without a matched check")
         try:
             await _file_staged(env, task, refused)
             synced = await _sync_book(env, task, refused)
@@ -80,6 +86,21 @@ async def run(env: ExpensesEnv, task: TaskContext, *, itf_on: bool = False) -> N
         await after.report_held(task)
     if unavailable or refused:
         raise TaskDegraded("storage unavailable" if unavailable else f"{len(refused)} step(s) refused")
+
+
+async def _archive_allowed(task: TaskContext) -> bool:
+    """Return whether the last monthly check that compared the books matched (E-D800).
+
+    After the flip GA-030 is no longer computed, so later checks carry no "books" key and the latest
+    one with the key (the matched check before the flip) keeps allowing the run.
+    """
+    async with task.transaction() as conn:
+        cur = await conn.execute(
+            "SELECT result->'books'->>'match' FROM expenses_checks "
+            "WHERE result ? 'books' ORDER BY ran_at DESC, id DESC LIMIT 1"
+        )
+        row = await cur.fetchone()
+    return row is not None and row[0] == "true"
 
 
 @contextmanager

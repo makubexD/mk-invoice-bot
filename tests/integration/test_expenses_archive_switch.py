@@ -1,22 +1,31 @@
 """R-G39, E-D801: with ``old_book_archived`` the bot writes nothing to the old book sheet."""
 
+import asyncio
 from collections.abc import Iterator
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 import pytest_asyncio
 from psycopg import AsyncConnection
 from psycopg.rows import class_row
+from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
-from integration.catalog_db import clear_catalog
+from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat, clear_catalog
 from integration.expenses_db import add_party, category_id, clear_expenses
-from integration.expenses_fakes import FakeSheet
-from invoicebot.modules.expenses import book, book_owner, changes, expenses
-from invoicebot.modules.expenses.records import BookRow, InvoiceFile, NewExpense, NewPayment
-from invoicebot.modules.expenses.settings import Account, BookSettings
+from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeSheet
+from integration.task_context import task_context
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.registry import TaskContext, TaskDegraded
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules.expenses import book, book_owner, changes, expenses, module, sync
+from invoicebot.modules.expenses.records import BookRow, ExpensesEnv, InvoiceFile, NewExpense, NewPayment
+from invoicebot.modules.expenses.settings import Account, BookSettings, ExpenseSettings
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -215,3 +224,96 @@ async def test_not_archived_sync_owner_rows_still_reads_the_sheet(db_pool: Pool,
     result = await book_owner.sync_owner_rows(db_pool.connection, sheet, BOOK, NOW)
     assert (result.added, result.skipped) == (1, False)
     assert [(r.origin, r.sheet_row) for r in await _rows(db_pool)] == [("owner", FIRST_DATA_ROW)]
+
+
+def _settings(archived: bool) -> dict[str, Any]:
+    return {
+        **SETTINGS,
+        "book": {**SETTINGS["book"], "old_book_archived": archived},
+        "generated_book": "generated-sheet-id",
+    }
+
+
+def _env(sheet: FakeSheet, settings: dict[str, Any], tmp_path: Path) -> ExpensesEnv:
+    return ExpensesEnv(
+        FakeFolders("root"),
+        sheet,
+        ExpenseSettings.model_validate(settings),
+        tmp_path,
+        ZoneInfo("America/Lima"),
+        asyncio.Lock(),
+        asyncio.Lock(),
+    )
+
+
+def _task(db_pool: Pool, sheet: FakeSheet, settings: dict[str, Any], tmp_path: Path) -> TaskContext:
+    deps = ModuleDeps(
+        sunat=catalog_fake_sunat(),
+        company_ruc=COMPANY_RUC,
+        folders=FakeFolders("root"),
+        sheets=sheet,
+        media=FakeMedia(),
+        data_dir=tmp_path,
+    )
+    erp = ErpConfig(enabled=("expenses",), modules={"expenses": settings})
+    return task_context(db_pool, module.build(erp, Roles("yo", frozenset()), deps), NOW)
+
+
+async def _insert_check(db_pool: Pool, ran_at: datetime, result: dict[str, Any]) -> None:
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO expenses_checks (year, month, ran_at, result) VALUES (2026, 10, %s, %s)",
+            (ran_at, Jsonb(result)),
+        )
+
+
+async def test_archived_sync_without_any_check_raises_and_writes_nothing(
+    db_pool: Pool, sheet: FakeSheet, tmp_path: Path
+) -> None:
+    """E-D800: flag on with no monthly check raises TaskDegraded before staging or writing anything."""
+    settings = _settings(archived=True)
+    env = _env(sheet, settings, tmp_path)
+    await _open(db_pool)
+    before = await _rows(db_pool)
+    with pytest.raises(TaskDegraded, match="old book archived without a matched check"):
+        await sync.run(env, _task(db_pool, sheet, settings, tmp_path))
+    assert await _rows(db_pool) == before
+    assert sheet.writes == []
+
+
+async def test_archived_sync_after_mismatched_check_raises(
+    db_pool: Pool, sheet: FakeSheet, tmp_path: Path
+) -> None:
+    """E-D800: flag on with the last books check unmatched raises TaskDegraded and writes nothing."""
+    settings = _settings(archived=True)
+    env = _env(sheet, settings, tmp_path)
+    await _open(db_pool)
+    await _insert_check(db_pool, NOW - timedelta(days=2), {"books": {"match": False}})
+    before = await _rows(db_pool)
+    with pytest.raises(TaskDegraded, match="old book archived without a matched check"):
+        await sync.run(env, _task(db_pool, sheet, settings, tmp_path))
+    assert await _rows(db_pool) == before
+    assert sheet.writes == []
+
+
+async def test_archived_sync_allows_latest_books_check_when_newer_checks_lack_books(
+    db_pool: Pool, sheet: FakeSheet, tmp_path: Path
+) -> None:
+    """E-D800: a matched books check keeps allowing the run after later checks drop the books key."""
+    settings = _settings(archived=True)
+    env = _env(sheet, settings, tmp_path)
+    await _insert_check(db_pool, NOW - timedelta(days=2), {"books": {"match": True}})
+    await _insert_check(db_pool, NOW - timedelta(days=1), {"items": []})
+    await sync.run(env, _task(db_pool, sheet, settings, tmp_path))
+
+
+async def test_unarchived_sync_runs_without_any_check(
+    db_pool: Pool, sheet: FakeSheet, tmp_path: Path
+) -> None:
+    """E-D800: flag off queries no check and syncs as today."""
+    settings = _settings(archived=False)
+    env = _env(sheet, settings, tmp_path)
+    await _open(db_pool)
+    await sync.run(env, _task(db_pool, sheet, settings, tmp_path))
+    (row,) = await _rows(db_pool)
+    assert row.state == "present"
