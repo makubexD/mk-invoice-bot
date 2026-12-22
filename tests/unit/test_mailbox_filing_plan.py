@@ -295,6 +295,17 @@ def test_invoice_with_guias_names_them_on_the_concept() -> None:
     assert plans[0].book.concept == "(20000000001) -- F001-1, EG01-5, EG01-9"
 
 
+def test_invoice_book_cells_keep_its_guia_docs() -> None:
+    """R-9.16: an invoice row's book cells carry its guía numbers for a link to name them."""
+    invoice = replace(_invoice_row(), doc="F001-1", proposed_name="Factura_F001-1.pdf")
+    fresh = replace(invoice, guia_docs=("EG01-9", "EG01-5"))
+
+    plans = plan_message(_MESSAGE_ID, [invoice], [fresh], [_PEN_ACCOUNT])
+
+    assert plans[0].book is not None
+    assert plans[0].book.guia_docs == ("EG01-9", "EG01-5")
+
+
 def test_guia_row_has_no_book_cells_and_no_skip_reason() -> None:
     """R-9.16: a guía row is a file only: no book cells and an empty skip reason."""
     plan = plan_message(_MESSAGE_ID, [_guia_row()], [_guia_row()], [_PEN_ACCOUNT])[0]

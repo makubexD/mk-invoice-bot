@@ -53,7 +53,7 @@ and never asked for. So a mail whose invoice PDF has no XML is read from the PDF
 - **A guía** is a PDF whose text carries a guía number (`EG01-123`, `EV01-5`, or the words "guía de remisión") and no
   invoice number. When the mail has exactly one invoice, the guía gets its own row (`attachment_kind` `guia`, same
   folder as the invoice, name `Guia_<number>.pdf`, status `ok`) and is filed beside the invoice. The invoice's book
-  concept then names both, `(<issuer ruc>) -- F001-123, EG01-5` (the format of a linked row, section 3b). With
+  concept then names both: a new row reads `(<issuer ruc>) -- F001-123, EG01-5`; a pending row it links lists all numbers sorted, like any link (section 3b), so `EG01-5, F001-123`. With
   several invoices in the mail, a guía is `needs-human`, reason `guia: several invoices`.
 - **XML mails are unchanged.** A mail with an XML still reads the XML; the PDF is read only when no XML pairs with it.
 

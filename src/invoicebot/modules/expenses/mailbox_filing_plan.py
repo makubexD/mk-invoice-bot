@@ -51,6 +51,8 @@ class BookCells:
     received: date
     #: The active account codes of a currency with several accounts; ``sheet_code`` is then empty.
     codes: tuple[str, ...] = ()
+    #: The guía numbers filed with this invoice, named on the concept after its doc.
+    guia_docs: tuple[str, ...] = ()
 
     @property
     def account_codes(self) -> tuple[str, ...]:
@@ -144,6 +146,7 @@ def _book_cells(row: Row, accounts: Sequence[Account]) -> tuple[BookCells | None
             issuer=row.issuer,
             doc=row.doc,
             received=row.received,
+            guia_docs=row.guia_docs,
         ),
         "",
     )

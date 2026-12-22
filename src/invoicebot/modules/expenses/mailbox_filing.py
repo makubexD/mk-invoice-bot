@@ -433,7 +433,9 @@ def _invoice_group(cells: BookCells) -> InvoiceGroup | None:
     if total is None:
         return None
     currency: Literal["PEN", "USD"] = "PEN" if cells.out_pen is not None else "USD"
-    return InvoiceGroup(cells.sheet_code, currency, (cells.doc,), total, cells.received, cells.codes)
+    return InvoiceGroup(
+        cells.sheet_code, currency, (cells.doc, *cells.guia_docs), total, cells.received, cells.codes
+    )
 
 
 def _group_key(book: BookCells | None) -> _GroupKey | None:
