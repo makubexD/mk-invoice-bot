@@ -146,6 +146,7 @@ from invoicebot.kernel.wiring import ModuleDeps, erp_registry
 from invoicebot.logging import configure_logging
 from invoicebot.module_switch import SwitchRequest, switch_module
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
+from invoicebot.modules.bank import store
 from invoicebot.modules.bank.api import statement_rule
 from invoicebot.modules.bank.settings import BankAccount, BankSettings
 from invoicebot.modules.catalog.api import CatalogSettings
@@ -615,7 +616,11 @@ def _database_command(
     transport: httpx.AsyncBaseTransport | None,
     show: Callable[[str], None],
 ) -> int:
-    """Dispatch the commands that work on the live database: ``rehearse``, ``invoice``, ``catalog-import``."""
+    """Dispatch the commands that work on the live database.
+
+    The commands are ``rehearse``, ``invoice``, ``catalog-import``, ``reconcile-history``,
+    ``reconcile-month-done``, ``reset`` and ``module``.
+    """
     if args.command == "rehearse":
         status = _rehearse(parser, settings, cfg, args)
     elif args.command == "catalog-import":
@@ -704,7 +709,8 @@ async def _run_reconcile_month_done(
     await pool.open(wait=True)
     try:
         async with pool.connection() as conn:
-            done = await month_done(conn, month)
+            await conn.set_read_only(True)
+            done = await month_done(conn, month, open_answers=store.OPEN_ANSWERS)
             await conn.rollback()
     finally:
         await pool.close()

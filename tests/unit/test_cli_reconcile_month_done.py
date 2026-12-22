@@ -44,6 +44,9 @@ class _Conn:
         self.events.append(("rollback", None))
         self.rolled_back = True
 
+    async def set_read_only(self, value: bool) -> None:
+        self.events.append(("set_read_only", value))
+
 
 class _Pool:
     def __init__(self) -> None:
@@ -66,9 +69,10 @@ class _Pool:
 def _use(monkeypatch: pytest.MonkeyPatch, done: MonthDone) -> _Pool:
     pool = _Pool()
 
-    async def fake_month_done(conn: object, month: str) -> MonthDone:
+    async def fake_month_done(conn: object, month: str, *, open_answers: tuple[str, ...]) -> MonthDone:
         assert conn is pool.conn
         assert month == MONTH
+        assert open_answers == ("later", "expense", "sale", "gone")
         pool.events.append(("month_done", None))
         return done
 
@@ -107,7 +111,7 @@ def test_reconcile_month_done_all_pass_returns_0_and_prints_four_lines(
     code = cli.main(["reconcile-month-done", "--month", MONTH], settings=settings)
 
     assert code == 0
-    assert pool.events == [("month_done", None), ("rollback", None)]
+    assert pool.events == [("set_read_only", True), ("month_done", None), ("rollback", None)]
     assert pool.opened
     assert pool.closed
     assert not pool.conn.committed
@@ -131,7 +135,7 @@ def test_reconcile_month_done_one_fail_returns_1(
     code = cli.main(["reconcile-month-done", "--month", MONTH], settings=settings)
 
     assert code == 1
-    assert pool.events == [("month_done", None), ("rollback", None)]
+    assert pool.events == [("set_read_only", True), ("month_done", None), ("rollback", None)]
     assert not pool.conn.committed
     assert pool.conn.rolled_back
     lines = capsys.readouterr().out.splitlines()

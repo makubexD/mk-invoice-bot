@@ -14,6 +14,7 @@ from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
 from integration.expenses_db import add_party, category_id
+from invoicebot.modules.bank.store import OPEN_ANSWERS
 from invoicebot.ops.reconcile_month_done import month_done, render
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -59,6 +60,34 @@ async def _bank_line(
             direction,
             Decimal(amount),
             book_row_id,
+            answer,
+        ),
+    )
+
+
+async def _extra_line(
+    conn: Conn,
+    account: str,
+    year: int,
+    month: int,
+    nn: int,
+    *,
+    answer: str | None = None,
+) -> None:
+    """Insert one synthetic unmatched bank line in another account or month."""
+    await conn.execute(
+        "INSERT INTO bank_lines (account_code, year, month, nn, day, description, direction, amount, "
+        "book_row_id, answer) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (
+            account,
+            year,
+            month,
+            nn,
+            DAY,
+            "synthetic line",
+            "out",
+            Decimal("10.00"),
+            None,
             answer,
         ),
     )
@@ -133,9 +162,9 @@ async def _book_row(conn: Conn, expense_id: int) -> int:
     return int(row[0])
 
 
-async def test_empty_month_passes_only_compare_and_open_checks(conn: Conn) -> None:
+async def test_empty_month_fails_only_totals(conn: Conn) -> None:
     """R-9.16: a month with no statement fails totals with count 1 and passes the rest."""
-    done = await month_done(conn, MONTH)
+    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS)
 
     assert done.open_lines.name == "open_lines"
     assert done.open_lines.count == 0
@@ -146,14 +175,27 @@ async def test_empty_month_passes_only_compare_and_open_checks(conn: Conn) -> No
     assert not done.ok
 
 
-@pytest.mark.parametrize(("answer", "expected"), [(None, 1), ("skip", 0)])
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        (None, 1),
+        ("later", 1),
+        ("gone", 1),
+        ("expense", 1),
+        ("sale", 1),
+        ("skip", 0),
+        ("exchange", 0),
+        ("loan", 0),
+        ("other", 0),
+    ],
+)
 async def test_open_lines_counts_unanswered_unmatched_lines(
     conn: Conn, answer: str | None, expected: int
 ) -> None:
-    """R-9.16: an unmatched line fails open_lines unless it is parked with answer skip."""
+    """R-9.16: an unmatched line fails open_lines unless its answer parks it."""
     await _bank_line(conn, 1, answer=answer)
 
-    done = await month_done(conn, MONTH)
+    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS)
 
     assert done.open_lines.name == "open_lines"
     assert done.open_lines.count == expected
@@ -168,7 +210,7 @@ async def test_without_document_counts_lines_of_missing_invoices(
     book_row = await _book_row(conn, expense)
     await _bank_line(conn, 1, book_row_id=book_row)
 
-    done = await month_done(conn, MONTH)
+    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS)
 
     assert done.without_document.name == "without_document"
     assert done.without_document.count == expected
@@ -192,7 +234,7 @@ async def test_totals_compares_statement_totals_with_line_sums(
     await _bank_line(conn, 2, direction="out", amount="20.00")
     await _statement(conn, total_in=total_in, total_out=total_out)
 
-    done = await month_done(conn, MONTH)
+    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS)
 
     assert done.totals.name == "totals"
     assert done.totals.count == expected
@@ -202,9 +244,23 @@ async def test_totals_fails_a_statement_without_lines(conn: Conn) -> None:
     """R-9.16: a filed statement with no stored lines fails totals."""
     await _statement(conn, total_in=Decimal("0.00"), total_out=Decimal("0.00"))
 
-    done = await month_done(conn, MONTH)
+    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS)
 
     assert done.totals.count == 1
+
+
+async def test_other_month_and_other_account_lines_are_ignored(conn: Conn) -> None:
+    """R-9.16: lines of other months or accounts do not count in open_lines or change statement totals."""
+    await _bank_line(conn, 1, direction="in", amount="10.00", answer="skip")
+    await _bank_line(conn, 2, direction="out", amount="20.00", answer="skip")
+    await _extra_line(conn, ACCOUNT, 2099, 12, 1)
+    await _extra_line(conn, "TEST-OTHER", YEAR, MONTH_NUMBER, 1, answer="skip")
+    await _statement(conn, total_in=Decimal("10.00"), total_out=Decimal("20.00"))
+
+    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS)
+
+    assert done.open_lines.count == 0
+    assert done.totals.count == 0
 
 
 @pytest.mark.parametrize(("compare_month", "expected"), [(MONTH, 1), (OTHER_MONTH, 0)])
@@ -217,10 +273,16 @@ async def test_compare_findings_counts_rows_of_the_month(
         (compare_month,),
     )
 
-    done = await month_done(conn, MONTH)
+    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS)
 
     assert done.compare_findings.name == "compare_findings"
     assert done.compare_findings.count == expected
+
+
+async def test_month_done_rejects_invalid_month(conn: Conn) -> None:
+    """R-9.16: month_done raises ValueError for a month outside 01-12."""
+    with pytest.raises(ValueError, match="month must be YYYY-MM"):
+        await month_done(conn, "2026-13", open_answers=OPEN_ANSWERS)
 
 
 async def test_month_done_is_ok_when_all_four_checks_pass(conn: Conn) -> None:
@@ -231,7 +293,7 @@ async def test_month_done_is_ok_when_all_four_checks_pass(conn: Conn) -> None:
     await _bank_line(conn, 2, direction="out", amount="20.00", book_row_id=book_row)
     await _statement(conn, total_in=Decimal("10.00"), total_out=Decimal("20.00"))
 
-    done = await month_done(conn, MONTH)
+    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS)
 
     assert done.ok
     assert render(done) == [

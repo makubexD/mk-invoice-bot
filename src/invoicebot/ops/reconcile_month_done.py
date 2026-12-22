@@ -7,15 +7,19 @@ output carries counts only, never names, amounts or ids (R-9.16).
 
 from __future__ import annotations
 
+import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from psycopg import AsyncConnection
 
+_MONTH = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 _OPEN_LINES_SQL = """
 SELECT count(*)
 FROM bank_lines
-WHERE year = %s AND month = %s AND book_row_id IS NULL AND answer IS NULL
+WHERE year = %s AND month = %s AND book_row_id IS NULL
+  AND (answer IS NULL OR answer = ANY(%s))
 """
 _WITHOUT_DOCUMENT_SQL = """
 SELECT count(*)
@@ -75,11 +79,11 @@ class MonthDone:
 
 
 def _year_month(month: str) -> tuple[int, int]:
-    """Split a ``YYYY-MM`` month into its year and month numbers."""
-    parts = month.split("-")
-    if len(parts) != 2:
+    """Split a ``YYYY-MM`` month into its year and month numbers; raise ``ValueError`` otherwise."""
+    if _MONTH.fullmatch(month) is None:
         raise ValueError("month must be YYYY-MM")
-    return int(parts[0]), int(parts[1])
+    year, mon = month.split("-")
+    return int(year), int(mon)
 
 
 async def _count(conn: AsyncConnection[Any], query: str, params: tuple[object, ...]) -> int:
@@ -91,19 +95,26 @@ async def _count(conn: AsyncConnection[Any], query: str, params: tuple[object, .
 
 async def _totals_count(conn: AsyncConnection[Any], year: int, mon: int) -> int:
     """Count filed statements whose totals do not match their lines; no statement is one failure."""
+    # shortcut: totals passes when one account has a statement and another has none, same gap as
+    # reconcile_exceptions.py _BANKS.
     cur = await conn.execute(_TOTALS_SQL, (year, mon))
     row = await cur.fetchone()
     filed, bad = (0, 0) if row is None else (int(row[0]), int(row[1]))
     return bad if filed > 0 else 1
 
 
-async def month_done(conn: AsyncConnection[Any], month: str) -> MonthDone:
+async def month_done(conn: AsyncConnection[Any], month: str, *, open_answers: Sequence[str]) -> MonthDone:
     """Return the four done checks of ``month`` (``YYYY-MM``); only SELECTs run."""
     year, mon = _year_month(month)
     return MonthDone(
-        open_lines=Check("open_lines", await _count(conn, _OPEN_LINES_SQL, (year, mon))),
+        open_lines=Check(
+            "open_lines",
+            await _count(conn, _OPEN_LINES_SQL, (year, mon, list(open_answers))),
+        ),
         without_document=Check("without_document", await _count(conn, _WITHOUT_DOCUMENT_SQL, (year, mon))),
         totals=Check("totals", await _totals_count(conn, year, mon)),
+        # shortcut: compare_findings passes when reconcile-compare never ran for the month; no run marker
+        # is stored.
         compare_findings=Check("compare_findings", await _count(conn, _COMPARE_FINDINGS_SQL, (month,))),
     )
 

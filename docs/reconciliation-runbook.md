@@ -98,8 +98,11 @@ armado desde la base de datos) se escriben en paralelo.
    necesita `DATABASE_URL`: `invoicebot reconcile-month-done --month 2026-10`.
 2. Imprime `nombre: pass (0)` o `nombre: fail (N)`, solo conteos (ni nombres, ni montos, ni ids). Código de salida 0
    si las cuatro pasan, 1 si alguna falla, 2 si el mes está mal escrito o falta `DATABASE_URL`.
-3. `open_lines`: líneas del estado de cuenta sin fila del libro y sin respuesta. Una línea aparcada (`skip`) no falla.
+3. `open_lines`: líneas del estado de cuenta sin fila del libro sobre las que el bot todavía pregunta (`later`, `gone`,
+   `expense` o `sale` sin fila); cuentan como abiertas. Una línea aparcada (`skip`) no falla.
 4. `without_document`: líneas enlazadas a un gasto cuyo documento sigue en `missing`.
 5. `totals`: estados de cuenta del mes sin totales, sin líneas, o cuyos totales no coinciden con la suma de sus líneas.
    Un mes sin estado de cuenta archivado falla con 1 (ver [recon-missing-months-1222.md](recon-missing-months-1222.md)).
-6. `compare_findings`: filas guardadas por `reconcile-compare` para ese mes; falla hasta que no queden filas sin explicar.
+   No detecta una cuenta con estado de cuenta y otra sin él.
+6. `compare_findings`: falla mientras haya filas guardadas por `reconcile-compare` para ese mes; si nunca se corrió
+   `reconcile-compare` para el mes, pasa sin avisar: córrelo antes.
