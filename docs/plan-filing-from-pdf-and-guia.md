@@ -1,0 +1,91 @@
+# Plan: mail filing from the PDF alone, and the guía (R-9.16)
+
+Brief `1222-1658-catalog-1222-1710-expenses-filing-from-pdf-and-guia`. Branch `expenses-filing-pdf-guia-1222`.
+Spec: `docs/mailbox-filing.md` section 1b (written first). Tooling only; nothing is deployed or applied.
+
+Design: a PDF no XML pairs with is read with the existing text reader. `reading.doc_from_text` gives the number,
+`reading.read_proof` the amount and currency; the issuer is the first RUC in the text that is not the buyer's.
+A guía PDF becomes its own `ok` row of kind `guia`; the filer already puts any row's PDF in its folder, so only
+the planner needs to name the guía on the invoice's book concept.
+
+## Step 1: read an invoice from PDF text `[worker]`
+
+Files: new `src/invoicebot/modules/expenses/pdf_invoice.py`, new `tests/unit/test_pdf_invoice.py`.
+Pure functions, no I/O, module docstring citing R-9.16:
+
+- `@dataclass(frozen=True) class PdfInvoice`: `doc: str`, `kind: str` (`Factura` or `Boleta`), `issuer: str`,
+  `total: Decimal`, `currency: Literal["PEN","USD"]`.
+- `@dataclass(frozen=True) class PdfUnreadable`: `field: str` (`number`, `total`, `currency`, `issuer`, `buyer`).
+- `read_invoice(text: str, buyer_ruc: str, today: date) -> PdfInvoice | PdfUnreadable`: number from
+  `reading.doc_from_text(text)` (None -> `number`); amount and currency from `reading.read_proof(text, today)`
+  (either None -> `total`); RUCs are every `\b(10|15|17|20)\d{9}\b` in the text; `buyer_ruc` not among them ->
+  `buyer`; issuer = first RUC that is not `buyer_ruc`, none -> `issuer`. Check order: number, total, issuer, buyer
+  stops at the first missing. A buyer RUC present but different is `buyer` too (it is not `owner.ruc`).
+- `guia_number(text: str) -> str | None`: first match of `\b(E[GV]\d{2})\s*[-‐‑–—−]\s*(\d{1,8})\b` as `EG01-123`
+  (upper-case), only when `reading.doc_from_text(text)` is None (an invoice text is never a guía).
+  The words "guía de remisión" alone do not give a number: None.
+  Tests (every case, synthetic RUCs `20000000001` issuer and `20000000002` buyer): full invoice -> PdfInvoice with
+  each field; boleta text `B001-5` -> kind `Boleta`; no number -> `number`; two different amounts and no "total"
+  label -> `total`; no RUC besides the buyer -> `issuer`; buyer absent -> `buyer`; only the issuer RUC and a different
+  buyer RUC `20000000003` -> `buyer`; USD text -> USD; guía text `EG01-0000123` -> `EG01-123`;
+  guía text that also has `F001-9` -> None; text with only "guía de remisión" -> None.
+  Test: `uv run pytest -q tests/unit/test_pdf_invoice.py`.
+
+## Step 2: classify reads an unpaired PDF `[worker]`
+
+Files: `src/invoicebot/modules/expenses/mailbox_dry_run.py`, `tests/unit/test_mailbox_dry_run.py`.
+In `_invoice_rows`, replace the `for pdf in unpaired` `no xml` row: read each unpaired PDF with `reader.read`,
+text empty -> `needs-human`, reason `pdf unreadable: text`. A guía text (`pdf_invoice.guia_number`) is skipped here
+(step 3 handles it). Otherwise `pdf_invoice.read_invoice(text, buyer_ruc, today)`: `PdfUnreadable` ->
+`needs-human`, `pdf unreadable: <field>`, name from `_anonymous_name`; `PdfInvoice` -> same folder, name, duplicate
+rules and `seen` set as an XML row (factor the shared part into one helper, no copy), reason `read from pdf` for
+status ok (duplicate keeps its reason), with `issuer`, `file_position`, `doc`, `total`, `currency` set. `today` is a new
+`today: date` argument of `classify`, `read_mail` and `scan`'s `Run` (`Run.today`); the CLI passes the database date
+it already uses for `since` or `date.today()` where no other exists (name it in the PR). The `no xml` reason leaves
+the code; existing tests that expect it change to the new reasons.
+Tests: PDF-only mail with a readable invoice text -> one `ok` row, reason `read from pdf`, fields set; buyer other
+-> `pdf unreadable: buyer`; no total -> `pdf unreadable: total`; empty text -> `pdf unreadable: text`; the same
+doc twice in one mail -> second `duplicate`, `same mail`; an XML mail still reads the XML (unchanged).
+Test: `uv run pytest -q tests/unit/test_mailbox_dry_run.py tests/unit/test_cli_mailbox_dry_run.py`.
+
+## Step 3: the guía row `[worker]`
+
+Files: `src/invoicebot/modules/expenses/mailbox_dry_run.py`, `tests/unit/test_mailbox_dry_run.py`.
+Add `guia: str | None = field(default=None, compare=False)` to `Row` (the guía's number on a guía row; the
+guía numbers filed with an invoice on its row as `guia_docs: tuple[str, ...] = field(default=(), compare=False)`).
+In `classify`, after the invoice rows: each unpaired PDF with a guía number: exactly one invoice row with status
+`ok` or `duplicate` in the mail -> a row kind `guia`, folder of that invoice (`None` when the invoice has none),
+name `Guia_<number>.pdf`, status `ok`, reason `guia of invoice`, `file_position` its position, `guia` set; and
+the invoice row gets `guia_docs` with the numbers. Zero or several invoice rows -> `needs-human`,
+`guia: several invoices` (several) or `guia: no invoice` (none). Two guías with the same number -> second `duplicate`
+`same mail`. CSV and the stored table do not change (compare=False fields are runtime only).
+Tests: one invoice + one guía -> three-row mail: invoice `ok` with `guia_docs == ("EG01-5",)`, guía row `ok`;
+two invoices + guía -> `guia: several invoices`; guía alone -> `guia: no invoice`; duplicate guía number.
+Test: `uv run pytest -q tests/unit/test_mailbox_dry_run.py`.
+
+## Step 4: the book concept names the guía `[worker]`
+
+Files: `src/invoicebot/modules/expenses/mailbox_filing_plan.py`, `tests/unit/test_mailbox_filing_plan.py`.
+`_book_cells`: when `row.guia_docs` is not empty the concept is `(<issuer>) -- <doc>, <guia numbers sorted,
+comma separated>` through `names.linked_concept` rules if they fit, else the f-string; a guía row (`attachment_kind`
+`guia`) still returns no book cells (already so: kind is not `invoice`). The pending-row link path keeps using
+`doc` only for matching. `plan_message` identity is unchanged, so a guía row is one more plan with a file and no
+book. Stored rows come back from the table without `guia_docs`; the planner takes it from the fresh rows (the
+rows it plans), so no schema change.
+Tests: invoice row with `guia_docs=("EG01-5",)` -> concept `(20000000001) -- F001-1, EG01-5`; without -> as before;
+a guía row -> no book cells, no skip reason; message with invoice + guía rows plans two files and one book.
+Test: `uv run pytest -q tests/unit/test_mailbox_filing_plan.py`.
+
+## Step 5: filing proof and docs `[worker]`
+
+Files: `tests/integration/test_mailbox_filing.py`, `docs/mailbox-filing.md`.
+Integration test with the existing fakes: a PDF-only invoice mail plus a guía PDF, run id stored from the dry run,
+`mailbox-file --apply` -> two Drive files (`Factura_F001-1.pdf`, `Guia_EG01-5.pdf`) in the invoice folder, one book
+row whose concept is `(20000000001) -- F001-1, EG01-5`; undo trashes both and clears the row. Docs: in section 4
+table add the reasons `read from pdf`, `guia of invoice`, `pdf unreadable: <field>`, `guia: several invoices`,
+`guia: no invoice`; remove any text saying a PDF with no XML is never filed.
+Test: `uv run pytest -q tests/integration/test_mailbox_filing.py`.
+
+## Step 6: finish `[inline: review and PR]`
+
+ruff, format, mypy, lint-imports, `docs/platform-map.md` check (filing section), `py-code-reviewer`, PR.

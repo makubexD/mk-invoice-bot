@@ -37,6 +37,26 @@ Before approving, also check the row's issuer, total and currency: the book row 
 be forged. `--apply` re-reads the same message and binds only the kind, folder and name, so the amounts you approved
 are the ones in the unchanged mail.
 
+## 1b. A PDF with no XML, and the guía (owner rule, 2026-12-22)
+
+For the owner's own company the documents are the invoice PDF, plus the guía if one applies. An XML is never needed
+and never asked for. So a mail whose invoice PDF has no XML is read from the PDF:
+
+- **Read:** the number (`F001-123`), the total, the currency and the buyer RUC, with the bot's existing PDF text
+  reader (`reading.doc_from_text`, `reading.read_proof`) and the issuer's RUC (the first RUC in the text that is not
+  the buyer's). The row is `ok` with reason `read from pdf`, and the same CSV columns `issuer`, `doc`, `total` and
+  `currency` show what was read, so you check them before `--apply`, as for an XML row.
+- **Unreadable stays `needs-human`:** reason `pdf unreadable: <field>` for the first field not read with certainty
+  (`number`, `total`, `currency`, `issuer` or `buyer`). Nothing is guessed. A buyer that is not `owner.ruc` is
+  `buyer mismatch`, as for an XML. A total that is several amounts in the text (no single labelled total) is
+  unreadable.
+- **A guía** is a PDF whose text carries a guía number (`EG01-123`, `EV01-5`, or the words "guía de remisión") and no
+  invoice number. When the mail has exactly one invoice, the guía gets its own row (`attachment_kind` `guia`, same
+  folder as the invoice, name `Guia_<number>.pdf`, status `ok`) and is filed beside the invoice. The invoice's book
+  concept then names both, `(<issuer ruc>) -- F001-123, EG01-5` (the format of a linked row, section 3b). With
+  several invoices in the mail, a guía is `needs-human`, reason `guia: several invoices`.
+- **XML mails are unchanged.** A mail with an XML still reads the XML; the PDF is read only when no XML pairs with it.
+
 ## 2. Batch file shape
 
 A batch file is UTF-8 text with one approved message id per line:
