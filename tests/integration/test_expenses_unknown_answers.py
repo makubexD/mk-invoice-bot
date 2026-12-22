@@ -192,7 +192,7 @@ async def test_later_on_the_remembered_question_stores_later(db_pool: Pool, tmp_
 
     asked = await chat.press("gas_pend")
 
-    assert [(button.id, button.title) for button in asked[1].buttons] == [
+    assert [(button.id, button.title) for button in asked[-1].buttons] == [
         ("gas_lin_again:BA-PEN:2026-11:1", "Préstamo de socio"),
         ("gas_lin_ask:BA-PEN:2026-11:1", "Otra cosa"),
         ("gas_lin_later:BA-PEN:2026-11:1", "Después"),

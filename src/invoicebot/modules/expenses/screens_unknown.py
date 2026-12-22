@@ -93,8 +93,9 @@ async def _pending(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: 
         await ctx.reply(_STALE)
         return
     record = ctx.texts[_PENDING_HEADER].format(n=len(lines))
-    body = f"{_pending_text(ctx.texts, accounts, listed)}\n{ctx.texts[_PICK_MONTH]}"
-    await ctx.reply(_BODY, record=record, lines=body, buttons=_month_buttons(lines, accounts))
+    await ctx.reply(_BODY, record=record, lines=_pending_text(ctx.texts, accounts, listed))
+    if unknown.month_counts(listed, accounts):
+        await ctx.reply(_PICK_MONTH, buttons=_month_buttons(listed, accounts))
     env = seams.env(ctx.timezone)
     ctx.after_commit(_pending_job(env, ctx.person))
 
@@ -135,23 +136,27 @@ async def _ask_month(
         await ctx.reply(_STALE)
         return
     env = seams.env(ctx.timezone)
-    ctx.after_commit(_question_job(env, found, ctx.person))
+    ctx.after_commit(_question_job(env, _key(found), ctx.person))
 
 
-def _question_job(env: ExpensesEnv, open_line: bank_api.OpenLine, person: str) -> Job:
-    """Return the after-commit job that asks ``open_line`` without stamping it (R-G45)."""
+def _question_job(env: ExpensesEnv, key: bank_api.LineKey, person: str) -> Job:
+    """Return the after-commit job that asks ``key``'s maybe-stale line without stamping it (R-G45)."""
 
     async def job(task: TaskContext) -> None:
         async with env.lock:
-            await _send_line_question(task, env, open_line, person)
+            await _send_line_question(task, env, key, person)
 
     return job
 
 
 async def _send_line_question(
-    task: TaskContext, env: ExpensesEnv, open_line: bank_api.OpenLine, person: str
+    task: TaskContext, env: ExpensesEnv, key: bank_api.LineKey, person: str
 ) -> None:
     async with task.transaction() as conn:
+        open_line = await bank_api.open_line(conn, key)
+        if open_line is None:
+            await task.notify(conn, person, _STALE)
+            return
         await unknown.send_question(env, task, conn, open_line, [person], mark=False)
 
 
@@ -313,7 +318,7 @@ async def _skip(ctx: ModuleContext, seams: Seams, key: bank_api.LineKey) -> None
         await ctx.reply(_NO_MORE)
         return
     env = seams.env(ctx.timezone)
-    ctx.after_commit(_question_job(env, found, ctx.person))
+    ctx.after_commit(_question_job(env, _key(found), ctx.person))
 
 
 async def _again(ctx: ModuleContext, seams: Seams, open_line: bank_api.OpenLine) -> None:
