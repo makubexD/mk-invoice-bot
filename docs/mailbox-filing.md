@@ -55,7 +55,7 @@ XML row. Unreadable stays `needs-human`, reason `pdf unreadable: <field>` (`text
   refused; no candidate, a candidate without that money, an apostrophe thousands separator (`1'180.00`) or candidates
   that differ is `total`. All candidates agreeing is the total.
 - **Number:** the number and kind come only from the title: exactly one distinct document number there, and the title
-  must hold `factura` or `boleta` as a word agreeing with its series kind; else `number`.
+  must hold `factura` or `boleta` as a word agreeing with its series kind; else `number`. A title with the word `serie` is `number` too (series and number apart).
 - **Issuer and buyer:** exactly two distinct RUCs in the text (a RUC is eleven digits, even glued to its label); the
   issuer is the first one not on a `transportista`, `cliente` or `adquiriente` line, and the other must be the buyer's
   RUC. One or none is `issuer`; three or more, or a buyer that is not the company's, is `buyer`.

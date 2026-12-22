@@ -506,3 +506,13 @@ def test_guia_citing_an_abbreviated_factura_is_ambiguous() -> None:
     text = "GUÍA DE REMISIÓN ELECTRÓNICA EG01-5\nFACT. F001-1"
 
     assert read_pdf(text, BUYER, TODAY) == PdfUnreadable("guia or invoice")
+
+
+def test_title_spelling_out_its_number_is_unreadable_number() -> None:
+    """R-9.16: a title with Serie/Numero words may hide the real number behind a related one: refused."""
+    text = (
+        f"FACTURA ELECTRÓNICA\nSerie: F001 Número: 00000777\nRUC {ISSUER}\nRUC {BUYER}\n"
+        "Documento relacionado: F001-45\nImporte Total: S/ 500.00"
+    )
+
+    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("number")

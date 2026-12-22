@@ -27,6 +27,8 @@ _CREDIT_NOTE_SERIES: Final = ("FC", "FD", "BC", "BD")
 _GUIA_TITLE: Final = re.compile(r"\b(?:guia de remision|guia remision)\b")
 #: Folded invoice words, as whole words: a guía title with one anywhere is ambiguous.
 _INVOICE_WORD: Final = re.compile(r"\b(?:factura|boleta)\b")
+#: The folded word ``serie``: a series apart from its number, so a title code may be another document.
+_SPELLED_NUMBER: Final = re.compile(r"\bserie\b")
 #: The folded word that names a factura, as a whole word.
 _FACTURA_WORD: Final = re.compile(r"\bfactura\b")
 #: The folded word that names a boleta, as a whole word.
@@ -136,6 +138,8 @@ def _read_doc(text: str) -> tuple[Literal["factura", "boleta"], str] | None:
     """Return the one distinct document number in the title that its word agrees with, else None."""
     title = _title_text(text)
     folded = reading.fold(title)
+    if _SPELLED_NUMBER.search(folded):
+        return None
     found: dict[str, Literal["factura", "boleta"]] = {}
     for match in reading.DOC.finditer(title.upper()):
         series, number = match.group(1), match.group(2)
