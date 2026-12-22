@@ -182,7 +182,7 @@ async def _link(db_pool: Any, key: bank_api.LineKey, row_id: int) -> None:
 async def test_first_open_line_is_asked_once_and_a_second_call_sends_nothing(
     db_pool: Any, env: ExpensesEnv, task: TaskContext
 ) -> None:
-    """R-G45, E-D737: the first open line is asked with six buttons; a second pass waits."""
+    """R-G45, E-D737: the first open line is asked with seven buttons; a second pass waits."""
     await _matched(
         db_pool,
         "BA-PEN",
@@ -209,6 +209,7 @@ async def test_first_open_line_is_asked_once_and_a_second_call_sends_nothing(
         ("gas_lin_sale:BA-PEN:2026-11:1", "Cobro de cliente"),
         ("gas_lin_oth:BA-PEN:2026-11:1", "Otro"),
         ("gas_lin_later:BA-PEN:2026-11:1", "Después"),
+        ("gas_lin_skip:BA-PEN:2026-11:1", "Saltar"),
     ]
     assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == (None, True, None, None)
     assert await _stored(db_pool, ("BA-PEN", 2026, 11, 2)) == (None, False, None, None)
@@ -459,6 +460,7 @@ async def test_a_remembered_description_offers_ga_581_and_other_direction_does_n
         "gas_lin_sale:BA-PEN:2026-11:2",
         "gas_lin_oth:BA-PEN:2026-11:2",
         "gas_lin_later:BA-PEN:2026-11:2",
+        "gas_lin_skip:BA-PEN:2026-11:2",
     ]
 
 
