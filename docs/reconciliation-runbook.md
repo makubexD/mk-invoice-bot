@@ -91,3 +91,15 @@ armado desde la base de datos) se escriben en paralelo.
    la base de datos (la excepción segura está en la sección 3).
 3. En su lugar: deja el libro antiguo como archivo de solo lectura, corrige los datos en la base de datos o en el
    "Libro de bancos" generado a través del bot, y pide ayuda al desarrollador antes de tocar el ajuste.
+
+## 8. Revisar que un mes esté terminado
+
+1. Un mes (`YYYY-MM`) está terminado cuando las cuatro líneas de abajo pasan. El comando es de solo lectura y
+   necesita `DATABASE_URL`: `invoicebot reconcile-month-done --month 2026-10`.
+2. Imprime `nombre: pass (0)` o `nombre: fail (N)`, solo conteos (ni nombres, ni montos, ni ids). Código de salida 0
+   si las cuatro pasan, 1 si alguna falla, 2 si el mes está mal escrito o falta `DATABASE_URL`.
+3. `open_lines`: líneas del estado de cuenta sin fila del libro y sin respuesta. Una línea aparcada (`skip`) no falla.
+4. `without_document`: líneas enlazadas a un gasto cuyo documento sigue en `missing`.
+5. `totals`: estados de cuenta del mes sin totales, sin líneas, o cuyos totales no coinciden con la suma de sus líneas.
+   Un mes sin estado de cuenta archivado falla con 1 (ver [recon-missing-months-1222.md](recon-missing-months-1222.md)).
+6. `compare_findings`: filas guardadas por `reconcile-compare` para ese mes; falla hasta que no queden filas sin explicar.
