@@ -15,6 +15,7 @@ from invoicebot.modules.expenses.matching import (
     differences,
     kind_of,
     match,
+    offer,
 )
 
 DAY = date(2026, 11, 10)
@@ -236,3 +237,47 @@ def test_already_matched_line_or_row_is_not_paired_again() -> None:
     row = _row(7, amount="0.75", itf=True)
     assert differences([line], [row], {1: 99}) == {}
     assert differences([line], [row], {99: 7}) == {}
+
+
+def test_offer_same_amount_at_four_days_is_offered_but_not_matched() -> None:
+    """E-D824: a row 4 days away with the same amount is offered with days=7 and not matched."""
+    row = _row(7, day=date.fromordinal(DAY.toordinal() + 4))
+    assert offer(_line(1), [row], 7) == [row]
+    assert match([_line(1)], [row]) == {}
+
+
+def test_offer_eight_days_away_is_not_offered() -> None:
+    """E-D824: a row 8 days away is not offered."""
+    row = _row(7, day=date.fromordinal(DAY.toordinal() + 8))
+    assert offer(_line(1), [row], 7) == []
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        _row(7, amount="100.01"),
+        _row(7, direction="in"),
+        _row(7, itf=True),
+        _row(7, plain=False),
+    ],
+    ids=["other_amount", "other_direction", "itf_row", "non_plain_row"],
+)
+def test_offer_skips_ineligible_rows(row: Row) -> None:
+    """E-D824: a row of another amount or direction, an ITF row and a non-plain row are not offered."""
+    assert offer(_line(1), [row], 7) == []
+
+
+def test_offer_orders_nearest_first_then_day_then_id() -> None:
+    """E-D824: offered rows are ordered by distance, then day, then id."""
+    far = _row(1, day=date.fromordinal(DAY.toordinal() - 5))
+    near_before = _row(5, day=date.fromordinal(DAY.toordinal() - 2))
+    near_same_low = _row(2, day=DAY)
+    near_same_high = _row(9, day=DAY)
+    near_after = _row(3, day=date.fromordinal(DAY.toordinal() + 2))
+    assert offer(_line(1), [far, near_after, near_same_high, near_before, near_same_low], 7) == [
+        near_same_low,
+        near_same_high,
+        near_before,
+        near_after,
+        far,
+    ]
