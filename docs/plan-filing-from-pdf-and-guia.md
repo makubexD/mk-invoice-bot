@@ -156,6 +156,36 @@ T001-45` below `FACTURA ELECTRONICA F001-123` -> invoice; guía title with the a
   -> the title's number; buyer printed third -> `buyer`.
   Test: `uv run pytest -q tests/unit/test_pdf_invoice.py tests/unit/test_mailbox_dry_run.py tests/unit/test_mailbox_filing_plan.py tests/integration/test_mailbox_filing.py`.
 
-## Step 9: finish `[inline: review and PR]`
+## Step 9: third review fixes, ambiguity is needs-human `[worker]`
+
+Files: `src/invoicebot/modules/expenses/pdf_invoice.py`, `tests/unit/test_pdf_invoice.py`, and fixtures of the two
+other test files only if a rule breaks them. A PDF is read only when it is unambiguous; anything else is `needs-human`.
+
+- Credit/debit note: on the whole text with whitespace collapsed to single spaces and folded: `nota de credito`,
+  `nota credito`, `nota de debito`, `nota debito` or `documento que modifica`, or a document number with a series
+  starting `FC`, `FD`, `BC` or `BD` -> `PdfUnreadable("credit note")`.
+- Total: every line with a label (the labels `importe total`, `total a pagar`, `importe a pagar`, `total general`;
+  `total venta` is dropped) and none of the `_NOT_TOTAL` words (add `cuota`, `pendiente`) is a candidate. If the
+  text has no candidate, or any candidate has no symbol-bearing money after its label, or exactly-one-money fails,
+  or a money is written with an apostrophe thousands separator (`1'180.00`), or two candidates differ ->
+  `total`. All candidates agreeing is the total.
+- Number: all document-number matches (`reading.DOC` on the upper-case text) must be one distinct number;
+  two different ones (an address `B201-3` and the invoice) -> `number`.
+- Issuer and buyer: exactly two distinct RUCs in the text; the first is the issuer, the second must be `buyer_ruc`;
+  any other count -> `issuer` (one or none) or `buyer` (three or more, or the second is not `buyer_ruc`).
+- Guía: the guía phrase in the title (first 8 non-blank lines, whitespace collapsed) and no word `factura` or `boleta`
+  anywhere in the text. The phrase in the title together with `factura`/`boleta` anywhere ->
+  `PdfUnreadable("guia or invoice")`. Number: the first guía-number match in the collapsed title lines.
+  Tests: one per case: credit note title on line 9, wrapped `NOTA DE\nCREDITO`, `NOTA  DE  CREDITO`, `FC01-12`,
+  `Documento que modifica`; `Importe Total S/ 1'180.00` -> `total`; `Importe Total: 118.00` (no symbol) next to
+  `Cuota 1 importe a pagar S/ 59.00` -> `total`; `Total Venta S/ 100.00` next to `Importe Total 118.00` -> `total`
+  (`total venta` no label, the unsymbolled line is a candidate); a candidate pair 118.00 and 118.00 -> read; order
+  number `20241234567` before the buyer -> `buyer` (three RUCs); issuer box after the buyer with only two RUCs ->
+  `buyer`; address `B201-3` plus `F001-5` -> `number`; invoice with `Guia de remision: T001-45` in line 3 and
+  `FACTURA` later -> `guia or invoice`; guía citing `Factura F001-1` -> `guia or invoice`; plain guía -> guía.
+  Update section 1b of `docs/mailbox-filing.md` to say: the title is the first eight non-blank lines; the six rules above in one
+  short bullet each. Test: the same four files as step 8.
+
+## Step 10: finish `[inline: review and PR]`
 
 ruff, format, mypy, lint-imports, `py-code-reviewer` again, merge on `pr-ready`.
