@@ -12,7 +12,7 @@ from decimal import Decimal
 from invoicebot.kernel.storage import Cell
 from invoicebot.modules.expenses import names
 from invoicebot.modules.expenses.mailbox_dry_run import Row
-from invoicebot.modules.expenses.settings import Account, account_for
+from invoicebot.modules.expenses.settings import Account
 
 #: The most message ids a batch file may name.
 _MAX_IDS = 500
@@ -127,14 +127,13 @@ def _book_cells(row: Row, accounts: Sequence[Account]) -> tuple[BookCells | None
         or row.currency is None
     ):
         return None, _NO_BOOK_ROW
-    account = account_for(accounts, row.currency)
     codes = tuple(a.sheet_code for a in accounts if a.active and a.currency == row.currency)
-    if account is None and len(codes) < 2:
+    if not codes:
         return None, _NO_BOOK_ROW
     return (
         BookCells(
-            sheet_code=account.sheet_code if account is not None else "",
-            codes=codes if account is None else (),
+            sheet_code=codes[0] if len(codes) == 1 else "",
+            codes=codes if len(codes) > 1 else (),
             date_text=names.date_text(row.received),
             concept=f"({row.issuer}) -- {row.doc}",
             out_pen=row.total if row.currency == "PEN" else None,

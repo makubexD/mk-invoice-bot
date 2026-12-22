@@ -185,7 +185,7 @@ async def test_two_accounts_in_the_currency_still_link_the_pending_row(db_pool: 
     reader = _reader()
     await _scan(db_pool, run_id, mailbox, reader)
     sheet = FakeSheet()
-    sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, _pending())
+    sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, ["IBK S/", *_pending()[1:]])
 
     outcomes = await file_batch(
         db_pool,
@@ -217,6 +217,32 @@ async def test_two_accounts_and_no_pending_row_files_without_a_book_row(db_pool:
 
     assert [o.action for o in outcomes] == ["filed"]
     assert "no pending row to link" in outcomes[0].reason
+    assert sheet.writes == []
+
+
+async def test_two_accounts_dry_run_and_rerun_report_no_book_row(db_pool: Pool) -> None:
+    """R-9.16: with two soles accounts and no pending row, dry run and a rerun both say no row is added."""
+    run_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+    await _scan(db_pool, run_id, mailbox, reader)
+    sheet = FakeSheet()
+    sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, ["existing row"])
+    target = _two_pen_target(FakeFolders("root"), sheet)
+
+    dry = await file_batch(
+        db_pool, _source(mailbox, reader), target, _run(run_id, uuid.uuid4(), ["m-file"], apply=False)
+    )
+    batch_id = uuid.uuid4()
+    await file_batch(
+        db_pool, _source(mailbox, reader), target, _run(run_id, batch_id, ["m-file"], apply=True)
+    )
+    again = await file_batch(
+        db_pool, _source(mailbox, reader), target, _run(run_id, batch_id, ["m-file"], apply=True)
+    )
+
+    assert (dry[0].action, "several accounts" in dry[0].reason) == ("would-file", True)
+    assert (again[0].action, "several accounts" in again[0].reason) == ("skipped", True)
     assert sheet.writes == []
 
 
