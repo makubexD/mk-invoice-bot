@@ -29,7 +29,7 @@ dependencies = [
     "msal==1.40.0",
     "pyjwt[crypto]==2.15.1",
     "pypdfium2==5.15.2",
-    "publicsuffixlist==1.1.2.20261218",
+    "publicsuffixlist==1.1.2.20261222",
     "rapidfuzz==3.14.7",
     "mk-sunat-api",
     "reportlab==5.1.3",
