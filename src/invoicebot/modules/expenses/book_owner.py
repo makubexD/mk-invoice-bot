@@ -639,7 +639,8 @@ async def correct_amount(
     """Write ``fix.amount`` into one book row's amount cell, on the sheet and in the database (R-G44).
 
     Works for any origin and kind; the row's other amounts stay. A pending row changes only in the
-    database, settling an earlier attempt first. A present row is found as a rewrite finds it and is
+    database, settling an earlier attempt first unless the old book is archived (settling reads it). A
+    present row is found as a rewrite finds it and is
     never marked gone; a missing row or a row already gone is ``not_found``, and an ambiguous one
     ``ambiguous``, as is a pending row held by an unsettled earlier attempt. A sheet row already
     holding the new amount is not written again. The owner sync's
@@ -649,7 +650,12 @@ async def correct_amount(
     """
     async with book_guard(tx):
         row = await _amount_row(tx, fix.row_id)
-        if row is not None and row.state == "pending" and row.sheet_row is not None:
+        if (
+            row is not None
+            and row.state == "pending"
+            and row.sheet_row is not None
+            and not book.old_book_archived  # R-G39, E-D801: settling reads the old book.
+        ):
             _, held = await settle_earlier_attempt(tx, sheets, book, row, now)
             if held:
                 return "ambiguous"

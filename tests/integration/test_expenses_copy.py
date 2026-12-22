@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -17,7 +18,7 @@ from integration.expenses_fakes import FakeFolders, FakeSheet
 from integration.test_expenses_after import Pool, _World
 from invoicebot.kernel.storage import Cell
 from invoicebot.modules.expenses import copy, sync
-from invoicebot.modules.expenses.settings import CopySettings
+from invoicebot.modules.expenses.settings import CopySettings, TotalCells
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -34,13 +35,37 @@ async def _no_expenses(db_pool: Pool) -> AsyncIterator[None]:
         await clear_expenses(conn)
 
 
-async def _add_row(pool: Pool, concept: str, day: date, out: str = "10.00") -> None:
+@dataclass(frozen=True)
+class _Row:
+    """A present database row to add, with where the old book holds it."""
+
+    concept: str
+    day: date
+    out: str = "10.00"
+    sheet_code: str = "BCA"
+    money_in: str | None = None
+    spreadsheet_id: str | None = None
+    tab: str | None = None
+
+
+async def _add_row(pool: Pool, row: _Row) -> None:
     """Add a present row to the database book (R-G39)."""
     async with pool.connection() as conn:
         await conn.execute(
             "INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, row_date, date_text, concept, "
-            "out_pen, state) VALUES ('owner', %s, 'BCA', %s, %s, %s, %s, 'present')",
-            (uuid4().hex, day, day.strftime("%d/%m/%Y"), concept, Decimal(out)),
+            "in_pen, out_pen, state, spreadsheet_id, tab) "
+            "VALUES ('owner', %s, %s, %s, %s, %s, %s, %s, 'present', %s, %s)",
+            (
+                uuid4().hex,
+                row.sheet_code,
+                row.day,
+                row.day.strftime("%d/%m/%Y"),
+                row.concept,
+                Decimal(row.money_in) if row.money_in is not None else None,
+                Decimal(row.out),
+                row.spreadsheet_id,
+                row.tab,
+            ),
         )
 
 
@@ -55,12 +80,14 @@ class _Copied:
         env = await self.world.env(self.chat)
         await self.world.run(self.chat, lambda task: sync.run(env, task))
 
-    async def run_archived(self) -> None:
+    async def run_archived(self, totals_cells: Sequence[TotalCells] | None = None) -> None:
         env = await self.world.env(self.chat)
         book = env.settings.book.model_copy(update={"old_book_archived": True})
         target = env.settings.accountants_copy
+        cells = env.settings.book_totals if totals_cells is None else totals_cells
         await self.world.run(
-            self.chat, lambda task: copy.refresh(task.transaction, env.sheets, book, target, task.now())
+            self.chat,
+            lambda task: copy.refresh(task.transaction, env.sheets, book, cells, target, task.now()),
         )
 
     async def seed(self, row: int, *values: Cell) -> None:
@@ -159,7 +186,10 @@ async def test_a_copy_that_names_a_book_tab_writes_nothing(copied: _Copied) -> N
     target = CopySettings(spreadsheet_id=old.spreadsheet_id, tab=old.tab)
 
     await copied.world.run(
-        copied.chat, lambda task: copy.refresh(task.transaction, env.sheets, new_year, target, task.now())
+        copied.chat,
+        lambda task: copy.refresh(
+            task.transaction, env.sheets, new_year, env.settings.book_totals, target, task.now()
+        ),
     )
 
     assert copied.world.sheet.grid[(old.spreadsheet_id, old.tab)][7][2] == "nota del dueno"
@@ -167,7 +197,7 @@ async def test_a_copy_that_names_a_book_tab_writes_nothing(copied: _Copied) -> N
 
 async def test_an_archived_book_copies_the_database_rows(copied: _Copied) -> None:
     """R-G39: with the flag on the copy is the header plus present database rows, not the old book's rows."""
-    await _add_row(copied.world.pool, "Grifo Sur", date(2026, 11, 14), "120.00")
+    await _add_row(copied.world.pool, _Row("Grifo Sur", date(2026, 11, 14), "120.00"))
 
     await copied.run_archived()
 
@@ -194,12 +224,57 @@ async def test_an_archived_book_copies_the_database_rows(copied: _Copied) -> Non
 
 async def test_an_archived_book_picks_up_a_row_added_later(copied: _Copied) -> None:
     """R-G39: a database row added after a copy is written appears in the next refresh."""
-    await _add_row(copied.world.pool, "Uno", date(2026, 11, 14))
+    await _add_row(copied.world.pool, _Row("Uno", date(2026, 11, 14)))
     await copied.run_archived()
 
-    await _add_row(copied.world.pool, "Dos", date(2026, 11, 15))
+    await _add_row(copied.world.pool, _Row("Dos", date(2026, 11, 15)))
     await copied.run_archived()
 
     rows = await copied.copy()
     assert [rows[7][2], rows[8][2]] == ["Uno", "Dos"]
     assert len(await copied.audits()) == 2
+
+
+async def test_an_archived_book_fills_the_header_totals_from_the_database(copied: _Copied) -> None:
+    """R-G39: the configured total cells of the header are the database sums, not the old book's."""
+    await copied.seed(2, [None, Decimal("999")])
+    await _add_row(copied.world.pool, _Row("Grifo Sur", date(2026, 11, 14), "120.00", "BCA", "30.00"))
+    await _add_row(copied.world.pool, _Row("Luz", date(2026, 11, 15), "50.00", "BCP"))
+    cells = (
+        TotalCells(sheet_code="BCA", currency="PEN", money_in="B2", money_out="N2"),
+        TotalCells(sheet_code="Efectivo", currency="PEN", money_in="D2", money_out="E2"),
+    )
+
+    await copied.run_archived(cells)
+
+    header = (await copied.copy())[2]
+    assert header[1] == Decimal("30.00")
+    assert header[2] is None
+    assert header[3] == Decimal(0)
+    assert header[4] == Decimal(0)
+    assert header[13] == Decimal("120.00")
+    assert len(header) == 14
+
+
+async def test_an_archived_book_copies_only_rows_placed_in_the_book(copied: _Copied) -> None:
+    """R-G39: another tab or spreadsheet is left out; a row never placed in the old book is kept."""
+    book = (await copied.world.env(copied.chat)).settings.book
+    await _add_row(copied.world.pool, _Row("Sin libro", date(2026, 11, 14)))
+    await _add_row(
+        copied.world.pool,
+        _Row("Del libro", date(2026, 11, 15), spreadsheet_id=book.spreadsheet_id, tab=book.tab.upper()),
+    )
+    await _add_row(
+        copied.world.pool,
+        _Row("Otro año", date(2026, 11, 16), spreadsheet_id=book.spreadsheet_id, tab="2025"),
+    )
+    await _add_row(
+        copied.world.pool,
+        _Row("Otro archivo", date(2026, 11, 17), spreadsheet_id="otro-libro", tab=book.tab),
+    )
+
+    await copied.run_archived()
+
+    rows = await copied.copy()
+    body = [row[2] for number, row in sorted(rows.items()) if number >= book.first_row]
+    assert body == ["Sin libro", "Del libro"]

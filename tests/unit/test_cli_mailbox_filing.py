@@ -184,6 +184,15 @@ def _erp_config() -> ErpConfig:
     return ErpConfig.model_validate(ERP)
 
 
+def _archived_erp_config() -> ErpConfig:
+    expenses = {
+        **ERP["modules"]["expenses"],
+        "book": {**ERP["modules"]["expenses"]["book"], "old_book_archived": True},
+        "generated_book": "synthetic-generated-id",
+    }
+    return ErpConfig.model_validate({**ERP, "modules": {**ERP["modules"], "expenses": expenses}})
+
+
 def _context(
     clients: _Clients,
     shown: list[str],
@@ -748,6 +757,116 @@ def test_mailbox_unfile_dry_run_ignores_a_held_book_lock(monkeypatch: pytest.Mon
         f"{MESSAGE_ID} would-undo ok",
         "undone: 0, would-undo: 1, skipped: 0, failed: 0",
     ]
+
+
+def test_mailbox_file_apply_with_the_old_book_archived_refuses_before_any_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G39: mailbox-file --apply with old_book_archived prints the line, exits 1 and writes nothing."""
+    clients = _Clients(sheets=_Sheets(tabs=("2026",)))
+    shown: list[str] = []
+    pool = _use_pool(monkeypatch)
+    lock_calls = _use_lock(monkeypatch)
+    called: list[str] = []
+
+    async def fake_file_batch(pool: object, source: object, target: object, run: object) -> list[Outcome]:
+        called.append("file_batch")
+        return []
+
+    monkeypatch.setattr(filing_cli, "file_batch", fake_file_batch)
+    context = _context(clients, shown, erp_in_use=_archived_erp_config)
+
+    code = filing_cli.mailbox_file(context, _file_args(_batch(tmp_path), apply=True))
+
+    assert code == 1
+    assert shown == ["mailbox-file: the old book is archived; nothing was written"]
+    assert not called
+    assert not lock_calls
+    assert clients.opened == []
+    assert clients.sheets.calls == []
+    assert clients.folders.calls == []
+    assert not pool.opened
+
+
+def test_mailbox_unfile_apply_with_the_old_book_archived_refuses_before_any_write(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R-G39: mailbox-unfile --apply with old_book_archived prints the line, exits 1 and writes nothing."""
+    clients = _Clients()
+    shown: list[str] = []
+    pool = _use_pool(monkeypatch)
+    lock_calls = _use_lock(monkeypatch)
+    called: list[str] = []
+
+    async def fake_undo_batch(
+        pool: object, target: object, *, batch_id: uuid.UUID, apply: bool
+    ) -> list[UndoOutcome]:
+        called.append("undo_batch")
+        return []
+
+    monkeypatch.setattr(filing_cli, "undo_batch", fake_undo_batch)
+    context = _context(clients, shown, erp_in_use=_archived_erp_config)
+
+    code = filing_cli.mailbox_unfile(context, argparse.Namespace(batch_id=BATCH_ID, apply=True))
+
+    assert code == 1
+    assert shown == ["mailbox-unfile: the old book is archived; nothing was written"]
+    assert not called
+    assert not lock_calls
+    assert clients.opened == []
+    assert clients.sheets.calls == []
+    assert clients.folders.calls == []
+    assert not pool.opened
+
+
+def test_mailbox_file_dry_run_with_the_old_book_archived_still_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G39: mailbox-file without --apply still runs when old_book_archived is on."""
+    clients = _Clients(sheets=_Sheets(tabs=("2026",)))
+    shown: list[str] = []
+    _use_pool(monkeypatch)
+    calls: list[FilingRun] = []
+
+    async def fake_file_batch(pool: object, source: object, target: object, run: FilingRun) -> list[Outcome]:
+        calls.append(run)
+        return [Outcome(MESSAGE_ID, "would-file", "file and book row")]
+
+    monkeypatch.setattr(filing_cli, "file_batch", fake_file_batch)
+    context = _context(clients, shown, erp_in_use=_archived_erp_config)
+
+    code = filing_cli.mailbox_file(context, _file_args(_batch(tmp_path)))
+
+    assert code == 0
+    assert calls[0].apply is False
+    assert shown[0] == "dry run: nothing was written"
+    assert clients.opened == [("drive-account", "mailbox-account")]
+
+
+def test_mailbox_unfile_dry_run_with_the_old_book_archived_still_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R-G39: mailbox-unfile without --apply still runs when old_book_archived is on."""
+    clients = _Clients()
+    shown: list[str] = []
+    _use_pool(monkeypatch)
+    captured: list[bool] = []
+
+    async def fake_undo_batch(
+        pool: object, target: object, *, batch_id: uuid.UUID, apply: bool
+    ) -> list[UndoOutcome]:
+        captured.append(apply)
+        return [UndoOutcome(MESSAGE_ID, "file", "would-undo", "ok")]
+
+    monkeypatch.setattr(filing_cli, "undo_batch", fake_undo_batch)
+    context = _context(clients, shown, erp_in_use=_archived_erp_config)
+
+    code = filing_cli.mailbox_unfile(context, argparse.Namespace(batch_id=BATCH_ID, apply=False))
+
+    assert code == 0
+    assert captured == [False]
+    assert shown[0] == "dry run: nothing was written"
+    assert clients.opened == [("drive-account", "mailbox-account")]
 
 
 def test_mailbox_filing_help_lists_both_commands() -> None:

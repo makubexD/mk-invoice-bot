@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Iterator
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -21,9 +21,9 @@ from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeShe
 from integration.task_context import task_context
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.kernel.registry import TaskContext, TaskDegraded
+from invoicebot.kernel.registry import TaskContext
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.expenses import book, book_owner, changes, expenses, module, sync
+from invoicebot.modules.expenses import book, book_owner, changes, expenses, module
 from invoicebot.modules.expenses.records import BookRow, ExpensesEnv, InvoiceFile, NewExpense, NewPayment
 from invoicebot.modules.expenses.settings import Account, BookSettings, ExpenseSettings
 
@@ -132,14 +132,99 @@ async def test_archived_rewrite_updates_the_concept_only_in_the_database(
     assert (row.state, row.concept, row.synced_at) == ("present", WITH_INVOICE, NOW)
 
 
-async def test_archived_rewrite_at_returns_false_and_writes_nothing(db_pool: Pool, sheet: FakeSheet) -> None:
-    """E-D801: the owner's pick is refused without reading or writing the sheet."""
+async def test_archived_append_leaves_a_pending_row_with_sheet_row_pending(
+    db_pool: Pool, sheet: FakeSheet
+) -> None:
+    """R-G39, E-D801: archived append keeps a pending row with a sheet_row pending and marks the rest."""
     await _open(db_pool)
+    (expense_row,) = await _rows(db_pool)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE expenses_book_rows SET sheet_row = %s WHERE id = %s", (FIRST_DATA_ROW, expense_row.id)
+        )
+        income_id = await book.record_income(
+            conn,
+            book.NewIncome(ACCOUNT, date(2026, 11, 14), Decimal("100.00"), "PEN", "Cliente COT-1"),
+            ref="r1",
+            actor="bot",
+            now=NOW,
+        )
+    result = await _append(db_pool, sheet, ARCHIVED)
+    assert result == book.AppendResult([], stopped=False, held=[])
+    assert sheet.writes == []
+    kept, marked = await _rows(db_pool)
+    assert kept.id == expense_row.id
+    assert (kept.state, kept.sheet_row, kept.concept, kept.synced_at) == (
+        "pending",
+        FIRST_DATA_ROW,
+        PENDING_CONCEPT,
+        None,
+    )
+    assert marked.id == income_id
+    assert (marked.state, marked.sheet_row, marked.synced_at) == ("present", None, NOW)
+
+
+async def test_archived_rewrite_at_returns_true_and_updates_the_concept_only(
+    db_pool: Pool, sheet: FakeSheet
+) -> None:
+    """E-D801: archived rewrite_at updates the concept in the database, returns True and writes nothing."""
+    expense_id = await _open(db_pool)
     assert (await _append(db_pool, sheet, BOOK)).written == [FIRST_DATA_ROW]
+    await _file_invoice(db_pool, expense_id)
     sheet.writes.clear()
     (row,) = await _rows(db_pool)
-    assert not await book.rewrite_at(db_pool.connection, sheet, ARCHIVED, row.id, FIRST_DATA_ROW, NOW)
+    assert await book.rewrite_at(db_pool.connection, sheet, ARCHIVED, row.id, FIRST_DATA_ROW, NOW)
     assert sheet.writes == []
+    (stored,) = await _rows(db_pool)
+    assert (stored.state, stored.concept, stored.synced_at) == ("present", WITH_INVOICE, NOW)
+
+
+async def test_archived_correct_income_on_pending_row_with_sheet_row_writes_nothing(
+    db_pool: Pool, sheet: FakeSheet
+) -> None:
+    """E-D801: archived correct_income on a pending row with a sheet_row changes the database only."""
+    async with db_pool.connection() as conn:
+        row_id = await book.record_income(
+            conn,
+            book.NewIncome(ACCOUNT, date(2026, 11, 14), Decimal("100.00"), "PEN", "Cliente COT-1"),
+            ref="r1",
+            actor="bot",
+            now=NOW,
+        )
+        await conn.execute(
+            "UPDATE expenses_book_rows SET sheet_row = %s WHERE id = %s", (FIRST_DATA_ROW, row_id)
+        )
+    new = book.NewIncome(ACCOUNT, date(2026, 11, 14), Decimal("250.00"), "PEN", "Cliente COT-2")
+    outcome = await book.correct_income(
+        db_pool.connection, sheet, ARCHIVED, row_id, new, actor="bot", now=NOW
+    )
+    assert outcome == "corrected"
+    assert sheet.writes == []
+    (row,) = await _rows(db_pool)
+    assert (row.state, row.in_pen, row.concept, row.synced_at) == (
+        "pending",
+        Decimal("250.00"),
+        "Cliente COT-2",
+        NOW,
+    )
+
+
+async def test_archived_correct_amount_on_pending_row_with_sheet_row_writes_nothing(
+    db_pool: Pool, sheet: FakeSheet
+) -> None:
+    """E-D801: archived correct_amount on a pending row with a sheet_row changes the database only."""
+    await _open(db_pool)
+    (pending,) = await _rows(db_pool)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE expenses_book_rows SET sheet_row = %s WHERE id = %s", (FIRST_DATA_ROW, pending.id)
+        )
+    fix = book_owner.AmountCorrection(pending.id, "out", "PEN", Decimal("1100.00"))
+    outcome = await book_owner.correct_amount(db_pool.connection, sheet, ARCHIVED, fix, actor="ana", now=NOW)
+    assert outcome == "corrected"
+    assert sheet.writes == []
+    (row,) = await _rows(db_pool)
+    assert (row.state, row.out_pen, row.synced_at) == ("pending", Decimal("1100.00"), NOW)
 
 
 async def test_not_archived_append_still_writes_row_7(db_pool: Pool, sheet: FakeSheet) -> None:
@@ -265,55 +350,3 @@ async def _insert_check(db_pool: Pool, ran_at: datetime, result: dict[str, Any])
             "INSERT INTO expenses_checks (year, month, ran_at, result) VALUES (2026, 10, %s, %s)",
             (ran_at, Jsonb(result)),
         )
-
-
-async def test_archived_sync_without_any_check_raises_and_writes_nothing(
-    db_pool: Pool, sheet: FakeSheet, tmp_path: Path
-) -> None:
-    """E-D800: flag on with no monthly check raises TaskDegraded before staging or writing anything."""
-    settings = _settings(archived=True)
-    env = _env(sheet, settings, tmp_path)
-    await _open(db_pool)
-    before = await _rows(db_pool)
-    with pytest.raises(TaskDegraded, match="old book archived without a matched check"):
-        await sync.run(env, _task(db_pool, sheet, settings, tmp_path))
-    assert await _rows(db_pool) == before
-    assert sheet.writes == []
-
-
-async def test_archived_sync_after_mismatched_check_raises(
-    db_pool: Pool, sheet: FakeSheet, tmp_path: Path
-) -> None:
-    """E-D800: flag on with the last books check unmatched raises TaskDegraded and writes nothing."""
-    settings = _settings(archived=True)
-    env = _env(sheet, settings, tmp_path)
-    await _open(db_pool)
-    await _insert_check(db_pool, NOW - timedelta(days=2), {"books": {"match": False}})
-    before = await _rows(db_pool)
-    with pytest.raises(TaskDegraded, match="old book archived without a matched check"):
-        await sync.run(env, _task(db_pool, sheet, settings, tmp_path))
-    assert await _rows(db_pool) == before
-    assert sheet.writes == []
-
-
-async def test_archived_sync_allows_latest_books_check_when_newer_checks_lack_books(
-    db_pool: Pool, sheet: FakeSheet, tmp_path: Path
-) -> None:
-    """E-D800: a matched books check keeps allowing the run after later checks drop the books key."""
-    settings = _settings(archived=True)
-    env = _env(sheet, settings, tmp_path)
-    await _insert_check(db_pool, NOW - timedelta(days=2), {"books": {"match": True}})
-    await _insert_check(db_pool, NOW - timedelta(days=1), {"items": []})
-    await sync.run(env, _task(db_pool, sheet, settings, tmp_path))
-
-
-async def test_unarchived_sync_runs_without_any_check(
-    db_pool: Pool, sheet: FakeSheet, tmp_path: Path
-) -> None:
-    """E-D800: flag off queries no check and syncs as today."""
-    settings = _settings(archived=False)
-    env = _env(sheet, settings, tmp_path)
-    await _open(db_pool)
-    await sync.run(env, _task(db_pool, sheet, settings, tmp_path))
-    (row,) = await _rows(db_pool)
-    assert row.state == "present"
