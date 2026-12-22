@@ -66,16 +66,16 @@ def test_no_ruc_is_unreadable_issuer() -> None:
 
 def test_owner_ruc_first_is_unreadable_buyer() -> None:
     """R-9.16: a PDF whose first RUC is the company's own is its sale, not a purchase."""
-    text = f"F001-9\nRUC {BUYER}\nImporte Total: S/ 30.00"
+    text = f"F001-9\nRUC {BUYER}\nRUC {OTHER}\nImporte Total: S/ 30.00"
 
     assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("buyer")
 
 
-def test_buyer_absent_is_unreadable_buyer() -> None:
-    """R-9.16: a text with the issuer but no buyer RUC fails on buyer."""
+def test_only_issuer_ruc_is_unreadable_issuer() -> None:
+    """R-9.16: a text with a single RUC cannot tell issuer and buyer apart, so it fails on issuer."""
     text = f"F001-9\nRUC {ISSUER}\nImporte Total: S/ 30.00"
 
-    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("buyer")
+    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("issuer")
 
 
 def test_other_buyer_ruc_is_unreadable_buyer() -> None:
@@ -160,7 +160,8 @@ def test_invoice_mentioning_guia_below_title_stays_invoice() -> None:
     """R-9.16: a guía mention below an invoice's title does not make it a guía."""
     text = (
         f"FACTURA ELECTRÓNICA F001-123\nRUC {ISSUER}\nRUC {BUYER}\n"
-        "Importe Total: S/ 118.00\nFecha: 2026-11-30\nGuía de remisión: EG01-5"
+        "Importe Total: S/ 118.00\nFecha: 2026-11-30\nMoneda: PEN\nCondición: contado\n"
+        "Forma de pago: transferencia\nGuía de remisión: EG01-5"
     )
 
     assert read_pdf(text, BUYER, TODAY) == PdfInvoice(
@@ -262,7 +263,8 @@ def test_invoice_mentioning_guia_remitente_below_title_stays_invoice() -> None:
     """R-9.16: a guía remitente line below an invoice's title does not make it a guía."""
     text = (
         f"FACTURA ELECTRONICA F001-123\nRUC {ISSUER}\nRUC {BUYER}\n"
-        "Importe Total: S/ 118.00\nGuia de remision remitente: T001-45"
+        "Importe Total: S/ 118.00\nMoneda: PEN\nCondición: contado\nForma de pago: transferencia\n"
+        "Fecha: 2026-11-30\nGuia de remision remitente: T001-45"
     )
 
     assert read_pdf(text, BUYER, TODAY) == PdfInvoice(
@@ -282,3 +284,105 @@ def test_buyer_printed_third_is_unreadable_buyer() -> None:
     text = f"F001-9\nRUC {ISSUER}\nRUC {OTHER}\nRUC {BUYER}\nImporte Total: S/ 118.00"
 
     assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("buyer")
+
+
+def _credit_note_text(extra: str) -> str:
+    return f"{extra}\nRUC {ISSUER}\nRUC {BUYER}\nImporte Total: S/ 118.00"
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "\n".join(["Renglón"] * 8) + "\nNOTA DE CRÉDITO ELECTRÓNICA F001-45",
+        "NOTA DE\nCRÉDITO F001-45",
+        "NOTA  DE  CRÉDITO F001-45",
+        "Documento que modifica F001-45",
+    ],
+)
+def test_credit_note_wording_anywhere_is_unreadable_credit_note(extra: str) -> None:
+    """R-9.16: a credit note's folded wording anywhere in the text is refused."""
+    assert read_pdf(_credit_note_text(extra), BUYER, TODAY) == PdfUnreadable("credit note")
+
+
+def test_credit_note_series_is_unreadable_credit_note() -> None:
+    """R-9.16: a document number with an FC, FD, BC or BD series is a credit note."""
+    text = f"FACTURA ELECTRÓNICA\nDocumento FC01-12\nRUC {ISSUER}\nRUC {BUYER}\nImporte Total: S/ 118.00"
+
+    assert read_pdf(text, BUYER, TODAY) == PdfUnreadable("credit note")
+
+
+def test_apostrophe_thousands_in_total_is_unreadable_total() -> None:
+    """R-9.16: a total written with an apostrophe thousands separator is not read."""
+    text = f"F001-9\nRUC {ISSUER}\nRUC {BUYER}\nImporte Total S/ 1'180.00"
+
+    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("total")
+
+
+def test_unsymbolled_candidate_next_to_a_not_total_line_is_unreadable_total() -> None:
+    """R-9.16: an unsymbolled candidate fails the total even beside a cuota line."""
+    text = f"F001-9\nRUC {ISSUER}\nRUC {BUYER}\nImporte Total: 118.00\nCuota 1 importe a pagar S/ 59.00"
+
+    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("total")
+
+
+def test_total_venta_is_no_label_and_unsymbolled_candidate_fails_total() -> None:
+    """R-9.16: total venta is no label, so the unsymbolled Importe Total line fails."""
+    text = f"F001-9\nRUC {ISSUER}\nRUC {BUYER}\nTotal Venta S/ 100.00\nImporte Total 118.00"
+
+    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("total")
+
+
+def test_two_agreeing_candidates_read_the_total() -> None:
+    """R-9.16: two candidates that agree on the same total are read."""
+    text = f"F001-9\nRUC {ISSUER}\nRUC {BUYER}\nImporte Total S/ 118.00\nTotal a pagar S/ 118.00"
+
+    assert read_invoice(text, BUYER, TODAY) == PdfInvoice(
+        doc="F001-9", kind="Factura", issuer=ISSUER, total=Decimal("118.00"), currency="PEN"
+    )
+
+
+def test_order_number_before_buyer_is_unreadable_buyer() -> None:
+    """R-9.16: a long order number printed as a RUC makes three RUCs, so it fails on buyer."""
+    text = f"F001-9\nRUC {ISSUER}\nPedido 20241234567\nRUC {BUYER}\nImporte Total: S/ 118.00"
+
+    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("buyer")
+
+
+def test_issuer_printed_after_buyer_is_unreadable_buyer() -> None:
+    """R-9.16: with only two RUCs printed buyer-first, the second is not the buyer's."""
+    text = f"F001-9\nRUC {BUYER}\nRUC {ISSUER}\nImporte Total: S/ 118.00"
+
+    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("buyer")
+
+
+def test_address_number_and_invoice_number_is_unreadable_number() -> None:
+    """R-9.16: two distinct document-number matches in the text are not guessed."""
+    text = (
+        f"FACTURA ELECTRÓNICA F001-5\nDirección: B201-3\nRUC {ISSUER}\nRUC {BUYER}\nImporte Total: S/ 118.00"
+    )
+
+    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("number")
+
+
+def test_guia_wording_in_invoice_title_is_unreadable_guia_or_invoice() -> None:
+    """R-9.16: a guía phrase in the title with factura anywhere is ambiguous."""
+    text = (
+        f"RUC {ISSUER}\nCliente\nGuia de remision: T001-45\n"
+        f"FACTURA ELECTRÓNICA F001-1\nRUC {BUYER}\nImporte Total: S/ 118.00"
+    )
+
+    assert read_pdf(text, BUYER, TODAY) == PdfUnreadable("guia or invoice")
+
+
+def test_guia_citing_factura_is_unreadable_guia_or_invoice() -> None:
+    """R-9.16: a guía title with the word factura anywhere is ambiguous."""
+    text = "GUÍA DE REMISIÓN ELECTRÓNICA T001-45\nDoc. relacionado: Factura F001-1"
+
+    assert read_pdf(text, BUYER, TODAY) == PdfUnreadable("guia or invoice")
+
+
+def test_plain_guia_reads_its_number() -> None:
+    """R-9.16: a plain guía title with a number and no invoice word reads as a guía."""
+    text = f"GUÍA DE REMISIÓN ELECTRÓNICA T001-45\nRUC {BUYER}"
+
+    assert read_pdf(text, BUYER, TODAY) == PdfGuia("T001-45")

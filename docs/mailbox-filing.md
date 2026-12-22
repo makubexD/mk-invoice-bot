@@ -40,23 +40,27 @@ are the ones in the unchanged mail.
 ## 1b. A PDF with no XML, and the guía (owner rule, 2026-12-22)
 
 For the owner's own company the documents are the invoice PDF, plus the guía if one applies. An XML is never needed
-and never asked for. So a mail whose invoice PDF has no XML is read from the PDF:
+and never asked for. So a mail whose invoice PDF has no XML is read from the PDF, only when it is unambiguous; the
+title is the first eight non-blank lines, whitespace collapsed. The row is `ok` with reason `read from pdf`, and the
+CSV columns `issuer`, `doc`, `total` and `currency` show what was read, so you check them before `--apply`, as for an
+XML row. Unreadable stays `needs-human`, reason `pdf unreadable: <field>` (`text` when the PDF has none):
 
-- **Read:** the number (`F001-123`), the total, the currency and the buyer RUC, with the bot's existing PDF text
-  reader (`reading.doc_from_text`, `reading.read_proof`). The issuer is the first RUC in the text and the buyer's RUC
-  must be the second distinct one. The total is the one amount, with a currency symbol, on the same line as a label `importe total`, `total a pagar`,
-  `importe a pagar`, `total general` or `total venta`; lines about the taxable base, IGV, ISC, detraction, advances,
-  discounts, perception or retention never count, and a bare `Total`, `Monto` or `Importe` is no label. The row is
-  `ok` with reason `read from pdf`, and the CSV columns `issuer`, `doc`, `total` and `currency` show what was read,
-  so you check them before `--apply`, as for an XML row.
-- **Unreadable stays `needs-human`:** reason `pdf unreadable: <field>` for the first field not read with certainty
-  (`number`, `total`, `issuer` or `buyer`; `text` when the PDF has none). Nothing is guessed: no labelled total, or two
-  different ones, is `total`. A credit or debit note (by its title) is `credit note`. A first RUC that is the company's own (the company's sale, not a purchase), or a
-  company RUC that never appears, is `buyer`.
-- **A guía** is a PDF whose title (its first five non-blank lines) says "guía de remisión"; a related invoice number
-  printed in it does not make it an invoice. Its number is the first `EG01-5`, `EV01-5`, `T001-5` or `V001-5` style
-  number. When the mail has exactly one distinct invoice, the guía gets its own row (`attachment_kind` `guia`, same
-  folder as the invoice, name `Guia_<invoice number>_<guía number>.pdf`, status `ok`) and is filed beside the
+- **Credit or debit note:** the folded text (whitespace collapsed) holds `nota de credito`, `nota credito`,
+  `nota de debito`, `nota debito` or `documento que modifica`, or a document number has a series starting `FC`, `FD`,
+  `BC` or `BD`: `credit note`.
+- **Total:** every line with a label `importe total`, `total a pagar`, `importe a pagar` or `total general` and none
+  of the not-total words (`igv`, `isc`, `detraccion`, `anticipo`, `cuota`, `pendiente` and the like) is a candidate;
+  no candidate, any candidate without one symbol-bearing money after its label, a money with an apostrophe thousands
+  separator (`1'180.00`), or candidates that differ is `total`. All candidates agreeing is the total.
+- **Number:** all document-number matches in the text must be one distinct number; two different ones are `number`.
+- **Issuer and buyer:** exactly two distinct RUCs in the text; the first is the issuer and the second must be the
+  buyer's RUC. One or none is `issuer`; three or more, or a second that is not the buyer's, is `buyer`.
+- **Guía title:** a guía's title says `guia de remision` or `guia remision` and no word `factura` or `boleta` appears
+  anywhere in the text; both together are `guia or invoice`.
+- **Guía number:** the first `EG01-5`, `EV01-5`, `T001-5` or `V001-5` style number in the title; none is
+  `guia number`.
+- **Guía row:** when the mail has exactly one distinct invoice, the guía gets its own row (`attachment_kind` `guia`,
+  same folder as the invoice, name `Guia_<invoice number>_<guía number>.pdf`, status `ok`) and is filed beside the
   invoice. The invoice's book concept then names both: a new row reads `(<issuer ruc>) -- F001-123, EG01-5`; a
   pending row it links lists all numbers sorted, like any link (section 3b), so `EG01-5, F001-123`. Several distinct
   invoices in the mail: `needs-human`, `guia: several invoices`; none: `guia: no invoice`; the one invoice is already
