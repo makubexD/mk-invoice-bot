@@ -21,10 +21,9 @@ _NUMERIC_PERIODS: tuple[re.Pattern[str], ...] = (
 # account's last digits (``..._IBK_2050_04_...``) can look like a period.
 _LEGACY_PERIODS: tuple[re.Pattern[str], ...] = (
     # ``2025_EECC_BCP_01_SOL``: year, bank, month.
-    re.compile(r"(?<!\d)(?P<year>\d{4})_[a-z]+_bcp_(?P<month>\d{2})(?!\d)", re.IGNORECASE),
-    # ``2025_EC_IBK_<account>_01_012025_SOL``: month and year run together as MMYYYY;
-    # the separate month field before it is ignored.
-    re.compile(r"ibk_\d+_\d{2}_(?P<month>\d{2})(?P<year>\d{4})(?!\d)", re.IGNORECASE),
+    re.compile(r"(?<!\d)(?P<year>\d{4})_eecc_bcp_(?P<month>\d{2})(?!\d)", re.IGNORECASE),
+    # ``2025_EC_IBK_<account>_01_012025_SOL``: year first, month in the first ``_MM_`` field (as bank/names.py).
+    re.compile(r"(?<!\d)(?P<year>\d{4})_ec_ibk_\d+_(?P<month>\d{2})_\d{6}(?!\d)", re.IGNORECASE),
 )
 
 _MONTHS: dict[str, int] = {

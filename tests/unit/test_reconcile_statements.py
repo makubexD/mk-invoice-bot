@@ -44,9 +44,10 @@ def test_bank_of(folder_path: str, name: str, expected: str | None) -> None:
         ("2025_EECC_BCP_01_SOL.pdf", (2025, 1)),
         ("2026_EECC_BCP_11_SOL.pdf", (2026, 11)),
         ("2025_EC_IBK_1234_01_012025_SOL.pdf", (2025, 1)),
-        ("2025_EC_IBK_1234_01_112025_SOL.pdf", (2025, 11)),
+        ("2025_EC_IBK_1234_11_112025_SOL.pdf", (2025, 11)),
         ("2026_EC_IBK_2050_04_042026_SOL.pdf", (2026, 4)),
         ("2025_EECC_XYZ_01_SOL.pdf", None),
+        ("2025_EECC_BCP_13_SOL.pdf", None),
     ],
 )
 def test_period_of(name: str, expected: tuple[int, int] | None) -> None:
