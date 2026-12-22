@@ -19,6 +19,7 @@ _PDF_SUFFIX = ".pdf"
 _ENCRYPTED_FLAG = 0x1
 _MACOSX = "__MACOSX"
 _TOO_BIG_REASONS = frozenset({"zip_entries", "zip_ratio"})
+_BUDGET_FACTOR = 2  # all PDFs of one zip together may hold this many PDF caps
 
 
 class Unopened(StrEnum):
@@ -53,8 +54,12 @@ def unpack(data: bytes, limits: MediaLimits) -> list[Entry] | Unopened:
 
 
 def _entries(data: bytes, pdf_cap: int) -> list[Entry]:
-    """Read every kept member of the zip, with the PDF bytes of those under ``pdf_cap``."""
+    """Read every kept member of the zip, with the PDF bytes of those under ``pdf_cap``.
+
+    The PDF bytes held together stay within two caps, so a zip of many large PDFs cannot fill memory.
+    """
     found: list[Entry] = []
+    budget = pdf_cap * _BUDGET_FACTOR
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         for info in archive.infolist():
             if info.flag_bits & _ENCRYPTED_FLAG:
@@ -64,6 +69,9 @@ def _entries(data: bytes, pdf_cap: int) -> list[Entry]:
             name = clean_file_name(info.filename)
             if name is not None:
                 content, too_big = _pdf_bytes(archive, info, pdf_cap)
+                budget -= len(content or b"")
+                if budget < 0:
+                    raise MediaRejected("zip_ratio")
                 found.append(Entry(name, content, too_big))
     return found
 
