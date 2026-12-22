@@ -15,9 +15,15 @@ _YEAR_MAX = 2100
 _NUMERIC_PERIODS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?<!\d)(?P<year>\d{4})[-_](?P<month>\d{2})(?!\d)"),
     re.compile(r"(?<!\d)(?P<month>\d{2})-(?P<year>\d{4})(?!\d)"),
-    # Old bank-export names: ``2025_EECC_BCP_01_SOL`` (year, bank, month) ...
+)
+
+# Old bank-export names (see docs/bank-legacy-patterns.md). They win over the generic patterns, because the
+# account's last digits (``..._IBK_2050_04_...``) can look like a period.
+_LEGACY_PERIODS: tuple[re.Pattern[str], ...] = (
+    # ``2025_EECC_BCP_01_SOL``: year, bank, month.
     re.compile(r"(?<!\d)(?P<year>\d{4})_[a-z]+_bcp_(?P<month>\d{2})(?!\d)", re.IGNORECASE),
-    # ... and ``2025_EC_IBK_<account>_01_012025_SOL`` (month and year run together as MMYYYY).
+    # ``2025_EC_IBK_<account>_01_012025_SOL``: month and year run together as MMYYYY;
+    # the separate month field before it is ignored.
     re.compile(r"ibk_\d+_\d{2}_(?P<month>\d{2})(?P<year>\d{4})(?!\d)", re.IGNORECASE),
 )
 
@@ -77,6 +83,10 @@ def bank_of(folder_path: str, name: str) -> str | None:
 
 def period_of(name: str) -> tuple[int, int] | None:
     """Parse ``(year, month)`` from a statement file name, or None when unparseable."""
+    for pattern in _LEGACY_PERIODS:
+        legacy_match = pattern.search(name)
+        if legacy_match is not None:
+            return _checked_period(int(legacy_match.group("year")), int(legacy_match.group("month")))
     numeric = {
         period
         for pattern in _NUMERIC_PERIODS
