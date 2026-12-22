@@ -462,6 +462,48 @@ async def test_link_line_links_an_open_line_once(conn: Conn) -> None:
     assert [line.line.nn for line in await store.open_lines(conn)] == [2]
 
 
+async def test_unlink_line_unlinks_a_sale_line_and_opens_it_again(conn: Conn) -> None:
+    """E-D824: unlink_line removes the link of a linked sale line and open_line returns it."""
+    await _matched(conn)
+    assert await store.answer_line(conn, _key(1), "sale", row_id=811) is True
+
+    assert await store.unlink_line(conn, _key(1), 811) is True
+
+    assert (await _stored_links(conn))[0] == (1, None, None, "sale")
+    found = await store.open_line(conn, _key(1))
+    assert found is not None
+    assert found.line.nn == 1
+
+
+async def test_unlink_line_with_a_wrong_row_changes_nothing(conn: Conn) -> None:
+    """E-D824: unlink_line with another row id returns False and keeps the sale link."""
+    await _matched(conn)
+    assert await store.answer_line(conn, _key(1), "sale", row_id=812) is True
+
+    assert await store.unlink_line(conn, _key(1), 999) is False
+
+    assert (await _stored_links(conn))[0] == (1, 812, None, "sale")
+
+
+async def test_unlink_line_leaves_an_exchange_line_untouched(conn: Conn) -> None:
+    """E-D824: unlink_line does not touch a line answered exchange."""
+    await _matched(conn)
+    assert await store.answer_line(conn, _key(1), "exchange", row_id=813) is True
+
+    assert await store.unlink_line(conn, _key(1), 813) is False
+
+    assert (await _stored_links(conn))[0] == (1, 813, None, "exchange")
+
+
+async def test_bank_api_exposes_unlink_line(conn: Conn) -> None:
+    """E-D824: the bank module's public surface exposes unlink_line."""
+    await _matched(conn)
+    assert await bank_api.answer_line(conn, _key(1), "sale", row_id=814) is True
+
+    assert await bank_api.unlink_line(conn, _key(1), 814) is True
+    assert (await _stored_links(conn))[0] == (1, None, None, "sale")
+
+
 async def test_skip_lines_skips_unanswered_lines_only(conn: Conn) -> None:
     """R-G45: skip_lines marks unanswered lines skip and leaves a difference question untouched."""
     await _matched(conn, asks={1: 101})
