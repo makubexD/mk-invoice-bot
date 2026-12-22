@@ -401,6 +401,40 @@ async def test_an_unfinished_correction_on_an_owner_line_leaves_the_owner_row_pr
     assert (owner.state, owner.sheet_row) == ("present", 7)
 
 
+async def test_sync_of_a_bot_row_whose_concept_was_linked_by_the_filing_tool_bot_gone_owner_added(
+    db_pool: Pool,
+) -> None:
+    """R-G17: linked column C leaves the bot row unmatched, so the first sync marks it gone and adds a
+    linked owner row keeping the sheet concept; the second sync changes nothing."""
+    sheet = FakeSheet()
+    expense_id = await _open_expense(db_pool, sheet, append=True)
+    bot = next(r for r in await _rows(db_pool) if r.origin == "bot")
+    assert bot.sheet_row is not None
+    _grid(sheet)[bot.sheet_row][2] = "(14_Grifo Sur) -- FE07-35196"
+    writes_before = len(sheet.writes)
+
+    first = await _sync(db_pool, sheet)
+    after_first = await _rows(db_pool)
+    assert (first.added, [(r.origin, r.state) for r in first.gone]) == (1, [("bot", "present")])
+    assert len(sheet.writes) == writes_before
+    assert _grid(sheet)[bot.sheet_row][2] == "(14_Grifo Sur) -- FE07-35196"
+    assert [(r.origin, r.state, r.occurrence, r.sheet_row) for r in after_first] == [
+        ("bot", "gone", 1, bot.sheet_row),
+        ("owner", "present", 1, bot.sheet_row),
+    ]
+    owner = after_first[1]
+    assert (owner.concept, owner.expense_id) == ("(14_Grifo Sur) -- FE07-35196", expense_id)
+    assert (owner.parsed_nn, owner.parsed_name, owner.parsed_doc) == (14, "Grifo Sur", "FE07-35196")
+
+    second = await _sync(db_pool, sheet)
+    assert (second.added, second.gone, second.skipped) == (0, [], False)
+    assert [(r.origin, r.state) for r in await _rows(db_pool)] == [
+        ("bot", "gone"),
+        ("owner", "present"),
+    ]
+    assert len(sheet.writes) == writes_before
+
+
 async def test_sync_is_refused_while_the_book_is_being_filed(db_pool: Pool) -> None:
     """R-9.16: with the exclusive filing lock held, the owner sync raises BookLocked and writes nothing."""
     sheet = FakeSheet()
