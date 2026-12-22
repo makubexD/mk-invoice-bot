@@ -4,21 +4,26 @@ from __future__ import annotations
 
 import argparse
 import re
+import typing
 from pathlib import Path
 
 import pytest
+import yaml
 
-from invoicebot import states
+from invoicebot import modules, states
 from invoicebot.cli import _parser
+from invoicebot.config.models import Sink
 
 ROOT = Path(__file__).resolve().parents[2]
 ARCHITECTURE = ROOT / "docs" / "architecture.md"
+PLATFORM_MAP = ROOT / "docs" / "platform-map.md"
+EXAMPLE_CONFIG = ROOT / "config" / "example.yaml"
 _MERMAID_OPEN = "```mermaid"
 _FENCE = "```"
 _EXCLUDED_PACKAGES = frozenset({"events"})
 _SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 _LINK = re.compile(r"\]\(([^)\s]+)\)")
-_DOC_LINKS = ("README.md", "docs/architecture.md", "deploy/README.md")
+_DOC_LINKS = ("README.md", "docs/architecture.md", "docs/platform-map.md", "deploy/README.md")
 
 
 def _mermaid_blocks(text: str) -> list[str]:
@@ -49,6 +54,11 @@ def _first_block(text: str, marker: str) -> str:
 def _names_whole_word(text: str, names: list[str]) -> list[str]:
     """Return the names missing from ``text`` as a whole word."""
     return [name for name in names if re.search(rf"\b{re.escape(name)}\b", text) is None]
+
+
+def _table_cell_names_missing(text: str, names: list[str]) -> list[str]:
+    """Return the names not present as a backticked table cell in ``text``."""
+    return [name for name in names if re.search(rf"\|\s*`{re.escape(name)}`\s*\|", text) is None]
 
 
 def _has_node(body: str, name: str) -> bool:
@@ -110,6 +120,51 @@ def test_readme_lists_every_cli_command() -> None:
     assert names, "invoicebot has no subcommands"
     missing = [name for name in names if f"invoicebot {name}" not in text]
     assert not missing, f"commands missing from README.md: {missing}"
+
+
+def _flow_keys() -> list[str]:
+    """Return the flow keys under ``flows:`` in the example config."""
+    data = yaml.safe_load(EXAMPLE_CONFIG.read_text(encoding="utf-8"))
+    return sorted(data["flows"])
+
+
+def _sink_kinds() -> list[str]:
+    """Return the ``kind`` literals of the sink discriminated union."""
+    annotated = typing.get_args(Sink.__value__)[0]
+    kinds: list[str] = []
+    for model in typing.get_args(annotated):
+        kinds.extend(typing.get_args(model.model_fields["kind"].annotation))
+    return sorted(kinds)
+
+
+def test_platform_map_names_every_module() -> None:
+    """D161 the platform map names every module in ``invoicebot.modules.AVAILABLE``."""
+    text = PLATFORM_MAP.read_text(encoding="utf-8")
+    names = sorted(modules.AVAILABLE)
+
+    assert names, "invoicebot.modules.AVAILABLE is empty"
+    missing = _table_cell_names_missing(text, names)
+    assert not missing, f"modules missing from platform-map.md: {missing}"
+
+
+def test_platform_map_names_every_flow() -> None:
+    """D161 the platform map names every flow key under ``flows:`` in ``config/example.yaml``."""
+    text = PLATFORM_MAP.read_text(encoding="utf-8")
+    names = _flow_keys()
+
+    assert names, "config/example.yaml has no flows"
+    missing = _table_cell_names_missing(text, names)
+    assert not missing, f"flows missing from platform-map.md: {missing}"
+
+
+def test_platform_map_names_every_sink_kind() -> None:
+    """D161 the platform map names every sink kind of the sink discriminated union."""
+    text = PLATFORM_MAP.read_text(encoding="utf-8")
+    names = _sink_kinds()
+
+    assert names, "no sink kinds found in invoicebot.config.models.Sink"
+    missing = _table_cell_names_missing(text, names)
+    assert not missing, f"sink kinds missing from platform-map.md: {missing}"
 
 
 @pytest.mark.parametrize("doc", _DOC_LINKS)

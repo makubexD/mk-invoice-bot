@@ -535,5 +535,7 @@ sequenceDiagram
     User->>Bot: /pagado later links the payment (R-7.12)
 ```
 
+See [platform-map.md](platform-map.md) for all flows, modules, sinks and the known gaps.
+
 A third flow, `personal_dni`, takes boletas issued to the owner's DNI: it
 fetches nothing and writes only a Sheets row (D143, D144).

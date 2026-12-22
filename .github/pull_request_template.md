@@ -6,6 +6,10 @@
 
 <!-- The test command and its result, or why none applies. -->
 
+## Platform map
+
+<!-- Changed a flow, module or sink? Update docs/platform-map.md. Otherwise write: n/a. -->
+
 ## Review
 
 <!-- Keep exactly one line, so reports can group merged PRs by review tier. -->
