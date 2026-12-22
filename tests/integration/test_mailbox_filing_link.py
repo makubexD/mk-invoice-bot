@@ -507,6 +507,152 @@ async def test_rerun_of_a_lone_follower_holds_it_instead_of_appending_a_row(db_p
     assert await _book_logs(db_pool, second_batch) == []
 
 
+async def test_bare_pendiente_link_holds_follower_in_later_batch(db_pool: Pool) -> None:
+    """R-9.16: a linked row whose concept is only docs still holds a later batch with its follower."""
+    run_id = uuid.uuid4()
+    first_batch = uuid.uuid4()
+    second_batch = uuid.uuid4()
+    mailbox, reader, ids = _group_batch(
+        [("m-one", "FE07-35196", "100.00", _RUC), ("m-two", "FE07-35199", "20.00", _RUC)]
+    )
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+    sheet.seed(
+        _BOOK.spreadsheet_id, _BOOK.tab, 7, [*_PENDING_ROW[:2], "FACTURA PENDIENTE", *_PENDING_ROW[3:]]
+    )
+    first = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, first_batch, ids, apply=True),
+    )
+    assert first == [Outcome("m-one", "filed", "ok"), Outcome("m-two", "filed", "ok")]
+    assert sheet.writes == [
+        (_BOOK.spreadsheet_id, _BOOK.tab, 7, "C", ("FE07-35196, FE07-35199",)),
+    ]
+    async with db_pool.connection() as conn, conn.transaction():
+        await conn.execute(
+            "DELETE FROM mailbox_filing_log WHERE message_id = %s AND kind = 'book'",
+            ("m-two",),
+        )
+    writes_before = list(sheet.writes)
+
+    second = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, second_batch, ["m-two"], apply=True),
+    )
+
+    assert second == [Outcome("m-two", "skipped", "linked group partly filed: needs human")]
+    assert sheet.writes == writes_before
+    assert await _book_logs(db_pool, second_batch) == []
+
+
+def _insert_row_above(sheet: FakeSheet, row: int) -> None:
+    """Shift every seeded row at ``row`` or below down by one, as inserting a sheet row does."""
+    grid = sheet.grid[(_BOOK.spreadsheet_id, _BOOK.tab)]
+    shifted = {number + 1 if number >= row else number: cells for number, cells in grid.items()}
+    grid.clear()
+    grid.update(shifted)
+
+
+async def test_row_inserted_above_the_linked_row_still_holds_follower(db_pool: Pool) -> None:
+    """R-9.16: a row inserted above the linked row does not stop it from holding the later follower."""
+    run_id = uuid.uuid4()
+    first_batch = uuid.uuid4()
+    second_batch = uuid.uuid4()
+    mailbox, reader, ids = _group_batch(
+        [("m-one", "FE07-35196", "100.00", _RUC), ("m-two", "FE07-35199", "20.00", _RUC)]
+    )
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+    sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, _pending())
+    first = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, first_batch, ids, apply=True),
+    )
+    assert first == [Outcome("m-one", "filed", "ok"), Outcome("m-two", "filed", "ok")]
+    _insert_row_above(sheet, 7)
+    async with db_pool.connection() as conn, conn.transaction():
+        await conn.execute(
+            "DELETE FROM mailbox_filing_log WHERE message_id = %s AND kind = 'book'",
+            ("m-two",),
+        )
+    writes_before = list(sheet.writes)
+
+    second = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, second_batch, ["m-two"], apply=True),
+    )
+
+    assert second == [Outcome("m-two", "skipped", "linked group partly filed: needs human")]
+    assert sheet.writes == writes_before
+    assert await _book_logs(db_pool, second_batch) == []
+
+
+async def test_follower_with_same_doc_other_sheet_code_is_not_held(db_pool: Pool) -> None:
+    """R-9.16: a follower whose doc matches a linked doc on another sheet code is not held."""
+    run_id = uuid.uuid4()
+    first_batch = uuid.uuid4()
+    second_run = uuid.uuid4()
+    second_batch = uuid.uuid4()
+    mailbox, reader, ids = _group_batch(
+        [("m-one", "FE07-35196", "100.00", _RUC), ("m-two", "FE07-35199", "20.00", _RUC)]
+    )
+    await _scan(db_pool, run_id, mailbox, reader)
+    sheet = FakeSheet()
+    sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, _pending())
+    await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(FakeFolders("root"), sheet),
+        _run(run_id, first_batch, ids, apply=True),
+    )
+    xml = _xml("m-usd")
+    usd_mailbox = _mailbox([_invoice_message("m-usd", xml_data=xml)])
+    usd_reader = _FakeReader(
+        {
+            xml: FileText(
+                "",
+                doc="FE07-35199",
+                issuer=_RUC,
+                kind="factura",
+                total=Decimal("20.00"),
+                currency="USD",
+                buyer=_RUC,
+            )
+        }
+    )
+    await _scan(db_pool, second_run, usd_mailbox, usd_reader)
+
+    second = await file_batch(
+        db_pool,
+        _source(usd_mailbox, usd_reader),
+        _target(FakeFolders("root"), sheet),
+        _run(second_run, second_batch, ["m-usd"], apply=True),
+    )
+
+    assert second == [Outcome("m-usd", "filed", "ok")]
+    spreadsheet_id, tab, row, first_col, values = sheet.writes[-1]
+    assert (spreadsheet_id, tab, row, first_col) == (_BOOK.spreadsheet_id, _BOOK.tab, 8, "A")
+    assert list(values) == [
+        "BCP $",
+        "04/11/2026",
+        "(20000000001) -- FE07-35199",
+        None,
+        None,
+        None,
+        Decimal("20.00"),
+    ]
+
+
 async def test_group_dry_run_reports_leader_and_follower_reasons(db_pool: Pool) -> None:
     """R-9.16: the group dry run shows the combined sum for the leader and the leader doc for the follower."""
     run_id = uuid.uuid4()
@@ -646,7 +792,7 @@ async def test_leader_row_changed_reports_leader_filed_and_leaves_follower_unlin
 
     assert outcomes == [
         Outcome("m-one", "filed", "file filed; book row changed: run again"),
-        Outcome("m-two", "skipped", "linked invoice not filed"),
+        Outcome("m-two", "filed", "file filed; linked invoice not filed: run again"),
     ]
     assert sheet.writes == []
     rows = await _log_rows(db_pool, batch_id)
@@ -731,7 +877,7 @@ async def test_interrupted_leader_link_holds_the_remaining_member(db_pool: Pool)
 
     assert first == [
         Outcome("m-one", "failed", "StorageUnavailable"),
-        Outcome("m-two", "skipped", "linked invoice not filed"),
+        Outcome("m-two", "filed", "file filed; linked invoice not filed: run again"),
     ]
     assert sheet.writes == []
     assert [(row[0], row[1], row[9]) for row in await _log_rows(db_pool, batch_id)] == [
