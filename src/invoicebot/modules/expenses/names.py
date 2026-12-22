@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -21,6 +22,12 @@ _OVERSIZED_NN_PREFIX: Final = re.compile(r"^\d{4,}_")
 _SHORT_NAME_MAX: Final = 40
 _LABEL_MAX: Final = 20
 _CONCEPT: Final = re.compile(r"^\s*\((\d{1,3})_([^)]+)\)\s*(?:--\s*(.*))?$")
+#: The tail a book concept carries while its invoice is missing.
+PENDING_TAIL: Final = "FACTURA PENDIENTE"
+#: The pending mark in a book concept, with the separators before it and a closing ``)`` after it.
+PENDING_MARK: Final = re.compile(
+    r"(?<![\s\-_(])[\s\-_(]*(?<![^\W_])(?:FACTURA\s+)?PENDIENTE(?!\w)\)?", re.IGNORECASE
+)
 _DATE_TEXT: Final = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
 _PAIR_FORMS: Final = (
     re.compile(r"^G-(\d{4})-(\d{1,2})-(\d{1,3})$"),
@@ -107,10 +114,20 @@ def concept(folder: str, invoice_state: InvoiceState, doc: str | None) -> str:
     if invoice_state == "filed":
         tail = doc or ""
     elif invoice_state == "missing":
-        tail = "FACTURA PENDIENTE"
+        tail = PENDING_TAIL
     else:
         tail = "SIN FACTURA"
     return f"({folder}) -- {tail}"
+
+
+def linked_concept(old: str, docs: Sequence[str]) -> str:
+    """Return ``old`` with its pending mark replaced by the sorted ``docs`` of its link (R-9.16)."""
+    found = PENDING_MARK.search(old)
+    if found is None:
+        return old
+    tail = f" -- {', '.join(sorted(docs))}"
+    closing = ")" if found.group(0).endswith(")") else ""
+    return f"{old[: found.start()]}{tail}{closing}{old[found.end() :]}"
 
 
 def parse_concept(text: str) -> ParsedConcept | None:

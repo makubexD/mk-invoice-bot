@@ -9,8 +9,8 @@ from __future__ import annotations
 import logging
 import uuid
 from collections import Counter
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from typing import Any, Literal, Protocol
 
@@ -34,6 +34,12 @@ from invoicebot.modules.expenses.mailbox_dry_run import (
     load_inventory,
     read_mail,
 )
+from invoicebot.modules.expenses.mailbox_filing_link import (
+    BookLine,
+    InvoiceGroup,
+    LinkDecision,
+    decide,
+)
 from invoicebot.modules.expenses.mailbox_filing_plan import (
     BookCells,
     FilePlan,
@@ -46,6 +52,8 @@ logger = logging.getLogger(__name__)
 
 #: The seven book columns the bot writes, A to G.
 _BOOK_COLUMNS = 7
+#: The concept column of the book, C.
+_CONCEPT_INDEX = 2
 #: The HTTP status of a file that is already gone from Drive.
 _NOT_FOUND = 404
 #: Errors that stop the whole batch: the database stays down instead of becoming a failed outcome.
@@ -70,8 +78,8 @@ RETURNING id
 """
 _INSERT_BOOK_INTENT_SQL = """
 INSERT INTO mailbox_filing_log
-    (batch_id, run_id, message_id, kind, name, spreadsheet_id, tab, cells, state)
-VALUES (%s, %s, %s, 'book', %s, %s, %s, %s, 'intent')
+    (batch_id, run_id, message_id, kind, name, spreadsheet_id, tab, cells, previous_cells, state)
+VALUES (%s, %s, %s, 'book', %s, %s, %s, %s, %s, 'intent')
 ON CONFLICT (message_id, kind, name) WHERE state <> 'undone' DO NOTHING
 RETURNING id
 """
@@ -85,6 +93,20 @@ UPDATE mailbox_filing_log
 SET state = 'done', sheet_row = %s, done_at = now()
 WHERE id = %s
 """
+_INSERT_BOOK_FOLLOWER_SQL = """
+INSERT INTO mailbox_filing_log
+    (batch_id, run_id, message_id, kind, name, spreadsheet_id, tab, cells, previous_cells, sheet_row,
+     state, done_at)
+VALUES (%s, %s, %s, 'book', %s, %s, %s, NULL, NULL, %s, 'done', now())
+ON CONFLICT (message_id, kind, name) WHERE state <> 'undone' DO NOTHING
+RETURNING id
+"""
+_LINKED_BOOK_SQL = """
+SELECT 1 FROM mailbox_filing_log
+WHERE message_id = %s AND kind = 'book' AND name = %s AND state IN ('done', 'intent')
+  AND (previous_cells IS NOT NULL OR (cells IS NULL AND sheet_row IS NOT NULL))
+LIMIT 1
+"""
 _SELECT_BATCH_SQL = """
 SELECT l.id, l.message_id, l.kind, l.drive_file_id, l.spreadsheet_id, l.tab, l.sheet_row, l.cells, l.state,
        l.folder,
@@ -92,7 +114,8 @@ SELECT l.id, l.message_id, l.kind, l.drive_file_id, l.spreadsheet_id, l.tab, l.s
         FROM mailbox_dry_run d
         WHERE d.run_id = l.run_id AND d.message_id = l.message_id
           AND d.proposed_name = l.name AND d.status = 'ok'
-        LIMIT 1)
+        LIMIT 1),
+       l.previous_cells
 FROM mailbox_filing_log l
 WHERE l.batch_id = %s AND l.state IN ('done', 'intent')
 ORDER BY l.id DESC
@@ -197,6 +220,11 @@ class _Batch:
     run: FilingRun
     stored: Sequence[Row]
     inventory: Sequence[InventoryEntry]
+    book_lines: tuple[BookLine, ...] = ()
+    decisions: Mapping[FilePlan, LinkDecision] = field(default_factory=dict)
+    followers: Mapping[FilePlan, int] = field(default_factory=dict)
+    holds: Mapping[FilePlan, str] = field(default_factory=dict)
+    link_totals: Mapping[FilePlan, Decimal] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -214,6 +242,7 @@ class _LogRow:
     state: str
     folder: str | None
     planned_folder: str | None
+    previous_cells: list[Any] | None
 
 
 def _segments(folder: str | None) -> list[str]:
@@ -271,7 +300,12 @@ async def _insert_file_intent(batch: _Batch, plan: FilePlan) -> int | None:
     return None if found is None else int(found[0])
 
 
-async def _insert_book_intent(batch: _Batch, plan: FilePlan, cells: BookCells) -> int | None:
+async def _insert_book_intent(
+    batch: _Batch,
+    plan: FilePlan,
+    cells: Sequence[Cell],
+    previous_cells: Sequence[Cell] | None = None,
+) -> int | None:
     async with batch.pool.connection() as conn, conn.transaction():
         cur = await conn.execute(
             _INSERT_BOOK_INTENT_SQL,
@@ -282,11 +316,39 @@ async def _insert_book_intent(batch: _Batch, plan: FilePlan, cells: BookCells) -
                 plan.name,
                 batch.target.book.spreadsheet_id,
                 batch.target.book.tab,
-                Jsonb(_cells_json(cells.cells())),
+                Jsonb(_cells_json(cells)),
+                None if previous_cells is None else Jsonb(_cells_json(previous_cells)),
             ),
         )
         found = await cur.fetchone()
     return None if found is None else int(found[0])
+
+
+async def _insert_book_follower(batch: _Batch, plan: FilePlan, row: int) -> int | None:
+    """Store a done follower book log row that points at its leader's linked row (R-9.16)."""
+    async with batch.pool.connection() as conn, conn.transaction():
+        cur = await conn.execute(
+            _INSERT_BOOK_FOLLOWER_SQL,
+            (
+                batch.run.batch_id,
+                batch.run.run_id,
+                plan.message_id,
+                plan.name,
+                batch.target.book.spreadsheet_id,
+                batch.target.book.tab,
+                row,
+            ),
+        )
+        found = await cur.fetchone()
+    return None if found is None else int(found[0])
+
+
+async def _is_linked_book(pool: AsyncConnectionPool[AsyncConnection[Any]], plan: FilePlan) -> bool:
+    """Return whether ``plan`` already has a done or interrupted book log row from a link (R-9.16)."""
+    async with pool.connection() as conn:
+        cur = await conn.execute(_LINKED_BOOK_SQL, (plan.message_id, plan.name))
+        found = await cur.fetchone()
+    return found is not None
 
 
 async def _recover_file_intent(batch: _Batch, plan: FilePlan, log_id: int, target_folder: str | None) -> None:
@@ -346,11 +408,247 @@ async def _file_drive(batch: _Batch, plan: FilePlan, files: Sequence[MailAttachm
     return True
 
 
-async def _file_book(batch: _Batch, plan: FilePlan, cells: BookCells) -> bool:
-    """Store the intent row, append the row to the book under ``BOOK_LOCK`` and mark it done."""
-    log_id = await _insert_book_intent(batch, plan, cells)
+type _BookWrite = Literal["filed", "already filed", "row changed", "leader not filed"]
+type _GroupKey = tuple[str, Literal["PEN", "USD"], str]
+
+#: The skip reason of a group member when a sibling was already filed as a linked group (R-9.16).
+_PARTLY_LINKED = "linked group partly filed: needs human"
+
+
+def _book_total(cells: BookCells) -> Decimal | None:
+    return cells.out_pen if cells.out_pen is not None else cells.out_usd
+
+
+def _invoice_group(cells: BookCells) -> InvoiceGroup | None:
+    total = _book_total(cells)
+    if total is None:
+        return None
+    currency: Literal["PEN", "USD"] = "PEN" if cells.out_pen is not None else "USD"
+    return InvoiceGroup(cells.sheet_code, currency, (cells.doc,), total, cells.received)
+
+
+def _group_key(book: BookCells | None) -> _GroupKey | None:
+    if book is None:
+        return None
+    if book.out_pen is not None:
+        return (book.issuer, "PEN", book.sheet_code)
+    if book.out_usd is not None:
+        return (book.issuer, "USD", book.sheet_code)
+    return None
+
+
+def _group_plans(plans: Sequence[FilePlan]) -> dict[_GroupKey, list[FilePlan]]:
+    """Group the planned invoices by issuer, currency and account, keeping run order (R-9.16)."""
+    groups: dict[_GroupKey, list[FilePlan]] = {}
+    for plan in plans:
+        key = _group_key(plan.book)
+        if key is not None:
+            groups.setdefault(key, []).append(plan)
+    return groups
+
+
+def _combined_group(plans: Sequence[FilePlan], key: _GroupKey) -> InvoiceGroup:
+    """Build the one invoice group made of every plan of a same-issuer group (R-9.16)."""
+    groups = [_invoice_group(plan.book) for plan in plans if plan.book is not None]
+    present = [group for group in groups if group is not None]
+    if not present or len(present) != len(plans):
+        raise ValueError("a grouped invoice needs book cells with a total")
+    return InvoiceGroup(
+        key[2],
+        key[1],
+        tuple(doc for group in present for doc in group.docs),
+        sum((group.total for group in present), Decimal("0")),
+        max(group.received for group in present),
+    )
+
+
+def _seven_cells(cells: Sequence[Cell]) -> list[Cell]:
+    return [*cells[:_BOOK_COLUMNS], *([None] * max(0, _BOOK_COLUMNS - len(cells)))]
+
+
+def _cells_with_concept(cells: Sequence[Cell], concept: str) -> list[Cell]:
+    after = _seven_cells(cells)
+    after[_CONCEPT_INDEX] = concept
+    return after
+
+
+def _link_reason(decision: LinkDecision, total: Decimal | None) -> str:
+    return (
+        f"link row {decision.row}: {decision.old_concept} -> {decision.new_concept}; "
+        f"total check {total} vs {decision.row_amount}"
+    )
+
+
+def _human_outcome(plan: FilePlan, decision: LinkDecision | None) -> Outcome | None:
+    if decision is None or decision.kind != "human":
+        return None
+    return Outcome(plan.message_id, "skipped", f"needs human: {decision.candidates} pending rows match")
+
+
+async def _read_book_lines(batch: _Batch) -> tuple[BookLine, ...]:
+    settings = batch.target.book
+    rows = await batch.target.sheets.read(
+        settings.spreadsheet_id, settings.tab, settings.first_row, None, "A", book.LAST_SCANNED_COL
+    )
+    return tuple(BookLine(settings.first_row + index, tuple(cells)) for index, cells in enumerate(rows))
+
+
+@dataclass
+class _LinkDraft:
+    """Decisions, followers, holds and taken rows gathered while planning one batch (R-9.16)."""
+
+    decisions: dict[FilePlan, LinkDecision] = field(default_factory=dict)
+    followers: dict[FilePlan, int] = field(default_factory=dict)
+    holds: dict[FilePlan, str] = field(default_factory=dict)
+    totals: dict[FilePlan, Decimal] = field(default_factory=dict)
+    taken: set[int] = field(default_factory=set)
+
+
+def _record_link(draft: _LinkDraft, plan: FilePlan, total: Decimal, decision: LinkDecision) -> None:
+    draft.totals[plan] = total
+    if decision.row is not None:
+        draft.taken.add(decision.row)
+
+
+def _decide_one(draft: _LinkDraft, plan: FilePlan, lines: Sequence[BookLine]) -> None:
+    """Decide one invoice alone against the pending rows not yet taken (R-9.16)."""
+    if plan.book is None:
+        return
+    group = _invoice_group(plan.book)
+    if group is None:
+        return
+    decision = decide(group, lines, frozenset(draft.taken))
+    draft.decisions[plan] = decision
+    if decision.kind == "link":
+        _record_link(draft, plan, group.total, decision)
+
+
+def _decide_group(
+    draft: _LinkDraft, plans: Sequence[FilePlan], key: _GroupKey, lines: Sequence[BookLine]
+) -> None:
+    """Decide a multi-invoice group as one sum, falling back to each invoice alone (R-9.16)."""
+    group = _combined_group(plans, key)
+    decision = decide(group, lines, frozenset(draft.taken))
+    if decision.kind == "human":
+        for plan in plans:
+            draft.decisions[plan] = decision
+    elif decision.kind == "link":
+        leader = plans[0]
+        draft.decisions[leader] = decision
+        _record_link(draft, leader, group.total, decision)
+        if decision.row is not None:
+            for plan in plans[1:]:
+                draft.followers[plan] = decision.row
+    else:
+        for plan in plans:
+            _decide_one(draft, plan, lines)
+
+
+async def _split_group(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], members: Sequence[FilePlan]
+) -> tuple[list[FilePlan], bool]:
+    """Return the group's plans still to file and whether a sibling may already hold a link (R-9.16).
+
+    A member whose book log row is ``intent`` may end a link write that was interrupted, so in a
+    multi-invoice group it holds the remaining members like a done linked member does.
+    """
+    pending: list[FilePlan] = []
+    partly_linked = False
+    for plan in members:
+        state = await _log_state(pool, plan, "book")
+        if state in ("done", "intent"):
+            if await _is_linked_book(pool, plan):
+                partly_linked = True
+            continue
+        pending.append(plan)
+    return pending, partly_linked
+
+
+async def _plan_decisions(batch: _Batch, plans: Sequence[FilePlan], lines: Sequence[BookLine]) -> _LinkDraft:
+    """Decide the pending-row link of each invoice group, never linking one row twice (R-9.16)."""
+    draft = _LinkDraft()
+    for key, members in _group_plans(plans).items():
+        pending, partly_linked = await _split_group(batch.pool, members)
+        if partly_linked:
+            for plan in pending:
+                draft.holds[plan] = _PARTLY_LINKED
+        elif len(pending) == 1:
+            _decide_one(draft, pending[0], lines)
+        elif pending:
+            _decide_group(draft, pending, key, lines)
+    return draft
+
+
+async def _file_book_link(batch: _Batch, plan: FilePlan, decision: LinkDecision) -> _BookWrite:
+    """Log the linked cells, re-read the row under ``BOOK_LOCK`` and rewrite column C only if unchanged."""
+    row = decision.row
+    new_concept = decision.new_concept
+    if row is None or new_concept is None:
+        raise ValueError("a link decision needs its row and concept")
+    line = next((item for item in batch.book_lines if item.row == row), None)
+    if line is None:
+        raise ValueError(f"book row {row} was not read")
+    before = _seven_cells(line.cells)
+    after = _cells_with_concept(before, new_concept)
+    log_id = await _insert_book_intent(batch, plan, after, previous_cells=before)
     if log_id is None:
-        return False
+        return "already filed"
+    async with book.BOOK_LOCK:
+        rows = await batch.target.sheets.read(
+            batch.target.book.spreadsheet_id,
+            batch.target.book.tab,
+            row,
+            row,
+            "A",
+            book.LAST_SCANNED_COL,
+        )
+        current = _seven_cells(rows[0]) if rows else _seven_cells(())
+        notes = bool(rows) and _notes_written(rows[0][_BOOK_COLUMNS:])
+        if notes or not _same_cells(before, current):
+            await _mark_undone(batch.pool, log_id)
+            return "row changed"
+        await batch.target.sheets.write(
+            batch.target.book.spreadsheet_id, batch.target.book.tab, row, "C", [new_concept]
+        )
+        async with batch.pool.connection() as conn, conn.transaction():
+            await conn.execute(_MARK_BOOK_DONE_SQL, (row, log_id))
+    return "filed"
+
+
+def _leader_plan(batch: _Batch, row: int) -> FilePlan:
+    """Return the plan of the group leader that linked ``row`` (R-9.16)."""
+    found = next(
+        (
+            plan
+            for plan, decision in batch.decisions.items()
+            if decision.kind == "link" and decision.row == row
+        ),
+        None,
+    )
+    if found is None:
+        raise ValueError(f"no leader plan for book row {row}")
+    return found
+
+
+async def _file_book_follower(batch: _Batch, plan: FilePlan, row: int) -> _BookWrite:
+    """Log a follower's empty book row once its leader's linked row is logged done (R-9.16)."""
+    leader = _leader_plan(batch, row)
+    if await _log_state(batch.pool, leader, "book") != "done":
+        return "leader not filed"
+    inserted = await _insert_book_follower(batch, plan, row)
+    return "filed" if inserted is not None else "already filed"
+
+
+async def _file_book(batch: _Batch, plan: FilePlan, cells: BookCells) -> _BookWrite:
+    """Store the intent row, then link or append the book row under ``BOOK_LOCK`` and mark it done."""
+    if plan in batch.followers:
+        return await _file_book_follower(batch, plan, batch.followers[plan])
+    decision = batch.decisions.get(plan)
+    if decision is not None and decision.kind == "link":
+        return await _file_book_link(batch, plan, decision)
+    log_id = await _insert_book_intent(batch, plan, cells.cells())
+    if log_id is None:
+        return "already filed"
     async with book.BOOK_LOCK:
         row = await book.next_free_row(batch.target.sheets, batch.target.book)
         await batch.target.sheets.write(
@@ -358,21 +656,34 @@ async def _file_book(batch: _Batch, plan: FilePlan, cells: BookCells) -> bool:
         )
         async with batch.pool.connection() as conn, conn.transaction():
             await conn.execute(_MARK_BOOK_DONE_SQL, (row, log_id))
-    return True
+    return "filed"
+
+
+def _book_result_outcome(plan: FilePlan, result: _BookWrite) -> Outcome:
+    """Turn a book write result into the message's outcome (R-9.16)."""
+    if result == "filed":
+        return Outcome(plan.message_id, "filed", plan.book_skip or "ok")
+    if result == "leader not filed":
+        return Outcome(plan.message_id, "skipped", "linked invoice not filed")
+    reason = "row changed" if result == "row changed" else "already filed"
+    return Outcome(plan.message_id, "skipped", reason)
 
 
 async def _file_book_only(batch: _Batch, plan: FilePlan, cells: BookCells) -> Outcome:
     """Finish a message whose file is logged done, filing only the missing book row (R-9.16)."""
     book_state = await _log_state(batch.pool, plan, "book")
-    if book_state == "intent":
-        return Outcome(plan.message_id, "skipped", "interrupted")
-    if book_state == "done":
-        return Outcome(plan.message_id, "skipped", "already filed")
+    if book_state in ("intent", "done"):
+        reason = "interrupted" if book_state == "intent" else "already filed"
+        return Outcome(plan.message_id, "skipped", reason)
+    decision = batch.decisions.get(plan)
+    if (hold := batch.holds.get(plan)) is not None:
+        return Outcome(plan.message_id, "skipped", hold)
+    if (human := _human_outcome(plan, decision)) is not None:
+        return human
     if not batch.run.apply:
-        return Outcome(plan.message_id, "would-file", "book row")
-    if not await _file_book(batch, plan, cells):
-        return Outcome(plan.message_id, "skipped", "already filed")
-    return Outcome(plan.message_id, "filed", plan.book_skip or "ok")
+        reason = _dry_run_book_reason(batch, plan, decision, "book row")
+        return Outcome(plan.message_id, "would-file", reason)
+    return _book_result_outcome(plan, await _file_book(batch, plan, cells))
 
 
 async def _after_file_done(batch: _Batch, plan: FilePlan) -> Outcome:
@@ -382,22 +693,63 @@ async def _after_file_done(batch: _Batch, plan: FilePlan) -> Outcome:
     return await _file_book_only(batch, plan, plan.book)
 
 
-async def _file_new(batch: _Batch, plan: FilePlan, files: Sequence[MailAttachment]) -> Outcome:
-    """File a message with no live file log row: check existence, then write file and book (R-9.16)."""
-    folder_id = await _existing_folder(batch.target.filer, batch.target.root_folder_id, plan.folder)
-    if folder_id is not None and await batch.target.filer.child(folder_id, plan.name) is not None:
-        return Outcome(plan.message_id, "skipped", "exists")
-    if not batch.run.apply:
-        reason = "file and book row" if plan.book is not None else "file"
-        return Outcome(plan.message_id, "would-file", reason)
+def _follower_reason(batch: _Batch, plan: FilePlan) -> str | None:
+    """Return the dry-run reason of a follower plan, or None when it is not a follower (R-9.16)."""
+    row = batch.followers.get(plan)
+    if row is None:
+        return None
+    leader = _leader_plan(batch, row)
+    if leader.book is None:
+        raise ValueError("a follower leader needs book cells")
+    return f"link row {row} with {leader.book.doc}: no write"
+
+
+def _dry_run_book_reason(batch: _Batch, plan: FilePlan, decision: LinkDecision | None, default: str) -> str:
+    """Return the dry-run reason of a plan's book work: follower, link or ``default`` (R-9.16)."""
+    follower = _follower_reason(batch, plan)
+    if follower is not None:
+        return follower
+    if decision is not None and decision.kind == "link":
+        return _link_reason(decision, batch.link_totals.get(plan))
+    return default
+
+
+def _would_file_reason(batch: _Batch, plan: FilePlan, decision: LinkDecision | None) -> str:
+    default = "file and book row" if plan.book is not None else "file"
+    return _dry_run_book_reason(batch, plan, decision, default)
+
+
+async def _write_new(batch: _Batch, plan: FilePlan, files: Sequence[MailAttachment]) -> Outcome:
+    """File the Drive file and then its book row or link, reporting each refused write (R-9.16)."""
     written = await _file_drive(batch, plan, files)
     if isinstance(written, Outcome):
         return written
     if not written:
         return Outcome(plan.message_id, "skipped", "already filed")
-    if plan.book is not None and not await _file_book(batch, plan, plan.book):
-        return Outcome(plan.message_id, "filed", "book row already filed")
+    if plan.book is not None:
+        result = await _file_book(batch, plan, plan.book)
+        if result == "row changed":
+            return Outcome(plan.message_id, "skipped", "row changed")
+        if result == "leader not filed":
+            return Outcome(plan.message_id, "skipped", "linked invoice not filed")
+        if result == "already filed":
+            return Outcome(plan.message_id, "filed", "book row already filed")
     return Outcome(plan.message_id, "filed", plan.book_skip or "ok")
+
+
+async def _file_new(batch: _Batch, plan: FilePlan, files: Sequence[MailAttachment]) -> Outcome:
+    """File a message with no live file log row: check existence, then write file and book (R-9.16)."""
+    decision = batch.decisions.get(plan)
+    if (hold := batch.holds.get(plan)) is not None:
+        return Outcome(plan.message_id, "skipped", hold)
+    if (human := _human_outcome(plan, decision)) is not None:
+        return human
+    folder_id = await _existing_folder(batch.target.filer, batch.target.root_folder_id, plan.folder)
+    if folder_id is not None and await batch.target.filer.child(folder_id, plan.name) is not None:
+        return Outcome(plan.message_id, "skipped", "exists")
+    if not batch.run.apply:
+        return Outcome(plan.message_id, "would-file", _would_file_reason(batch, plan, decision))
+    return await _write_new(batch, plan, files)
 
 
 async def _file_one(batch: _Batch, plan: FilePlan, files: Sequence[MailAttachment]) -> Outcome:
@@ -420,7 +772,16 @@ async def _file_plan(batch: _Batch, plan: FilePlan, files: Sequence[MailAttachme
         return Outcome(plan.message_id, "failed", type(err).__name__)
 
 
-async def _file_message(batch: _Batch, message_id: str, head: MailboxHead | None) -> list[Outcome]:
+@dataclass(frozen=True)
+class _Planned:
+    """One plan ready to file with the message's attachments (R-9.16)."""
+
+    plan: FilePlan
+    files: Sequence[MailAttachment]
+
+
+async def _plan_message(batch: _Batch, message_id: str, head: MailboxHead | None) -> list[Outcome | _Planned]:
+    """Read and plan one message, reporting a refused or failed one as its outcome (R-9.16)."""
     if head is None:
         return [Outcome(message_id, "refused", "gone")]
     try:
@@ -442,7 +803,7 @@ async def _file_message(batch: _Batch, message_id: str, head: MailboxHead | None
         plans = plan_message(message_id, batch.stored, mail.rows, batch.target.accounts)
     except Refused as err:
         return [Outcome(message_id, "refused", err.reason)]
-    return [await _file_plan(batch, plan, mail.files) for plan in plans]
+    return [_Planned(plan, mail.files) for plan in plans]
 
 
 def _log_batch(outcomes: Sequence[Outcome]) -> None:
@@ -474,9 +835,27 @@ async def file_batch(
         inventory = await load_inventory(conn)
     heads = {head.id: head for head in await source.mailbox.search("", SEARCH_TOP)}
     batch = _Batch(pool, source, target, run, stored, inventory)
-    outcomes: list[Outcome] = []
+    entries: list[Outcome | _Planned] = []
     for message_id in run.message_ids:
-        outcomes.extend(await _file_message(batch, message_id, heads.get(message_id)))
+        entries.extend(await _plan_message(batch, message_id, heads.get(message_id)))
+    planned = [entry.plan for entry in entries if isinstance(entry, _Planned)]
+    if any(plan.book is not None for plan in planned):
+        lines = await _read_book_lines(batch)
+        draft = await _plan_decisions(batch, planned, lines)
+        batch = replace(
+            batch,
+            book_lines=lines,
+            decisions=draft.decisions,
+            followers=draft.followers,
+            holds=draft.holds,
+            link_totals=draft.totals,
+        )
+    outcomes: list[Outcome] = []
+    for entry in entries:
+        if isinstance(entry, Outcome):
+            outcomes.append(entry)
+        else:
+            outcomes.append(await _file_plan(batch, entry.plan, entry.files))
     _log_batch(outcomes)
     return outcomes
 
@@ -496,6 +875,7 @@ async def _load_batch_rows(conn: AsyncConnection[Any], batch_id: uuid.UUID) -> l
             state=found[8],
             folder=found[9],
             planned_folder=found[10],
+            previous_cells=found[11],
         )
         for found in await cur.fetchall()
     ]
@@ -564,12 +944,19 @@ async def _undo_file(
     return UndoOutcome(row.message_id, "file", "undone", "ok")
 
 
+def _is_follower(row: _LogRow) -> bool:
+    """Return whether ``row`` is a follower book log row of a link (R-9.16)."""
+    return row.cells is None and row.previous_cells is None and row.sheet_row is not None
+
+
 async def _undo_book(
     pool: AsyncConnectionPool[AsyncConnection[Any]],
     target: UndoTarget,
     row: _LogRow,
     apply: bool,
 ) -> UndoOutcome:
+    if _is_follower(row):
+        return UndoOutcome(row.message_id, "book", "skipped", "linked")
     if row.spreadsheet_id is None or row.tab is None or row.sheet_row is None or row.cells is None:
         return UndoOutcome(row.message_id, "book", "skipped", "edited")
     if row.spreadsheet_id != target.book.spreadsheet_id or row.tab != target.book.tab:
@@ -584,9 +971,46 @@ async def _undo_book(
     if not apply:
         return UndoOutcome(row.message_id, "book", "would-undo", "ok")
     async with book.BOOK_LOCK:
-        await target.sheets.write(row.spreadsheet_id, row.tab, row.sheet_row, "A", [None] * _BOOK_COLUMNS)
+        if row.previous_cells is None:
+            await target.sheets.write(row.spreadsheet_id, row.tab, row.sheet_row, "A", [None] * _BOOK_COLUMNS)
+        else:
+            # A link changed column C only; the logged amounts are text, so only the concept goes back.
+            await target.sheets.write(
+                row.spreadsheet_id, row.tab, row.sheet_row, "C", [row.previous_cells[_CONCEPT_INDEX]]
+            )
         await _mark_undone(pool, row.id)
     return UndoOutcome(row.message_id, "book", "undone", "ok")
+
+
+def _leader_followers(rows: Sequence[_LogRow], leader: _LogRow) -> list[_LogRow]:
+    """Return the follower book log rows that point at ``leader``'s linked row (R-9.16)."""
+    return [
+        row
+        for row in rows
+        if row.id != leader.id
+        and row.kind == "book"
+        and _is_follower(row)
+        and row.sheet_row == leader.sheet_row
+    ]
+
+
+async def _undo_followers(
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    rows: Sequence[_LogRow],
+    leader: _LogRow,
+    outcomes: list[UndoOutcome],
+    positions: dict[int, int],
+) -> None:
+    """Mark the leader's follower log rows undone and report them undone with their leader (R-9.16)."""
+    for follower in _leader_followers(rows, leader):
+        await _mark_undone(pool, follower.id)
+        outcome = UndoOutcome(follower.message_id, "book", "undone", "with leader")
+        position = positions.get(follower.id)
+        if position is None:
+            positions[follower.id] = len(outcomes)
+            outcomes.append(outcome)
+        else:
+            outcomes[position] = outcome
 
 
 async def _undo_row(
@@ -622,23 +1046,28 @@ async def undo_batch(
 ) -> list[UndoOutcome]:
     """Undo the live log rows of ``batch_id`` newest first, or report what ``apply`` false would do.
 
-    A Drive file is trashed and a book row is blanked only when its seven cells still equal the logged
-    values and columns H to K hold no note; an intent row or an edited book row is skipped and left
-    untouched. A file already gone from Drive is skipped ``gone`` and its row marked undone. A Drive
-    or Sheets failure for one row becomes a ``failed`` outcome and the loop goes on; database errors
-    abort. Every log write commits in its own transaction on ``pool`` (R-9.16).
+    A Drive file is trashed and a book row is blanked (or a linked row restored to its previous
+    cells) only when its seven cells still equal the logged values and columns H to K hold no note;
+    an intent row or an edited book row is skipped and left untouched. A follower is skipped
+    ``linked`` and marked undone ``with leader`` when its leader is undone in the same call. A file
+    already gone from Drive is skipped ``gone`` and its row marked undone. A Drive or Sheets failure
+    for one row becomes a ``failed`` outcome and the loop goes on; database errors abort. Every log
+    write commits in its own transaction on ``pool`` (R-9.16).
     """
     async with pool.connection() as conn:
         rows = await _load_batch_rows(conn, batch_id)
     outcomes: list[UndoOutcome] = []
+    positions: dict[int, int] = {}
     for row in rows:
         try:
             outcome = await _undo_row(pool, target, row, apply)
         except _ABORT_ERRORS:
             raise
         except Exception as err:  # port boundary: one row's Drive or Sheets failure is its outcome
-            outcomes.append(UndoOutcome(row.message_id, row.kind, "failed", type(err).__name__))
-            continue
+            outcome = UndoOutcome(row.message_id, row.kind, "failed", type(err).__name__)
+        positions[row.id] = len(outcomes)
         outcomes.append(outcome)
+        if apply and outcome.action == "undone" and row.kind == "book" and row.previous_cells is not None:
+            await _undo_followers(pool, rows, row, outcomes, positions)
     _log_undo(outcomes)
     return outcomes

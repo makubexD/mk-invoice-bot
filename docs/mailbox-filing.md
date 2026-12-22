@@ -105,6 +105,30 @@ a failed book row write also stays `intent`. A row that stays in state `intent` 
 `skipped interrupted`, and undo skips it too. Recover it by hand first (Recovery in section 4). Process logs and the
 terminal carry ids, actions and counts only; never RUCs, names or amounts.
 
+## 3b. Pending rows (link instead of a second row)
+
+Before filing an invoice, the tool looks in the book for a payment row still marked pending: its concept ends in
+`FACTURA PENDIENTE` (written `(NN_Name -- FACTURA PENDIENTE)`) and it has the same sheet code as the invoice, an out
+amount within 0.05 of the invoice total (or of the sum of the invoices of the same issuer and currency in the run), a
+date from 45 days before the mail date up to the mail date, and columns H to K empty.
+
+- **One match:** the tool rewrites column C only, replacing `FACTURA PENDIENTE` with the document numbers (sorted,
+  comma separated), and keeps the payment date and amount. The first invoice of a group writes; the others are
+  logged as followers and write nothing to the sheet.
+- **No match:** a new row is appended as before.
+- **Needs human:** several matches, a row an earlier invoice of the run already took, or an unreadable date means
+  nothing is filed for that message, and the outcome is `skipped` with reason
+  `needs human: N pending rows match`. A group where part was already filed as a link holds the rest with reason
+  `linked group partly filed: needs human`.
+- **Dry run:** each invoice shows
+  `link row N: <old concept> -> <new concept>; total check <invoice total> vs <row amount>`. Check the total check
+  line by eye.
+- **Undo:** a link is undone by writing the old concept back into column C only, while the row still holds what the
+  tool wrote and H to K are empty. Followers show undone `with leader`.
+- **Known limit:** the tool never touches the expenses database. If the pending row belongs to a bot expense, the
+  sheet now names the documents while the expense still says missing. Whether the bot sync reverts the concept is an
+  open question for the owner.
+
 ## 4. What the statuses mean
 
 Each outcome's action is `filed`, `would-file` (dry run), `skipped`, `refused` or `failed`, with a reason:

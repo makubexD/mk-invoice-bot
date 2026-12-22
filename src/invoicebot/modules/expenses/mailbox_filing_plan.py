@@ -6,6 +6,7 @@ import re
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 
 from invoicebot.kernel.storage import Cell
@@ -45,6 +46,9 @@ class BookCells:
     concept: str
     out_pen: Decimal | None
     out_usd: Decimal | None
+    issuer: str
+    doc: str
+    received: date
 
     def cells(self) -> list[Cell]:
         """Return columns A to G: the in columns and the other currency's out column stay empty."""
@@ -126,6 +130,9 @@ def _book_cells(row: Row, accounts: Sequence[Account]) -> tuple[BookCells | None
             concept=f"({row.issuer}) -- {row.doc}",
             out_pen=row.total if row.currency == "PEN" else None,
             out_usd=row.total if row.currency == "USD" else None,
+            issuer=row.issuer,
+            doc=row.doc,
+            received=row.received,
         ),
         "",
     )
