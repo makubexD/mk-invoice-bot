@@ -329,7 +329,9 @@ async def test_row_changed_between_planning_and_writing_reports_the_file_filed_n
         _run(run_id, batch_id, ["m-file"], apply=True),
     )
 
-    assert outcomes == [Outcome("m-file", "filed", "file filed; book row changed: run again")]
+    assert outcomes == [
+        Outcome("m-file", "filed", "file filed; book row changed: check the row, then run again")
+    ]
     assert sheet.writes == []
     rows = await _log_rows(db_pool, batch_id)
     assert [(row[1], row[9]) for row in rows] == [("file", "done"), ("book", "undone")]
@@ -355,7 +357,9 @@ async def test_row_with_a_note_added_after_planning_reports_the_file_filed_no_wr
         _run(run_id, batch_id, ["m-file"], apply=True),
     )
 
-    assert outcomes == [Outcome("m-file", "filed", "file filed; book row changed: run again")]
+    assert outcomes == [
+        Outcome("m-file", "filed", "file filed; book row changed: check the row, then run again")
+    ]
     assert sheet.writes == []
     rows = await _log_rows(db_pool, batch_id)
     assert [(row[1], row[9]) for row in rows] == [("file", "done"), ("book", "undone")]
@@ -791,8 +795,8 @@ async def test_leader_row_changed_reports_leader_filed_and_leaves_follower_unlin
     )
 
     assert outcomes == [
-        Outcome("m-one", "filed", "file filed; book row changed: run again"),
-        Outcome("m-two", "filed", "file filed; linked invoice not filed: run again"),
+        Outcome("m-one", "filed", "file filed; book row changed: check the row, then run again"),
+        Outcome("m-two", "filed", "file filed; linked invoice not filed: check the book, then run again"),
     ]
     assert sheet.writes == []
     rows = await _log_rows(db_pool, batch_id)
@@ -877,7 +881,7 @@ async def test_interrupted_leader_link_holds_the_remaining_member(db_pool: Pool)
 
     assert first == [
         Outcome("m-one", "failed", "StorageUnavailable"),
-        Outcome("m-two", "filed", "file filed; linked invoice not filed: run again"),
+        Outcome("m-two", "filed", "file filed; linked invoice not filed: check the book, then run again"),
     ]
     assert sheet.writes == []
     assert [(row[0], row[1], row[9]) for row in await _log_rows(db_pool, batch_id)] == [
@@ -958,6 +962,44 @@ async def test_undo_of_a_link_edited_by_a_person_is_skipped_edited(db_pool: Pool
     assert len(sheet.writes) == writes_before
     assert await sheet.read(_BOOK.spreadsheet_id, _BOOK.tab, 7, 7, "A", "G") == [edited]
     assert (await _book_log(db_pool, batch_id))[3] == "done"
+
+
+async def test_rerun_after_undo_of_edited_link_refiles_its_own_file(db_pool: Pool) -> None:
+    """R-9.16: a rerun after undo trashed the file but kept the book link re-files the file only."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+    sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, _pending())
+    await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-file"], apply=True),
+    )
+    sheet.seed(
+        _BOOK.spreadsheet_id,
+        _BOOK.tab,
+        7,
+        ["BCP S/", "13/10/2026", "(02_Nestle -- FE07-999)", None, Decimal("120.00"), None, None],
+    )
+    await undo_batch(db_pool, _undo_target(folders, sheet), batch_id=batch_id, apply=True)
+    writes_before = list(sheet.writes)
+
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-file"], apply=True),
+    )
+
+    assert outcomes == [Outcome("m-file", "filed", "book row already filed")]
+    assert sheet.writes == writes_before
+    folder_id = await _drive_folder_id(folders, "Empresa/Facturas/2026")
+    assert folders.files_in(folder_id) == {_FILE_NAME: _pdf("m-file")}
 
 
 async def test_undo_of_a_follower_alone_is_skipped_linked(db_pool: Pool) -> None:

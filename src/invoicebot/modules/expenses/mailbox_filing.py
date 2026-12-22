@@ -108,7 +108,7 @@ WHERE message_id = %s AND kind = 'book' AND name = %s AND state IN ('done', 'int
 LIMIT 1
 """
 _LINKED_ROWS_SQL = """
-SELECT cells FROM mailbox_filing_log
+SELECT message_id, cells FROM mailbox_filing_log
 WHERE kind = 'book' AND state = 'done' AND previous_cells IS NOT NULL
   AND spreadsheet_id = %s AND tab = %s
 """
@@ -588,19 +588,24 @@ def _linked_pairs(cells: Sequence[Cell]) -> set[tuple[str, str]]:
     return {(folded, doc) for doc in _concept_docs(cells)}
 
 
-async def _linked_docs(batch: _Batch) -> set[tuple[str, str]]:
-    """Return the (sheet code, document) pairs named by the book's done link rows (R-9.16)."""
+async def _linked_docs(batch: _Batch) -> dict[tuple[str, str], set[str]]:
+    """Map each (sheet code, document) pair of a done link row to the message ids that wrote it (R-9.16)."""
     settings = batch.target.book
     async with batch.pool.connection() as conn:
         cur = await conn.execute(_LINKED_ROWS_SQL, (settings.spreadsheet_id, settings.tab))
-        rows = [found[0] for found in await cur.fetchall()]
-    return {pair for cells in rows if isinstance(cells, list) for pair in _linked_pairs(cells)}
+        rows = await cur.fetchall()
+    linked: dict[tuple[str, str], set[str]] = {}
+    for message_id, cells in rows:
+        if isinstance(cells, list):
+            for pair in _linked_pairs(cells):
+                linked.setdefault(pair, set()).add(message_id)
+    return linked
 
 
 def _hold_linked(
-    plans: Sequence[FilePlan], linked_docs: set[tuple[str, str]], draft: _LinkDraft
+    plans: Sequence[FilePlan], linked_docs: dict[tuple[str, str], set[str]], draft: _LinkDraft
 ) -> list[FilePlan]:
-    """Hold the plans already named by a linked row and return the plans still to decide (R-9.16)."""
+    """Hold plans named by another message's linked row and return the plans still to decide (R-9.16)."""
     remaining: list[FilePlan] = []
     for plan in plans:
         key = (
@@ -608,7 +613,8 @@ def _hold_linked(
             if plan.book is not None
             else None
         )
-        if key is not None and key in linked_docs:
+        writers = linked_docs.get(key, set()) if key is not None else set()
+        if any(message_id != plan.message_id for message_id in writers):
             draft.holds[plan] = _PARTLY_LINKED
         else:
             remaining.append(plan)
@@ -782,9 +788,15 @@ async def _write_new(batch: _Batch, plan: FilePlan, files: Sequence[MailAttachme
     if plan.book is not None:
         result = await _file_book(batch, plan, plan.book)
         if result == "row changed":
-            return Outcome(plan.message_id, "filed", "file filed; book row changed: run again")
+            return Outcome(
+                plan.message_id, "filed", "file filed; book row changed: check the row, then run again"
+            )
         if result == "leader not filed":
-            return Outcome(plan.message_id, "filed", "file filed; linked invoice not filed: run again")
+            return Outcome(
+                plan.message_id,
+                "filed",
+                "file filed; linked invoice not filed: check the book, then run again",
+            )
         if result == "already filed":
             return Outcome(plan.message_id, "filed", "book row already filed")
     return Outcome(plan.message_id, "filed", plan.book_skip or "ok")
