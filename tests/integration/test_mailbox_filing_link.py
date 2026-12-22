@@ -30,11 +30,12 @@ from integration.test_mailbox_filing import (
     _scan,
     _source,
     _target,
+    _undo_target,
     _xml,
 )
 from invoicebot.kernel.files import FileText
 from invoicebot.kernel.storage import Cell
-from invoicebot.modules.expenses.mailbox_filing import Outcome, file_batch
+from invoicebot.modules.expenses.mailbox_filing import Outcome, UndoOutcome, file_batch, undo_batch
 
 type Conn = AsyncConnection[Any]
 type Pool = AsyncConnectionPool[Conn]
@@ -619,3 +620,148 @@ async def test_partly_filed_linked_group_holds_the_remaining_member(db_pool: Poo
     assert [call for call in folders.calls if call[0] == "put_file"] == []
     rows = await _log_rows(db_pool, batch_id)
     assert [row[0] for row in rows] == ["m-one", "m-one"]
+
+
+async def test_undo_of_a_link_restores_the_old_pendiente_concept(db_pool: Pool) -> None:
+    """R-9.16: undo of a linked row writes the previous cells back and keeps the old PENDIENTE concept."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+    sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, _pending())
+    await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-file"], apply=True),
+    )
+
+    outcomes = await undo_batch(db_pool, _undo_target(folders, sheet), batch_id=batch_id, apply=True)
+
+    previous = ["BCP S/", "13/10/2026", _OLD_CONCEPT, None, Decimal("120.00"), None, None]
+    assert outcomes == [
+        UndoOutcome("m-file", "book", "undone", "ok"),
+        UndoOutcome("m-file", "file", "undone", "ok"),
+    ]
+    assert sheet.writes[-1] == (_BOOK.spreadsheet_id, _BOOK.tab, 7, "C", (_OLD_CONCEPT,))
+    assert await sheet.read(_BOOK.spreadsheet_id, _BOOK.tab, 7, 7, "A", "G") == [previous]
+    assert (await _book_log(db_pool, batch_id))[3] == "undone"
+
+
+async def test_undo_of_a_link_edited_by_a_person_is_skipped_edited(db_pool: Pool) -> None:
+    """R-9.16: undo of a linked row whose concept was edited is skipped edited and the sheet is untouched."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+    sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, _pending())
+    await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-file"], apply=True),
+    )
+    edited = ["BCP S/", "13/10/2026", "(02_Nestle -- FE07-999)", None, Decimal("120.00"), None, None]
+    sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, edited)
+    writes_before = len(sheet.writes)
+
+    outcomes = await undo_batch(db_pool, _undo_target(folders, sheet), batch_id=batch_id, apply=True)
+
+    assert outcomes == [
+        UndoOutcome("m-file", "book", "skipped", "edited"),
+        UndoOutcome("m-file", "file", "undone", "ok"),
+    ]
+    assert len(sheet.writes) == writes_before
+    assert await sheet.read(_BOOK.spreadsheet_id, _BOOK.tab, 7, 7, "A", "G") == [edited]
+    assert (await _book_log(db_pool, batch_id))[3] == "done"
+
+
+async def test_undo_of_a_follower_alone_is_skipped_linked(db_pool: Pool) -> None:
+    """R-9.16: undo of a follower book log row alone is skipped linked and leaves the log row done."""
+    batch_id = uuid.uuid4()
+    async with db_pool.connection() as conn, conn.transaction():
+        await conn.execute(
+            "INSERT INTO mailbox_filing_log "
+            "(batch_id, run_id, message_id, kind, name, spreadsheet_id, tab, cells, previous_cells, "
+            "sheet_row, state, done_at) "
+            "VALUES (%s, %s, %s, 'book', %s, %s, %s, NULL, NULL, 7, 'done', now())",
+            (batch_id, uuid.uuid4(), "m-two", "Factura_FE07-35199.pdf", _BOOK.spreadsheet_id, _BOOK.tab),
+        )
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+
+    outcomes = await undo_batch(db_pool, _undo_target(folders, sheet), batch_id=batch_id, apply=True)
+
+    assert outcomes == [UndoOutcome("m-two", "book", "skipped", "linked")]
+    assert sheet.writes == []
+    assert (await _book_log(db_pool, batch_id))[3] == "done"
+
+
+async def test_undo_dry_run_of_a_link_reports_would_undo_and_writes_nothing(db_pool: Pool) -> None:
+    """R-9.16: dry-run undo of a linked row reports would-undo and leaves the sheet and log untouched."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+    sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, _pending())
+    await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-file"], apply=True),
+    )
+    writes_before = len(sheet.writes)
+
+    outcomes = await undo_batch(db_pool, _undo_target(folders, sheet), batch_id=batch_id, apply=False)
+
+    assert outcomes == [
+        UndoOutcome("m-file", "book", "would-undo", "ok"),
+        UndoOutcome("m-file", "file", "would-undo", "ok"),
+    ]
+    assert len(sheet.writes) == writes_before
+    assert (await sheet.read(_BOOK.spreadsheet_id, _BOOK.tab, 7, 7, "A", "G"))[0][2] == _NEW_CONCEPT
+    assert (await _book_log(db_pool, batch_id))[3] == "done"
+
+
+async def test_undo_of_a_leader_with_a_follower_marks_both_log_rows_undone(db_pool: Pool) -> None:
+    """R-9.16: undoing a link leader restores the row, marks its follower log row undone with leader."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox, reader, ids = _group_batch(
+        [("m-one", "FE07-35196", "100.00", _RUC), ("m-two", "FE07-35199", "20.00", _RUC)]
+    )
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+    sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, _pending())
+    await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ids, apply=True),
+    )
+
+    outcomes = await undo_batch(db_pool, _undo_target(folders, sheet), batch_id=batch_id, apply=True)
+
+    assert outcomes == [
+        UndoOutcome("m-two", "book", "undone", "with leader"),
+        UndoOutcome("m-two", "file", "undone", "ok"),
+        UndoOutcome("m-one", "book", "undone", "ok"),
+        UndoOutcome("m-one", "file", "undone", "ok"),
+    ]
+    logs = await _book_logs(db_pool, batch_id)
+    assert [(row[0], row[1], row[4]) for row in logs] == [
+        ("m-one", 7, "undone"),
+        ("m-two", 7, "undone"),
+    ]
+    row = await sheet.read(_BOOK.spreadsheet_id, _BOOK.tab, 7, 7, "A", "G")
+    assert row[0][2] == _OLD_CONCEPT

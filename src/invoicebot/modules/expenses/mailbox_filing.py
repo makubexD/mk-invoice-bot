@@ -114,7 +114,8 @@ SELECT l.id, l.message_id, l.kind, l.drive_file_id, l.spreadsheet_id, l.tab, l.s
         FROM mailbox_dry_run d
         WHERE d.run_id = l.run_id AND d.message_id = l.message_id
           AND d.proposed_name = l.name AND d.status = 'ok'
-        LIMIT 1)
+        LIMIT 1),
+       l.previous_cells
 FROM mailbox_filing_log l
 WHERE l.batch_id = %s AND l.state IN ('done', 'intent')
 ORDER BY l.id DESC
@@ -241,6 +242,7 @@ class _LogRow:
     state: str
     folder: str | None
     planned_folder: str | None
+    previous_cells: list[Any] | None
 
 
 def _segments(folder: str | None) -> list[str]:
@@ -868,6 +870,7 @@ async def _load_batch_rows(conn: AsyncConnection[Any], batch_id: uuid.UUID) -> l
             state=found[8],
             folder=found[9],
             planned_folder=found[10],
+            previous_cells=found[11],
         )
         for found in await cur.fetchall()
     ]
@@ -936,12 +939,19 @@ async def _undo_file(
     return UndoOutcome(row.message_id, "file", "undone", "ok")
 
 
+def _is_follower(row: _LogRow) -> bool:
+    """Return whether ``row`` is a follower book log row of a link (R-9.16)."""
+    return row.cells is None and row.previous_cells is None and row.sheet_row is not None
+
+
 async def _undo_book(
     pool: AsyncConnectionPool[AsyncConnection[Any]],
     target: UndoTarget,
     row: _LogRow,
     apply: bool,
 ) -> UndoOutcome:
+    if _is_follower(row):
+        return UndoOutcome(row.message_id, "book", "skipped", "linked")
     if row.spreadsheet_id is None or row.tab is None or row.sheet_row is None or row.cells is None:
         return UndoOutcome(row.message_id, "book", "skipped", "edited")
     if row.spreadsheet_id != target.book.spreadsheet_id or row.tab != target.book.tab:
@@ -956,9 +966,46 @@ async def _undo_book(
     if not apply:
         return UndoOutcome(row.message_id, "book", "would-undo", "ok")
     async with book.BOOK_LOCK:
-        await target.sheets.write(row.spreadsheet_id, row.tab, row.sheet_row, "A", [None] * _BOOK_COLUMNS)
+        if row.previous_cells is None:
+            await target.sheets.write(row.spreadsheet_id, row.tab, row.sheet_row, "A", [None] * _BOOK_COLUMNS)
+        else:
+            # A link changed column C only; the logged amounts are text, so only the concept goes back.
+            await target.sheets.write(
+                row.spreadsheet_id, row.tab, row.sheet_row, "C", [row.previous_cells[_CONCEPT_INDEX]]
+            )
         await _mark_undone(pool, row.id)
     return UndoOutcome(row.message_id, "book", "undone", "ok")
+
+
+def _leader_followers(rows: Sequence[_LogRow], leader: _LogRow) -> list[_LogRow]:
+    """Return the follower book log rows that point at ``leader``'s linked row (R-9.16)."""
+    return [
+        row
+        for row in rows
+        if row.id != leader.id
+        and row.kind == "book"
+        and _is_follower(row)
+        and row.sheet_row == leader.sheet_row
+    ]
+
+
+async def _undo_followers(
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    rows: Sequence[_LogRow],
+    leader: _LogRow,
+    outcomes: list[UndoOutcome],
+    positions: dict[int, int],
+) -> None:
+    """Mark the leader's follower log rows undone and report them undone with their leader (R-9.16)."""
+    for follower in _leader_followers(rows, leader):
+        await _mark_undone(pool, follower.id)
+        outcome = UndoOutcome(follower.message_id, "book", "undone", "with leader")
+        position = positions.get(follower.id)
+        if position is None:
+            positions[follower.id] = len(outcomes)
+            outcomes.append(outcome)
+        else:
+            outcomes[position] = outcome
 
 
 async def _undo_row(
@@ -994,23 +1041,28 @@ async def undo_batch(
 ) -> list[UndoOutcome]:
     """Undo the live log rows of ``batch_id`` newest first, or report what ``apply`` false would do.
 
-    A Drive file is trashed and a book row is blanked only when its seven cells still equal the logged
-    values and columns H to K hold no note; an intent row or an edited book row is skipped and left
-    untouched. A file already gone from Drive is skipped ``gone`` and its row marked undone. A Drive
-    or Sheets failure for one row becomes a ``failed`` outcome and the loop goes on; database errors
-    abort. Every log write commits in its own transaction on ``pool`` (R-9.16).
+    A Drive file is trashed and a book row is blanked (or a linked row restored to its previous
+    cells) only when its seven cells still equal the logged values and columns H to K hold no note;
+    an intent row or an edited book row is skipped and left untouched. A follower is skipped
+    ``linked`` and marked undone ``with leader`` when its leader is undone in the same call. A file
+    already gone from Drive is skipped ``gone`` and its row marked undone. A Drive or Sheets failure
+    for one row becomes a ``failed`` outcome and the loop goes on; database errors abort. Every log
+    write commits in its own transaction on ``pool`` (R-9.16).
     """
     async with pool.connection() as conn:
         rows = await _load_batch_rows(conn, batch_id)
     outcomes: list[UndoOutcome] = []
+    positions: dict[int, int] = {}
     for row in rows:
         try:
             outcome = await _undo_row(pool, target, row, apply)
         except _ABORT_ERRORS:
             raise
         except Exception as err:  # port boundary: one row's Drive or Sheets failure is its outcome
-            outcomes.append(UndoOutcome(row.message_id, row.kind, "failed", type(err).__name__))
-            continue
+            outcome = UndoOutcome(row.message_id, row.kind, "failed", type(err).__name__)
+        positions[row.id] = len(outcomes)
         outcomes.append(outcome)
+        if apply and outcome.action == "undone" and row.kind == "book" and row.previous_cells is not None:
+            await _undo_followers(pool, rows, row, outcomes, positions)
     _log_undo(outcomes)
     return outcomes
