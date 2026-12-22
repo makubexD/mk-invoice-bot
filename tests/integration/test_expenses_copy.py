@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 import pytest_asyncio
@@ -31,6 +34,16 @@ async def _no_expenses(db_pool: Pool) -> AsyncIterator[None]:
         await clear_expenses(conn)
 
 
+async def _add_row(pool: Pool, concept: str, day: date, out: str = "10.00") -> None:
+    """Add a present row to the database book (R-G39)."""
+    async with pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, row_date, date_text, concept, "
+            "out_pen, state) VALUES ('owner', %s, 'BCA', %s, %s, %s, %s, 'present')",
+            (uuid4().hex, day, day.strftime("%d/%m/%Y"), concept, Decimal(out)),
+        )
+
+
 class _Copied:
     """A book with a heading row and one owner row, and the sync that copies it."""
 
@@ -41,6 +54,14 @@ class _Copied:
     async def run(self) -> None:
         env = await self.world.env(self.chat)
         await self.world.run(self.chat, lambda task: sync.run(env, task))
+
+    async def run_archived(self) -> None:
+        env = await self.world.env(self.chat)
+        book = env.settings.book.model_copy(update={"old_book_archived": True})
+        target = env.settings.accountants_copy
+        await self.world.run(
+            self.chat, lambda task: copy.refresh(task.transaction, env.sheets, book, target, task.now())
+        )
 
     async def seed(self, row: int, *values: Cell) -> None:
         book = (await self.world.env(self.chat)).settings.book
@@ -142,3 +163,43 @@ async def test_a_copy_that_names_a_book_tab_writes_nothing(copied: _Copied) -> N
     )
 
     assert copied.world.sheet.grid[(old.spreadsheet_id, old.tab)][7][2] == "nota del dueno"
+
+
+async def test_an_archived_book_copies_the_database_rows(copied: _Copied) -> None:
+    """R-G39: with the flag on the copy is the header plus present database rows, not the old book's rows."""
+    await _add_row(copied.world.pool, "Grifo Sur", date(2026, 11, 14), "120.00")
+
+    await copied.run_archived()
+
+    rows = await copied.copy()
+    assert rows[1][0] == "Gastos 2026"
+    assert rows[7] == [
+        "BCA",
+        "14/11/2026",
+        "Grifo Sur",
+        None,
+        Decimal("120.00"),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    ]
+    assert 8 not in rows
+    assert len(await copied.audits()) == 1
+
+
+async def test_an_archived_book_picks_up_a_row_added_later(copied: _Copied) -> None:
+    """R-G39: a database row added after a copy is written appears in the next refresh."""
+    await _add_row(copied.world.pool, "Uno", date(2026, 11, 14))
+    await copied.run_archived()
+
+    await _add_row(copied.world.pool, "Dos", date(2026, 11, 15))
+    await copied.run_archived()
+
+    rows = await copied.copy()
+    assert [rows[7][2], rows[8][2]] == ["Uno", "Dos"]
+    assert len(await copied.audits()) == 2

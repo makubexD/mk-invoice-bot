@@ -12,11 +12,13 @@ import hashlib
 import logging
 from datetime import datetime
 
+from psycopg.rows import class_row
+
 from invoicebot.kernel import store
 from invoicebot.kernel.storage import Cell, SheetValues
 from invoicebot.kernel.texts_es import COPY_TAB_HELD
 from invoicebot.modules.expenses.book import book_guard
-from invoicebot.modules.expenses.records import Tx
+from invoicebot.modules.expenses.records import BookRow, Tx
 from invoicebot.modules.expenses.settings import BookSettings, CopySettings
 
 logger = logging.getLogger(__name__)
@@ -41,6 +43,36 @@ _LAST_TARGET_SQL = """
     WHERE module = 'expenses' AND action = %s
     ORDER BY id DESC LIMIT 1
 """
+
+_PRESENT_SQL = "SELECT * FROM expenses_book_rows WHERE state = 'present' ORDER BY row_date, id"
+
+
+async def _rows(tx: Tx, sheets: SheetValues, book: BookSettings) -> list[list[Cell]]:
+    if not book.old_book_archived:
+        return await sheets.read(book.spreadsheet_id, book.tab, 1, None, "A", "M")
+    header = await sheets.read(book.spreadsheet_id, book.tab, 1, book.first_row - 1, "A", "M")
+    async with tx() as conn, conn.cursor(row_factory=class_row(BookRow)) as cur:
+        rows = await (await cur.execute(_PRESENT_SQL)).fetchall()
+    # shortcut: owner-typed columns L and M are not kept after the flip; they are not stored.
+    body = [
+        [
+            r.sheet_code,
+            r.date_text,
+            r.concept,
+            r.in_pen,
+            r.out_pen,
+            r.in_usd,
+            r.out_usd,
+            None,
+            None,
+            None,
+            r.tag,
+            None,
+            None,
+        ]
+        for r in rows
+    ]
+    return header + body
 
 
 def _subject(spreadsheet_id: str, tab: str) -> str:
@@ -73,7 +105,7 @@ async def refresh(
             writes again.
     """
     async with book_guard(tx):
-        rows = await sheets.read(book.spreadsheet_id, book.tab, 1, None, "A", "M")
+        rows = await _rows(tx, sheets, book)
     digest = _digest(rows)
     # The target is part of the subject, so a newly configured copy is written even if the book is unchanged.
     subject = _subject(target.spreadsheet_id, target.tab)

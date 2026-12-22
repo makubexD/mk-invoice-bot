@@ -39,6 +39,7 @@ from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.bank import store as bank_store
 from invoicebot.modules.bank.texts_es import BANK, BANK_LINE_MISSING
 from invoicebot.modules.expenses import book_owner, month_check, month_message
+from invoicebot.modules.expenses.settings import BookSettings
 from invoicebot.modules.expenses.texts_es import EXPENSES
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -381,6 +382,38 @@ async def test_without_a_generated_book_there_is_no_line(db_pool: Pool, tmp_path
 
     assert "Libro antiguo" not in text
     assert books is None
+
+
+async def test_an_archived_old_book_has_no_line_or_saved_books(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D803: with the old book archived, GA-030 is not sent and no "books" key is saved."""
+    sheet = FakeSheet()
+    await _book_row(db_pool, sheet, "2026", "10.00")
+    book = BookSettings.model_validate(SETTINGS["book"]).model_copy(update={"old_book_archived": True})
+
+    text, books = await _books(
+        db_pool, tmp_path, sheet, generated_book="generated-file", book=book.model_dump()
+    )
+
+    assert "Libro antiguo" not in text
+    assert books is None
+    async with db_pool.connection() as conn:
+        row = await (await conn.execute("SELECT result FROM expenses_checks")).fetchone()
+    assert row is not None
+    assert "books" not in row[0]
+
+
+async def test_an_unarchived_old_book_still_has_the_line(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D803: with the old book not archived and a generated book set, GA-030 is sent and saved."""
+    sheet = FakeSheet()
+    await _book_row(db_pool, sheet, "2026", "10.00")
+    book = BookSettings.model_validate(SETTINGS["book"]).model_copy(update={"old_book_archived": False})
+
+    text, books = await _books(
+        db_pool, tmp_path, sheet, generated_book="generated-file", book=book.model_dump()
+    )
+
+    assert text.endswith("\nLibro antiguo y libro nuevo: coinciden en todos los bancos y monedas")
+    assert books == {"match": True}
 
 
 async def test_an_unread_book_fails_the_daily_run(

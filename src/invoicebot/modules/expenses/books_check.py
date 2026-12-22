@@ -58,7 +58,7 @@ class BooksCheck:
 
 
 async def compare(tx: Tx, env: ExpensesEnv, year: int, month: int) -> BooksCheck | None:
-    """Compare the month's totals; None without a generated book.
+    """Compare the month's totals; None without a generated book or once the old book is archived (E-D803).
 
     The old book is read fresh from the configured tab and every tab that holds one of the month's rows, so
     a month checked after ``book.tab`` moved on is still found. A tab never loaded holds none, so it is not
@@ -70,6 +70,8 @@ async def compare(tx: Tx, env: ExpensesEnv, year: int, month: int) -> BooksCheck
         StorageUnavailable: the old book could not be reached; a later run may.
     """
     if env.settings.generated_book is None:
+        return None
+    if env.settings.book.old_book_archived:
         return None
     book = env.settings.book
     old: list[book_owner.SheetMoney] = []
