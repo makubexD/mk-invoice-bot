@@ -7,7 +7,8 @@ built for a 2 GB host.
 - **Source of truth:** `specs/` (requirements `02`, design `03`, backlog `04`, business rules `06`). Code and tests
   cite requirement and rule IDs (`R-1.8`, `BR-S01`). If the code and a spec disagree, stop and say so.
 - **Roadmap:** `docs/plan-mvp.md`; each phase has its own `docs/plan-mvp-<phase>.md`, moved to
-  `docs/archive/` when it finishes (D162). Diagrams are in `docs/architecture.md` (D161).
+  `docs/archive/` when it finishes (D162). Diagrams are in `docs/architecture.md` (D161). The whole picture (flows, modules, sinks, gaps) is `docs/platform-map.md`:
+  any change to a flow, module or sink updates it.
 - **ERP:** roadmap `docs/plan-erp.md`, specs `specs/erp/`. ERP code lives only in `src/invoicebot/kernel/` and
   `src/invoicebot/modules/<name>/`, behind the front door in `api/intake_route.py`; it never edits capture's
   `pipeline/` or `rules/`. SUNAT access is the separate `mk-sunat-api` library, used through a port.
