@@ -13,7 +13,7 @@ from invoicebot.kernel.registry import TaskContext
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.expenses import matching, names, reconcile
 from invoicebot.modules.expenses.format import cut
-from invoicebot.modules.expenses.records import ExpensesEnv
+from invoicebot.modules.expenses.records import BookRow, ExpensesEnv
 from invoicebot.modules.expenses.settings import Account
 from invoicebot.modules.expenses.texts_es import PIECES
 
@@ -24,8 +24,12 @@ _RECORD = "GA-579"
 _QUESTION = "GA-580"
 _REMEMBERED = "GA-581"
 _PREFIX = "gas_lin_"
-_CHOICES = ("x", "xo", "xn", "loan", "exp", "sale", "oth", "later", "skip", "again", "ask")
+_CHOICES = ("x", "xo", "xn", "loan", "exp", "sale", "oth", "later", "skip", "again", "ask", "none")
 _CHOICE_ARG = re.compile(rf"({'|'.join(_CHOICES)}):{reconcile.KEY_ARG.pattern}")
+_PICK_ARG = re.compile(rf"pick:{reconcile.KEY_ARG.pattern}:([0-9]+)")
+_UNDO_ARG = re.compile(rf"undo:{reconcile.KEY_ARG.pattern}:([0-9]+)")
+#: At most this many book rows get a pick button; the rest wait for another pass (E-D824).
+_MAX_OFFER = 8
 _LETTERS = re.compile(r"[^\W\d_]+")
 _QUESTION_BUTTONS = (
     ("x", "exchange"),
@@ -247,6 +251,32 @@ async def remembered(conn: Conn, direction: str, description: str) -> tuple[str,
     return None
 
 
+async def offered(
+    conn: Conn, account: Account, open_line: bank_api.OpenLine, days: int
+) -> list[tuple[matching.Row, BookRow]]:
+    """E-D824: return the unlinked plain rows within ``days`` that a sale line may pick.
+
+    Each pair is the candidate row and its stored book row, nearest first.
+    """
+    taken = await bank_api.linked_rows(conn)
+    candidates, rows = await reconcile.rows_of(conn, account, open_line.year, open_line.month, taken, days)
+    return [(row, rows[row.id]) for row in matching.offer(_matching_line(open_line), candidates, days)]
+
+
+def offer_buttons(
+    texts: Mapping[str, str],
+    key: reconcile.DifferenceKey,
+    rows: Sequence[tuple[matching.Row, BookRow]],
+) -> tuple[Button, ...]:
+    """E-D824: the pick buttons of the offered rows, at most eight, then Ninguna."""
+    buttons = [
+        Button(id=pick_id(key, row.id), title=cut(f"{names.date_text(row.day)} {book.concept}"))
+        for row, book in rows[:_MAX_OFFER]
+    ]
+    buttons.append(Button(id=button_id("none", key), title=texts[PIECES["offer_none"]]))
+    return tuple(buttons)
+
+
 def button_id(choice: str, key: reconcile.DifferenceKey) -> str:
     """Return the button id of ``choice`` for the bank line ``key`` (R-G45)."""
     return f"{_PREFIX}{choice}:{reconcile.line_key(*key)}"
@@ -258,6 +288,32 @@ def parse_choice(arg: str) -> tuple[str, reconcile.DifferenceKey] | None:
     if found is None:
         return None
     return found[1], (found[2], int(found[3]), int(found[4]), int(found[5]))
+
+
+def pick_id(key: reconcile.DifferenceKey, row_id: int) -> str:
+    """Return the ``gas_lin_pick:CODE:YYYY-MM:NN:ROWID`` of one offered book row (E-D824)."""
+    return f"{button_id('pick', key)}:{row_id}"
+
+
+def undo_id(key: reconcile.DifferenceKey, row_id: int) -> str:
+    """Return the ``gas_lin_undo:CODE:YYYY-MM:NN:ROWID`` of one linked book row (E-D824)."""
+    return f"{button_id('undo', key)}:{row_id}"
+
+
+def parse_pick(arg: str) -> tuple[reconcile.DifferenceKey, int] | None:
+    """Read the ``pick:CODE:YYYY-MM:NN:ROWID`` of a pick button, or None (E-D824)."""
+    found = _PICK_ARG.fullmatch(arg)
+    if found is None:
+        return None
+    return (found[1], int(found[2]), int(found[3]), int(found[4])), int(found[5])
+
+
+def parse_undo(arg: str) -> tuple[reconcile.DifferenceKey, int] | None:
+    """Read the ``undo:CODE:YYYY-MM:NN:ROWID`` of an undo button, or None (E-D824)."""
+    found = _UNDO_ARG.fullmatch(arg)
+    if found is None:
+        return None
+    return (found[1], int(found[2]), int(found[3]), int(found[4])), int(found[5])
 
 
 def is_open_unknown(line: bank_api.OpenLine) -> bool:
