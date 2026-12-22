@@ -289,6 +289,24 @@ Total: S/ 100.00` -> still `total`).
   Each case one test, docstring starting `R-9.16`; update the step 12 tests that locked the old behavior. Update section
   1b with one bullet per rule.
 
-## Step 14: finish `[inline: review and PR]`
+## Step 14: close the seventh review's three wrong-ok cases `[worker]`
+
+Files: `src/invoicebot/modules/expenses/pdf_invoice.py`, `tests/unit/test_pdf_invoice.py`, `docs/mailbox-filing.md`
+(section 1b). Test: `uv run pytest -q tests/unit/test_pdf_invoice.py tests/unit/test_mailbox_dry_run.py`.
+Principle as step 13: only add refusals. Header H as in step 12; issuer 20999999991, buyer 20100000001.
+
+- Issuer swap removed (`_read_issuer`): if the first party RUC is on a forbidden line, return `PdfUnreadable("issuer")`;
+  delete the swap branch. Case -> `issuer`: `FACTURA ELECTRONICA F001-00000123` + `Cliente: OWNER RUC 20100000001` +
+  `Almacen destino RUC 20555555551` + `Importe Total: S/ 1,000.00`. Update any step 10-13 test that locked the swap.
+- Money two lines down (`_competing_money`): a total-word line with no money whose next non-blank line has neither money
+  nor a bare amount now returns `None` (refuse) instead of `set()`, unless that line is a total word, not-total word or
+  non-competing word (those keep `set()`). Case -> `total`: `TOTAL` + `SOLES` + `S/ 1,180.00` + `Importe Total: S/ 1,000.00`.
+- Hyphenated RUC: `_SPLIT_RUC` separator class also allows `-` (`20-55555555-1` counts toward the three-or-more
+  refusal). Case -> `buyer`: H + a third RUC written `20-55555555-1`.
+  Each case one test, docstring starting `R-9.16`. One bullet per rule in section 1b.
+- Not done, noted in the PR: pay-line and not-total-word drops (steps 9 and 11 design), guía issuer check (needs a
+  classifier plan), R-9.16 citation (owner question).
+
+## Step 15: finish `[inline: review and PR]`
 
 ruff, format, mypy, lint-imports, `py-code-reviewer` again, merge on `pr-ready`.
