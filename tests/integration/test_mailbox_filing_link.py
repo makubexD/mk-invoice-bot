@@ -35,6 +35,7 @@ from integration.test_mailbox_filing import (
 )
 from invoicebot.kernel.files import FileText
 from invoicebot.kernel.storage import Cell
+from invoicebot.modules.expenses import book
 from invoicebot.modules.expenses.mailbox_filing import Outcome, UndoOutcome, file_batch, undo_batch
 
 type Conn = AsyncConnection[Any]
@@ -308,8 +309,10 @@ class _NotedAfterFullReadSheet(FakeSheet):
         return rows
 
 
-async def test_row_changed_between_planning_and_writing_is_skipped_no_write(db_pool: Pool) -> None:
-    """R-9.16: a pending row edited after planning is skipped row changed, logged undone, with no write."""
+async def test_row_changed_between_planning_and_writing_reports_the_file_filed_no_write(
+    db_pool: Pool,
+) -> None:
+    """R-9.16: a pending row edited after planning reports the file filed with row changed, no write."""
     run_id = uuid.uuid4()
     batch_id = uuid.uuid4()
     mailbox = _mailbox([_invoice_message()])
@@ -326,14 +329,16 @@ async def test_row_changed_between_planning_and_writing_is_skipped_no_write(db_p
         _run(run_id, batch_id, ["m-file"], apply=True),
     )
 
-    assert outcomes == [Outcome("m-file", "skipped", "row changed")]
+    assert outcomes == [Outcome("m-file", "filed", "file filed; book row changed: run again")]
     assert sheet.writes == []
     rows = await _log_rows(db_pool, batch_id)
     assert [(row[1], row[9]) for row in rows] == [("file", "done"), ("book", "undone")]
 
 
-async def test_row_with_a_note_added_after_planning_is_skipped_no_write(db_pool: Pool) -> None:
-    """R-9.16: a pending row with a note in column H added after planning is skipped row changed, no write."""
+async def test_row_with_a_note_added_after_planning_reports_the_file_filed_no_write(
+    db_pool: Pool,
+) -> None:
+    """R-9.16: a pending row noted in column H after planning reports the file filed, no write."""
     run_id = uuid.uuid4()
     batch_id = uuid.uuid4()
     mailbox = _mailbox([_invoice_message()])
@@ -350,7 +355,7 @@ async def test_row_with_a_note_added_after_planning_is_skipped_no_write(db_pool:
         _run(run_id, batch_id, ["m-file"], apply=True),
     )
 
-    assert outcomes == [Outcome("m-file", "skipped", "row changed")]
+    assert outcomes == [Outcome("m-file", "filed", "file filed; book row changed: run again")]
     assert sheet.writes == []
     rows = await _log_rows(db_pool, batch_id)
     assert [(row[1], row[9]) for row in rows] == [("file", "done"), ("book", "undone")]
@@ -580,8 +585,10 @@ async def test_group_without_sum_match_falls_back_to_each_invoice_alone(db_pool:
     ]
 
 
-async def test_leader_row_changed_skips_leader_and_leaves_follower_unlinked(db_pool: Pool) -> None:
-    """R-9.16: a leader skipped row changed leaves its follower skipped linked invoice not filed."""
+async def test_leader_row_changed_reports_leader_filed_and_leaves_follower_unlinked(
+    db_pool: Pool,
+) -> None:
+    """R-9.16: a leader whose file was filed and row changed leaves its follower unlinked."""
     run_id = uuid.uuid4()
     batch_id = uuid.uuid4()
     mailbox, reader, ids = _group_batch(
@@ -600,7 +607,7 @@ async def test_leader_row_changed_skips_leader_and_leaves_follower_unlinked(db_p
     )
 
     assert outcomes == [
-        Outcome("m-one", "skipped", "row changed"),
+        Outcome("m-one", "filed", "file filed; book row changed: run again"),
         Outcome("m-two", "skipped", "linked invoice not filed"),
     ]
     assert sheet.writes == []
@@ -852,3 +859,85 @@ async def test_undo_of_a_leader_with_a_follower_marks_both_log_rows_undone(db_po
     ]
     row = await sheet.read(_BOOK.spreadsheet_id, _BOOK.tab, 7, 7, "A", "G")
     assert row[0][2] == _OLD_CONCEPT
+
+
+async def test_undo_dry_run_of_a_leader_with_a_follower_reports_both_would_undo(db_pool: Pool) -> None:
+    """R-9.16: dry-run undo of a leader reports its follower would-undo with leader and keeps logs done."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox, reader, ids = _group_batch(
+        [("m-one", "FE07-35196", "100.00", _RUC), ("m-two", "FE07-35199", "20.00", _RUC)]
+    )
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+    sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, _pending())
+    await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ids, apply=True),
+    )
+    writes_before = len(sheet.writes)
+
+    outcomes = await undo_batch(db_pool, _undo_target(folders, sheet), batch_id=batch_id, apply=False)
+
+    assert outcomes == [
+        UndoOutcome("m-two", "book", "would-undo", "with leader"),
+        UndoOutcome("m-two", "file", "would-undo", "ok"),
+        UndoOutcome("m-one", "book", "would-undo", "ok"),
+        UndoOutcome("m-one", "file", "would-undo", "ok"),
+    ]
+    assert len(sheet.writes) == writes_before
+    logs = await _book_logs(db_pool, batch_id)
+    assert [(row[0], row[1], row[4]) for row in logs] == [
+        ("m-one", 7, "done"),
+        ("m-two", 7, "done"),
+    ]
+
+
+class _LockRecordingSheet(FakeSheet):
+    """A FakeSheet that records whether ``BOOK_LOCK`` was held on each read."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.reads_with_lock: list[tuple[int, bool]] = []
+
+    async def read(
+        self,
+        spreadsheet_id: str,
+        tab: str,
+        first_row: int,
+        last_row: int | None,
+        first_col: str,
+        last_col: str,
+    ) -> list[list[Cell]]:
+        self.reads_with_lock.append((first_row, book.BOOK_LOCK.locked()))
+        return await super().read(spreadsheet_id, tab, first_row, last_row, first_col, last_col)
+
+
+async def test_undo_of_a_link_reads_the_row_under_the_book_lock(db_pool: Pool) -> None:
+    """R-9.16: undo with apply re-reads the linked row under BOOK_LOCK before restoring it."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = _LockRecordingSheet()
+    sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, _pending())
+    await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-file"], apply=True),
+    )
+    sheet.reads_with_lock.clear()
+
+    outcomes = await undo_batch(db_pool, _undo_target(folders, sheet), batch_id=batch_id, apply=True)
+
+    assert outcomes == [
+        UndoOutcome("m-file", "book", "undone", "ok"),
+        UndoOutcome("m-file", "file", "undone", "ok"),
+    ]
+    assert sheet.reads_with_lock == [(7, True)]

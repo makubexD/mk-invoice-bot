@@ -729,7 +729,7 @@ async def _write_new(batch: _Batch, plan: FilePlan, files: Sequence[MailAttachme
     if plan.book is not None:
         result = await _file_book(batch, plan, plan.book)
         if result == "row changed":
-            return Outcome(plan.message_id, "skipped", "row changed")
+            return Outcome(plan.message_id, "filed", "file filed; book row changed: run again")
         if result == "leader not filed":
             return Outcome(plan.message_id, "skipped", "linked invoice not filed")
         if result == "already filed":
@@ -949,6 +949,18 @@ def _is_follower(row: _LogRow) -> bool:
     return row.cells is None and row.previous_cells is None and row.sheet_row is not None
 
 
+async def _book_row_matches_log(target: UndoTarget, row: _LogRow) -> bool:
+    """Return whether the sheet row still equals the logged cells with no note (R-9.16)."""
+    if row.spreadsheet_id is None or row.tab is None or row.sheet_row is None or row.cells is None:
+        return False
+    rows = await target.sheets.read(
+        row.spreadsheet_id, row.tab, row.sheet_row, row.sheet_row, "A", book.LAST_SCANNED_COL
+    )
+    current = list(rows[0]) if rows else []
+    notes = _notes_written(current[_BOOK_COLUMNS:])
+    return not notes and _same_cells(row.cells, current[:_BOOK_COLUMNS])
+
+
 async def _undo_book(
     pool: AsyncConnectionPool[AsyncConnection[Any]],
     target: UndoTarget,
@@ -961,16 +973,17 @@ async def _undo_book(
         return UndoOutcome(row.message_id, "book", "skipped", "edited")
     if row.spreadsheet_id != target.book.spreadsheet_id or row.tab != target.book.tab:
         return UndoOutcome(row.message_id, "book", "skipped", "other book")
-    rows = await target.sheets.read(
-        row.spreadsheet_id, row.tab, row.sheet_row, row.sheet_row, "A", book.LAST_SCANNED_COL
-    )
-    current = list(rows[0]) if rows else []
-    notes = _notes_written(current[_BOOK_COLUMNS:])
-    if notes or not _same_cells(row.cells, current[:_BOOK_COLUMNS]):
-        return UndoOutcome(row.message_id, "book", "skipped", "edited")
     if not apply:
-        return UndoOutcome(row.message_id, "book", "would-undo", "ok")
+        unchanged = await _book_row_matches_log(target, row)
+        return UndoOutcome(
+            row.message_id,
+            "book",
+            "would-undo" if unchanged else "skipped",
+            "ok" if unchanged else "edited",
+        )
     async with book.BOOK_LOCK:
+        if not await _book_row_matches_log(target, row):
+            return UndoOutcome(row.message_id, "book", "skipped", "edited")
         if row.previous_cells is None:
             await target.sheets.write(row.spreadsheet_id, row.tab, row.sheet_row, "A", [None] * _BOOK_COLUMNS)
         else:
@@ -1000,11 +1013,14 @@ async def _undo_followers(
     leader: _LogRow,
     outcomes: list[UndoOutcome],
     positions: dict[int, int],
+    apply: bool,
 ) -> None:
-    """Mark the leader's follower log rows undone and report them undone with their leader (R-9.16)."""
+    """Mark the leader's followers undone, or only report them, with their leader (R-9.16)."""
+    action: Literal["undone", "would-undo"] = "undone" if apply else "would-undo"
     for follower in _leader_followers(rows, leader):
-        await _mark_undone(pool, follower.id)
-        outcome = UndoOutcome(follower.message_id, "book", "undone", "with leader")
+        if apply:
+            await _mark_undone(pool, follower.id)
+        outcome = UndoOutcome(follower.message_id, "book", action, "with leader")
         position = positions.get(follower.id)
         if position is None:
             positions[follower.id] = len(outcomes)
@@ -1067,7 +1083,11 @@ async def undo_batch(
             outcome = UndoOutcome(row.message_id, row.kind, "failed", type(err).__name__)
         positions[row.id] = len(outcomes)
         outcomes.append(outcome)
-        if apply and outcome.action == "undone" and row.kind == "book" and row.previous_cells is not None:
-            await _undo_followers(pool, rows, row, outcomes, positions)
+        if (
+            outcome.action in ("undone", "would-undo")
+            and row.kind == "book"
+            and row.previous_cells is not None
+        ):
+            await _undo_followers(pool, rows, row, outcomes, positions, apply)
     _log_undo(outcomes)
     return outcomes
