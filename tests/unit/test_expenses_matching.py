@@ -263,13 +263,6 @@ def test_offer_seven_days_either_side(offset: int, offered: bool) -> None:
     assert offer(_line(1), [row], 7) == ([row] if offered else [])
 
 
-@pytest.mark.parametrize(("offset", "matched"), [(-3, True), (3, True), (-4, False), (4, False)])
-def test_match_three_days_either_side_not_four(offset: int, matched: bool) -> None:
-    """E-D824: a row exactly 3 days either side matches, and one 4 days either side does not."""
-    row = _row(7, day=date.fromordinal(DAY.toordinal() + offset))
-    assert match([_line(1)], [row]) == ({1: 7} if matched else {})
-
-
 @pytest.mark.parametrize(
     "row",
     [

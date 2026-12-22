@@ -1053,7 +1053,7 @@ async def test_after_undo_the_same_row_is_offered_again_to_another_sale_line(
 async def test_sale_pick_and_undo_write_nothing_with_the_old_book_archived(
     db_pool: Pool, tmp_path: Path
 ) -> None:
-    """E-D824: with old_book_archived sale, pick and Deshacer link and unlink without writing the sheet."""
+    """E-D824: with old_book_archived the sale offer, pick and Deshacer still work and write nothing."""
     sheet, folders = FakeSheet(), FakeFolders("root")
     chat = _chat(db_pool, tmp_path, sheet=sheet, folders=folders)
     chat.erp_modules["expenses"]["book"] = {**SETTINGS["book"], "old_book_archived": True}
