@@ -186,6 +186,28 @@ other test files only if a rule breaks them. A PDF is read only when it is unamb
   Update section 1b of `docs/mailbox-filing.md` to say: the title is the first eight non-blank lines; the six rules above in one
   short bullet each. Test: the same four files as step 8.
 
-## Step 10: finish `[inline: review and PR]`
+## Step 10: anchor the PDF reader after the fourth review `[worker:high: reasoning: each rule must refuse, not guess]`
+
+Files: `src/invoicebot/modules/expenses/pdf_invoice.py`, `tests/unit/test_pdf_invoice.py`, `docs/mailbox-filing.md`
+(section 1b). Test: `uv run pytest -q tests/unit/test_pdf_invoice.py tests/unit/test_mailbox_dry_run.py`.
+Wrong-ok cases to close, each gets one test that now reads `needs-human` (the issuer `20000000001`, buyer `20000000002`):
+
+- Total line: whole line = label then one money with symbol, nothing else (`TOTAL A PAGAR 59.00 EFECTIVO S/ 100.00`,
+  `Importe Total: 1,180.00   Vuelto: S/ 20.00` -> `total`). Whitespace in the line collapsed before the label search
+  (`IMPORTE  TOTAL`, tab). Refuse `-S/ 1,180.00` and `(S/ 1,180.00)`.
+- Not-total words add `retenid\w*`, `percibid\w*`, `detraid\w*`, `saldo`, `neto`, `en soles`, `en dolares`; any other
+  line starting with `total` and holding a money is a competing candidate (plain `TOTAL S/ 5,000.00` next to prose
+  `...importe total S/ 10,000.00` -> `total`; `TOTAL US$ 100.00` + `Importe total en soles S/ 375.00` -> `total`).
+- Number and kind: taken only from the title; exactly one distinct number there; the title must hold `factura` or
+  `boleta` as a word agreeing with the series kind, else `number`. `ESTADO DE CUENTA`, `COTIZACION ... Ref. factura
+  anterior F001-99` -> `needs-human`. `Serie: F001 Numero: 777` (no DOC match) -> `number`.
+- Issuer RUC: match with `(?<!\d)` and `(?!\d)` instead of `\b` (`RUC20000000001` is found); an RUC on a line with
+  `transportista`, `cliente` or `adquiriente` is never the issuer.
+- Guía number: exactly one distinct guía number in the title, else refuse (`Guia remitente: EG01-5` + `V001-9`).
+- `_guia_state`: also `ambiguous` when `reading.DOC` matches anywhere in the text (letter-spaced
+  `F A C T U R A` or `FACT.` title citing a guía).
+Update section 1b to say each rule in one bullet.
+
+## Step 11: finish `[inline: review and PR]`
 
 ruff, format, mypy, lint-imports, `py-code-reviewer` again, merge on `pr-ready`.
