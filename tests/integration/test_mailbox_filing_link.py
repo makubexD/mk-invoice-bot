@@ -469,6 +469,44 @@ async def test_sum_of_two_invoices_links_one_pending_row_with_a_follower(db_pool
     assert sheet.writes == [(_BOOK.spreadsheet_id, _BOOK.tab, 7, "C", (combined,))]
 
 
+async def test_rerun_of_a_lone_follower_holds_it_instead_of_appending_a_row(db_pool: Pool) -> None:
+    """R-9.16: a rerun holding only a linked group's follower holds it instead of adding a second book row."""
+    run_id = uuid.uuid4()
+    first_batch = uuid.uuid4()
+    second_batch = uuid.uuid4()
+    mailbox, reader, ids = _group_batch(
+        [("m-one", "FE07-35196", "100.00", _RUC), ("m-two", "FE07-35199", "20.00", _RUC)]
+    )
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+    sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, _pending())
+    first = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, first_batch, ids, apply=True),
+    )
+    assert first == [Outcome("m-one", "filed", "ok"), Outcome("m-two", "filed", "ok")]
+    async with db_pool.connection() as conn, conn.transaction():
+        await conn.execute(
+            "DELETE FROM mailbox_filing_log WHERE message_id = %s AND kind = 'book'",
+            ("m-two",),
+        )
+    writes_before = list(sheet.writes)
+
+    second = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, second_batch, ["m-two"], apply=True),
+    )
+
+    assert second == [Outcome("m-two", "skipped", "linked group partly filed: needs human")]
+    assert sheet.writes == writes_before
+    assert await _book_logs(db_pool, second_batch) == []
+
+
 async def test_group_dry_run_reports_leader_and_follower_reasons(db_pool: Pool) -> None:
     """R-9.16: the group dry run shows the combined sum for the leader and the leader doc for the follower."""
     run_id = uuid.uuid4()

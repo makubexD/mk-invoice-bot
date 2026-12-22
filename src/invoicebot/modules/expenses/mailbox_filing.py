@@ -107,6 +107,11 @@ WHERE message_id = %s AND kind = 'book' AND name = %s AND state IN ('done', 'int
   AND (previous_cells IS NOT NULL OR (cells IS NULL AND sheet_row IS NOT NULL))
 LIMIT 1
 """
+_LINKED_ROWS_SQL = """
+SELECT sheet_row FROM mailbox_filing_log
+WHERE kind = 'book' AND state = 'done' AND previous_cells IS NOT NULL
+  AND spreadsheet_id = %s AND tab = %s AND sheet_row IS NOT NULL
+"""
 _SELECT_BATCH_SQL = """
 SELECT l.id, l.message_id, l.kind, l.drive_file_id, l.spreadsheet_id, l.tab, l.sheet_row, l.cells, l.state,
        l.folder,
@@ -564,10 +569,41 @@ async def _split_group(
     return pending, partly_linked
 
 
+def _concept_docs(cells: Sequence[Cell]) -> set[str]:
+    """Return the casefolded documents named after the last ``--`` of a book concept (R-9.16)."""
+    concept = cells[_CONCEPT_INDEX] if len(cells) > _CONCEPT_INDEX else None
+    if not isinstance(concept, str) or "--" not in concept:
+        return set()
+    named = concept.rsplit("--", 1)[1]
+    docs = {doc.strip().removesuffix(")").strip() for doc in named.split(",")}
+    return {doc.casefold() for doc in docs if doc}
+
+
+async def _linked_docs(batch: _Batch, lines: Sequence[BookLine]) -> set[str]:
+    """Return the casefolded documents named by the book's done link rows (R-9.16)."""
+    settings = batch.target.book
+    async with batch.pool.connection() as conn:
+        cur = await conn.execute(_LINKED_ROWS_SQL, (settings.spreadsheet_id, settings.tab))
+        rows = {int(found[0]) for found in await cur.fetchall()}
+    return {doc for line in lines if line.row in rows for doc in _concept_docs(line.cells)}
+
+
+def _hold_linked(plans: Sequence[FilePlan], linked_docs: set[str], draft: _LinkDraft) -> list[FilePlan]:
+    """Hold the plans already named by a linked row and return the plans still to decide (R-9.16)."""
+    remaining: list[FilePlan] = []
+    for plan in plans:
+        if plan.book is not None and plan.book.doc.casefold() in linked_docs:
+            draft.holds[plan] = _PARTLY_LINKED
+        else:
+            remaining.append(plan)
+    return remaining
+
+
 async def _plan_decisions(batch: _Batch, plans: Sequence[FilePlan], lines: Sequence[BookLine]) -> _LinkDraft:
     """Decide the pending-row link of each invoice group, never linking one row twice (R-9.16)."""
     draft = _LinkDraft()
-    for key, members in _group_plans(plans).items():
+    pending_plans = _hold_linked(plans, await _linked_docs(batch, lines), draft)
+    for key, members in _group_plans(pending_plans).items():
         pending, partly_linked = await _split_group(batch.pool, members)
         if partly_linked:
             for plan in pending:
