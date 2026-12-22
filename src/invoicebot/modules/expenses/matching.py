@@ -75,6 +75,28 @@ def match(lines: Sequence[Line], rows: Sequence[Row]) -> dict[int, int]:
     return chosen
 
 
+def offer(line: Line, rows: Sequence[Row], days: int) -> list[Row]:
+    """E-D824: return the plain non-ITF rows of the line's direction and amount within ``days``.
+
+    Rows are sorted by distance from the line's day, then day, then id.
+    """
+    candidates = [
+        row
+        for row in rows
+        if not row.itf
+        and row.plain
+        and row.direction == line.direction
+        and row.amount == line.amount
+        and abs((line.day - row.day).days) <= days
+    ]
+    return sorted(candidates, key=lambda row: (abs((line.day - row.day).days), row.day, row.id))
+
+
+def within_auto_window(a: date, b: date) -> bool:
+    """E-D824: tell whether two days are within the 3-day automatic-link window (E-D740)."""
+    return abs((a - b).days) <= _MAX_DAYS
+
+
 type _Pair = tuple[tuple[int, date, int, int], int, int]
 
 

@@ -104,6 +104,7 @@ __all__ = [
     "statement_lines",
     "statement_rule",
     "statements_unread",
+    "unlink_line",
     "unmatched_statements",
 ]
 
@@ -378,6 +379,11 @@ async def answer_line(
 async def link_line(conn: store.Conn, key: LineKey, row_id: int) -> bool:
     """Link an open line to a book row found later; never commits (R-G45)."""
     return await store.link_line(conn, key, row_id)
+
+
+async def unlink_line(conn: store.Conn, key: LineKey, row_id: int) -> bool:
+    """Remove the link of a sale line to a book row; never commits (E-D824)."""
+    return await store.unlink_line(conn, key, row_id)
 
 
 async def answered_lines(conn: store.Conn) -> list[tuple[str, str, str, str | None]]:

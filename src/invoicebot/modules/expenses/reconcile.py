@@ -223,9 +223,12 @@ async def _reconcile(env: ExpensesEnv, task: TaskContext, account: Account, year
 
 
 async def rows_of(
-    conn: Conn, account: Account, year: int, month: int, linked: set[int]
+    conn: Conn, account: Account, year: int, month: int, linked: set[int], days: int = _DAYS
 ) -> tuple[list[matching.Row], dict[int, BookRow]]:
-    """Return the book rows that may match ``account``'s statement, and their candidates (R-G43)."""
+    """Return the book rows that may match ``account``'s statement, and their candidates (R-G43).
+
+    ``days`` widens the window around the month; the sale offer passes its own (E-D824).
+    """
     first = date(year, month, 1)
     last = date(year, month, monthrange(year, month)[1])
     async with conn.cursor(row_factory=class_row(BookRow)) as cur:
@@ -233,7 +236,7 @@ async def rows_of(
             "SELECT * FROM expenses_book_rows "
             "WHERE lower(sheet_code) = lower(%s) AND state <> 'gone' AND row_date BETWEEN %s AND %s "
             "ORDER BY id",
-            (account.sheet_code, first - timedelta(days=_DAYS), last + timedelta(days=_DAYS)),
+            (account.sheet_code, first - timedelta(days=days), last + timedelta(days=days)),
         )
         found = await cur.fetchall()
     candidates: list[matching.Row] = []

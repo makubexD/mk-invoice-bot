@@ -211,6 +211,8 @@ _DATA_TITLES = frozenset(
     {
         # The account's name cut to 14 characters and its currency (at most 20).
         "modules.bank.closing: account_title(account)",
+        # A book row's day and concept, cut to the button limit (E-D824).
+        "modules.expenses.unknown: cut(f'{names.date_text(row.day)} {book.concept}')",
         "modules.admin.join: "
         "(one.name or one.contact or ctx.texts[join_requests.NO_CONTACT])[:TITLE_MAX_CHARS]",
         "kernel.module_control: label",

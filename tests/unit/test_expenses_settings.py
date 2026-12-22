@@ -331,3 +331,22 @@ def test_itf_start_is_serialized_as_day_first_text() -> None:
 def test_an_itf_start_before_this_month_is_past(typed: str, past: bool) -> None:
     """R-G41: /admin takes the first of the current month and any later one, and empty."""
     assert itf_start_is_past(typed, date(2027, 3, 15)) is past
+
+
+def test_sale_offer_days_defaults_to_seven() -> None:
+    """E-D824: without sale_offer_days a "Cobro de cliente" offer looks 7 days around the line."""
+    assert ExpenseSettings.from_erp(_erp({"expenses": SECTION})).sale_offer_days == 7
+
+
+def test_sale_offer_days_accepts_fourteen() -> None:
+    """E-D824: sale_offer_days takes a whole number of days from 1 to 31."""
+    settings = ExpenseSettings.from_erp(_erp({"expenses": {**SECTION, "sale_offer_days": 14}}))
+
+    assert settings.sale_offer_days == 14
+
+
+@pytest.mark.parametrize("days", [0, 32], ids=["zero", "thirty-two"])
+def test_a_sale_offer_days_out_of_range_is_refused(days: int) -> None:
+    """E-D824: sale_offer_days below 1 or above 31 is refused."""
+    with pytest.raises(ValidationError):
+        ExpenseSettings.from_erp(_erp({"expenses": {**SECTION, "sale_offer_days": days}}))

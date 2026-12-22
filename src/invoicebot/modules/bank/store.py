@@ -471,6 +471,20 @@ async def link_line(conn: Conn, key: LineKey, row_id: int) -> bool:
     return cur.rowcount == 1
 
 
+async def unlink_line(conn: Conn, key: LineKey, row_id: int) -> bool:
+    """Remove the link of a sale line to ``row_id`` (E-D824); False changes nothing, never commits."""
+    code, year, month, nn = key
+    cur = await conn.execute(
+        """
+        UPDATE bank_lines SET book_row_id = NULL
+        WHERE account_code = %s AND year = %s AND month = %s AND nn = %s
+          AND book_row_id = %s AND answer = 'sale'
+        """,
+        (code, year, month, nn, row_id),
+    )
+    return cur.rowcount == 1
+
+
 async def answered_lines(conn: Conn) -> list[tuple[str, str, str, str | None]]:
     """The remembered answers, latest statement and line first (R-G45)."""
     cur = await conn.execute(

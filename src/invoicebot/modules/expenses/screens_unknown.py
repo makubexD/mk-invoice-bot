@@ -15,7 +15,7 @@ from invoicebot.kernel.registry import AREA_TITLES, ModuleContext, TaskContext
 from invoicebot.kernel.screens import HOME
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.bank import api as bank_api
-from invoicebot.modules.expenses import book, names, reconcile, screens_difference, unknown
+from invoicebot.modules.expenses import book, matching, names, reconcile, screens_difference, unknown
 from invoicebot.modules.expenses.after import Job
 from invoicebot.modules.expenses.format import cut
 from invoicebot.modules.expenses.records import ExpensesEnv
@@ -31,6 +31,10 @@ _LOAN_QUESTION = "GA-592"
 _NAME_QUESTION = "GA-593"
 _RECORDED = "GA-594"
 _BODY = "GA-037"
+_OFFER = "GA-605"
+_LINKED = "GA-607"
+_NONE = "GA-609"
+_UNLINKED = "GA-610"
 _PENDING_HEADER = "GA-598"
 _PENDING_ROW = "GA-599"
 _PENDING_MORE = "GA-575"
@@ -206,17 +210,37 @@ async def _send_pending(task: TaskContext, env: ExpensesEnv, person: str) -> Non
 
 @screen("lin")
 async def _line(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    """Take the choice of an unknown line's button (R-G45, E-D738)."""
+    """Take the choice of an unknown line's button (R-G45, E-D738, E-D824)."""
+    picked = unknown.parse_pick(arg)
+    if picked is not None:
+        key, row_id = picked
+        await _drop_name(ctx)
+        open_line = await _open_line(ctx, seams, key)
+        if open_line is None:
+            return
+        await _pick(ctx, seams, key, row_id, open_line)
+        return
+    undone = unknown.parse_undo(arg)
+    if undone is not None:
+        key, row_id = undone
+        await _drop_name(ctx)
+        await _undo(ctx, seams, key, row_id)
+        return
     found = unknown.parse_choice(arg)
     if found is None:
         return
     choice, key = found
-    if ctx.focus is not None and ctx.focus.step in (_LOAN_STEP, _OTHER_STEP):
-        await ctx.set_focus(HOME, {})  # another button drops the name being asked
+    await _drop_name(ctx)
     open_line = await _open_line(ctx, seams, key)
     if open_line is None:
         return
     await _choose(ctx, seams, choice, key, open_line)
+
+
+async def _drop_name(ctx: ModuleContext) -> None:
+    """Close the name step, so a button of another line is not taken as a name (R-G45)."""
+    if ctx.focus is not None and ctx.focus.step in (_LOAN_STEP, _OTHER_STEP):
+        await ctx.set_focus(HOME, {})
 
 
 async def _choose(
@@ -241,8 +265,59 @@ async def _choose(
         await _again(ctx, seams, open_line)
     elif choice == "skip":
         await _skip(ctx, seams, key)
+    elif choice == "none":
+        await ctx.reply(_NONE)
     elif choice in _ANSWERS:
         await _store(ctx, seams, _Reply(key, _ANSWERS[choice], ctx.person))
+
+
+async def _pick(
+    ctx: ModuleContext,
+    seams: Seams,
+    key: bank_api.LineKey,
+    row_id: int,
+    open_line: bank_api.OpenLine,
+) -> None:
+    """Link the sale line to the picked row when it is still a free candidate (R-G45, E-D824)."""
+    if open_line.answer != "sale":
+        await ctx.reply(_STALE)
+        return
+    account = screens_difference.find_account(seams.settings, key[0])
+    if account is None:
+        await ctx.reply(_STALE)
+        return
+    offered = await unknown.offered(ctx.conn, account, open_line, seams.settings.sale_offer_days)
+    found = next(((row, book) for row, book in offered if row.id == row_id), None)
+    if found is None:
+        await ctx.reply(_STALE)
+        return
+    row, book = found
+    if not await bank_api.link_line(ctx.conn, key, row_id):
+        await ctx.reply(_STALE)
+        return
+    buttons: tuple[Button, ...] = ()
+    if not matching.within_auto_window(open_line.line.day, row.day):
+        buttons = (Button(id=unknown.undo_id(key, row_id), title=ctx.texts[PIECES["offer_undo"]]),)
+    await ctx.reply(
+        _LINKED,
+        concept=book.concept,
+        date=names.date_text(row.day),
+        buttons=buttons,
+    )
+
+
+async def _undo(ctx: ModuleContext, seams: Seams, key: bank_api.LineKey, row_id: int) -> None:
+    """Remove the link of a sale line to ``row_id`` and reply (R-G45, E-D824)."""
+    if bank_api.AREA not in ctx.areas:
+        await ctx.reply("K-002", area=AREA_TITLES[bank_api.AREA])
+        return
+    if screens_difference.find_account(seams.settings, key[0]) is None:
+        await ctx.reply(_STALE)
+        return
+    if not await bank_api.unlink_line(ctx.conn, key, row_id):
+        await ctx.reply(_STALE)
+        return
+    await ctx.reply(_UNLINKED)
 
 
 @step(_LOAN_STEP)
@@ -357,7 +432,7 @@ async def _answer(task: TaskContext, env: ExpensesEnv, reply: _Reply) -> None:
         if open_line is None or account is None:
             await task.notify(conn, reply.person, _STALE)
             return
-        await _record(task, conn, account, open_line, reply)
+        await _record(task, conn, account, open_line, reply, env.settings.sale_offer_days)
     await unknown.ask_next(env, task)
     try:
         await book.append_pending(task.transaction, env.sheets, env.settings.book, task.now())
@@ -374,6 +449,7 @@ async def _record(
     account: Account,
     open_line: bank_api.OpenLine,
     reply: _Reply,
+    days: int,
 ) -> None:
     line = open_line.line
     concept = _concept(task.texts, reply.answer, reply.counterpart)
@@ -404,8 +480,25 @@ async def _record(
         raise RuntimeError("the unknown line was answered meanwhile")
     if concept is None:
         await task.notify(conn, reply.person, said)
+        if reply.answer == "sale":
+            await _offer(task, conn, account, open_line, reply.person, days)
     else:
         await task.notify(conn, reply.person, said, concept=concept)
+
+
+async def _offer(
+    task: TaskContext,
+    conn: AsyncConnection[Any],
+    account: Account,
+    open_line: bank_api.OpenLine,
+    person: str,
+    days: int,
+) -> None:
+    """E-D824: after a sale answer, offer the matching book rows within ``days``, if any."""
+    rows = await unknown.offered(conn, account, open_line, days)
+    if not rows:
+        return
+    await task.notify(conn, person, _OFFER, buttons=unknown.offer_buttons(task.texts, _key(open_line), rows))
 
 
 def _concept(texts: Mapping[str, str], answer: str, counterpart: str | None) -> str | None:

@@ -116,6 +116,11 @@ depend on is refused (`kernel/module_control.py`).
 "RK side" means the company's own books (flow A's owner). The code does not tie a module to flow A: no module imports
 a flow, and `modules/admin/texts_es.py` is the only ERP module file that names `personal_google`. See the gaps.
 
+**Unknown bank lines** (`modules/expenses/unknown.py`, `screens_unknown.py`) are asked one at a time. After **Cobro de
+cliente** the unlinked plain book rows of the same account, direction and amount dated within `sale_offer_days`
+(default 7) are offered (E-D824): a tap links the line to the row in the database only, **Ninguna** leaves the line
+open and **Deshacer** removes the link.
+
 ## 4. Sinks and channels
 
 | Sink module                            | Purpose                                                                                                                                         |

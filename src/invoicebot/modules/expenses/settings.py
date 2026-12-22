@@ -172,6 +172,8 @@ class ExpenseSettings(BaseModel):
     container_categories: tuple[int, ...] | None = None
     #: The day ITF is calculated from; None, ITF is off (R-G41).
     itf_start: ItfStart = None
+    #: Days around a "Cobro de cliente" line to offer matching book rows (E-D824).
+    sale_offer_days: int = Field(7, ge=1, le=31)
 
     @model_validator(mode="after")
     def _copy_is_not_the_book(self) -> Self:
