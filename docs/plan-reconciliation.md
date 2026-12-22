@@ -74,24 +74,48 @@ switch):
 
 No test command (decision only).
 
+### Decisions (steps 1 and 2, 2026-12-22)
+
+Step 1 found: the monthly check already carries the parallel comparison. `books_check.compare` (E-D265) reads the old
+book fresh from the configured tab and every tab holding the checked month, takes the generated side from the database
+(`totals.by_bank`), and returns one difference per bank and currency (in plus out). `month_message.run` adds it as GA-030
+to the GA-023 message, only when `generated_book` is set. `sync.py` writes the old book through `book.append_pending`
+and the generated book through `generated.refresh`. So R-G38 is built; what is missing is the stop-writing switch and
+the runbook.
+
+- **E-D798** The month-end comparison report is the existing GA-030 line of the GA-023 monthly message, not a new
+  message. A difference is named `{bank} · {currency} ({signed amount})`, first entries then "y N más" (E-D265).
+  Nothing new is shown or stored; step 3 only closes test gaps.
+- **E-D799** The report goes to whoever receives GA-023 today. A different recipient is owner question P6-a
+  (mock-up in `docs/mockups-recon-p6.md`).
+- **E-D800** The read-only archive switch is one boolean in the expenses settings, `old_book_archived` (default
+  false). True: `sync.py` skips `book.append_pending`; the old book is still read for GA-030 and never rewritten.
+  Setting it without `generated_book` is refused at config load (the accountants would get nothing).
+- **E-D801** Still writable after the flip: the database, the generated "Libro de bancos", the accountants' copy
+  generated from it. Flipping back is setting the flag to false; rows held meanwhile append on the next sync. No menu,
+  GA-026, GA-031 or GA-032 (E-D266).
+- **E-D802** The " (archivo)" rename is not part of this switch: R-G39 pairs it with the final menu switch, which
+  waits for R-G41 to R-G48. Owner question P6-b asks whether to rename at the flag flip instead.
+
+IDs E-D798 to E-D802 were checked against `specs/`, `docs/` and every sibling worktree (highest taken: E-D797). Add
+them to `specs/erp/mvp4a/spec.md` when the owner answers P6-a and P6-b.
+
 ### Step 3: read-only monthly comparison report `[worker]`
 
-Files: `src/invoicebot/modules/expenses/books_check.py`, `src/invoicebot/modules/expenses/month_message.py`,
-`tests/integration/test_expenses_month_message.py`, `tests/unit/test_books_check.py` (new, pure totals/difference
-cases). Add the month-end comparison addition settled in step 2 on top of `books_check.compare` and
-`totals.by_bank`: old book totals vs generated totals per bank and currency, read-only (no sheet, Drive or database
-write beyond the existing monthly check result). Reuse `book_guard` and the fresh old-book read; no duplicated
-totals logic. Tests (docstrings start with the requirement/rule ID): matching books; a differing pair per bank and
+Files: `tests/integration/test_expenses_month_message.py`, `tests/unit/test_books_check.py` (new, pure
+totals/difference cases). By E-D798 there is no new report: add only the missing tests for `books_check.compare` and
+GA-030, and fix `books_check.py` or `month_message.py` only if a test finds a bug. Reuse `book_guard` and the fresh
+old-book read. Tests (docstrings start with the requirement/rule ID): matching books; a differing pair per bank and
 currency; no `generated_book`, no report; no writes to either book. Test:
 `uv run pytest -q tests/integration/test_expenses_month_message.py tests/unit/test_books_check.py`.
 
 ### Step 4: read-only archive switch for the old book `[worker]`
 
-Files: `src/invoicebot/modules/expenses/settings.py`, `src/invoicebot/modules/expenses/sync.py`,
-`src/invoicebot/modules/expenses/copy.py`, `tests/integration/test_expenses_sync.py` (extend the existing book tests).
+Files: `src/invoicebot/modules/expenses/settings.py` (`old_book_archived`, E-D800),
+`src/invoicebot/modules/expenses/sync.py`, `tests/integration/test_expenses_sync.py` (extend the existing book tests).
 Implement the archived-old-book state settled in step 2: when flipped, the bot stops writing to the old book
 (`sync.py` skips the old-book append/rename paths), the generated book and the accountants' copy generated from the
-database keep working, and the old book is only renamed with " (archivo)" if step 2 chose that here (R-G39; follow
+database keep working, and the old book is not renamed (E-D802, unless owner question P6-b says otherwise) (R-G39; follow
 the file-rename support that exists, do not add delete/move). Nothing of the R-G39 menu (GA-026, GA-031, GA-032) is
 built unless step 2 decided it (E-D266). Tests: flag off keeps today's behavior; flag on writes nothing to the old
 book; generated book still refreshes; old book read still works; config validation rejects unsafe combinations.
