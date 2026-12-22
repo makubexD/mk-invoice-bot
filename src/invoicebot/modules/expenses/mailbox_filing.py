@@ -547,12 +547,18 @@ def _decide_group(
 async def _split_group(
     pool: AsyncConnectionPool[AsyncConnection[Any]], members: Sequence[FilePlan]
 ) -> tuple[list[FilePlan], bool]:
-    """Return the group's plans still to file and whether a filed one was already a link (R-9.16)."""
+    """Return the group's plans still to file and whether a sibling may already hold a link (R-9.16).
+
+    A member whose book log row is ``intent`` may end a link write that was interrupted, so in a
+    multi-invoice group it holds the remaining members like a done linked member does.
+    """
     pending: list[FilePlan] = []
     partly_linked = False
     for plan in members:
         state = await _log_state(pool, plan, "book")
         if state in ("done", "intent"):
+            if len(members) > 1 and state == "intent":
+                partly_linked = True
             if state == "done" and await _is_linked_book(pool, plan):
                 partly_linked = True
             continue
@@ -599,7 +605,8 @@ async def _file_book_link(batch: _Batch, plan: FilePlan, decision: LinkDecision)
             book.LAST_SCANNED_COL,
         )
         current = _seven_cells(rows[0]) if rows else _seven_cells(())
-        if not _same_cells(before, current):
+        notes = bool(rows) and _notes_written(rows[0][_BOOK_COLUMNS:])
+        if notes or not _same_cells(before, current):
             await _mark_undone(batch.pool, log_id)
             return "row changed"
         await batch.target.sheets.write(

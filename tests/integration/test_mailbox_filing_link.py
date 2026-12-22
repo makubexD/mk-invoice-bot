@@ -290,6 +290,24 @@ class _ChangedAfterFullReadSheet(FakeSheet):
         return rows
 
 
+class _NotedAfterFullReadSheet(FakeSheet):
+    """A FakeSheet that adds a note in column H of row 7 right after the full book read returns."""
+
+    async def read(
+        self,
+        spreadsheet_id: str,
+        tab: str,
+        first_row: int,
+        last_row: int | None,
+        first_col: str,
+        last_col: str,
+    ) -> list[list[Cell]]:
+        rows = await super().read(spreadsheet_id, tab, first_row, last_row, first_col, last_col)
+        if last_row is None:
+            self.seed(spreadsheet_id, tab, 7, [*_PENDING_ROW[:7], "nota revisada", *_PENDING_ROW[8:]])
+        return rows
+
+
 async def test_row_changed_between_planning_and_writing_is_skipped_no_write(db_pool: Pool) -> None:
     """R-9.16: a pending row edited after planning is skipped row changed, logged undone, with no write."""
     run_id = uuid.uuid4()
@@ -299,6 +317,30 @@ async def test_row_changed_between_planning_and_writing_is_skipped_no_write(db_p
     await _scan(db_pool, run_id, mailbox, reader)
     folders = FakeFolders("root")
     sheet = _ChangedAfterFullReadSheet()
+    sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, _pending())
+
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-file"], apply=True),
+    )
+
+    assert outcomes == [Outcome("m-file", "skipped", "row changed")]
+    assert sheet.writes == []
+    rows = await _log_rows(db_pool, batch_id)
+    assert [(row[1], row[9]) for row in rows] == [("file", "done"), ("book", "undone")]
+
+
+async def test_row_with_a_note_added_after_planning_is_skipped_no_write(db_pool: Pool) -> None:
+    """R-9.16: a pending row with a note in column H added after planning is skipped row changed, no write."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = _NotedAfterFullReadSheet()
     sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, _pending())
 
     outcomes = await file_batch(
@@ -620,6 +662,51 @@ async def test_partly_filed_linked_group_holds_the_remaining_member(db_pool: Poo
     assert [call for call in folders.calls if call[0] == "put_file"] == []
     rows = await _log_rows(db_pool, batch_id)
     assert [row[0] for row in rows] == ["m-one", "m-one"]
+
+
+async def test_interrupted_leader_link_holds_the_remaining_member(db_pool: Pool) -> None:
+    """R-9.16: a leader link write left intent by a failed write holds the follower on the next apply."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox, reader, ids = _group_batch(
+        [("m-one", "FE07-35196", "100.00", _RUC), ("m-two", "FE07-35199", "20.00", _RUC)]
+    )
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+    sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, _pending())
+    sheet.fail("write", 1)
+
+    first = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ids, apply=True),
+    )
+
+    assert first == [
+        Outcome("m-one", "failed", "StorageUnavailable"),
+        Outcome("m-two", "skipped", "linked invoice not filed"),
+    ]
+    assert sheet.writes == []
+    assert [(row[0], row[1], row[9]) for row in await _log_rows(db_pool, batch_id)] == [
+        ("m-one", "file", "done"),
+        ("m-one", "book", "intent"),
+        ("m-two", "file", "done"),
+    ]
+
+    second = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ids, apply=True),
+    )
+
+    assert second == [
+        Outcome("m-one", "skipped", "interrupted"),
+        Outcome("m-two", "skipped", "linked group partly filed: needs human"),
+    ]
+    assert sheet.writes == []
 
 
 async def test_undo_of_a_link_restores_the_old_pendiente_concept(db_pool: Pool) -> None:
