@@ -606,14 +606,35 @@ def test_total_word_with_its_money_on_the_next_line_competes() -> None:
     assert read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY) == PdfUnreadable("total")
 
 
-def test_igv_line_without_total_label_or_includes_word_does_not_compete() -> None:
-    """R-9.16: an igv line without a total label or includes word does not compete."""
-    body = "Op. Gravada: S/ 1,000.00\nTotal IGV: S/ 180.00\nImporte Total: S/ 1,180.00"
+@pytest.mark.parametrize(
+    "igv_line",
+    [
+        "Total IGV: S/ 180.00",
+        "IGV Total: S/ 180.00",
+    ],
+)
+def test_plain_tax_line_does_not_compete_with_the_labelled_total(igv_line: str) -> None:
+    """R-9.16: a plain total IGV or IGV total tax line does not compete; the labelled total is read."""
+    body = f"Op. Gravada: S/ 1,000.00\n{igv_line}\nImporte Total: S/ 1,180.00"
 
     result = read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY)
 
     assert isinstance(result, PdfInvoice)
     assert result.total == Decimal("1180.00")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Total incl. IGV: S/ 1,180.00\nRet. 3%: S/ 35.40\nTotal a pagar: S/ 1,144.60",
+        "Total inc IGV: US$ 100.00\nImporte total: S/ 370.00",
+        "Total + IGV: S/ 1,180.00\nImporte total: S/ 1,000.00",
+        "IGV S/ 180.00   TOTAL S/ 1,180.00\nImporte total: S/ 1,000.00",
+    ],
+)
+def test_igv_line_with_total_word_and_money_competes(body: str) -> None:
+    """R-9.16: an igv line with a total word and a money competes unless it is a plain tax line."""
+    assert read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY) == PdfUnreadable("total")
 
 
 @pytest.mark.parametrize(
@@ -627,7 +648,7 @@ def test_igv_line_without_total_label_or_includes_word_does_not_compete() -> Non
     ],
 )
 def test_igv_line_with_includes_word_competes_with_the_labelled_total(igv_line: str) -> None:
-    """R-9.16: an igv line with an includes word competes with the labelled total."""
+    """R-9.16: an igv line that is not a plain tax line competes with the labelled total."""
     body = f"{igv_line}\nImporte Total: S/ 1,180.00"
 
     assert read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY) == PdfUnreadable("total")
@@ -833,7 +854,7 @@ def test_moneda_soles_word_disagreeing_with_a_dollar_total_is_unreadable_total(m
 
 
 def test_pse_authorization_ruc_is_not_the_issuer() -> None:
-    """R-9.16: a RUC on an authorized PSE line is never the issuer."""
+    """R-9.16: a RUC on an authorized PSE line is no party RUC, so the issuer stays absent."""
     text = (
         "ACME SERVICIOS S.A.C.\n"
         "Autorizado mediante PSE NUBEFACT RUC 20600000001\n"
@@ -845,6 +866,54 @@ def test_pse_authorization_ruc_is_not_the_issuer() -> None:
     )
 
     assert read_invoice(text, _STEP11_BUYER, TODAY) == PdfUnreadable("issuer")
+
+
+def test_representacion_ruc_is_a_party_ruc() -> None:
+    """R-9.16: a RUC on a representacion line is a party RUC, so a buyer-first text fails on buyer."""
+    text = (
+        "AGENCIA DE ADUANA SAC\n"
+        "FACTURA ELECTRONICA\n"
+        "F001-00000123\n"
+        "Senor(es): COMPRADOR SAC\n"
+        f"RUC: {_STEP11_BUYER}\n"
+        "Representacion impresa emitida por EMPRESA SAC RUC 20999999991\n"
+        "Importe Total: S/ 118.00"
+    )
+
+    assert read_invoice(text, _STEP11_BUYER, TODAY) == PdfUnreadable("buyer")
+
+
+def test_authorized_resolution_ruc_counts_toward_three_rucs() -> None:
+    """R-9.16: a RUC on an autorizado or resolucion line still counts, so three RUCs fail on buyer."""
+    text = (
+        "EMPRESA SAC RUC 20999999991 Autorizado mediante Resolucion 0340050005315\n"
+        "FACTURA ELECTRONICA\n"
+        "F001-00000123\n"
+        "Senor(es): COMPRADOR SAC\n"
+        f"RUC: {_STEP11_BUYER}\n"
+        "NUBEFACT SA 20600000001\n"
+        "Importe Total: S/ 118.00"
+    )
+
+    assert read_invoice(text, _STEP11_BUYER, TODAY) == PdfUnreadable("buyer")
+
+
+def test_guia_electronica_remitente_title_reads_its_number() -> None:
+    """R-9.16: a guía electronica remitente title line with its own number reads."""
+    text = f"GUÍA DE REMISIÓN ELECTRÓNICA REMITENTE EG01-00000055\nRUC {_STEP11_BUYER}"
+
+    assert read_pdf(text, _STEP11_BUYER, TODAY) == PdfGuia("EG01-55")
+
+
+def test_moneda_line_reads_only_the_text_right_after_it() -> None:
+    """R-9.16: on a moneda line only the text right after moneda is read, so a later US$ is ignored."""
+    body = "Moneda: SOLES  Tipo de cambio US$ 1 = S/ 3.70\nImporte Total: S/ 100.00"
+
+    result = read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY)
+
+    assert isinstance(result, PdfInvoice)
+    assert result.total == Decimal("100.00")
+    assert result.currency == "PEN"
 
 
 def test_total_word_line_with_bare_digits_refuses_the_total() -> None:

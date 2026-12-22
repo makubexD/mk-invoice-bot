@@ -59,11 +59,12 @@ XML row. Unreadable stays `needs-human`, reason `pdf unreadable: <field>` (`text
 - **Competitors:** any other line with `total`, `importe` or `monto` (not `sub total`, not a deduction or tax-only
   line) and a money competes and must agree in amount and currency; a line with a total word and a money-less amount
   (any `\d{2,}` run without a symbol, like `TOTAL 1,180.00` or `TOTAL 1038`) refuses, a total-word line whose money
-  is on the next non-blank line competes, and an `igv` line competes only when it also holds a total label
-  (`importe total`, `total a pagar`, `total general`) or an includes word (`incluid`, `inc.`, `incluye`, `con igv`,
-  `c/igv`). `en soles` and `en dolares` lines are not dropped: they compete too.
-- **Currency:** a line with folded `moneda` naming dollars (`dolar`, `dolares`, `usd`, `us$`, `dollar`, `dollars`) or
-  soles (`sol`, `soles`, `pen`) as whole words that disagrees with the read currency refuses as `total`.
+  is on the next non-blank line competes, and an `igv` line with a total word and a money competes, except a plain
+  tax line (`total igv`, `igv total`, or `igv` with an optional rate like `18%` or `(18.00%)`, then an optional `:`
+  and exactly one money). `en soles` and `en dolares` lines are not dropped: they compete too.
+- **Currency:** a line with folded `moneda` reads only the text right after `moneda` and an optional `:` up to two
+  spaces or the end; dollars (`dolar`, `dolares`, `usd`, `us$`, `dollar`, `dollars`) or soles (`sol`, `soles`, `pen`)
+  as whole words there that disagrees with the read currency refuses as `total`.
 - **Number:** the number and kind come only from the title: exactly one distinct document number there, and the title
   must hold `factura` or `boleta` as a word agreeing with its series kind; else `number`. A title with the word `serie`
   is `number` too (series and number apart). Any other document number anywhere in the full text, or a title line
@@ -73,15 +74,16 @@ XML row. Unreadable stays `needs-human`, reason `pdf unreadable: <field>` (`text
   `15`, `17` or `20` and hold no money shape `\d+\.\d{2}`, otherwise they are ignored; a split group is never returned
   as issuer or buyer, the issuer must be a plain eleven-digit RUC); the issuer is the first one not on a
   `transportista`, `transporte`, `transportes`, `ose`, `proveedor de servicios electronicos`, `cliente` or
-  `adquiriente` line (a `pse`, `autorizado`, `resolucion` or `representacion` line's RUC is not a party RUC and is
-  ignored), and the other must be the buyer's RUC. One or none is `issuer`; three or more, or a buyer that is not
-  the company's, is `buyer`.
+  `adquiriente` line (a RUC on a `pse`, `autorizado` or `resolucion` line still counts toward three or more but is
+  never the issuer or the buyer; a `representacion` line's RUC is a party RUC like any other), and the other must be
+  the buyer's RUC. One or none is `issuer`; three or more, or a buyer that is not the company's, is `buyer`.
 - **Guía title:** a guía's title says `guia de remision` or `guia remision`; a word `factura` or `boleta`, or a
   document number, anywhere in the text makes it `guia or invoice`.
 - **Guía number:** exactly one distinct `EG01-5`, `EV01-5`, `T001-5` or `V001-5` style number in the title, never
   all zeros; a title naming a `transportista` refuses, and a title line holding a guía number with `anticipo`,
-  `relacionad`, `referencia`, `modifica` or `remitente` refuses too (a plain `GUIA DE REMISION REMITENTE` title line
-  with only its own number still reads); none or several is `guia number`.
+  `relacionad`, `referencia`, `modifica` or `remitente` refuses too (a plain `GUIA DE REMISION REMITENTE` or
+  `GUIA DE REMISION ELECTRONICA REMITENTE` title line with only its own number still reads); none or several is
+  `guia number`.
 - **Guía row:** when the mail has exactly one distinct invoice, the guía gets its own row (`attachment_kind` `guia`,
   same folder as the invoice, name `Guia_<invoice number>_<guía number>.pdf`, status `ok`) and is filed beside the
   invoice. The invoice's book concept then names both: a new row reads `(<issuer ruc>) -- F001-123, EG01-5`; a

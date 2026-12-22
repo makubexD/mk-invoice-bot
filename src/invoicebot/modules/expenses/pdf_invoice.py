@@ -44,12 +44,12 @@ _ISSUER_FORBIDDEN: Final = re.compile(
     r"\b(?:transportista|transporte|transportes|cliente|adquiriente|ose"
     r"|proveedor\s+de\s+servicios\s+electronicos)\b"
 )
-#: Folded words of a PSE or authorization line: its RUC is never a party RUC.
-_PSE_AUTHORIZATION: Final = re.compile(r"\b(?:pse|autorizado|resolucion|representacion)\b")
+#: Folded words of a PSE or authorization line: its RUC counts but is never a party RUC.
+_PSE_AUTHORIZATION: Final = re.compile(r"\b(?:pse|autorizado|resolucion)\b")
 #: A guía title naming its transportista is refused.
 _GUIA_TRANSPORTISTA: Final = re.compile(r"\btransportista\b")
 #: The guía title's own wording, whose ``remitente`` is not a related-document mark.
-_GUIA_TITLE_REMITENTE: Final = re.compile(r"\bguia\s+(?:de\s+)?remision\s+remitente\b")
+_GUIA_TITLE_REMITENTE: Final = re.compile(r"\bguia\s+(?:de\s+)?remision\s+(?:electronica\s+)?remitente\b")
 #: A guía title line naming a related document or a remitente refuses its number.
 _GUIA_RELATED_LINE: Final = re.compile(r"\b(?:anticipo|relacionad|referencia|modifica)\w*|\bremitente\b")
 #: The labels that name the total, as whole folded phrases and never after ``sub``.
@@ -73,12 +73,14 @@ _NOT_TOTAL: Final = re.compile(
     r"|descuento\w*|percep\w*|retenc\w*|cuota\b|pendiente\b"
     r"|retenid\w*|percibid\w*|detraid\w*|saldo\b|neto\b)"
 )
-#: The folded word ``igv``: a line with it competes only with a total label or an includes word.
+#: The folded word ``igv``: a line with it competes when it holds a total word and a money.
 _IGV_WORD: Final = re.compile(r"\bigv\b")
-#: A total label or includes word that lets an ``igv`` line compete.
-_IGV_COMPETES: Final = re.compile(
-    r"(?<!sub)(?<!sub )(?<!sub-)\b(?:importe total|total a pagar|total general)\b"
-    r"|\bincluid\w*|\binc\.|\bincluye\b|\bcon igv\b|\bc/igv\b"
+#: A plain tax line: ``total igv``, ``igv total`` or ``igv`` with an optional rate, then one money.
+_PLAIN_TAX_LINE: Final = re.compile(
+    r"(?:total\s+igv|igv\s+total|igv(?:\s+(?:\(\d+(?:\.\d+)?%\)|\d+(?:\.\d+)?%))?)"
+    r"\s*:?\s*"
+    r"(?:s/\.?|us\$|usd|\$)\s*(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?:,\d+)?",
+    re.IGNORECASE,
 )
 #: A money with its symbol; its shape matches what ``reading`` reads.
 _MONEY: Final = re.compile(
@@ -89,8 +91,8 @@ _MONEY: Final = re.compile(
 _BARE_AMOUNT: Final = re.compile(r"(?<!\d)\d{2,}(?!\d)")
 #: A thousands separator written as an apostrophe, never read as money.
 _APOSTROPHE_THOUSANDS: Final = re.compile(r"\d'\d{3}")
-#: Folded currency words: a `moneda` line naming one must agree with the read currency.
-_MONEDA: Final = re.compile(r"\bmoneda\b")
+#: The text right after ``moneda`` and an optional colon, up to two spaces or the line end.
+_MONEDA_VALUE: Final = re.compile(r"\bmoneda\b\s*:?\s*(.*?)(?=\s{2,}|$)")
 _DOLARES: Final = re.compile(r"\b(?:dolares|dolar|dollars|dollar|usd)\b|(?<!\w)us\$(?!\w)")
 _SOLES: Final = re.compile(r"\b(?:soles|sol|pen)\b")
 
@@ -196,7 +198,7 @@ def _competing(collapsed: str) -> bool:
     """Return True when a folded line names a total under another label (R-9.16)."""
     if _TOTAL_WORD.search(collapsed) is None or _NOT_COMPETING.search(collapsed):
         return False
-    if _IGV_WORD.search(collapsed) is not None and _IGV_COMPETES.search(collapsed) is None:
+    if _PLAIN_TAX_LINE.fullmatch(collapsed) is not None:
         return False
     if _MONEY.search(collapsed) is not None:
         return _NOT_TOTAL.search(collapsed) is None or _IGV_WORD.search(collapsed) is not None
@@ -204,13 +206,15 @@ def _competing(collapsed: str) -> bool:
 
 
 def _currency_disagrees(lines: list[str], currency: Literal["PEN", "USD"]) -> bool:
-    """Return True when a folded ``moneda`` line names a currency other than ``currency`` (R-9.16)."""
+    """Return True when a ``moneda`` line names right after it a currency other than ``currency`` (R-9.16)."""
     for line in lines:
-        if _MONEDA.search(line) is None:
+        value = _MONEDA_VALUE.search(reading.fold(line))
+        if value is None:
             continue
-        if _DOLARES.search(line) is not None and currency != "USD":
+        field = value.group(1)
+        if _DOLARES.search(field) is not None and currency != "USD":
             return True
-        if _SOLES.search(line) is not None and currency != "PEN":
+        if _SOLES.search(field) is not None and currency != "PEN":
             return True
     return False
 
@@ -229,7 +233,8 @@ def _agreed_total(
 
 def _read_total(text: str, today: date) -> tuple[Decimal, Literal["PEN", "USD"]] | None:
     """Return the one total all candidate lines agree on, or None when missing or ambiguous."""
-    lines = [_collapse(line) for line in text.splitlines()]
+    raw_lines = text.splitlines()
+    lines = [_collapse(line) for line in raw_lines]
     has_deduction = any(_DEDUCTION.search(line) for line in lines)
     found: set[tuple[Decimal, Literal["PEN", "USD"]]] = set()
     candidates = 0
@@ -251,7 +256,7 @@ def _read_total(text: str, today: date) -> tuple[Decimal, Literal["PEN", "USD"]]
             if rivals is None:
                 return None
             found.update(rivals)
-    return _agreed_total(found, candidates, lines)
+    return _agreed_total(found, candidates, raw_lines)
 
 
 def _is_credit_note(text: str) -> bool:
@@ -305,19 +310,18 @@ def _ruc_matches(line: str) -> list[tuple[int, str]]:
     return sorted(found)
 
 
-def _rucs_in_order(text: str) -> list[tuple[str, bool]]:
-    """Return each distinct RUC in order, with whether its line forbids it as the issuer (R-9.16)."""
+def _rucs_in_order(text: str) -> list[tuple[str, bool, bool]]:
+    """Return each distinct RUC in order with its issuer-forbidden and PSE-line flags (R-9.16)."""
     seen: set[str] = set()
-    ordered: list[tuple[str, bool]] = []
+    ordered: list[tuple[str, bool, bool]] = []
     for line in text.splitlines():
         folded = reading.fold(line)
-        if _PSE_AUTHORIZATION.search(folded):
-            continue
         forbidden = _ISSUER_FORBIDDEN.search(folded) is not None
+        on_pse_line = _PSE_AUTHORIZATION.search(folded) is not None
         for _, ruc in _ruc_matches(line):
             if ruc not in seen:
                 seen.add(ruc)
-                ordered.append((ruc, forbidden))
+                ordered.append((ruc, forbidden, on_pse_line))
     return ordered
 
 
@@ -360,13 +364,14 @@ def _guia_number(text: str) -> str | None:
 
 
 def _read_issuer(text: str, buyer_ruc: str) -> str | PdfUnreadable:
-    """Return the issuer, or why the two-RUC rule failed (R-9.16)."""
+    """Return the issuer, or why the two-party-RUC rule failed (R-9.16)."""
     rucs = _rucs_in_order(text)
-    if len(rucs) < 2:
-        return PdfUnreadable("issuer")
     if len(rucs) > 2:
         return PdfUnreadable("buyer")
-    (first_ruc, first_forbidden), (second_ruc, second_forbidden) = rucs
+    parties = [(ruc, forbidden) for ruc, forbidden, on_pse_line in rucs if not on_pse_line]
+    if len(parties) < 2:
+        return PdfUnreadable("issuer")
+    (first_ruc, first_forbidden), (second_ruc, second_forbidden) = parties
     if not first_forbidden:
         issuer, buyer = first_ruc, second_ruc
     elif not second_forbidden:
