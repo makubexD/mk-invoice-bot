@@ -103,7 +103,7 @@ RETURNING id
 """
 _LINKED_BOOK_SQL = """
 SELECT 1 FROM mailbox_filing_log
-WHERE message_id = %s AND kind = 'book' AND name = %s AND state = 'done'
+WHERE message_id = %s AND kind = 'book' AND name = %s AND state IN ('done', 'intent')
   AND (previous_cells IS NOT NULL OR (cells IS NULL AND sheet_row IS NOT NULL))
 LIMIT 1
 """
@@ -344,7 +344,7 @@ async def _insert_book_follower(batch: _Batch, plan: FilePlan, row: int) -> int 
 
 
 async def _is_linked_book(pool: AsyncConnectionPool[AsyncConnection[Any]], plan: FilePlan) -> bool:
-    """Return whether ``plan`` already has a done book log row from a linked group (R-9.16)."""
+    """Return whether ``plan`` already has a done or interrupted book log row from a link (R-9.16)."""
     async with pool.connection() as conn:
         cur = await conn.execute(_LINKED_BOOK_SQL, (plan.message_id, plan.name))
         found = await cur.fetchone()
@@ -557,9 +557,7 @@ async def _split_group(
     for plan in members:
         state = await _log_state(pool, plan, "book")
         if state in ("done", "intent"):
-            if len(members) > 1 and state == "intent":
-                partly_linked = True
-            if state == "done" and await _is_linked_book(pool, plan):
+            if await _is_linked_book(pool, plan):
                 partly_linked = True
             continue
         pending.append(plan)
