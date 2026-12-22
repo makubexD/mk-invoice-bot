@@ -26,7 +26,9 @@ jobs:
       - name: Sync dependencies
         run: uv sync --frozen
 
+      # # GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940): Pillow ImageMath INT32_MIN / -1; no fixed release as of 2026-12-21, and src never uses ImageMath.
+      # Remove this ignore once a patched Pillow ships.
       - name: Audit dependencies
         run: |
           uv export --frozen --all-groups --no-emit-project --no-emit-package mk-sunat-api -o "$RUNNER_TEMP/requirements.txt"
-          uv run --frozen pip-audit --require-hashes --disable-pip -r "$RUNNER_TEMP/requirements.txt"
+          uv run --frozen pip-audit --ignore-vuln GHSA-rr9w-vmjp-9cg9 --require-hashes --disable-pip -r "$RUNNER_TEMP/requirements.txt"
