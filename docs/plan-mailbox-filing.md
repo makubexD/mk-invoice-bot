@@ -27,7 +27,8 @@ Two CLI commands, built like `mailbox-dry-run` (`cli.py`), logic in `modules/exp
   A = the active account's `sheet_code` for the XML's currency (`account_for`), B = the mail's date as `dd/mm/yyyy`,
   C = `(<issuer ruc>) -- <doc>`, the out column of that currency = the XML total. No XML total, no currency, or no active
   account for it: the PDF is still filed and the book row is skipped with reason `no book row`. Appended at the first
-  free row after A to K, under `book.BOOK_LOCK`, one row per invoice.
+  free row after A to K, under `book.BOOK_LOCK`, one row per invoice. With several active accounts in the currency a
+  pending row of any of them may be linked; with no match no row is appended (the reason says to add it by hand).
 - **No sends, no outbox, no expense rows, no `expenses_book_rows` rows:** the daily book sync reads the new sheet rows as the
   owner's rows (R-G17).
 - **Idempotent.** The log table has a partial unique index over `(message_id, kind, name)` where the state is not

@@ -12,7 +12,7 @@ from decimal import Decimal
 from invoicebot.kernel.storage import Cell
 from invoicebot.modules.expenses import names
 from invoicebot.modules.expenses.mailbox_dry_run import Row
-from invoicebot.modules.expenses.settings import Account, account_for
+from invoicebot.modules.expenses.settings import Account
 
 #: The most message ids a batch file may name.
 _MAX_IDS = 500
@@ -49,6 +49,13 @@ class BookCells:
     issuer: str
     doc: str
     received: date
+    #: The active account codes of a currency with several accounts; ``sheet_code`` is then empty.
+    codes: tuple[str, ...] = ()
+
+    @property
+    def account_codes(self) -> tuple[str, ...]:
+        """Return every sheet code a pending row for this invoice may carry."""
+        return self.codes or (self.sheet_code,)
 
     def cells(self) -> list[Cell]:
         """Return columns A to G: the in columns and the other currency's out column stay empty."""
@@ -120,12 +127,13 @@ def _book_cells(row: Row, accounts: Sequence[Account]) -> tuple[BookCells | None
         or row.currency is None
     ):
         return None, _NO_BOOK_ROW
-    account = account_for(accounts, row.currency)
-    if account is None:
+    codes = tuple(a.sheet_code for a in accounts if a.active and a.currency == row.currency)
+    if not codes:
         return None, _NO_BOOK_ROW
     return (
         BookCells(
-            sheet_code=account.sheet_code,
+            sheet_code=codes[0] if len(codes) == 1 else "",
+            codes=codes if len(codes) > 1 else (),
             date_text=names.date_text(row.received),
             concept=f"({row.issuer}) -- {row.doc}",
             out_pen=row.total if row.currency == "PEN" else None,

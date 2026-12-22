@@ -15,6 +15,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from integration.expenses_fakes import FakeFolders, FakeSheet
 from integration.test_mailbox_filing import (
+    _ACCOUNTS,
     _BOOK,
     _FILE_NAME,
     _RUC,
@@ -36,7 +37,14 @@ from integration.test_mailbox_filing import (
 from invoicebot.kernel.files import FileText
 from invoicebot.kernel.storage import Cell
 from invoicebot.modules.expenses import book
-from invoicebot.modules.expenses.mailbox_filing import Outcome, UndoOutcome, file_batch, undo_batch
+from invoicebot.modules.expenses.mailbox_filing import (
+    FilingTarget,
+    Outcome,
+    UndoOutcome,
+    file_batch,
+    undo_batch,
+)
+from invoicebot.modules.expenses.settings import Account
 
 type Conn = AsyncConnection[Any]
 type Pool = AsyncConnectionPool[Conn]
@@ -154,6 +162,88 @@ async def test_link_writes_column_c_of_the_pending_row_only(db_pool: Pool) -> No
     assert previous_cells == ["BCP S/", "13/10/2026", _OLD_CONCEPT, None, "120.00", None, None]
     folder_id = await _drive_folder_id(folders, "Empresa/Facturas/2026")
     assert folders.files_in(folder_id) == {_FILE_NAME: _pdf("m-file")}
+
+
+_SECOND_PEN = Account(code="IBK", name="Banco Dos", currency="PEN", sheet_code="IBK S/")
+
+
+def _two_pen_target(folders: FakeFolders, sheet: FakeSheet) -> FilingTarget:
+    return FilingTarget(
+        filer=folders,
+        root_folder_id=folders.root_id,
+        sheets=sheet,
+        book=_BOOK,
+        accounts=(*_ACCOUNTS, _SECOND_PEN),
+    )
+
+
+async def test_two_accounts_in_the_currency_still_link_the_pending_row(db_pool: Pool) -> None:
+    """R-9.16: with two active soles accounts the one matching pending row is linked, column C only."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+    await _scan(db_pool, run_id, mailbox, reader)
+    sheet = FakeSheet()
+    sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, ["IBK S/", *_pending()[1:]])
+
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _two_pen_target(FakeFolders("root"), sheet),
+        _run(run_id, batch_id, ["m-file"], apply=True),
+    )
+
+    assert outcomes == [Outcome("m-file", "filed", "ok")]
+    assert sheet.writes == [(_BOOK.spreadsheet_id, _BOOK.tab, 7, "C", (_NEW_CONCEPT,))]
+
+
+async def test_two_accounts_and_no_pending_row_files_without_a_book_row(db_pool: Pool) -> None:
+    """R-9.16: with two soles accounts and no pending row the file is filed and no book row is appended."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+    await _scan(db_pool, run_id, mailbox, reader)
+    sheet = FakeSheet()
+    sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, ["existing row"])
+
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _two_pen_target(FakeFolders("root"), sheet),
+        _run(run_id, batch_id, ["m-file"], apply=True),
+    )
+
+    assert [o.action for o in outcomes] == ["filed"]
+    assert "no pending row to link" in outcomes[0].reason
+    assert sheet.writes == []
+
+
+async def test_two_accounts_dry_run_and_rerun_report_no_book_row(db_pool: Pool) -> None:
+    """R-9.16: with two soles accounts and no pending row, dry run and a rerun both say no row is added."""
+    run_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+    await _scan(db_pool, run_id, mailbox, reader)
+    sheet = FakeSheet()
+    sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, ["existing row"])
+    target = _two_pen_target(FakeFolders("root"), sheet)
+
+    dry = await file_batch(
+        db_pool, _source(mailbox, reader), target, _run(run_id, uuid.uuid4(), ["m-file"], apply=False)
+    )
+    batch_id = uuid.uuid4()
+    await file_batch(
+        db_pool, _source(mailbox, reader), target, _run(run_id, batch_id, ["m-file"], apply=True)
+    )
+    again = await file_batch(
+        db_pool, _source(mailbox, reader), target, _run(run_id, batch_id, ["m-file"], apply=True)
+    )
+
+    assert (dry[0].action, "several accounts" in dry[0].reason) == ("would-file", True)
+    assert (again[0].action, "several accounts" in again[0].reason) == ("skipped", True)
+    assert sheet.writes == []
 
 
 async def test_no_matching_pending_row_appends_a_new_row_as_today(db_pool: Pool) -> None:

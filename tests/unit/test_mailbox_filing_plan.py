@@ -248,6 +248,19 @@ def test_no_account_for_the_currency_skips_the_book_row() -> None:
     assert plans[0].book_skip == "no book row"
 
 
+def test_two_active_accounts_in_a_currency_give_book_cells_with_every_code() -> None:
+    """R-9.16: with two active accounts in the currency the cells carry every code and no sheet code."""
+    second = Account(code="IBK", name="Banco Dos", currency="PEN", sheet_code="IBK S/")
+    row = _invoice_row()
+
+    plans = plan_message(_MESSAGE_ID, [row], [row], [_PEN_ACCOUNT, second])
+
+    book = plans[0].book
+    assert book is not None
+    assert (book.sheet_code, book.account_codes) == ("", (_SHEET_CODE, "IBK S/"))
+    assert plans[0].book_skip == ""
+
+
 def test_statement_gives_no_book_cells_and_no_skip_reason() -> None:
     """R-9.16: a statement plan has no book cells and an empty skip reason."""
     plan = plan_message(_MESSAGE_ID, [_statement_row()], [_statement_row()], [_PEN_ACCOUNT])[0]
