@@ -20,7 +20,7 @@ the sum of its stored `bank_lines` (the sheet-book comparison stays GA-030's, wh
 
 Month is `YYYY-MM`. Each line prints `<name>: pass|fail (<count>)`.
 
-1. `open_lines`: `bank_lines` of the month with `book_row_id IS NULL AND answer IS NULL`. Lines with `answer = 'skip'`
+1. `open_lines`: `bank_lines` of the month with `book_row_id IS NULL AND (answer IS NULL OR answer` in bank's `OPEN_ANSWERS`). Lines with `answer = 'skip'`
    count as parked. Pass at 0.
 2. `without_document`: lines of the month whose `book_row_id` points to a row with an `expense_id` whose
    `expenses_expenses.invoice_state = 'missing'`. Pass at 0.

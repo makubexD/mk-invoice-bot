@@ -63,10 +63,13 @@ from invoicebot.modules.bank.texts_es import (
     STATEMENTS,
 )
 
+OPEN_ANSWERS = store.OPEN_ANSWERS
+
 __all__ = [
     "ACCOUNT_KEYS",
     "AREA",
     "NAME",
+    "OPEN_ANSWERS",
     "OPEN_BUTTON_ID",
     "AccountFacts",
     "Answer",

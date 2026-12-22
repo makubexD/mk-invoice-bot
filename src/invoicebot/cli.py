@@ -146,8 +146,7 @@ from invoicebot.kernel.wiring import ModuleDeps, erp_registry
 from invoicebot.logging import configure_logging
 from invoicebot.module_switch import SwitchRequest, switch_module
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
-from invoicebot.modules.bank import store
-from invoicebot.modules.bank.api import statement_rule
+from invoicebot.modules.bank.api import OPEN_ANSWERS, statement_rule
 from invoicebot.modules.bank.settings import BankAccount, BankSettings
 from invoicebot.modules.catalog.api import CatalogSettings
 from invoicebot.modules.expenses.mailbox_dry_run import (
@@ -710,7 +709,7 @@ async def _run_reconcile_month_done(
     try:
         async with pool.connection() as conn:
             await conn.set_read_only(True)
-            done = await month_done(conn, month, open_answers=store.OPEN_ANSWERS)
+            done = await month_done(conn, month, open_answers=OPEN_ANSWERS)
             await conn.rollback()
     finally:
         await pool.close()
