@@ -8,7 +8,7 @@ output carries counts only, never names, amounts or ids (R-9.16).
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -51,6 +51,11 @@ SELECT DISTINCT account_code
 FROM bank_statements
 WHERE year = %s AND month = %s AND account_code = ANY(%s)
 """
+_CLOSED_MONTHS_SQL = """
+SELECT DISTINCT account_code
+FROM bank_closed_months
+WHERE year = %s AND month = %s AND account_code = ANY(%s)
+"""
 _COMPARE_FINDINGS_SQL = "SELECT count(*) FROM reconcile_compare WHERE month = %s"
 
 
@@ -82,7 +87,7 @@ class MonthDone:
         return all(check.count == 0 for check in self.checks)
 
 
-def _year_month(month: str) -> tuple[int, int]:
+def year_month(month: str) -> tuple[int, int]:
     """Split a ``YYYY-MM`` month into its year and month numbers; raise ``ValueError`` otherwise."""
     if _MONTH.fullmatch(month) is None:
         raise ValueError("month must be YYYY-MM")
@@ -98,20 +103,25 @@ async def _count(conn: AsyncConnection[Any], query: str, params: tuple[object, .
 
 
 async def _missing_statements_count(
-    conn: AsyncConnection[Any], year: int, mon: int, account_codes: Sequence[str]
+    conn: AsyncConnection[Any], year: int, mon: int, account_firsts: Mapping[str, tuple[int, int]]
 ) -> int:
-    """Count expected accounts that have no filed statement for the month."""
-    if not account_codes:
+    """Count expected accounts that have no filed statement or closed month."""
+    expected = [code for code, first in account_firsts.items() if first <= (year, mon)]
+    if not expected:
         return 0
-    cur = await conn.execute(_PRESENT_STATEMENTS_SQL, (year, mon, list(account_codes)))
-    present = {str(row[0]) for row in await cur.fetchall()}
-    return sum(code not in present for code in account_codes)
+    cur = await conn.execute(_PRESENT_STATEMENTS_SQL, (year, mon, expected))
+    satisfied = {str(row[0]) for row in await cur.fetchall()}
+    cur = await conn.execute(_CLOSED_MONTHS_SQL, (year, mon, expected))
+    satisfied |= {str(row[0]) for row in await cur.fetchall()}
+    return sum(code not in satisfied for code in expected)
 
 
-async def _totals_count(conn: AsyncConnection[Any], year: int, mon: int, account_codes: Sequence[str]) -> int:
+async def _totals_count(
+    conn: AsyncConnection[Any], year: int, mon: int, account_firsts: Mapping[str, tuple[int, int]]
+) -> int:
     """Count bad-total statements plus expected accounts without a statement."""
     bad = await _count(conn, _TOTALS_SQL, (year, mon))
-    return bad + await _missing_statements_count(conn, year, mon, account_codes)
+    return bad + await _missing_statements_count(conn, year, mon, account_firsts)
 
 
 async def month_done(
@@ -119,20 +129,21 @@ async def month_done(
     month: str,
     *,
     open_answers: Sequence[str],
-    account_codes: Sequence[str],
+    account_firsts: Mapping[str, tuple[int, int]],
 ) -> MonthDone:
     """Return the four done checks of ``month`` (``YYYY-MM``); only SELECTs run.
 
-    ``account_codes`` are the accounts expected to have a filed statement that month.
+    ``account_firsts`` maps each active account code to its first ``(year, month)``; an account
+    is expected from its first month on, unless ``month`` is closed without a statement (R-G46).
     """
-    year, mon = _year_month(month)
+    year, mon = year_month(month)
     return MonthDone(
         open_lines=Check(
             "open_lines",
             await _count(conn, _OPEN_LINES_SQL, (year, mon, list(open_answers))),
         ),
         without_document=Check("without_document", await _count(conn, _WITHOUT_DOCUMENT_SQL, (year, mon))),
-        totals=Check("totals", await _totals_count(conn, year, mon, account_codes)),
+        totals=Check("totals", await _totals_count(conn, year, mon, account_firsts)),
         # shortcut: compare_findings passes when reconcile-compare never ran for the month; no run marker
         # is stored.
         compare_findings=Check("compare_findings", await _count(conn, _COMPARE_FINDINGS_SQL, (month,))),

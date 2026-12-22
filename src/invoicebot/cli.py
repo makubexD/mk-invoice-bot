@@ -25,7 +25,6 @@ import argparse
 import asyncio
 import hmac
 import logging
-import re
 import secrets
 import sys
 import tempfile
@@ -178,7 +177,7 @@ from invoicebot.ops.reconcile_inventory import (
     count_lines,
     run_inventory,
 )
-from invoicebot.ops.reconcile_month_done import month_done, render
+from invoicebot.ops.reconcile_month_done import month_done, render, year_month
 from invoicebot.ops.reset import reset
 from invoicebot.pipeline.commands import menu_entries
 from invoicebot.pipeline.intake_config import admin_profiles, intake_settings
@@ -698,9 +697,9 @@ def _reconcile_month_done(
         bank = BankSettings.from_erp(_erp_in_use(settings))
     except (ValueError, OSError, yaml.YAMLError) as error:
         parser.error(f"erp.yaml cannot be read for the month check ({type(error).__name__})")
-    account_codes = [account.code for account in bank.active_accounts]
+    account_firsts = {account.code: account.first for account in bank.active_accounts}
     return asyncio.run(
-        _run_reconcile_month_done(settings.database_url, args.month, account_codes=account_codes, show=show)
+        _run_reconcile_month_done(settings.database_url, args.month, account_firsts=account_firsts, show=show)
     )
 
 
@@ -708,7 +707,7 @@ async def _run_reconcile_month_done(
     database_url: str,
     month: str,
     *,
-    account_codes: Sequence[str],
+    account_firsts: Mapping[str, tuple[int, int]],
     show: Callable[[str], None],
 ) -> int:
     """Read the four month checks in one rolled-back connection and return 0 when all pass."""
@@ -717,7 +716,7 @@ async def _run_reconcile_month_done(
     try:
         async with pool.connection() as conn:
             await conn.set_read_only(True)
-            done = await month_done(conn, month, open_answers=OPEN_ANSWERS, account_codes=account_codes)
+            done = await month_done(conn, month, open_answers=OPEN_ANSWERS, account_firsts=account_firsts)
             await conn.rollback()
     finally:
         await pool.close()
@@ -1061,13 +1060,11 @@ def _reconcile_compare(
         parser.error(str(error))
 
 
-#: A ``--from``/``--to`` month bound, ``YYYY-MM`` (R-9.16).
-_MONTH = re.compile(r"\d{4}-(?:0[1-9]|1[0-2])")
-
-
 def _month(parser: argparse.ArgumentParser, option: str, value: str) -> None:
     """End the command with exit 2 when ``value`` is not a ``YYYY-MM`` month."""
-    if _MONTH.fullmatch(value) is None:
+    try:
+        year_month(value)
+    except ValueError:
         parser.error(f"{option} must be a month (YYYY-MM)")
 
 

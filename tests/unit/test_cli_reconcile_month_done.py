@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,7 +30,7 @@ ERP: dict[str, Any] = {
                     "last4": "1234",
                     "bank_folder": "Banco A",
                     "currency_folder": "Soles",
-                    "first_month": "2026-01",
+                    "first_month": "2025-12",
                     "sheet_code": "banco a",
                 },
                 {
@@ -48,7 +48,7 @@ ERP: dict[str, Any] = {
         }
     }
 }
-ACCOUNT_CODES = ["BANCO-A"]
+ACCOUNT_FIRSTS = {"BANCO-A": (2025, 12)}
 ALL_PASS = MonthDone(
     open_lines=Check("open_lines", 0),
     without_document=Check("without_document", 0),
@@ -104,12 +104,16 @@ def _use(monkeypatch: pytest.MonkeyPatch, done: MonthDone) -> _Pool:
     erp = ErpConfig.model_validate(ERP)
 
     async def fake_month_done(
-        conn: object, month: str, *, open_answers: tuple[str, ...], account_codes: list[str]
+        conn: object,
+        month: str,
+        *,
+        open_answers: tuple[str, ...],
+        account_firsts: Mapping[str, tuple[int, int]],
     ) -> MonthDone:
         assert conn is pool.conn
         assert month == MONTH
         assert open_answers == ("later", "expense", "sale", "gone")
-        assert account_codes == ACCOUNT_CODES
+        assert account_firsts == ACCOUNT_FIRSTS
         pool.events.append(("month_done", None))
         return done
 

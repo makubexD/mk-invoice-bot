@@ -23,10 +23,13 @@ Month is `YYYY-MM`. Each line prints `<name>: pass|fail (<count>)`.
 1. `open_lines`: `bank_lines` of the month with `book_row_id IS NULL AND (answer IS NULL OR answer` in bank's `OPEN_ANSWERS`). Lines with `answer = 'skip'`
    count as parked. Pass at 0.
 2. `without_document`: lines of the month whose `book_row_id` points to a row with an `expense_id` whose
-   `expenses_expenses.invoice_state = 'missing'`. Pass at 0.
+   `expenses_expenses.invoice_state = 'missing'`; cancelled expenses are excluded. Pass at 0.
 3. `totals`: filed `bank_statements` of the month whose `total_in`/`total_out` is NULL, or differs from the sum of its
-   `bank_lines` `amount` per `direction` ('in', 'out'), or that has no lines. Count of such statements. Pass at 0. A month with
-   no filed statement fails with count 1 (a missing statement is not done).
+   `bank_lines` `amount` per `direction` ('in', 'out'), or that has no lines. Count of such statements, plus one for
+   each expected active account with no filed statement. An expected account is an active account whose first month
+   (`first_month`) is not after the tested month and whose month is not closed without a statement
+   (`bank_closed_months`). A statement whose lines were read and has no lines with zero totals passes. Pass at 0.
+   A month with no filed statement fails once per expected active account (not count 1).
 4. `compare_findings`: rows of `reconcile_compare` with `month = <month>`. Pass at 0.
 
 Exit code: 0 when all four pass, 1 when any fails, 2 for a bad `--month` or no `DATABASE_URL`.
@@ -35,8 +38,9 @@ Exit code: 0 when all four pass, 1 when any fails, 2 for a bad `--month` or no `
 
 Files: `src/invoicebot/ops/reconcile_month_done.py` (new), `tests/integration/test_reconcile_month_done.py` (new).
 
-`async def month_done(conn, month: str) -> MonthDone` where `MonthDone` is a frozen dataclass with four `Check(name,
-count)` entries and `ok`. Only SELECTs. `render(done) -> list[str]` returns the four lines `name: pass (0)` or
+`async def month_done(conn, month: str, *, open_answers, account_firsts) -> MonthDone` where `account_firsts` maps each
+active account code to its first `(year, month)` and `MonthDone` is a frozen dataclass with four `Check(name, count)`
+entries and `ok`. Only SELECTs. `render(done) -> list[str]` returns the four lines `name: pass (0)` or
 `name: fail (3)`. Module docstring states its one job and cites R-9.16.
 Integration tests (real Postgres, synthetic rows, docstrings start with `R-9.16`), cases and results:
 
