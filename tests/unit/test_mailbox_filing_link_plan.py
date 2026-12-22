@@ -195,3 +195,22 @@ def test_linked_concept_parses_back_to_number_and_name() -> None:
 def test_linked_concept_replaces_mark_without_closing_paren() -> None:
     """R-9.16: a pending mark with no closing parenthesis is replaced the same way."""
     assert names.linked_concept("(02_Nestle) -- pendiente", ["FE07-35196"]) == ("(02_Nestle) -- FE07-35196")
+
+
+@pytest.mark.parametrize(
+    ("old", "docs", "expected"),
+    [
+        ("(02_Nestle -- FACTURA PENDIENTE)", ["FE07-35196"], "(02_Nestle -- FE07-35196)"),
+        ("(02_Nestle) -- pendiente", ["FE07-35196"], "(02_Nestle) -- FE07-35196"),
+        ("(01_Foo) -- FACTURA PENDIENTE", ["F1-2"], "(01_Foo) -- F1-2"),
+        ("(01_Foo) -- facturado", ["F1-2"], "(01_Foo) -- facturado"),
+        ("(PENDIENTE)", ["F1-2"], "F1-2"),
+        ("PENDIENTE", ["F1-2"], "F1-2"),
+        ("Foo (PENDIENTE)", ["F1-2"], "Foo -- F1-2"),
+    ],
+)
+def test_linked_concept_replaces_mark_keeping_balanced_parens(
+    old: str, docs: list[str], expected: str
+) -> None:
+    """R-9.16: the pending mark is replaced and a closing parenthesis is kept only for an unclosed one."""
+    assert names.linked_concept(old, docs) == expected

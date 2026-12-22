@@ -107,6 +107,11 @@ WHERE message_id = %s AND kind = 'book' AND name = %s AND state IN ('done', 'int
   AND (previous_cells IS NOT NULL OR (cells IS NULL AND sheet_row IS NOT NULL))
 LIMIT 1
 """
+_LINKED_ROWS_SQL = """
+SELECT message_id, cells FROM mailbox_filing_log
+WHERE kind = 'book' AND state = 'done' AND previous_cells IS NOT NULL
+  AND spreadsheet_id = %s AND tab = %s
+"""
 _SELECT_BATCH_SQL = """
 SELECT l.id, l.message_id, l.kind, l.drive_file_id, l.spreadsheet_id, l.tab, l.sheet_row, l.cells, l.state,
        l.folder,
@@ -564,11 +569,65 @@ async def _split_group(
     return pending, partly_linked
 
 
+def _concept_docs(cells: Sequence[Cell]) -> set[str]:
+    """Return the casefolded documents named by a book concept (R-9.16)."""
+    concept = cells[_CONCEPT_INDEX] if len(cells) > _CONCEPT_INDEX else None
+    if not isinstance(concept, str):
+        return set()
+    named = concept.rsplit("--", 1)[1] if "--" in concept else concept
+    docs = {doc.strip().casefold() for doc in named.split(")", 1)[0].split(",")}
+    return {doc for doc in docs if doc}
+
+
+def _linked_pairs(cells: Sequence[Cell]) -> set[tuple[str, str]]:
+    """Return the (sheet code, document) pairs one logged linked row names (R-9.16)."""
+    code = cells[0] if cells else None
+    if not isinstance(code, str):
+        return set()
+    folded = code.strip().casefold()
+    return {(folded, doc) for doc in _concept_docs(cells)}
+
+
+async def _linked_docs(batch: _Batch) -> dict[tuple[str, str], set[str]]:
+    """Map each (sheet code, document) pair of a done link row to the message ids that wrote it (R-9.16)."""
+    settings = batch.target.book
+    async with batch.pool.connection() as conn:
+        cur = await conn.execute(_LINKED_ROWS_SQL, (settings.spreadsheet_id, settings.tab))
+        rows = await cur.fetchall()
+    linked: dict[tuple[str, str], set[str]] = {}
+    for message_id, cells in rows:
+        if isinstance(cells, list):
+            for pair in _linked_pairs(cells):
+                linked.setdefault(pair, set()).add(message_id)
+    return linked
+
+
+def _hold_linked(
+    plans: Sequence[FilePlan], linked_docs: dict[tuple[str, str], set[str]], draft: _LinkDraft
+) -> list[FilePlan]:
+    """Hold plans named by another message's linked row and return the plans still to decide (R-9.16)."""
+    remaining: list[FilePlan] = []
+    for plan in plans:
+        key = (
+            (plan.book.sheet_code.strip().casefold(), plan.book.doc.casefold())
+            if plan.book is not None
+            else None
+        )
+        writers = linked_docs.get(key, set()) if key is not None else set()
+        if any(message_id != plan.message_id for message_id in writers):
+            draft.holds[plan] = _PARTLY_LINKED
+        else:
+            remaining.append(plan)
+    return remaining
+
+
 async def _plan_decisions(batch: _Batch, plans: Sequence[FilePlan], lines: Sequence[BookLine]) -> _LinkDraft:
     """Decide the pending-row link of each invoice group, never linking one row twice (R-9.16)."""
     draft = _LinkDraft()
+    still_pending = set(_hold_linked(plans, await _linked_docs(batch), draft))
     for key, members in _group_plans(plans).items():
         pending, partly_linked = await _split_group(batch.pool, members)
+        pending = [plan for plan in pending if plan in still_pending]
         if partly_linked:
             for plan in pending:
                 draft.holds[plan] = _PARTLY_LINKED
@@ -729,9 +788,15 @@ async def _write_new(batch: _Batch, plan: FilePlan, files: Sequence[MailAttachme
     if plan.book is not None:
         result = await _file_book(batch, plan, plan.book)
         if result == "row changed":
-            return Outcome(plan.message_id, "skipped", "row changed")
+            return Outcome(
+                plan.message_id, "filed", "file filed; book row changed: check the row, then run again"
+            )
         if result == "leader not filed":
-            return Outcome(plan.message_id, "skipped", "linked invoice not filed")
+            return Outcome(
+                plan.message_id,
+                "filed",
+                "file filed; linked invoice not filed: check the book, then run again",
+            )
         if result == "already filed":
             return Outcome(plan.message_id, "filed", "book row already filed")
     return Outcome(plan.message_id, "filed", plan.book_skip or "ok")
@@ -949,6 +1014,18 @@ def _is_follower(row: _LogRow) -> bool:
     return row.cells is None and row.previous_cells is None and row.sheet_row is not None
 
 
+async def _book_row_matches_log(target: UndoTarget, row: _LogRow) -> bool:
+    """Return whether the sheet row still equals the logged cells with no note (R-9.16)."""
+    if row.spreadsheet_id is None or row.tab is None or row.sheet_row is None or row.cells is None:
+        return False
+    rows = await target.sheets.read(
+        row.spreadsheet_id, row.tab, row.sheet_row, row.sheet_row, "A", book.LAST_SCANNED_COL
+    )
+    current = list(rows[0]) if rows else []
+    notes = _notes_written(current[_BOOK_COLUMNS:])
+    return not notes and _same_cells(row.cells, current[:_BOOK_COLUMNS])
+
+
 async def _undo_book(
     pool: AsyncConnectionPool[AsyncConnection[Any]],
     target: UndoTarget,
@@ -961,16 +1038,17 @@ async def _undo_book(
         return UndoOutcome(row.message_id, "book", "skipped", "edited")
     if row.spreadsheet_id != target.book.spreadsheet_id or row.tab != target.book.tab:
         return UndoOutcome(row.message_id, "book", "skipped", "other book")
-    rows = await target.sheets.read(
-        row.spreadsheet_id, row.tab, row.sheet_row, row.sheet_row, "A", book.LAST_SCANNED_COL
-    )
-    current = list(rows[0]) if rows else []
-    notes = _notes_written(current[_BOOK_COLUMNS:])
-    if notes or not _same_cells(row.cells, current[:_BOOK_COLUMNS]):
-        return UndoOutcome(row.message_id, "book", "skipped", "edited")
     if not apply:
-        return UndoOutcome(row.message_id, "book", "would-undo", "ok")
+        unchanged = await _book_row_matches_log(target, row)
+        return UndoOutcome(
+            row.message_id,
+            "book",
+            "would-undo" if unchanged else "skipped",
+            "ok" if unchanged else "edited",
+        )
     async with book.BOOK_LOCK:
+        if not await _book_row_matches_log(target, row):
+            return UndoOutcome(row.message_id, "book", "skipped", "edited")
         if row.previous_cells is None:
             await target.sheets.write(row.spreadsheet_id, row.tab, row.sheet_row, "A", [None] * _BOOK_COLUMNS)
         else:
@@ -1000,11 +1078,14 @@ async def _undo_followers(
     leader: _LogRow,
     outcomes: list[UndoOutcome],
     positions: dict[int, int],
+    apply: bool,
 ) -> None:
-    """Mark the leader's follower log rows undone and report them undone with their leader (R-9.16)."""
+    """Mark the leader's followers undone, or only report them, with their leader (R-9.16)."""
+    action: Literal["undone", "would-undo"] = "undone" if apply else "would-undo"
     for follower in _leader_followers(rows, leader):
-        await _mark_undone(pool, follower.id)
-        outcome = UndoOutcome(follower.message_id, "book", "undone", "with leader")
+        if apply:
+            await _mark_undone(pool, follower.id)
+        outcome = UndoOutcome(follower.message_id, "book", action, "with leader")
         position = positions.get(follower.id)
         if position is None:
             positions[follower.id] = len(outcomes)
@@ -1067,7 +1148,11 @@ async def undo_batch(
             outcome = UndoOutcome(row.message_id, row.kind, "failed", type(err).__name__)
         positions[row.id] = len(outcomes)
         outcomes.append(outcome)
-        if apply and outcome.action == "undone" and row.kind == "book" and row.previous_cells is not None:
-            await _undo_followers(pool, rows, row, outcomes, positions)
+        if (
+            outcome.action in ("undone", "would-undo")
+            and row.kind == "book"
+            and row.previous_cells is not None
+        ):
+            await _undo_followers(pool, rows, row, outcomes, positions, apply)
     _log_undo(outcomes)
     return outcomes
