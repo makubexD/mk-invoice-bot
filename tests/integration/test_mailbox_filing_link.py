@@ -3,19 +3,24 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from decimal import Decimal
 from typing import Any
 
 import pytest
 import pytest_asyncio
 from psycopg import AsyncConnection
+from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
 from integration.expenses_fakes import FakeFolders, FakeSheet
 from integration.test_mailbox_filing import (
     _BOOK,
     _FILE_NAME,
+    _RUC,
     _drive_folder_id,
+    _FakeMailbox,
+    _FakeReader,
     _invoice_message,
     _log_rows,
     _mailbox,
@@ -25,7 +30,9 @@ from integration.test_mailbox_filing import (
     _scan,
     _source,
     _target,
+    _xml,
 )
+from invoicebot.kernel.files import FileText
 from invoicebot.kernel.storage import Cell
 from invoicebot.modules.expenses.mailbox_filing import Outcome, file_batch
 
@@ -72,6 +79,35 @@ async def _book_log(pool: Pool, batch_id: uuid.UUID) -> tuple[Any, ...]:
         found = await cur.fetchone()
     assert found is not None
     return tuple(found)
+
+
+async def _book_logs(pool: Pool, batch_id: uuid.UUID) -> list[tuple[Any, ...]]:
+    async with pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT message_id, sheet_row, cells, previous_cells, state FROM mailbox_filing_log "
+            "WHERE batch_id = %s AND kind = 'book' ORDER BY id",
+            (batch_id,),
+        )
+        return [tuple(found) for found in await cur.fetchall()]
+
+
+def _invoice_text_for(doc: str, total: str, issuer: str) -> FileText:
+    return FileText(
+        "", doc=doc, issuer=issuer, kind="factura", total=Decimal(total), currency="PEN", buyer=_RUC
+    )
+
+
+def _group_batch(
+    specs: Sequence[tuple[str, str, str, str]],
+) -> tuple[_FakeMailbox, _FakeReader, list[str]]:
+    """Build one message per (message_id, doc, total, issuer) with its own invoice XML."""
+    texts: dict[bytes, FileText] = {}
+    messages = []
+    for message_id, doc, total, issuer in specs:
+        xml = _xml(message_id)
+        texts[xml] = _invoice_text_for(doc, total, issuer)
+        messages.append(_invoice_message(message_id, xml_data=xml))
+    return _mailbox(messages), _FakeReader(texts), [spec[0] for spec in specs]
 
 
 async def test_link_writes_column_c_of_the_pending_row_only(db_pool: Pool) -> None:
@@ -338,3 +374,248 @@ async def test_file_done_with_missing_book_row_links_the_pending_row(db_pool: Po
     sheet_row, _, previous_cells, state = await _book_log(db_pool, batch_id)
     assert (sheet_row, state) == (7, "done")
     assert previous_cells == ["BCP S/", "13/10/2026", _OLD_CONCEPT, None, "120.00", None, None]
+
+
+async def test_sum_of_two_invoices_links_one_pending_row_with_a_follower(db_pool: Pool) -> None:
+    """R-9.16: two invoices of one issuer whose sum matches a row write column C once and log a follower."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox, reader, ids = _group_batch(
+        [("m-one", "FE07-35196", "100.00", _RUC), ("m-two", "FE07-35199", "20.00", _RUC)]
+    )
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+    sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, _pending())
+
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ids, apply=True),
+    )
+
+    combined = "(02_Nestle -- FE07-35196, FE07-35199)"
+    assert outcomes == [Outcome("m-one", "filed", "ok"), Outcome("m-two", "filed", "ok")]
+    assert sheet.writes == [(_BOOK.spreadsheet_id, _BOOK.tab, 7, "C", (combined,))]
+    assert await _book_logs(db_pool, batch_id) == [
+        (
+            "m-one",
+            7,
+            ["BCP S/", "13/10/2026", combined, None, "120.00", None, None],
+            ["BCP S/", "13/10/2026", _OLD_CONCEPT, None, "120.00", None, None],
+            "done",
+        ),
+        ("m-two", 7, None, None, "done"),
+    ]
+    second = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ids, apply=True),
+    )
+    assert second == [
+        Outcome("m-one", "skipped", "already filed"),
+        Outcome("m-two", "skipped", "already filed"),
+    ]
+    assert sheet.writes == [(_BOOK.spreadsheet_id, _BOOK.tab, 7, "C", (combined,))]
+
+
+async def test_group_dry_run_reports_leader_and_follower_reasons(db_pool: Pool) -> None:
+    """R-9.16: the group dry run shows the combined sum for the leader and the leader doc for the follower."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox, reader, ids = _group_batch(
+        [("m-one", "FE07-35196", "100.00", _RUC), ("m-two", "FE07-35199", "20.00", _RUC)]
+    )
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+    sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, _pending())
+
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ids, apply=False),
+    )
+
+    combined = "(02_Nestle -- FE07-35196, FE07-35199)"
+    assert outcomes == [
+        Outcome(
+            "m-one",
+            "would-file",
+            f"link row 7: {_OLD_CONCEPT} -> {combined}; total check 120.00 vs 120.00",
+        ),
+        Outcome("m-two", "would-file", "link row 7 with FE07-35196: no write"),
+    ]
+    assert sheet.writes == []
+    assert [call for call in folders.calls if call[0] == "put_file"] == []
+    assert await _log_rows(db_pool, batch_id) == []
+
+
+async def test_second_group_matching_the_taken_row_needs_human(db_pool: Pool) -> None:
+    """R-9.16: two groups matching the same row link the first and skip the second needs human."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    second_ruc = "20000000002"
+    mailbox, reader, ids = _group_batch(
+        [
+            ("m-a1", "FA-001", "100.00", _RUC),
+            ("m-a2", "FA-002", "20.00", _RUC),
+            ("m-b1", "FB-001", "100.00", second_ruc),
+            ("m-b2", "FB-002", "20.00", second_ruc),
+        ]
+    )
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+    sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, _pending())
+
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ids, apply=True),
+    )
+
+    assert outcomes == [
+        Outcome("m-a1", "filed", "ok"),
+        Outcome("m-a2", "filed", "ok"),
+        Outcome("m-b1", "skipped", "needs human: 1 pending rows match"),
+        Outcome("m-b2", "skipped", "needs human: 1 pending rows match"),
+    ]
+    combined = "(02_Nestle -- FA-001, FA-002)"
+    assert sheet.writes == [(_BOOK.spreadsheet_id, _BOOK.tab, 7, "C", (combined,))]
+    puts = [call[1][1] for call in folders.calls if call[0] == "put_file"]
+    assert puts == ["Factura_FA-001.pdf", "Factura_FA-002.pdf"]
+    assert {row[0] for row in await _log_rows(db_pool, batch_id)} == {"m-a1", "m-a2"}
+
+
+async def test_group_without_sum_match_falls_back_to_each_invoice_alone(db_pool: Pool) -> None:
+    """R-9.16: when the sum matches no row, an invoice matching alone links and the other adds a new row."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox, reader, ids = _group_batch(
+        [("m-one", "FE-001", "100.00", _RUC), ("m-two", "FE-002", "50.00", _RUC)]
+    )
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+    sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, _pending(Decimal("100.00")))
+
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ids, apply=True),
+    )
+
+    assert outcomes == [Outcome("m-one", "filed", "ok"), Outcome("m-two", "filed", "ok")]
+    assert sheet.writes == [
+        (_BOOK.spreadsheet_id, _BOOK.tab, 7, "C", ("(02_Nestle -- FE-001)",)),
+        (
+            _BOOK.spreadsheet_id,
+            _BOOK.tab,
+            8,
+            "A",
+            (
+                "BCP S/",
+                "04/11/2026",
+                "(20000000001) -- FE-002",
+                None,
+                Decimal("50.00"),
+                None,
+                None,
+            ),
+        ),
+    ]
+    logs = await _book_logs(db_pool, batch_id)
+    assert [(row[0], row[1], row[3], row[4]) for row in logs] == [
+        ("m-one", 7, ["BCP S/", "13/10/2026", _OLD_CONCEPT, None, "100.00", None, None], "done"),
+        ("m-two", 8, None, "done"),
+    ]
+
+
+async def test_leader_row_changed_skips_leader_and_leaves_follower_unlinked(db_pool: Pool) -> None:
+    """R-9.16: a leader skipped row changed leaves its follower skipped linked invoice not filed."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox, reader, ids = _group_batch(
+        [("m-one", "FE07-35196", "100.00", _RUC), ("m-two", "FE07-35199", "20.00", _RUC)]
+    )
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = _ChangedAfterFullReadSheet()
+    sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, _pending())
+
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ids, apply=True),
+    )
+
+    assert outcomes == [
+        Outcome("m-one", "skipped", "row changed"),
+        Outcome("m-two", "skipped", "linked invoice not filed"),
+    ]
+    assert sheet.writes == []
+    rows = await _log_rows(db_pool, batch_id)
+    assert [(row[0], row[1], row[9]) for row in rows] == [
+        ("m-one", "file", "done"),
+        ("m-one", "book", "undone"),
+        ("m-two", "file", "done"),
+    ]
+
+
+async def test_partly_filed_linked_group_holds_the_remaining_member(db_pool: Pool) -> None:
+    """R-9.16: when a sibling was already filed as a link, the other group member is held needs human."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox, reader, ids = _group_batch(
+        [("m-one", "FE07-35196", "100.00", _RUC), ("m-two", "FE07-35199", "20.00", _RUC)]
+    )
+    await _scan(db_pool, run_id, mailbox, reader)
+    async with db_pool.connection() as conn, conn.transaction():
+        await conn.execute(
+            "INSERT INTO mailbox_filing_log "
+            "(batch_id, run_id, message_id, kind, folder, name, drive_file_id, state, done_at) "
+            "VALUES (%s, %s, %s, 'file', %s, %s, 'drive-id', 'done', now())",
+            (batch_id, run_id, "m-one", "Empresa/Facturas/2026", "Factura_FE07-35196.pdf"),
+        )
+        await conn.execute(
+            "INSERT INTO mailbox_filing_log "
+            "(batch_id, run_id, message_id, kind, name, spreadsheet_id, tab, sheet_row, cells, "
+            "previous_cells, state, done_at) "
+            "VALUES (%s, %s, %s, 'book', %s, %s, %s, 7, %s, %s, 'done', now())",
+            (
+                batch_id,
+                run_id,
+                "m-one",
+                "Factura_FE07-35196.pdf",
+                _BOOK.spreadsheet_id,
+                _BOOK.tab,
+                Jsonb(["BCP S/", "13/10/2026", "(02_Nestle -- FE07-35196)", None, "120.00", None, None]),
+                Jsonb(["BCP S/", "13/10/2026", _OLD_CONCEPT, None, "120.00", None, None]),
+            ),
+        )
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+    sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, _pending())
+
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ids, apply=True),
+    )
+
+    assert outcomes == [
+        Outcome("m-one", "skipped", "already filed"),
+        Outcome("m-two", "skipped", "linked group partly filed: needs human"),
+    ]
+    assert sheet.writes == []
+    assert [call for call in folders.calls if call[0] == "put_file"] == []
+    rows = await _log_rows(db_pool, batch_id)
+    assert [row[0] for row in rows] == ["m-one", "m-one"]
