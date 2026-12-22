@@ -264,6 +264,31 @@ general`) or an includes word (`incluid`, `inc.`, `incluye`, `con igv`, `c/igv`)
   `Importe Total: S/ 1,180.00` -> `total`).
   Each case one test, docstring starting `R-9.16`. Update section 1b with one bullet per rule.
 
-## Step 13: finish `[inline: review and PR]`
+## Step 13: undo the evidence-dropping rules of step 12 `[worker]`
+
+Files: `src/invoicebot/modules/expenses/pdf_invoice.py`, `tests/unit/test_pdf_invoice.py`, `docs/mailbox-filing.md`
+(section 1b). Test: `uv run pytest -q tests/unit/test_pdf_invoice.py tests/unit/test_mailbox_dry_run.py`.
+Principle: a rule may only add refusals; none may drop a line or a RUC from consideration. Header H as in step 12.
+
+- IGV lines: deny by default. An `igv` line with a total word and a money competes, except the plain tax line: after
+  folding, `total igv`, `igv total` or `igv` + optional rate text (`18%`, `(18.00%)`) then optional `:` then exactly one
+  money. Remove `_IGV_COMPETES`. Cases -> `total`: H + `Total incl. IGV: S/ 1,180.00` + `Ret. 3%: S/ 35.40` + `Total a
+pagar: S/ 1,144.60`; `Total inc IGV: US$ 100.00` + `Importe total: S/ 370.00`; `Total + IGV: S/ 1,180.00` +
+  `Importe total: S/ 1,000.00`; `IGV S/ 180.00   TOTAL S/ 1,180.00` + `Importe total: S/ 1,000.00`. Still `ok` 1180:
+  `Op. Gravada: S/ 1,000.00` + `Total IGV: S/ 180.00` + `Importe Total: S/ 1,180.00`, and the same with `IGV Total`.
+- PSE lines: stop skipping them. A RUC on a line with `pse`, `autorizado` or `resolucion` still counts toward the
+  three-or-more refusal but can never be the issuer or the buyer (like the forbidden words); remove `representacion` from
+  that list. Cases: the Agencia de aduana + `Representacion impresa ... emitida por EMPRESA SAC RUC 20999999991` text
+  -> `buyer`; `EMPRESA SAC RUC 20999999991 Autorizado mediante Resolucion 0340050005315` + `NUBEFACT SA 20600000001` ->
+  `buyer`. The step 12 PSE test (`Autorizado mediante PSE NUBEFACT RUC 20600000001` first, issuer absent) stays `issuer`.
+- Guía title regex: allow `electronica` between `remision` and `remitente` (`GUIA DE REMISION ELECTRONICA REMITENTE
+EG01-00000055` -> reads `EG01-55`).
+- Currency word: on a `moneda` line read the currency word only in the text right after `moneda` and an optional `:`,
+  up to two spaces or the end (`Moneda: SOLES  Tipo de cambio US$ 1 = S/ 3.70` -> `ok` PEN; `Moneda: DOLARES` + `Importe
+Total: S/ 100.00` -> still `total`).
+  Each case one test, docstring starting `R-9.16`; update the step 12 tests that locked the old behavior. Update section
+  1b with one bullet per rule.
+
+## Step 14: finish `[inline: review and PR]`
 
 ruff, format, mypy, lint-imports, `py-code-reviewer` again, merge on `pr-ready`.
