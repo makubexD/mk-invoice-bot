@@ -20,10 +20,10 @@ Libro antiguo y libro nuevo: coinciden en todos los bancos y monedas
 
 Today: whoever receives the monthly check. The line is read-only and stores nothing.
 
-| Option                    | Effect                                       |
-| ------------------------- | -------------------------------------------- |
-| Same people (recommended) | No change; one message a month               |
-| Owner only                | The accountants no longer see the comparison |
+| Option                    | Effect                                            |
+| ------------------------- | ------------------------------------------------- |
+| Same people (recommended) | No change; one message a month                    |
+| Owner only                | Other Gastos holders no longer see the comparison |
 
 ## Owner question P6-b: rename the old book at the flip?
 
@@ -33,3 +33,22 @@ After `old_book_archived` is true the bot stops writing to the old book. The nam
 | ------------------------------------------ | ------------------------------------------------------------ |
 | Later, with the final switch (recommended) | Name unchanged now; R-G39 renames it with " (archivo)" later |
 | At the flip                                | Old book becomes "<name> (archivo)" when the flag is set     |
+
+## Owner question P6-c: may the bot stop writing to the old book by a setting?
+
+R-G39 stops the old-book writes with the "Usar libro nuevo" menu, after R-G41 to R-G48. This asks for a one-way setting
+instead, allowed only while the last monthly check matched.
+
+| Option                                             | Effect                                               |
+| -------------------------------------------------- | ---------------------------------------------------- |
+| Setting, with the matched-check gate (recommended) | Stops the writes without building the menu; one-way  |
+| Wait for the menu                                  | Nothing built now; the old book keeps receiving rows |
+
+## Owner question P6-d: where do your own rows go after the flip?
+
+You type rows in the old book today. After the flip it no longer receives anything.
+
+| Option                        | Effect                                               |
+| ----------------------------- | ---------------------------------------------------- |
+| Through the bot (recommended) | You send the row to the bot; it goes to the database |
+| Keep typing in the old book   | Not possible: the bot would not read it any more     |
