@@ -131,6 +131,31 @@ already filed`; two suppliers' guías with the same number -> different names; r
   Test: `uv run pytest -q tests/unit/test_mailbox_dry_run.py tests/unit/test_mailbox_filing_plan.py`; the integration
   test in `tests/integration/test_mailbox_filing.py` changes its expected guía file name and must still pass.
 
-## Step 8: finish `[inline: review and PR]`
+## Step 8: second review fixes, stricter reader `[worker]`
+
+Files: `src/invoicebot/modules/expenses/pdf_invoice.py`, `tests/unit/test_pdf_invoice.py`, and the fixtures of
+`tests/unit/test_mailbox_dry_run.py` / `tests/integration/test_mailbox_filing.py` only if a rule below breaks them.
+The rule: when in doubt the PDF is `needs-human`; a wrong `ok` is the only failure that matters.
+
+- Total: the label must be a whole word phrase (no letter before it, and not after `sub`/`sub `/`sub-`: `SUB TOTAL VENTA` is
+  no label), and the money must be on the label line itself, after the label, exactly one money on that line (two
+  moneys on the line -> not a candidate). Never read the next line. Check order stays: label present and no `_NOT_TOTAL` word.
+  A line `IMPORTE TOTAL (INC. IGV) S/ 1,180.00` is refused (it holds `igv`); that is accepted. The `_NOT_TOTAL` words
+  match whole words (`isc` no longer matches `fiscal`). A money with no symbol is not read.
+- Credit and debit notes: a title (first 8 non-blank lines) with `nota de credito` or `nota de debito` ->
+  `PdfUnreadable("credit note")`.
+- Guía: the title is the first 8 non-blank lines. It is a guía only when it has `guia de remision` or
+  `guia remision` and has neither `factura` nor `boleta` in it. The number is the first guía-number match in the
+  title lines; none in the title -> `PdfUnreadable("guia number")`.
+- Buyer: the buyer RUC must be the second distinct RUC in the text (the issuer is the first). Anything else is `buyer`.
+  Tests: `SUB TOTAL VENTA S/ 1,000.00` then `TOTAL S/ 1,180.00` -> `total`; `IMPORTE TOTAL` then `Monto detraccion
+S/ 94.40` -> `total`; label line without money -> `total`; header `Valor venta Importe Total` over a money line -> `total`;
+  two moneys on the label line -> `total`; `IMPORTE TOTAL: S/ 118.00` -> 118.00; text with `fiscal` on the total line
+  reads; credit note with `FC01-45` and with `F001-45` -> `credit note`; invoice with `Guia de remision remitente:
+T001-45` below `FACTURA ELECTRONICA F001-123` -> invoice; guía title with the address `Mz T101-5` after the number
+  -> the title's number; buyer printed third -> `buyer`.
+  Test: `uv run pytest -q tests/unit/test_pdf_invoice.py tests/unit/test_mailbox_dry_run.py tests/unit/test_mailbox_filing_plan.py tests/integration/test_mailbox_filing.py`.
+
+## Step 9: finish `[inline: review and PR]`
 
 ruff, format, mypy, lint-imports, `py-code-reviewer` again, merge on `pr-ready`.
