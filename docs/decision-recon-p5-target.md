@@ -29,29 +29,28 @@ load date. None of that is in a file name.
 The history rows stay in their own tables. Ventas and Embarques each get one extra button, **Historial**, that finds an
 old proforma by its old number and shows its date and where the file is. Nothing is created in Ventas or Embarques.
 
-| Effect on           | Result                                                                                                                    |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Numbering           | None. `COT-YYYY-NNN` is untouched and the old `Prof<n>` numbers are never reused: a new quote cannot clash.               |
-| Reports             | Month, payment and reminder reports see only live rows, so old quotations never show as open, lapsed or unpaid.           |
-| Exports             | The exports module (documents, packing lists, bills of lading, reminders) never reads history: no old shipment is chased. |
-| Old-book retirement | Nothing is lost: the old sheets can be retired once the file is still found through Historial.                            |
-| Risk                | Lowest. One read-only query per screen, no migration beyond the two tables already planned.                               |
-| Cost                | Small: one screen in each module, two kernel texts each, no new tables.                                                   |
+| Effect on           | Result                                                                                                                         |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Numbering           | None. `COT-YYYY-NNN` is untouched and the old `Prof<n>` numbers are never reused: a new quote cannot clash.                    |
+| Reports             | Month, payment and reminder reports see only live rows, so old quotations never show as open, lapsed or unpaid.                |
+| Exports             | The exports module (documents, packing lists, bills of lading, reminders) never reads history: no old shipment is chased.      |
+| Old-book retirement | The old sheets can be retired, but the Drive folder must stay: Historial only points at the files.                             |
+| Risk                | Lowest. One read-only query per screen, no migration beyond the two history tables (already merged as 0082, not yet deployed). |
+| Cost                | Small: four screens in Ventas and one in Embarques, about eight kernel texts, no new tables.                                   |
 
 ### B. History rows become real Ventas and Embarques rows
 
 A mapping creates a `sales_quotes` row for every old proforma and an `exports_operations` row for every shipment folder.
 
 What maps: the old number (kept as the visible number), the document date (as `created_at`), the file (as the version's
-file). What cannot map from a name and has to be invented or left empty: customer (needed by 5 required columns across
-the two tables), currency, total, state, `created_by`, `confirmed_by`, the quotation behind each shipment. A mapping needs
+file). What cannot map from a name and has to be invented or left empty: customer, currency, total, state, and the five required columns (`customer_id` twice, `created_by`, `confirmed_by`, `quote_id`), the quotation behind each shipment, and for each quote a `sales_versions` row (`language`, `terms` and `validity_days` are required). `state` defaults to `draft` and `pay_state` to `pending`, so a plain insert makes open, unpaid quotes, and the state check has no historic value (a constraint migration). One live operation per quote (`exports_operations_live`) means every old shipment needs its own placeholder quote. A mapping needs
 either a placeholder customer ("Historial") and a placeholder owner, or the owner filling the customer of every old row
 by hand.
 
 | Effect on           | Result                                                                                                                                                                                                                                                  |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Numbering           | The old numbers would sit in the `COT-` table (`number` is UNIQUE and free text), so the check that the next number is unused has to learn a second pattern. Duplicates (two files, one number) are already conflicts in the planner and stay unmapped. |
-| Reports             | Every old row enters the month, payment and lapse reports with no total and a placeholder customer: they must be filtered out of each of the roughly 60 readers or they show as open and unpaid.                                                        |
+| Reports             | Every old row enters the month, payment and lapse reports with no total and a placeholder customer: they must be filtered out of each of the about 50 queries in 12 files or they show as open and unpaid.                                              |
 | Exports             | Old shipments would show as open operations and trigger reminders, bank matching and the SUNAT checks unless each reader filters them.                                                                                                                  |
 | Old-book retirement | Looks complete (everything is in one place) but the data inside is placeholders, so it is not a record the books can rest on.                                                                                                                           |
 | Risk                | High. This is the reason the history tables were kept apart in #661.                                                                                                                                                                                    |
@@ -78,8 +77,8 @@ fills the customer, then the row is promoted).
 
 ## What each answer starts
 
-- **A:** apply `reconcile-history` live (after the October batch, see gate items 3 and 4), then build the **Historial**
-  screens (mock-ups in [mockups-recon-history.md](mockups-recon-history.md)). Two to three steps in Ventas, one in
+- **A:** apply `reconcile-history` live (after the October batch, see gate items 1 and 4), then build the **Historial**
+  screens (mock-ups in [mockups-recon-history.md](mockups-recon-history.md)). About four steps in Ventas, one in
   Embarques.
 - **B:** a new plan with the mapping and the "historic" filter in every reader; review at full tier.
 - **C:** close gate item 9; keep the old sheets.
@@ -89,6 +88,6 @@ fills the customer, then the row is promoted).
 1. **A, B or C?** (E-D820)
 2. If A: should **Historial** also list the shipments (folder, year, files, dates), or only the old proformas? Shipment
    folders give only a count and two dates, so the list is short on facts. (E-D821)
-3. If A: may the search also find an old number typed as `Prof 12`, `prof-012` or `12`? The planner already treats those
-   as one number. (E-D822)
+3. If A: may the search also find an old number typed as `Prof 12`, `prof-012` or `12`? The planner already treats the `Prof` forms
+   as one number; a bare `12` is new. (E-D822)
 4. If B is chosen anyway: the placeholder customer name and owner for the old rows. (E-D823)

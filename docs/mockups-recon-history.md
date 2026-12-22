@@ -12,15 +12,16 @@ changes a row.
 
 ```
 🧾 Ventas
-[Nueva cotización]  [Mis cotizaciones]
-[Pagos]             [Historial]
+[Nueva cotización]  [Por cobrar (3)]
+[Catálogo]          [Historial]
+[Salir]
 ```
 
 ### Search by old number
 
 ```
 📚 Historial de cotizaciones antiguas (214).
-Escribe el número de la proforma (por ejemplo 12) o toca una fecha.
+Escribe el número de la proforma (por ejemplo Prof 12) o toca un año.
 [2025]  [2026]  [Volver]
 ```
 
@@ -60,9 +61,9 @@ Revisa el número. Las cotizaciones nuevas (COT-2026-001 y siguientes) están en
 ### Embarques menu (only if the owner answers yes to question 2)
 
 ```
-🚢 Embarques
-[Abiertos]  [Cerrados]
-[Historial]
+🚢 Embarques abiertos:
+· ... (the open list)
+[Cerradas]  [Historial]
 ```
 
 ```
