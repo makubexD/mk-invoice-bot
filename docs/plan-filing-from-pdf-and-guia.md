@@ -237,6 +237,33 @@ pagar` line is not a candidate (only `importe total` and `total general` are). `
 - Guía: a title with `transportista` refuses (`guia number`); an all-zero number refuses (`EG01-00000000`).
   Update section 1b with one bullet per rule.
 
-## Step 12: finish `[inline: review and PR]`
+## Step 12: close the sixth review's cases `[worker]`
+
+Files: `src/invoicebot/modules/expenses/pdf_invoice.py`, `tests/unit/test_pdf_invoice.py`, `docs/mailbox-filing.md`
+(section 1b). Test: `uv run pytest -q tests/unit/test_pdf_invoice.py tests/unit/test_mailbox_dry_run.py`.
+Header H = company line, `RUC 20999999991`, `FACTURA ELECTRONICA`, `F001-00000123`, buyer line with `RUC 20100000001`.
+
+- Split RUC groups: a group split by spaces or dots counts only toward the three-or-more RUC refusal when, with the
+  separators removed, it has a RUC prefix (10, 15, 17, 20) and holds no money shape `\d+\.\d{2}`; otherwise it is ignored
+  (H + `1 NIU 2 500.00 1000.00` and H + `Cta. Banco de la Nacion 00 123 456789` + a total -> `ok`). A split group is never
+  returned as issuer or buyer: `_read_issuer` refuses unless the issuer matches `_RUC` exactly (`R.U.C. 20.999.999.991`
+  as the only issuer RUC -> `issuer`; item row `1 NIU 2 500.00 1000.00` with no issuer RUC in the text -> `issuer`).
+- Total IGV: an `igv` line competes only when it also holds a total label (`importe total`, `total a pagar`, `total
+general`) or an includes word (`incluid`, `inc.`, `incluye`, `con igv`, `c/igv`). H + `Op. Gravada: S/ 1,000.00` +
+  `Total IGV: S/ 180.00` + `Importe Total: S/ 1,180.00` -> `ok` 1180; `Importe Total (IGV incluido): S/ 1,180.00` +
+  `Detraccion 12%: S/ 141.60` + `Total a pagar: S/ 1,038.40` -> still `total`. Update the test that locked the old behavior.
+- Guia number: a title line holding a guia number that matches the related words (`anticipo`, `relacionad`, `referencia`,
+  `modifica`) or `remitente` refuses (`guia number`): `Documento relacionado: EG01-00000055` + `V001-00000045`, and
+  `Guia remitente referencia EG01-00000055` -> `guia number`. A plain `GUIA DE REMISION REMITENTE` title line with only
+  its own number still reads.
+- Currency words on a `moneda` line: dollars = `dolar`, `dolares`, `usd`, `us$`, `dollar`, `dollars`; soles = `sol`,
+  `soles`, `pen`; whole words. `Moneda: DOLAR AMERICANO` and `Moneda: USD` with `Importe Total: S/ 100.00` -> `total`.
+- Issuer forbidden words add `pse`, `autorizado`, `resolucion`, `representacion`. `Autorizado mediante PSE NUBEFACT RUC
+20600000001` first with the issuer RUC absent -> `issuer`.
+- Bare amount: on a total-word line any `\d{2,}` run without a symbol counts as a bare amount (`TOTAL 1038` after
+  `Importe Total: S/ 1,180.00` -> `total`).
+  Each case one test, docstring starting `R-9.16`. Update section 1b with one bullet per rule.
+
+## Step 13: finish `[inline: review and PR]`
 
 ruff, format, mypy, lint-imports, `py-code-reviewer` again, merge on `pr-ready`.
