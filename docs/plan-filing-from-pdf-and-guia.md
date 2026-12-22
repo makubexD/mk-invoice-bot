@@ -86,6 +86,51 @@ table add the reasons `read from pdf`, `guia of invoice`, `pdf unreadable: <fiel
 `guia: no invoice`; remove any text saying a PDF with no XML is never filed.
 Test: `uv run pytest -q tests/integration/test_mailbox_filing.py`.
 
-## Step 6: finish `[inline: review and PR]`
+## Step 6: review fixes, the reader `[worker]`
 
-ruff, format, mypy, lint-imports, `docs/platform-map.md` check (filing section), `py-code-reviewer`, PR.
+Files: `src/invoicebot/modules/expenses/pdf_invoice.py`, `tests/unit/test_pdf_invoice.py`.
+From the review of #699 (a wrong total must never be filed as `ok`):
+
+- Total: its own reader. A candidate line is one whose folded text has `importe total`, `total a pagar`,
+  `importe a pagar`, `total general` or `total venta`, and none of `op.`, `gravad`, `inafect`, `exonerad`, `gratuit`,
+  `igv`, `isc`, `detrac`, `anticipo`, `descuento`, `percep`, `retenc`. Its money is read by
+  `reading.read_proof` on that line plus the next one. Exactly one distinct (amount, currency) among the candidates
+  gives the total; none or two different is `PdfUnreadable("total")`. A bare `Total`, `Monto`, `Importe`
+  line is no candidate.
+- Issuer and buyer: the issuer is the first RUC in the text. If that is `buyer_ruc` the PDF is the owner's own sale:
+  `PdfUnreadable("buyer")`. The buyer RUC must also appear after the issuer's; else `buyer`. A text with no RUC is
+  `issuer`.
+- Guía: a PDF is a guía when its folded title (first 5 non-blank lines) has `guia de remision` or `guia remision`.
+  Its number is the first match of `\b(E[GV]\d{2}|[TV]\d{3})\s*-\s*(\d{1,8})\b` (upper-case, zeros dropped);
+  an invoice number elsewhere in the text (a related invoice) does not change that. A guía title with no number
+  is `PdfUnreadable("guia number")` through a new `read_pdf(text, buyer_ruc, today) -> PdfInvoice | PdfGuia |
+PdfUnreadable` (`PdfGuia(number: str)`) used by the classifier; keep `read_invoice` for the invoice path.
+- Currency is not a separate unreadable field (it comes with the money).
+  Tests: every probe case of the review: `Total Op. Gravada S/ 100.00` then `Importe Total S/ 118.00` -> 118.00;
+  `Total IGV: S/ 7.20` alone -> `total`; `Monto de detracción: S/ 120.00` then `Importe Total S/ 1,000.00` ->
+  1000.00; `Total Anticipos S/ 50.00` alone -> `total`; item header `Importe` then `2 Tornillos S/ 40.00` -> `total`;
+  two `Importe Total` lines with different amounts -> `total`; same amount twice -> read; owner first -> `buyer`;
+  buyer absent -> `buyer`; guía `T001-45` with `Doc. relacionado: F001-123` and a title -> `PdfGuia("T001-45")`;
+  invoice that mentions "guía de remisión" below its title -> invoice; `EG01-0000005` -> `EG01-5`.
+  Test: `uv run pytest -q tests/unit/test_pdf_invoice.py`.
+
+## Step 7: review fixes, the classifier `[worker]`
+
+Files: `src/invoicebot/modules/expenses/mailbox_dry_run.py`, `tests/unit/test_mailbox_dry_run.py`.
+
+- `_pdf_row` uses `pdf_invoice.read_pdf`; a `PdfGuia` is a `_Guia`.
+- Guía file name `Guia_<invoice doc>_<guía number>.pdf` (two suppliers' `EG01-5` no longer collide).
+- A guía belongs to the distinct invoice keys (issuer, doc) among the `ok`/`duplicate` invoice rows: exactly one key
+  is needed (a second copy of the same invoice in the mail is not a second invoice); `guia_docs` goes on the row that
+  is `ok`. If that one invoice is an inventory duplicate (already filed), the guía is `needs-human`, reason
+  `guia: invoice already filed`. Several keys -> `guia: several invoices`; none -> `guia: no invoice`.
+- A repeated guía number is marked `duplicate`/`same mail` only when its row is `ok`; a `needs-human` row keeps its reason.
+  Tests: two copies of one invoice + guía -> guía `ok`; invoice already in the inventory + guía -> `guia: invoice
+already filed`; two suppliers' guías with the same number -> different names; repeated number after `no invoice`
+  keeps `guia: no invoice`; the name carries the invoice doc.
+  Test: `uv run pytest -q tests/unit/test_mailbox_dry_run.py tests/unit/test_mailbox_filing_plan.py`; the integration
+  test in `tests/integration/test_mailbox_filing.py` changes its expected guía file name and must still pass.
+
+## Step 8: finish `[inline: review and PR]`
+
+ruff, format, mypy, lint-imports, `py-code-reviewer` again, merge on `pr-ready`.

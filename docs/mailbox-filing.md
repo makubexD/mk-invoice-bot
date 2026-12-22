@@ -43,18 +43,24 @@ For the owner's own company the documents are the invoice PDF, plus the guía if
 and never asked for. So a mail whose invoice PDF has no XML is read from the PDF:
 
 - **Read:** the number (`F001-123`), the total, the currency and the buyer RUC, with the bot's existing PDF text
-  reader (`reading.doc_from_text`, `reading.read_proof`) and the issuer's RUC (the first RUC in the text that is not
-  the buyer's). The row is `ok` with reason `read from pdf`, and the same CSV columns `issuer`, `doc`, `total` and
-  `currency` show what was read, so you check them before `--apply`, as for an XML row.
+  reader (`reading.doc_from_text`, `reading.read_proof`). The issuer is the first RUC in the text; the buyer's RUC
+  must appear after it. The total is the one amount on a line labelled `importe total`, `total a pagar`,
+  `importe a pagar`, `total general` or `total venta`; lines about the taxable base, IGV, ISC, detraction, advances,
+  discounts, perception or retention never count, and a bare `Total`, `Monto` or `Importe` is no label. The row is
+  `ok` with reason `read from pdf`, and the CSV columns `issuer`, `doc`, `total` and `currency` show what was read,
+  so you check them before `--apply`, as for an XML row.
 - **Unreadable stays `needs-human`:** reason `pdf unreadable: <field>` for the first field not read with certainty
-  (`number`, `total`, `currency`, `issuer` or `buyer`). Nothing is guessed. A buyer that is not `owner.ruc` is
-  `buyer mismatch`, as for an XML. A total that is several amounts in the text (no single labelled total) is
-  unreadable.
-- **A guía** is a PDF whose text carries a guía number (`EG01-123`, `EV01-5`, or the words "guía de remisión") and no
-  invoice number. When the mail has exactly one invoice, the guía gets its own row (`attachment_kind` `guia`, same
-  folder as the invoice, name `Guia_<number>.pdf`, status `ok`) and is filed beside the invoice. The invoice's book
-  concept then names both: a new row reads `(<issuer ruc>) -- F001-123, EG01-5`; a pending row it links lists all numbers sorted, like any link (section 3b), so `EG01-5, F001-123`. With
-  several invoices in the mail, a guía is `needs-human`, reason `guia: several invoices`.
+  (`number`, `total`, `issuer` or `buyer`; `text` when the PDF has none). Nothing is guessed: no labelled total, or two
+  different ones, is `total`. A first RUC that is the company's own (the company's sale, not a purchase), or a
+  company RUC that never appears, is `buyer`.
+- **A guía** is a PDF whose title (its first five non-blank lines) says "guía de remisión"; a related invoice number
+  printed in it does not make it an invoice. Its number is the first `EG01-5`, `EV01-5`, `T001-5` or `V001-5` style
+  number. When the mail has exactly one distinct invoice, the guía gets its own row (`attachment_kind` `guia`, same
+  folder as the invoice, name `Guia_<invoice number>_<guía number>.pdf`, status `ok`) and is filed beside the
+  invoice. The invoice's book concept then names both: a new row reads `(<issuer ruc>) -- F001-123, EG01-5`; a
+  pending row it links lists all numbers sorted, like any link (section 3b), so `EG01-5, F001-123`. Several distinct
+  invoices in the mail: `needs-human`, `guia: several invoices`; none: `guia: no invoice`; the one invoice is already
+  in the old Drive inventory: `guia: invoice already filed`.
 - **XML mails are unchanged.** A mail with an XML still reads the XML; the PDF is read only when no XML pairs with it.
 
 ## 2. Batch file shape
@@ -158,7 +164,7 @@ Each outcome's action is `filed`, `would-file` (dry run), `skipped`, `refused` o
 | `ok`                      | `filed`   | The file (and its book row when planned) was written.                                                                                   |
 | `read from pdf`           | `filed`   | Dry run: an invoice PDF with no XML was read from its text and is `ok`; the issuer, doc, total and currency were read.                  |
 | `guia of invoice`         | `filed`   | Dry run: a guía PDF with exactly one invoice in its mail is `ok` and is filed beside it; its number goes on the invoice's book concept. |
-| `pdf unreadable: <field>` | `skipped` | Dry run `needs-human`: an unpaired PDF's text lacks `number`, `total`, `currency`, `issuer`, `buyer` or `text`; nothing is filed.       |
+| `pdf unreadable: <field>` | `skipped` | Dry run `needs-human`: an unpaired PDF's text lacks `number`, `total`, `issuer`, `buyer` or `text`; nothing is filed.                   |
 | `guia: several invoices`  | `skipped` | Dry run `needs-human`: a guía PDF in a mail with several invoices; nothing is filed.                                                    |
 | `guia: no invoice`        | `skipped` | Dry run `needs-human`: a guía PDF in a mail with no invoice; nothing is filed.                                                          |
 | `no book row`             | `filed`   | The PDF was written; the invoice's book row was skipped for lack of data or account.                                                    |
