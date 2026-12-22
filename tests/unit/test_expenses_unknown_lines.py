@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import date
 from decimal import Decimal
+
+import pytest
 
 from invoicebot.modules.bank.api import OpenLine, StatementLine
 from invoicebot.modules.expenses import unknown
@@ -117,3 +120,44 @@ def test_remembered_question_keeps_its_three_buttons() -> None:
         TEXTS[PIECES["something_else"]],
         TEXTS[PIECES["later"]],
     ]
+
+
+def test_parse_pick_reads_the_line_key_and_row_id() -> None:
+    """E-D824: parse_pick reads the line key and row id of a pick button."""
+    assert unknown.parse_pick("pick:BA-PEN:2026-11:1:42") == (("BA-PEN", 2026, 11, 1), 42)
+
+
+def test_parse_undo_reads_the_line_key_and_row_id() -> None:
+    """E-D824: parse_undo reads the line key and row id of an undo button."""
+    assert unknown.parse_undo("undo:BA-PEN:2026-11:1:42") == (("BA-PEN", 2026, 11, 1), 42)
+
+
+@pytest.mark.parametrize(
+    ("parse", "arg"),
+    [
+        (unknown.parse_pick, "pick:BA-PEN:2026-11:1"),
+        (unknown.parse_pick, "pick:BA-PEN:2026-11:1:abc"),
+        (unknown.parse_pick, "pick:BA-PEN:2026-11:1:42:7"),
+        (unknown.parse_undo, "undo:BA-PEN:2026-11:1"),
+        (unknown.parse_undo, "undo:BA-PEN:2026-11:1:abc"),
+        (unknown.parse_undo, "undo:BA-PEN:2026-11:1:42:7"),
+    ],
+    ids=[
+        "pick_missing_row",
+        "pick_non_numeric_row",
+        "pick_extra_suffix",
+        "undo_missing_row",
+        "undo_non_numeric_row",
+        "undo_extra_suffix",
+    ],
+)
+def test_parse_pick_and_undo_reject_a_malformed_arg(
+    parse: Callable[[str], tuple[tuple[str, int, int, int], int] | None], arg: str
+) -> None:
+    """E-D824: a pick or undo id without a numeric row id or with a suffix is not parsed."""
+    assert parse(arg) is None
+
+
+def test_parse_choice_does_not_parse_a_pick_id() -> None:
+    """E-D824: a pick id is not read as a plain choice button."""
+    assert unknown.parse_choice("pick:BA-PEN:2026-11:1:42") is None

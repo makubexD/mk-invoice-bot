@@ -15,7 +15,7 @@ from invoicebot.kernel.registry import AREA_TITLES, ModuleContext, TaskContext
 from invoicebot.kernel.screens import HOME
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.bank import api as bank_api
-from invoicebot.modules.expenses import book, names, reconcile, screens_difference, unknown
+from invoicebot.modules.expenses import book, matching, names, reconcile, screens_difference, unknown
 from invoicebot.modules.expenses.after import Job
 from invoicebot.modules.expenses.format import cut
 from invoicebot.modules.expenses.records import ExpensesEnv
@@ -279,6 +279,9 @@ async def _pick(
     open_line: bank_api.OpenLine,
 ) -> None:
     """Link the sale line to the picked row when it is still a free candidate (R-G45, E-D824)."""
+    if open_line.answer != "sale":
+        await ctx.reply(_STALE)
+        return
     account = screens_difference.find_account(seams.settings, key[0])
     if account is None:
         await ctx.reply(_STALE)
@@ -292,11 +295,14 @@ async def _pick(
     if not await bank_api.link_line(ctx.conn, key, row_id):
         await ctx.reply(_STALE)
         return
+    buttons: tuple[Button, ...] = ()
+    if not matching.within_auto_window(open_line.line.day, row.day):
+        buttons = (Button(id=unknown.undo_id(key, row_id), title=ctx.texts[PIECES["offer_undo"]]),)
     await ctx.reply(
         _LINKED,
         concept=book.concept,
         date=names.date_text(row.day),
-        buttons=(Button(id=unknown.undo_id(key, row_id), title=ctx.texts[PIECES["offer_undo"]]),),
+        buttons=buttons,
     )
 
 

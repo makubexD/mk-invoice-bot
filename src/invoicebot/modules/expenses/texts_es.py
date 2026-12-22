@@ -185,7 +185,7 @@ EXPENSES = Catalog(
         "GA-606": "Ninguna",
         "GA-607": 'Listo: unida a "{concept}" ({date}).',
         "GA-608": "Deshacer",
-        "GA-609": "Queda pendiente. Cuando registres el cobro la unimos sola.",
+        "GA-609": "Queda pendiente. Lo encuentras en «Estados de cuenta».",
         "GA-610": "Quité la unión. La línea sigue pendiente.",
         "GA-128": "Está bien",
         "GA-129": "Corregir",

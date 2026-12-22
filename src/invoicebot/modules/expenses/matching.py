@@ -92,6 +92,11 @@ def offer(line: Line, rows: Sequence[Row], days: int) -> list[Row]:
     return sorted(candidates, key=lambda row: (abs((line.day - row.day).days), row.day, row.id))
 
 
+def within_auto_window(a: date, b: date) -> bool:
+    """E-D824: tell whether two days are within the 3-day automatic-link window (E-D740)."""
+    return abs((a - b).days) <= _MAX_DAYS
+
+
 type _Pair = tuple[tuple[int, date, int, int], int, int]
 
 

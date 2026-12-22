@@ -805,9 +805,7 @@ async def test_none_leaves_the_line_open_and_links_nothing(db_pool: Pool, tmp_pa
 
     replies = await chat.press("gas_lin_none:BA-PEN:2026-11:1")
 
-    assert _texts(replies) == [
-        ("GA-609", "Gastos\nQueda pendiente. Cuando registres el cobro la unimos sola.")
-    ]
+    assert _texts(replies) == [("GA-609", "Gastos\nQueda pendiente. Lo encuentras en «Estados de cuenta».")]
     assert await _line(db_pool) == ("sale", None, None, False)
     assert sheet.writes == []
 
@@ -867,3 +865,138 @@ async def test_sale_offer_days_three_offers_only_the_three_day_row(db_pool: Pool
         f"gas_lin_pick:BA-PEN:2026-11:1:{three}",
         "gas_lin_none:BA-PEN:2026-11:1",
     ]
+
+
+async def test_a_pick_tapped_twice_replies_ga_571_the_second_time(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D824: tapping the same pick button twice replies GA-571 the second time."""
+    sheet, folders = FakeSheet(), FakeFolders("root")
+    chat = _chat(db_pool, tmp_path, sheet=sheet, folders=folders)
+    await _matched(db_pool, (Line(DAY, "COBRO EJEMPLO", "out", Decimal("100.00")),))
+    row_id = await _book_row(db_pool, day=date(2026, 11, 18), concept="Factura A")
+    await chat.press(_id("sale"))
+    pick = f"gas_lin_pick:BA-PEN:2026-11:1:{row_id}"
+    assert [sent.rule_id for sent in await chat.press(pick)] == ["GA-607"]
+
+    replies = await chat.press(pick)
+
+    assert _texts(replies) == [("GA-571", "Gastos\nEsa pregunta ya no está abierta.")]
+    assert await _line(db_pool) == ("sale", None, row_id, False)
+
+
+async def test_a_second_pick_after_a_pick_replies_ga_571_and_keeps_the_first_link(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """E-D824: picking a second offered row replies GA-571 and keeps the first link."""
+    sheet, folders = FakeSheet(), FakeFolders("root")
+    chat = _chat(db_pool, tmp_path, sheet=sheet, folders=folders)
+    await _matched(db_pool, (Line(DAY, "COBRO EJEMPLO", "out", Decimal("100.00")),))
+    first = await _book_row(db_pool, day=date(2026, 11, 18), concept="Factura A")
+    second = await _book_row(db_pool, day=date(2026, 11, 19), concept="Factura B")
+    await chat.press(_id("sale"))
+    await chat.press(f"gas_lin_pick:BA-PEN:2026-11:1:{first}")
+
+    replies = await chat.press(f"gas_lin_pick:BA-PEN:2026-11:1:{second}")
+
+    assert _texts(replies) == [("GA-571", "Gastos\nEsa pregunta ya no está abierta.")]
+    assert await _line(db_pool) == ("sale", None, first, False)
+    assert sheet.writes == []
+
+
+async def test_a_pick_on_a_line_answered_as_expense_replies_ga_571_and_links_nothing(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """E-D824: a pick after the line was answered as expense replies GA-571 and links nothing."""
+    sheet, folders = FakeSheet(), FakeFolders("root")
+    chat = _chat(db_pool, tmp_path, sheet=sheet, folders=folders)
+    await _matched(db_pool, (Line(DAY, "COBRO EJEMPLO", "out", Decimal("100.00")),))
+    row_id = await _book_row(db_pool, day=date(2026, 11, 18), concept="Factura A")
+    await chat.press(_id("sale"))
+    await chat.press(_id("exp"))
+
+    replies = await chat.press(f"gas_lin_pick:BA-PEN:2026-11:1:{row_id}")
+
+    assert _texts(replies) == [("GA-571", "Gastos\nEsa pregunta ya no está abierta.")]
+    assert await _line(db_pool) == ("expense", None, None, False)
+    assert sheet.writes == []
+
+
+async def test_a_sale_offers_a_row_across_a_month_boundary(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D824: a row 6 days after the last day of a month is offered across the month boundary."""
+    sheet, folders = FakeSheet(), FakeFolders("root")
+    chat = _chat(db_pool, tmp_path, sheet=sheet, folders=folders)
+    await _matched(
+        db_pool,
+        (Line(date(2026, 11, 30), "COBRO EJEMPLO", "out", Decimal("100.00")),),
+        month=11,
+    )
+    row_id = await _book_row(db_pool, day=date(2026, 12, 6), concept="Factura Decembrina")
+
+    replies = await chat.press(_id("sale"))
+
+    assert _texts(replies)[1] == ("GA-605", "Gastos\nEncontré filas del libro con el mismo monto:")
+    assert [button.id for button in replies[1].buttons] == [
+        f"gas_lin_pick:BA-PEN:2026-11:1:{row_id}",
+        "gas_lin_none:BA-PEN:2026-11:1",
+    ]
+
+
+async def test_more_than_eight_offered_rows_get_eight_picks_and_ninguna(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """E-D824: with more than eight offered rows only eight get a pick button, then Ninguna."""
+    sheet, folders = FakeSheet(), FakeFolders("root")
+    chat = _chat(db_pool, tmp_path, sheet=sheet, folders=folders)
+    await _matched(db_pool, (Line(DAY, "COBRO EJEMPLO", "out", Decimal("100.00")),))
+    row_ids = [
+        await _book_row(db_pool, day=date(2026, 11, 16), concept=f"Fila {number}") for number in range(10)
+    ]
+
+    replies = await chat.press(_id("sale"))
+
+    assert [button.id for button in replies[1].buttons] == [
+        *(f"gas_lin_pick:BA-PEN:2026-11:1:{row_id}" for row_id in row_ids[:8]),
+        "gas_lin_none:BA-PEN:2026-11:1",
+    ]
+
+
+async def test_undo_tapped_twice_replies_ga_571_the_second_time(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D824: tapping Deshacer twice replies GA-571 the second time and changes nothing."""
+    sheet, folders = FakeSheet(), FakeFolders("root")
+    chat = _chat(db_pool, tmp_path, sheet=sheet, folders=folders)
+    await _matched(db_pool, (Line(DAY, "COBRO EJEMPLO", "out", Decimal("100.00")),))
+    row_id = await _book_row(db_pool, day=date(2026, 11, 18), concept="Factura A")
+    await chat.press(_id("sale"))
+    await chat.press(f"gas_lin_pick:BA-PEN:2026-11:1:{row_id}")
+    undo = f"gas_lin_undo:BA-PEN:2026-11:1:{row_id}"
+    assert [sent.rule_id for sent in await chat.press(undo)] == ["GA-610"]
+
+    replies = await chat.press(undo)
+
+    assert _texts(replies) == [("GA-571", "Gastos\nEsa pregunta ya no está abierta.")]
+    assert await _line(db_pool) == ("sale", None, None, False)
+    assert sheet.writes == []
+
+
+@pytest.mark.parametrize(
+    ("row_day", "has_undo"),
+    [(date(2026, 11, 16), False), (date(2026, 11, 19), True)],
+    ids=["two_days", "five_days"],
+)
+async def test_pick_offers_undo_only_more_than_three_days_away(
+    db_pool: Pool, tmp_path: Path, row_day: date, has_undo: bool
+) -> None:
+    """E-D824: a pick 2 days away replies GA-607 with no buttons; a pick 5 days away has Deshacer."""
+    sheet, folders = FakeSheet(), FakeFolders("root")
+    chat = _chat(db_pool, tmp_path, sheet=sheet, folders=folders)
+    await _matched(db_pool, (Line(DAY, "COBRO EJEMPLO", "out", Decimal("100.00")),))
+    row_id = await _book_row(db_pool, day=row_day, concept="Factura A")
+    await chat.press(_id("sale"))
+
+    replies = await chat.press(f"gas_lin_pick:BA-PEN:2026-11:1:{row_id}")
+
+    expected = [(f"gas_lin_undo:BA-PEN:2026-11:1:{row_id}", "Deshacer")] if has_undo else []
+    assert _texts(replies) == [
+        ("GA-607", f'Gastos\nListo: unida a "Factura A" ({row_day.strftime("%d/%m/%Y")}).')
+    ]
+    assert [(button.id, button.title) for button in replies[0].buttons] == expected
+    assert await _line(db_pool) == ("sale", None, row_id, False)

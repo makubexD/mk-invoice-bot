@@ -16,6 +16,7 @@ from invoicebot.modules.expenses.matching import (
     kind_of,
     match,
     offer,
+    within_auto_window,
 )
 
 DAY = date(2026, 11, 10)
@@ -265,6 +266,14 @@ def test_offer_eight_days_away_is_not_offered() -> None:
 def test_offer_skips_ineligible_rows(row: Row) -> None:
     """E-D824: a row of another amount or direction, an ITF row and a non-plain row are not offered."""
     assert offer(_line(1), [row], 7) == []
+
+
+def test_within_auto_window_three_days_true_and_four_days_false() -> None:
+    """E-D824: the automatic-link window is 3 days, so 3 days is inside and 4 days is outside."""
+    assert within_auto_window(DAY, date(2026, 11, 13))
+    assert within_auto_window(DAY, date(2026, 11, 7))
+    assert not within_auto_window(DAY, date(2026, 11, 14))
+    assert not within_auto_window(DAY, date(2026, 11, 6))
 
 
 def test_offer_orders_nearest_first_then_day_then_id() -> None:
