@@ -307,6 +307,16 @@ Principle as step 13: only add refusals. Header H as in step 12; issuer 20999999
 - Not done, noted in the PR: pay-line and not-total-word drops (steps 9 and 11 design), guía issuer check (needs a
   classifier plan), R-9.16 citation (owner question).
 
-## Step 15: finish `[inline: review and PR]`
+## Step 15: split RUC search finds overlapping groups `[worker]`
+
+Files: `src/invoicebot/modules/expenses/pdf_invoice.py`, `tests/unit/test_pdf_invoice.py`. Test: `uv run pytest -q
+tests/unit/test_pdf_invoice.py tests/unit/test_mailbox_dry_run.py`. Step 14's `-` in `_SPLIT_RUC` lets a match start at
+digits before a hyphen; it is discarded and `finditer` skips the RUC-like group inside it (`Ref: 123-20 555 555 551`
+found nothing). In `_ruc_matches` find overlapping groups: `_SPLIT_RUC` with a lookahead `(?=(...))` and
+`match.group(1)`, or retry one character after each discarded match; keep every group that counted before.
+Cases -> `buyer` (H + two RUCs as step 14, `Importe Total: S/ 118.00`): a line `Ref: 123-20 555 555 551`; a line
+`1-20-55555555-1`. Each one test, docstring starting `R-9.16`.
+
+## Step 16: finish `[inline: review and PR]`
 
 ruff, format, mypy, lint-imports, `py-code-reviewer` again, merge on `pr-ready`.
