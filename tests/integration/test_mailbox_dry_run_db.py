@@ -38,6 +38,7 @@ _SENDER = '"Proveedor Uno" <facturas@proveedor.example>'
 _DOMAIN = "proveedor.example"
 _RECEIVED = datetime(2025, 12, 30, 12, 0, tzinfo=UTC)
 _SINCE = date(2025, 12, 1)
+_TODAY = date(2026, 11, 30)
 _STATEMENT_NAME = "2026-01_BANCO-A_SOL_1234.pdf"
 _INVENTORY_PREFIX = "mailbox-dry-run-test-%"
 
@@ -80,7 +81,7 @@ _FOUR_EXPECTED: list[tuple[Any, ...]] = [
         None,
         "att-0.pdf",
         "needs-human",
-        "no xml",
+        "pdf unreadable: text",
     ),
 ]
 
@@ -135,7 +136,7 @@ _FOUR_CSV_ROWS: list[list[str]] = [
         "",
         "att-0.pdf",
         "needs-human",
-        "no xml",
+        "pdf unreadable: text",
         "",
         "",
         "",
@@ -229,7 +230,7 @@ class _UnreadableMailbox(_FakeMailbox):
 
 
 class _FakeReader:
-    """A FileReader returning the FileText mapped to each XML name."""
+    """A FileReader returning the FileText mapped to each name, empty text when unnamed."""
 
     def __init__(self, texts: dict[str, FileText]) -> None:
         self.calls: list[str] = []
@@ -237,7 +238,7 @@ class _FakeReader:
 
     async def read(self, file: MediaFile) -> FileText:
         self.calls.append(file.name)
-        return self._texts[file.name]
+        return self._texts.get(file.name, FileText(""))
 
 
 class _FakeSink:
@@ -402,7 +403,9 @@ async def test_scan_four_messages_writes_table_rows_and_one_csv(db_pool: Pool) -
     async with db_pool.connection() as conn, conn.transaction():
         await _seed_inventory(conn)
         await conn.execute("DELETE FROM mailbox_dry_run WHERE run_id = %s", (run_id,))
-        rows = await _run_scan(conn, mailbox, reader, sink, Run(since=_SINCE, buyer_ruc=_RUC, run_id=run_id))
+        rows = await _run_scan(
+            conn, mailbox, reader, sink, Run(since=_SINCE, buyer_ruc=_RUC, run_id=run_id, today=_TODAY)
+        )
         stored = await _stored_rows(conn, run_id)
         await conn.execute("DELETE FROM mailbox_dry_run WHERE run_id = %s", (run_id,))
         await _clear_inventory(conn)
@@ -423,7 +426,9 @@ async def test_scan_reads_only_and_never_writes_other_tables(db_pool: Pool) -> N
         await conn.execute("DELETE FROM mailbox_dry_run WHERE run_id = %s", (run_id,))
         before = await _table_counts(conn)
         await _seed_inventory(conn)
-        await _run_scan(conn, mailbox, reader, sink, Run(since=_SINCE, buyer_ruc=_RUC, run_id=run_id))
+        await _run_scan(
+            conn, mailbox, reader, sink, Run(since=_SINCE, buyer_ruc=_RUC, run_id=run_id, today=_TODAY)
+        )
         await conn.execute("DELETE FROM mailbox_dry_run WHERE run_id = %s", (run_id,))
         await _clear_inventory(conn)
         after = await _table_counts(conn)
@@ -448,7 +453,9 @@ async def test_scan_skips_a_message_before_since(db_pool: Pool) -> None:
     sink = _FakeSink()
     async with db_pool.connection() as conn, conn.transaction():
         await conn.execute("DELETE FROM mailbox_dry_run WHERE run_id = %s", (run_id,))
-        rows = await _run_scan(conn, mailbox, reader, sink, Run(since=_SINCE, buyer_ruc=_RUC, run_id=run_id))
+        rows = await _run_scan(
+            conn, mailbox, reader, sink, Run(since=_SINCE, buyer_ruc=_RUC, run_id=run_id, today=_TODAY)
+        )
         stored = await _stored_rows(conn, run_id)
         await conn.execute("DELETE FROM mailbox_dry_run WHERE run_id = %s", (run_id,))
 
@@ -473,7 +480,9 @@ async def test_scan_of_search_top_messages_ends_with_capped_reason(db_pool: Pool
     sink = _FakeSink()
     async with db_pool.connection() as conn, conn.transaction():
         await conn.execute("DELETE FROM mailbox_dry_run WHERE run_id = %s", (run_id,))
-        rows = await _run_scan(conn, mailbox, reader, sink, Run(since=_SINCE, buyer_ruc=_RUC, run_id=run_id))
+        rows = await _run_scan(
+            conn, mailbox, reader, sink, Run(since=_SINCE, buyer_ruc=_RUC, run_id=run_id, today=_TODAY)
+        )
         stored = await _stored_rows(conn, run_id)
         await conn.execute("DELETE FROM mailbox_dry_run WHERE run_id = %s", (run_id,))
 
@@ -494,8 +503,12 @@ async def test_second_run_with_new_run_id_keeps_first_run_rows(db_pool: Pool) ->
     async with db_pool.connection() as conn, conn.transaction():
         await _seed_inventory(conn)
         await conn.execute("DELETE FROM mailbox_dry_run WHERE run_id = ANY(%s)", ([first_id, second_id],))
-        await _run_scan(conn, mailbox, reader, sink, Run(since=_SINCE, buyer_ruc=_RUC, run_id=first_id))
-        await _run_scan(conn, mailbox, reader, sink, Run(since=_SINCE, buyer_ruc=_RUC, run_id=second_id))
+        await _run_scan(
+            conn, mailbox, reader, sink, Run(since=_SINCE, buyer_ruc=_RUC, run_id=first_id, today=_TODAY)
+        )
+        await _run_scan(
+            conn, mailbox, reader, sink, Run(since=_SINCE, buyer_ruc=_RUC, run_id=second_id, today=_TODAY)
+        )
         cur = await conn.execute(
             """
             SELECT run_id, count(*) FROM mailbox_dry_run
@@ -524,7 +537,11 @@ async def test_scan_attachment_listed_over_max_bytes_is_too_big_without_download
     async with db_pool.connection() as conn, conn.transaction():
         await conn.execute("DELETE FROM mailbox_dry_run WHERE run_id = %s", (run_id,))
         rows = await _run_scan(
-            conn, mailbox, _FakeReader({}), sink, Run(since=_SINCE, buyer_ruc=_RUC, run_id=run_id)
+            conn,
+            mailbox,
+            _FakeReader({}),
+            sink,
+            Run(since=_SINCE, buyer_ruc=_RUC, run_id=run_id, today=_TODAY),
         )
         stored = await _stored_rows(conn, run_id)
         await conn.execute("DELETE FROM mailbox_dry_run WHERE run_id = %s", (run_id,))
@@ -555,7 +572,11 @@ async def test_scan_download_raising_value_error_is_too_big(db_pool: Pool) -> No
     async with db_pool.connection() as conn, conn.transaction():
         await conn.execute("DELETE FROM mailbox_dry_run WHERE run_id = %s", (run_id,))
         rows = await _run_scan(
-            conn, mailbox, _FakeReader({}), sink, Run(since=_SINCE, buyer_ruc=_RUC, run_id=run_id)
+            conn,
+            mailbox,
+            _FakeReader({}),
+            sink,
+            Run(since=_SINCE, buyer_ruc=_RUC, run_id=run_id, today=_TODAY),
         )
         stored = await _stored_rows(conn, run_id)
         await conn.execute("DELETE FROM mailbox_dry_run WHERE run_id = %s", (run_id,))
@@ -580,14 +601,27 @@ async def test_scan_unreadable_message_gives_one_row_and_goes_on(db_pool: Pool) 
     async with db_pool.connection() as conn, conn.transaction():
         await conn.execute("DELETE FROM mailbox_dry_run WHERE run_id = %s", (run_id,))
         rows = await _run_scan(
-            conn, mailbox, _FakeReader({}), sink, Run(since=_SINCE, buyer_ruc=_RUC, run_id=run_id)
+            conn,
+            mailbox,
+            _FakeReader({}),
+            sink,
+            Run(since=_SINCE, buyer_ruc=_RUC, run_id=run_id, today=_TODAY),
         )
         stored = await _stored_rows(conn, run_id)
         await conn.execute("DELETE FROM mailbox_dry_run WHERE run_id = %s", (run_id,))
 
     assert [_core(row) for row in rows] == [
         ("m-bad", date(2025, 12, 31), _DOMAIN, None, None, "", "needs-human", "unreadable"),
-        ("m-good", date(2025, 12, 30), _DOMAIN, "invoice", None, "att-0.pdf", "needs-human", "no xml"),
+        (
+            "m-good",
+            date(2025, 12, 30),
+            _DOMAIN,
+            "invoice",
+            None,
+            "att-0.pdf",
+            "needs-human",
+            "pdf unreadable: text",
+        ),
     ]
     assert stored == [_core(row) for row in rows]
 
@@ -607,7 +641,11 @@ async def test_scan_stores_two_attachments_with_the_same_name_and_reason_in_one_
     async with db_pool.connection() as conn, conn.transaction():
         await conn.execute("DELETE FROM mailbox_dry_run WHERE run_id = %s", (run_id,))
         rows = await _run_scan(
-            conn, mailbox, _FakeReader({}), sink, Run(since=_SINCE, buyer_ruc=_RUC, run_id=run_id)
+            conn,
+            mailbox,
+            _FakeReader({}),
+            sink,
+            Run(since=_SINCE, buyer_ruc=_RUC, run_id=run_id, today=_TODAY),
         )
         stored = await _stored_rows(conn, run_id)
         counted = await conn.execute("SELECT count(*) FROM mailbox_dry_run WHERE run_id = %s", (run_id,))
@@ -645,7 +683,11 @@ async def test_scan_capped_only_when_search_top_oldest_is_on_or_after_since(
     async with db_pool.connection() as conn, conn.transaction():
         await conn.execute("DELETE FROM mailbox_dry_run WHERE run_id = %s", (run_id,))
         rows = await _run_scan(
-            conn, mailbox, _FakeReader({}), sink, Run(since=_SINCE, buyer_ruc=_RUC, run_id=run_id)
+            conn,
+            mailbox,
+            _FakeReader({}),
+            sink,
+            Run(since=_SINCE, buyer_ruc=_RUC, run_id=run_id, today=_TODAY),
         )
         stored = await _stored_rows(conn, run_id)
         await conn.execute("DELETE FROM mailbox_dry_run WHERE run_id = %s", (run_id,))

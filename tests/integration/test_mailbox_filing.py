@@ -44,6 +44,7 @@ _SENDER = '"Proveedor Uno" <facturas@proveedor.example>'
 _DOMAIN = "proveedor.example"
 _RECEIVED = datetime(2026, 11, 4, 12, 0, tzinfo=UTC)
 _SINCE = date(2026, 1, 1)
+_TODAY = date(2026, 11, 30)
 _DOC = "F001-123"
 _FILE_NAME = "Factura_F001-123.pdf"
 _STATEMENT_NAME = "2026-11_BANCO-A_SOL_1234.pdf"
@@ -190,7 +191,9 @@ def _target(folders: FakeFolders, sheet: FakeSheet) -> FilingTarget:
 
 
 def _source(mailbox: _FakeMailbox, reader: _FakeReader) -> MailSource:
-    return MailSource(mailbox=mailbox, reader=reader, statement_rule=_statement_rule, buyer_ruc=_RUC)
+    return MailSource(
+        mailbox=mailbox, reader=reader, statement_rule=_statement_rule, buyer_ruc=_RUC, today=_TODAY
+    )
 
 
 def _run(run_id: uuid.UUID, batch_id: uuid.UUID, message_ids: Sequence[str], *, apply: bool) -> FilingRun:
@@ -303,7 +306,7 @@ async def _scan(pool: Pool, run_id: uuid.UUID, mailbox: _FakeMailbox, reader: _F
             reader,
             conn,
             ReportTarget(sink=_Sink(), csv_folder="csv-folder", escape=lambda cell: cell),
-            run=Run(since=_SINCE, run_id=run_id, buyer_ruc=_RUC),
+            run=Run(since=_SINCE, run_id=run_id, buyer_ruc=_RUC, today=_TODAY),
             statement_rule=_statement_rule,
         )
 
