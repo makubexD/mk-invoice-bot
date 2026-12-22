@@ -51,6 +51,7 @@ _COMPANY = "Empresa"
 _FACTURAS = "Facturas"
 _EECC = "EECC"
 _INVOICE = "invoice"
+_GUIA = "guia"
 _STATEMENT = "statement"
 _CREDIT_NOTE = "nota_credito"
 _OK: Status = "ok"
@@ -88,6 +89,8 @@ class Row:
     doc: str | None = field(default=None, compare=False)
     total: Decimal | None = field(default=None, compare=False)
     currency: str | None = field(default=None, compare=False)
+    guia: str | None = field(default=None, compare=False)
+    guia_docs: tuple[str, ...] = field(default=(), compare=False)
 
 
 @dataclass(frozen=True)
@@ -145,6 +148,14 @@ class _Invoice:
     issuer: str | None
     total: Decimal | None
     currency: str | None
+
+
+@dataclass(frozen=True)
+class _Guia:
+    """An unpaired PDF whose text carries a guía number, with its mail position (R-9.16)."""
+
+    pdf: MailAttachment
+    number: str
 
 
 def _sender_domain(header: str) -> str:
@@ -299,18 +310,74 @@ async def _pdf_row(
     check: MailCheck,
     seen: set[tuple[str | None, str]],
     today: date,
-) -> Row | None:
-    """Return the row for an unpaired PDF, or None for a guía PDF (handled separately, R-9.16)."""
+) -> Row | _Guia:
+    """Return the row for an unpaired PDF, or its number when it is a guía PDF (R-9.16)."""
     text = await check.reader.read(pdf.file)
     if not text.text:
         return _pdf_unreadable_row(mail, pdf, "text")
-    if pdf_invoice.guia_number(text.text) is not None:
-        return None
+    number = pdf_invoice.guia_number(text.text)
+    if number is not None:
+        return _Guia(pdf, number)
     found = pdf_invoice.read_invoice(text.text, check.buyer_ruc, today)
     if isinstance(found, pdf_invoice.PdfUnreadable):
         return _pdf_unreadable_row(mail, pdf, found.field)
     invoice = _Invoice(found.kind, found.doc, found.issuer, found.total, found.currency)
     return _invoice_row(mail, check, seen, invoice, pdf, "read from pdf")
+
+
+def _guia_row(
+    mail: _Mail, guia: _Guia, invoice_indexes: Sequence[int], rows: Sequence[Row]
+) -> tuple[Row, int | None]:
+    """Return a guía row and the index of the one invoice row it belongs to, if any (R-9.16)."""
+    if len(invoice_indexes) != 1:
+        reason = "guia: several invoices" if invoice_indexes else "guia: no invoice"
+        row = _row(
+            mail,
+            _GUIA,
+            None,
+            _anonymous_name(guia.pdf.position, guia.pdf.file.name),
+            _NEEDS_HUMAN,
+            reason,
+        )
+        return replace(row, file_position=guia.pdf.position, guia=guia.number), None
+    index = invoice_indexes[0]
+    row = _row(
+        mail,
+        _GUIA,
+        rows[index].proposed_folder,
+        f"Guia_{guia.number}.pdf",
+        _OK,
+        "guia of invoice",
+    )
+    return replace(row, file_position=guia.pdf.position, guia=guia.number), index
+
+
+def _add_guia_rows(mail: _Mail, rows: list[Row], guias: Sequence[_Guia]) -> list[Row]:
+    """Return the rows plus one row per guía PDF, naming its number on the invoice row (R-9.16)."""
+    if not guias:
+        return rows
+    invoice_indexes = [
+        index
+        for index, row in enumerate(rows)
+        if row.attachment_kind == _INVOICE and row.status in (_OK, _DUPLICATE)
+    ]
+    result = list(rows)
+    seen: set[str] = set()
+    docs: dict[int, list[str]] = {}
+    for guia in guias:
+        guia_row, invoice_index = _guia_row(mail, guia, invoice_indexes, rows)
+        if guia.number in seen:
+            guia_row = replace(guia_row, status=_DUPLICATE, reason="same mail")
+        seen.add(guia.number)
+        result.append(guia_row)
+        if invoice_index is None:
+            continue
+        numbers = docs.setdefault(invoice_index, [])
+        if guia.number not in numbers:
+            numbers.append(guia.number)
+    for index, numbers in docs.items():
+        result[index] = replace(result[index], guia_docs=tuple(numbers))
+    return result
 
 
 async def _invoice_rows(
@@ -372,11 +439,14 @@ async def _invoice_rows(
         kind = text.kind.capitalize() if text.kind else "Factura"
         invoice = _Invoice(kind, doc, ruc, text.total, text.currency)
         rows.append(_invoice_row(mail, check, seen, invoice, partner, ""))
+    guias: list[_Guia] = []
     for pdf in unpaired:
-        row = await _pdf_row(mail, pdf, check, seen, today)
-        if row is not None:
-            rows.append(row)
-    return rows
+        found = await _pdf_row(mail, pdf, check, seen, today)
+        if isinstance(found, _Guia):
+            guias.append(found)
+        else:
+            rows.append(found)
+    return _add_guia_rows(mail, rows, guias)
 
 
 async def classify(
@@ -389,7 +459,8 @@ async def classify(
 
     XMLs pair with PDFs by stem first, then by position among the unpaired; a mail carries few invoices.
     An invoice XML whose buyer is not ``check.buyer_ruc`` (the company RUC) is ``needs-human``,
-    "buyer mismatch". An unpaired PDF is read from its text; a guía PDF gives no row here.
+    "buyer mismatch". An unpaired PDF is read from its text; a guía PDF becomes its own row when the
+    mail has exactly one invoice.
     """
     mail = _Mail(mail_in.message_id, mail_in.received, _sender_domain(mail_in.sender))
     taken: list[MailAttachment] = []
