@@ -13,8 +13,8 @@ from invoicebot.modules.expenses.names import doc_text
 
 #: A Peruvian RUC: eleven digits starting with 10, 15, 17 or 20, never part of a longer number.
 _RUC: Final = re.compile(r"(?<!\d)(?:10|15|17|20)\d{9}(?!\d)")
-#: Eleven digits split by spaces or dots: a RUC-like group (R-9.16).
-_SPLIT_RUC: Final = re.compile(r"(?<![\d.])\d(?:[ .]?\d){10}(?!\d)(?!\.\d)")
+#: Eleven digits split by spaces, dots or hyphens: a RUC-like group (R-9.16).
+_SPLIT_RUC: Final = re.compile(r"(?<![\d.])\d(?:[ .\-]?\d){10}(?!\d)(?!\.\d)")
 #: A guía's series and number: ``EG01-0000123`` reads as ``EG01-123``.
 _GUIA_NUMBER: Final = re.compile(r"\b(E[GV]\d{2}|[TV]\d{3})\s*-\s*(\d{1,8})\b")
 #: How many non-blank lines make a PDF's title.
@@ -190,7 +190,7 @@ def _competing_money(
         next_rivals = [match.group(0) for match in _MONEY.finditer(line)]
         if next_rivals:
             return {_rival_money(money, today) for money in next_rivals}
-        return None if _BARE_AMOUNT.search(line) is not None else set()
+        return None
     return set()
 
 
@@ -297,7 +297,7 @@ def _split_ruc_counts(group: str) -> bool:
     """Return True when a split group is RUC-prefixed and holds no money shape (R-9.16)."""
     if _MONEY_SHAPE.search(group) is not None:
         return False
-    return _RUC.fullmatch(group.replace(" ", "").replace(".", "")) is not None
+    return _RUC.fullmatch(group.replace(" ", "").replace(".", "").replace("-", "")) is not None
 
 
 def _ruc_matches(line: str) -> list[tuple[int, str]]:
@@ -305,7 +305,7 @@ def _ruc_matches(line: str) -> list[tuple[int, str]]:
     found = [(match.start(), match.group(0)) for match in _RUC.finditer(line)]
     for match in _SPLIT_RUC.finditer(line):
         group = match.group(0)
-        if (" " in group or "." in group) and _split_ruc_counts(group):
+        if any(separator in group for separator in " .-") and _split_ruc_counts(group):
             found.append((match.start(), group))
     return sorted(found)
 
@@ -371,13 +371,10 @@ def _read_issuer(text: str, buyer_ruc: str) -> str | PdfUnreadable:
     parties = [(ruc, forbidden) for ruc, forbidden, on_pse_line in rucs if not on_pse_line]
     if len(parties) < 2:
         return PdfUnreadable("issuer")
-    (first_ruc, first_forbidden), (second_ruc, second_forbidden) = parties
-    if not first_forbidden:
-        issuer, buyer = first_ruc, second_ruc
-    elif not second_forbidden:
-        issuer, buyer = second_ruc, first_ruc
-    else:
+    (first_ruc, first_forbidden), (second_ruc, _) = parties
+    if first_forbidden:
         return PdfUnreadable("issuer")
+    issuer, buyer = first_ruc, second_ruc
     if _RUC.fullmatch(issuer) is None:
         return PdfUnreadable("issuer")
     if buyer != buyer_ruc:

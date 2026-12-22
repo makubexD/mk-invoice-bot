@@ -481,10 +481,10 @@ def test_glued_ruc_label_is_read_as_the_issuer() -> None:
 
 
 def test_ruc_on_a_transportista_line_is_never_the_issuer() -> None:
-    """R-9.16: a RUC on a Transportista line is never the issuer, so the PDF is refused."""
+    """R-9.16: a first party RUC on a Transportista line is refused as issuer, never swapped."""
     text = f"FACTURA F001-1\nTransportista RUC {ISSUER}\nRUC {BUYER}\nImporte Total: S/ 118.00"
 
-    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("buyer")
+    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("issuer")
 
 
 def test_two_guia_numbers_in_the_title_are_unreadable_guia_number() -> None:
@@ -677,8 +677,8 @@ def test_split_ruc_like_group_next_to_two_rucs_is_unreadable_buyer(split_ruc: st
 
 
 @pytest.mark.parametrize("word", ["Transportes", "Transporte", "OSE", "Proveedor de servicios electronicos"])
-def test_forbidden_issuer_word_on_the_issuer_line_is_unreadable_buyer(word: str) -> None:
-    """R-9.16: a RUC on a transportes, transporte, ose or PSE line is never the issuer."""
+def test_forbidden_issuer_word_on_the_issuer_line_is_unreadable_issuer(word: str) -> None:
+    """R-9.16: a first RUC on a transportes, transporte, ose or PSE line fails as issuer."""
     text = (
         "ACME SERVICIOS S.A.C.\n"
         f"{word} RUC: {_STEP11_ISSUER}\n"
@@ -689,7 +689,7 @@ def test_forbidden_issuer_word_on_the_issuer_line_is_unreadable_buyer(word: str)
         "Importe Total: S/ 118.00"
     )
 
-    assert read_invoice(text, _STEP11_BUYER, TODAY) == PdfUnreadable("buyer")
+    assert read_invoice(text, _STEP11_BUYER, TODAY) == PdfUnreadable("issuer")
 
 
 def test_second_invoice_number_below_the_title_is_unreadable_number() -> None:
@@ -921,3 +921,29 @@ def test_total_word_line_with_bare_digits_refuses_the_total() -> None:
     body = "Importe Total: S/ 1,180.00\nTOTAL 1038"
 
     assert read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY) == PdfUnreadable("total")
+
+
+def test_first_party_ruc_on_a_cliente_line_is_unreadable_issuer() -> None:
+    """R-9.16: the first party RUC on a cliente line refuses as issuer, never swapped with a later RUC."""
+    text = (
+        "FACTURA ELECTRONICA F001-00000123\n"
+        f"Cliente: OWNER RUC {_STEP11_BUYER}\n"
+        "Almacen destino RUC 20555555551\n"
+        "Importe Total: S/ 1,000.00"
+    )
+
+    assert read_invoice(text, _STEP11_BUYER, TODAY) == PdfUnreadable("issuer")
+
+
+def test_total_word_two_lines_above_its_money_is_unreadable_total() -> None:
+    """R-9.16: a total-word line whose next non-blank line has no money or bare amount refuses the total."""
+    body = "TOTAL\nSOLES\nS/ 1,180.00\nImporte Total: S/ 1,000.00"
+
+    assert read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY) == PdfUnreadable("total")
+
+
+def test_hyphenated_split_ruc_next_to_two_rucs_is_unreadable_buyer() -> None:
+    """R-9.16: eleven digits split by hyphens count as a third RUC-like group."""
+    body = "Referencia: 20-55555555-1\nImporte Total: S/ 118.00"
+
+    assert read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY) == PdfUnreadable("buyer")

@@ -59,9 +59,11 @@ XML row. Unreadable stays `needs-human`, reason `pdf unreadable: <field>` (`text
 - **Competitors:** any other line with `total`, `importe` or `monto` (not `sub total`, not a deduction or tax-only
   line) and a money competes and must agree in amount and currency; a line with a total word and a money-less amount
   (any `\d{2,}` run without a symbol, like `TOTAL 1,180.00` or `TOTAL 1038`) refuses, a total-word line whose money
-  is on the next non-blank line competes, and an `igv` line with a total word and a money competes, except a plain
-  tax line (`total igv`, `igv total`, or `igv` with an optional rate like `18%` or `(18.00%)`, then an optional `:`
-  and exactly one money). `en soles` and `en dolares` lines are not dropped: they compete too.
+  is on the next non-blank line competes, a total-word line whose next non-blank line holds neither a money nor a
+  bare amount (and is not itself a total, not-total or non-competing line) refuses too, and an `igv` line with a total
+  word and a money competes, except a plain tax line (`total igv`, `igv total`, or `igv` with an optional rate like
+  `18%` or `(18.00%)`, then an optional `:` and exactly one money). `en soles` and `en dolares` lines are not
+  dropped: they compete too.
 - **Currency:** a line with folded `moneda` reads only the text right after `moneda` and an optional `:` up to two
   spaces or the end; dollars (`dolar`, `dolares`, `usd`, `us$`, `dollar`, `dollars`) or soles (`sol`, `soles`, `pen`)
   as whole words there that disagrees with the read currency refuses as `total`.
@@ -70,13 +72,14 @@ XML row. Unreadable stays `needs-human`, reason `pdf unreadable: <field>` (`text
   is `number` too (series and number apart). Any other document number anywhere in the full text, or a title line
   holding the number with `anticipo`, `relacionado`, `referencia` or `modifica`, is `number`.
 - **Issuer and buyer:** exactly two distinct RUCs in the text (a RUC is eleven digits, even glued to its label; eleven
-  digits split by spaces or dots count as a RUC-like group only when, with the separators removed, they start `10`,
-  `15`, `17` or `20` and hold no money shape `\d+\.\d{2}`, otherwise they are ignored; a split group is never returned
-  as issuer or buyer, the issuer must be a plain eleven-digit RUC); the issuer is the first one not on a
-  `transportista`, `transporte`, `transportes`, `ose`, `proveedor de servicios electronicos`, `cliente` or
-  `adquiriente` line (a RUC on a `pse`, `autorizado` or `resolucion` line still counts toward three or more but is
-  never the issuer or the buyer; a `representacion` line's RUC is a party RUC like any other), and the other must be
-  the buyer's RUC. One or none is `issuer`; three or more, or a buyer that is not the company's, is `buyer`.
+  digits split by spaces, dots or hyphens count as a RUC-like group only when, with the separators removed, they start
+  `10`, `15`, `17` or `20` and hold no money shape `\d+\.\d{2}`, otherwise they are ignored; a split group is never
+  returned as issuer or buyer, the issuer must be a plain eleven-digit RUC); the first party RUC is the issuer and
+  the second must be the buyer's RUC (if the first party RUC is on a `transportista`, `transporte`, `transportes`,
+  `ose`, `proveedor de servicios electronicos`, `cliente` or `adquiriente` line the read is refused as `issuer`,
+  never swapped with the second; a RUC on a `pse`, `autorizado` or `resolucion` line still counts toward three or
+  more but is never the issuer or the buyer; a `representacion` line's RUC is a party RUC like any other). One or
+  none is `issuer`; three or more, or a buyer that is not the company's, is `buyer`.
 - **Guía title:** a guía's title says `guia de remision` or `guia remision`; a word `factura` or `boleta`, or a
   document number, anywhere in the text makes it `guia or invoice`.
 - **Guía number:** exactly one distinct `EG01-5`, `EV01-5`, `T001-5` or `V001-5` style number in the title, never
