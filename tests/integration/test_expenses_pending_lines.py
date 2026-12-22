@@ -217,8 +217,11 @@ async def test_pending_list_shows_ten_lines_and_the_more_line_at_eleven(
     )
     assert _texts(replies)[0] == (
         "GA-037",
-        f"Gastos · Movimientos pendientes (11):\n{listed}\n… y 1 más.",
+        f"Gastos · Movimientos pendientes (11):\n{listed}\n… y 1 más.\nElige el mes a responder:",
     )
+    assert [(button.id, button.title) for button in replies[0].buttons] == [
+        ("gas_pend_2026-11", "Noviembre (11)"),
+    ]
     assert replies[1].buttons[0].id == "gas_lin_x:BA-PEN:2026-11:1"
 
 
@@ -233,8 +236,12 @@ async def test_a_line_of_a_removed_account_is_counted_but_not_listed(db_pool: Po
     assert _texts(replies)[0] == (
         "GA-037",
         "Gastos · Movimientos pendientes (2):\n"
-        '· Banco A · 14/11/2026 · salida S/ 100.00 · "TRANSFERENCIA NUEVA"',
+        '· Banco A · 14/11/2026 · salida S/ 100.00 · "TRANSFERENCIA NUEVA"\n'
+        "Elige el mes a responder:",
     )
+    assert [(button.id, button.title) for button in replies[0].buttons] == [
+        ("gas_pend_2026-11", "Noviembre (1)"),
+    ]
     assert replies[1].buttons[0].id == "gas_lin_x:BA-PEN:2026-11:1"
 
 
@@ -294,7 +301,8 @@ async def test_a_difference_question_is_sent_again(db_pool: Pool, tmp_path: Path
         (
             "GA-037",
             "Gastos · Movimientos pendientes (1):\n"
-            '· Banco A · 14/11/2026 · salida S/ 125.00 · "TAXI EJEMPLO"',
+            '· Banco A · 14/11/2026 · salida S/ 125.00 · "TAXI EJEMPLO"\n'
+            "Elige el mes a responder:",
         ),
         (
             "GA-037",
@@ -380,3 +388,147 @@ async def test_the_unknown_question_goes_to_the_presser_only(db_pool: Pool, tmp_
     sent = await _sent(db_pool, before)
     assert [message.profile_id for message in sent] == [OWNER, OWNER]
     assert sent[1].buttons[0].id == "gas_lin_x:BA-PEN:2026-11:1"
+
+
+async def test_the_pending_list_offers_one_button_per_month_oldest_first(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G45, E-D742: the pending list ends with the month prompt and its buttons, oldest month first."""
+    chat = _chat(db_pool, tmp_path, sheet=FakeSheet(), folders=FakeFolders("root"))
+    await _matched(
+        db_pool,
+        (Line(date(2026, 10, 3), "TRANSFERENCIA OCT", "out", Decimal("50.00")),),
+        month=10,
+    )
+    await _matched(db_pool, (Line(DAY, "TRANSFERENCIA NOV", "out", Decimal("100.00")),))
+
+    replies = await chat.press("gas_pend")
+
+    assert _texts(replies)[0] == (
+        "GA-037",
+        "Gastos · Movimientos pendientes (2):\n"
+        '· Banco A · 03/10/2026 · salida S/ 50.00 · "TRANSFERENCIA OCT"\n'
+        '· Banco A · 14/11/2026 · salida S/ 100.00 · "TRANSFERENCIA NOV"\n'
+        "Elige el mes a responder:",
+    )
+    assert [(button.id, button.title) for button in replies[0].buttons] == [
+        ("gas_pend_2026-10", "Octubre (1)"),
+        ("gas_pend_2026-11", "Noviembre (1)"),
+    ]
+
+
+async def test_pressing_a_month_asks_its_first_line_without_stamping_it(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G45: a month button asks the first line of that month without stamping it or touching others."""
+    chat = _chat(db_pool, tmp_path, sheet=FakeSheet(), folders=FakeFolders("root"))
+    await _matched(
+        db_pool,
+        (
+            Line(date(2026, 10, 3), "TRANSFERENCIA OCT UNO", "out", Decimal("50.00")),
+            Line(date(2026, 10, 4), "TRANSFERENCIA OCT DOS", "out", Decimal("60.00")),
+        ),
+        month=10,
+    )
+    await _matched(
+        db_pool,
+        (
+            Line(DAY, "TRANSFERENCIA NOV UNO", "out", Decimal("100.00")),
+            Line(DAY, "TRANSFERENCIA NOV DOS", "out", Decimal("200.00")),
+        ),
+    )
+    await chat.press("gas_pend")
+
+    replies = await chat.press("gas_pend_2026-11")
+
+    assert _texts(replies) == [
+        (
+            "GA-037",
+            'Gastos · Banco A · PEN · 14/11/2026 · salida S/ 100.00\n"TRANSFERENCIA NOV UNO"\n¿Qué es?',
+        )
+    ]
+    assert [button.id for button in replies[0].buttons] == [
+        "gas_lin_x:BA-PEN:2026-11:1",
+        "gas_lin_loan:BA-PEN:2026-11:1",
+        "gas_lin_exp:BA-PEN:2026-11:1",
+        "gas_lin_sale:BA-PEN:2026-11:1",
+        "gas_lin_oth:BA-PEN:2026-11:1",
+        "gas_lin_later:BA-PEN:2026-11:1",
+        "gas_lin_skip:BA-PEN:2026-11:1",
+    ]
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == (None, False, None, None)
+    assert await _stored(db_pool, ("BA-PEN", 2026, 10, 1)) == (None, True, None, None)
+
+
+async def test_a_month_with_no_open_line_replies_ga_571(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G45: a month with no unanswered unknown line replies GA-571."""
+    chat = _chat(db_pool, tmp_path, sheet=FakeSheet(), folders=FakeFolders("root"))
+    await _matched(db_pool, (Line(DAY, "TRANSFERENCIA NOV", "out", Decimal("100.00")),))
+
+    replies = await chat.press("gas_pend_2026-10")
+
+    assert _texts(replies) == [("GA-571", "Gastos\nEsa pregunta ya no está abierta.")]
+
+
+async def test_skip_asks_the_next_line_of_the_month_and_stores_nothing(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G45: Saltar asks the next line of the same month and leaves the skipped line unstored."""
+    chat = _chat(db_pool, tmp_path, sheet=FakeSheet(), folders=FakeFolders("root"))
+    await _matched(
+        db_pool,
+        (
+            Line(DAY, "TRANSFERENCIA NOV UNO", "out", Decimal("100.00")),
+            Line(DAY, "TRANSFERENCIA NOV DOS", "out", Decimal("200.00")),
+        ),
+    )
+    before = await _stored(db_pool, ("BA-PEN", 2026, 11, 1))
+
+    replies = await chat.press("gas_lin_skip:BA-PEN:2026-11:1")
+
+    assert _texts(replies) == [
+        (
+            "GA-037",
+            'Gastos · Banco A · PEN · 14/11/2026 · salida S/ 200.00\n"TRANSFERENCIA NOV DOS"\n¿Qué es?',
+        )
+    ]
+    assert replies[0].buttons[0].id == "gas_lin_x:BA-PEN:2026-11:2"
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == before
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 2)) == (None, False, None, None)
+
+
+async def test_skip_on_the_last_line_of_the_month_wraps_to_the_first(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G45: Saltar on the last line of its month wraps to the first line of that month."""
+    chat = _chat(db_pool, tmp_path, sheet=FakeSheet(), folders=FakeFolders("root"))
+    await _matched(
+        db_pool,
+        (
+            Line(DAY, "TRANSFERENCIA NOV UNO", "out", Decimal("100.00")),
+            Line(DAY, "TRANSFERENCIA NOV DOS", "out", Decimal("200.00")),
+        ),
+    )
+
+    replies = await chat.press("gas_lin_skip:BA-PEN:2026-11:2")
+
+    assert _texts(replies) == [
+        (
+            "GA-037",
+            'Gastos · Banco A · PEN · 14/11/2026 · salida S/ 100.00\n"TRANSFERENCIA NOV UNO"\n¿Qué es?',
+        )
+    ]
+    assert replies[0].buttons[0].id == "gas_lin_x:BA-PEN:2026-11:1"
+
+
+async def test_skip_on_the_only_line_of_its_month_replies_ga_603(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G45: Saltar on the only line of its month replies GA-603 and stores nothing."""
+    chat = _chat(db_pool, tmp_path, sheet=FakeSheet(), folders=FakeFolders("root"))
+    await _matched(
+        db_pool,
+        (Line(date(2026, 10, 3), "TRANSFERENCIA OCT", "out", Decimal("50.00")),),
+        month=10,
+    )
+    await _matched(db_pool, (Line(DAY, "TRANSFERENCIA NOV", "out", Decimal("100.00")),))
+    before = await _stored(db_pool, ("BA-PEN", 2026, 11, 1))
+
+    replies = await chat.press("gas_lin_skip:BA-PEN:2026-11:1")
+
+    assert _texts(replies) == [("GA-603", "Gastos\nNo hay más movimientos de ese mes.")]
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == before
