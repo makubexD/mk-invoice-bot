@@ -1000,3 +1000,73 @@ async def test_pick_offers_undo_only_more_than_three_days_away(
     ]
     assert [(button.id, button.title) for button in replies[0].buttons] == expected
     assert await _line(db_pool) == ("sale", None, row_id, False)
+
+
+async def test_sale_offer_includes_seven_days_and_excludes_eight(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D824: with default settings a row 7 days away is offered and one 8 days away is not."""
+    sheet, folders = FakeSheet(), FakeFolders("root")
+    chat = _chat(db_pool, tmp_path, sheet=sheet, folders=folders)
+    await _matched(db_pool, (Line(DAY, "COBRO EJEMPLO", "out", Decimal("100.00")),))
+    seven = await _book_row(db_pool, day=date(2026, 11, 21), concept="Siete días")
+    await _book_row(db_pool, day=date(2026, 11, 22), concept="Ocho días")
+
+    replies = await chat.press(_id("sale"))
+
+    assert [button.id for button in replies[1].buttons] == [
+        f"gas_lin_pick:BA-PEN:2026-11:1:{seven}",
+        "gas_lin_none:BA-PEN:2026-11:1",
+    ]
+
+
+async def test_after_undo_the_same_row_is_offered_again_to_another_sale_line(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """E-D824: after linking and undoing, the same row is offered again and picked by the second line."""
+    sheet, folders = FakeSheet(), FakeFolders("root")
+    chat = _chat(db_pool, tmp_path, sheet=sheet, folders=folders)
+    await _matched(
+        db_pool,
+        (
+            Line(DAY, "COBRO UNO", "out", Decimal("100.00")),
+            Line(DAY, "COBRO DOS", "out", Decimal("100.00")),
+        ),
+    )
+    row_id = await _book_row(db_pool, day=date(2026, 11, 19), concept="Factura A")
+    await chat.press(_id("sale"))
+    await chat.press(f"gas_lin_pick:BA-PEN:2026-11:1:{row_id}")
+    await chat.press(f"gas_lin_undo:BA-PEN:2026-11:1:{row_id}")
+    assert await _line(db_pool) == ("sale", None, None, False)
+
+    offered = await chat.press(_id("sale", 2))
+
+    assert [button.id for button in offered[1].buttons] == [
+        f"gas_lin_pick:BA-PEN:2026-11:2:{row_id}",
+        "gas_lin_none:BA-PEN:2026-11:2",
+    ]
+    replies = await chat.press(f"gas_lin_pick:BA-PEN:2026-11:2:{row_id}")
+
+    assert [sent.rule_id for sent in replies] == ["GA-607"]
+    assert await _line(db_pool, ("BA-PEN", 2026, 11, 2)) == ("sale", None, row_id, True)
+    assert await _line(db_pool) == ("sale", None, None, False)
+
+
+async def test_sale_pick_and_undo_write_nothing_with_the_old_book_archived(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """E-D824: with old_book_archived sale, pick and Deshacer link and unlink without writing the sheet."""
+    sheet, folders = FakeSheet(), FakeFolders("root")
+    chat = _chat(db_pool, tmp_path, sheet=sheet, folders=folders)
+    chat.erp_modules["expenses"]["book"] = {**SETTINGS["book"], "old_book_archived": True}
+    chat.erp_modules["expenses"]["generated_book"] = "generated-sheet-id"
+    await _matched(db_pool, (Line(DAY, "COBRO EJEMPLO", "out", Decimal("100.00")),))
+    row_id = await _book_row(db_pool, day=date(2026, 11, 19), concept="Factura A")
+
+    await chat.press(_id("sale"))
+    assert sheet.writes == []
+    await chat.press(f"gas_lin_pick:BA-PEN:2026-11:1:{row_id}")
+    assert sheet.writes == []
+    assert await _line(db_pool) == ("sale", None, row_id, False)
+    await chat.press(f"gas_lin_undo:BA-PEN:2026-11:1:{row_id}")
+
+    assert sheet.writes == []
+    assert await _line(db_pool) == ("sale", None, None, False)
