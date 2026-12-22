@@ -14,7 +14,7 @@ from invoicebot.modules.expenses.names import doc_text
 #: A Peruvian RUC: eleven digits starting with 10, 15, 17 or 20, never part of a longer number.
 _RUC: Final = re.compile(r"(?<!\d)(?:10|15|17|20)\d{9}(?!\d)")
 #: Eleven digits split by spaces, dots or hyphens: a RUC-like group (R-9.16).
-_SPLIT_RUC: Final = re.compile(r"(?<![\d.])\d(?:[ .\-]?\d){10}(?!\d)(?!\.\d)")
+_SPLIT_RUC: Final = re.compile(r"(?<![\d.])(?=(\d(?:[ .\-]?\d){10}(?!\d)(?!\.\d)))")
 #: A guía's series and number: ``EG01-0000123`` reads as ``EG01-123``.
 _GUIA_NUMBER: Final = re.compile(r"\b(E[GV]\d{2}|[TV]\d{3})\s*-\s*(\d{1,8})\b")
 #: How many non-blank lines make a PDF's title.
@@ -304,7 +304,7 @@ def _ruc_matches(line: str) -> list[tuple[int, str]]:
     """Return each RUC or RUC-like group in ``line`` with its position (R-9.16)."""
     found = [(match.start(), match.group(0)) for match in _RUC.finditer(line)]
     for match in _SPLIT_RUC.finditer(line):
-        group = match.group(0)
+        group = match.group(1)
         if any(separator in group for separator in " .-") and _split_ruc_counts(group):
             found.append((match.start(), group))
     return sorted(found)

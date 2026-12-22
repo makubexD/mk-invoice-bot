@@ -947,3 +947,17 @@ def test_hyphenated_split_ruc_next_to_two_rucs_is_unreadable_buyer() -> None:
     body = "Referencia: 20-55555555-1\nImporte Total: S/ 118.00"
 
     assert read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY) == PdfUnreadable("buyer")
+
+
+def test_split_ruc_after_a_discarded_hyphenated_group_is_unreadable_buyer() -> None:
+    """R-9.16: a RUC-like group overlapping a discarded hyphenated group still counts."""
+    body = "Ref: 123-20 555 555 551\nImporte Total: S/ 118.00"
+
+    assert read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY) == PdfUnreadable("buyer")
+
+
+def test_split_ruc_inside_a_discarded_twelve_digit_group_is_unreadable_buyer() -> None:
+    """R-9.16: a RUC-like group inside a twelve-digit hyphenated group still counts."""
+    body = "Ref: 1-20-55555555-1\nImporte Total: S/ 118.00"
+
+    assert read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY) == PdfUnreadable("buyer")
