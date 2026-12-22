@@ -22,7 +22,7 @@ _NUMERIC_PERIODS: tuple[re.Pattern[str], ...] = (
 _LEGACY_PERIODS: tuple[re.Pattern[str], ...] = (
     # ``2025_EECC_BCP_01_SOL``: year, bank, month.
     re.compile(r"(?<!\d)(?P<year>\d{4})_eecc_bcp_(?P<month>\d{2})(?!\d)", re.IGNORECASE),
-    # ``2025_EC_IBK_<account>_01_012025_SOL``: year first, month in the first ``_MM_`` field (as bank/names.py).
+    # ``2025_EC_IBK_<account>_01_012025_SOL``: year first, month = first ``_MM_`` (like bank/names).
     re.compile(r"(?<!\d)(?P<year>\d{4})_ec_ibk_\d+_(?P<month>\d{2})_\d{6}(?!\d)", re.IGNORECASE),
 )
 
