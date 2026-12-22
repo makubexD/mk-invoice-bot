@@ -478,3 +478,23 @@ async def test_attachments_retries_a_streamed_403_rate_limit_once() -> None:
     assert attachments == [MailAttachment(id="att_1", name="factura.xml", size=123)]
     assert len(calls) == 2
     assert delays == [1.0]
+
+
+async def test_a_transient_retry_is_logged_without_the_response_body(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """R-6.4: each retry of a transient failure logs a warning with the attempt and no body."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return _rate_limit_response()
+
+    caplog.set_level("WARNING", logger="invoicebot.fetchers.gmail")
+    async with _make_mailbox(handler) as mailbox:
+        with pytest.raises(MailboxError):
+            await mailbox.attachments("msg_1")
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert messages == [
+        "gmail transient failure, retry 1 of 2 in 1s",
+        "gmail transient failure, retry 2 of 2 in 2s",
+    ]
