@@ -31,7 +31,7 @@ sender's `profiles.<p>.flows` lists it. Which files a flow needs is the per-flow
 **Buyer identities and rules** (`config/example.yaml`): `owner.ruc`, `owner.dni`, `work.ruc`; BR-R01 owner RUC to
 `personal_google`, BR-R02 work RUC to `work_microsoft`, BR-R10 owner DNI with tipo 1 to `personal_dni`.
 
-**Delivery code.** Flow A: `pipeline/deliver_google.py`; flow B: `pipeline/deliver.py`; dispatch by the flow's first
+**Delivery code.** Flows A and C: `pipeline/deliver_google.py`; flow B: `pipeline/deliver.py`; dispatch by the flow's first
 sink kind in `pipeline/deliver_dispatch.py`, registered in `app.py` (`_deliver_registry`, `_deliverers_by_flow`).
 
 ### Flow C and a different Google account
@@ -39,8 +39,11 @@ sink kind in `pipeline/deliver_dispatch.py`, registered in `app.py` (`_deliver_r
 The owner wants flow C on a Google account other than the company one. What the code does today: each Google sink
 names an `account`, and `google.accounts` maps an account name to an email. `app.py` (`_google_tokens`) builds one
 token set per account and `auth/providers.py` (`google_scopes_for`) derives each account's scopes from the sinks that
-name it. So pointing flow C's sink at a second account name and signing that account in (`invoicebot auth-google`)
-needs no code change.
+name it. So a second account for flow C needs no code change, only these steps in order: add the account under
+`google.accounts`; set the flow C sink's `account:` to it; sign it in (`invoicebot auth-google <account>`); run
+`invoicebot google-setup personal_dni` so that account creates its own sheet (flow C's sink has `existing: false`,
+so the account only gets the `drive.file` scope and cannot see a sheet the `owner` account created); put the printed
+`spreadsheet_id` in the config.
 
 What is missing: all accounts share one OAuth client and one secret store (`google_client_secret`,
 `auth/google_oauth.py:oauth_clients`) and one age identity for the tokens. If the second account belongs to someone
@@ -48,13 +51,18 @@ else, that person still signs in through the same client (the chat sign-in, R-K4
 
 ### D. Adding a flow
 
-1. Add `flows.<name>` (`label`, `accepted_tipos`, `fetchers`, `required_docs`, `manual_uploads`, `sinks`).
-2. Add a rule under `routing.rules`; its id needs a message in `rules.MESSAGES` (only `{flow}` as a placeholder) and
-   a row in `specs/06-business-rules.md`.
+1. Add `flows.<name>` (`label`, `accepted_tipos`, `fetchers`, `required_docs`, `deliver_without_docs` (required, no
+   default), `manual_uploads`, `sinks`, and `email_inbox` when `fetchers` contains `email_inbox`).
+2. Add a rule under `routing.rules`; its id needs a message in `rules.MESSAGES` (the only placeholder name is `flow`, e.g.
+   `{flow.label}`), an entry in `RULES` in `src/invoicebot/rules/catalog.py` (`tests/unit/test_rules_parity.py`
+   enforces it) and a row in `specs/06-business-rules.md`.
 3. Add the flow to `profiles.<p>.flows` for the senders who may use it.
-4. Reuse an existing sink kind (`google_drive`, `google_sheets`, `onedrive_folder`, `excel_template`, `mailer`,
-   `onedrive`). A new sink kind is code: a model in the sink union (`config/models.py`), a handler, and a line in
-   `_deliver_registry` (`app.py`). A flow whose first sink kind has no handler is skipped, not failed.
+4. Use the existing sink kinds (`google_drive`, `google_sheets`, `onedrive_folder`, `excel_template`, `mailer`), but
+   the flow's **first** sink must be `google_drive`, `google_sheets` or `onedrive_folder`: `_deliverers_by_flow`
+   registers a deliverer from the first sink only, and `excel_template` and `mailer` run only inside the OneDrive
+   deliverer. A flow whose first sink has no handler is skipped, logged at INFO only, so its invoices are quietly not
+   delivered. A new sink kind is code: a model in the sink union (`config/models.py`), a handler, and a line in
+   `_deliver_registry` (`app.py`).
 5. Tests: `tests/unit/test_routing_router.py`, `tests/unit/test_config_models.py`, `tests/unit/test_app_wiring.py`,
    `tests/integration/test_pipeline_route.py`; `tests/integration/test_flow_dni.py` is the pattern for a small flow.
 6. Update this page.
@@ -62,8 +70,8 @@ else, that person still signs in through the same client (the chat sign-in, R-K4
 ## 3. The ERP layer
 
 The ERP modules live in `src/invoicebot/kernel/` and `src/invoicebot/modules/<name>/`, behind the front door in
-`api/intake_route.py`. They never edit capture's `pipeline/` or `rules/`. Every module is a package with one public
-`api.py` and is registered in `modules.AVAILABLE` (`src/invoicebot/modules/__init__.py`).
+`api/intake_route.py`. They never edit capture's `pipeline/` or `rules/`. Every module is a package registered in
+`modules.AVAILABLE` through its `build` (`src/invoicebot/modules/__init__.py`); some also expose a public `api.py`.
 
 ```mermaid
 flowchart TB
@@ -81,7 +89,7 @@ flowchart TB
 
 Switching a module: `enabled:` in `config/erp.yaml` (template `config/erp.example.yaml`), the owner's `switch/<name>`
 setting from chat or /admin (`kernel/module_setup.py`), or the host command `invoicebot module on|off|original
-<name>` (`module_switch.py`). A change applies at the next restart; a module that would not start or that others
+<name>` (`module_switch.py`). A change applies at the next restart (the chat switch restarts the bot itself; `invoicebot module` does not); a module that would not start or that others
 depend on is refused (`kernel/module_control.py`).
 
 | Module | Purpose | Flow it belongs to | On/off |
@@ -90,8 +98,8 @@ depend on is refused (`kernel/module_control.py`).
 | `bank` | monthly bank statements (R-G29) | RK side (company books) | `enabled:` |
 | `catalog` | suppliers, customers, products, prices; first load `invoicebot catalog-load` | RK side | `enabled:` |
 | `expenses` | business expenses, documents, payments, the books | RK side | `enabled:` |
-| `exports` | export operations from container to closed shipment, issuing through SUNAT | RK side | `enabled:` |
-| `inbox` | company mail nobody else took (needs `mail` and `expenses`; admin only) | RK side | `enabled:` |
+| `exports` | export operations from container to closed shipment, issuing through SUNAT (needs `sales`) | RK side | `enabled:` |
+| `inbox` | company mail nobody else took (needs the `mail` section and the company mailbox; linking a mail to an expense needs `expenses`; admin only) | RK side | `enabled:` |
 | `partner` | guest desk for colaboradores (needs `catalog`) | RK side | `enabled:` |
 | `purchases` | asking suppliers for prices and ordering (R-Q51) | RK side | `enabled:` |
 | `receipts` | where approved people's receipts are filed (R-U2; needs `expenses`) | RK side | `enabled:` |
@@ -109,7 +117,7 @@ a flow, and `modules/admin/texts_es.py` is the only file that names `personal_go
 | `google_drive` | Drive REST client; the invoice folder |
 | `google_sheets` | Sheets REST client; one row per invoice (`sheet_rows`) |
 | `onedrive_folder` | OneDrive folder with PDF, XML and manifest |
-| `onedrive` | OneDrive through Graph |
+| `onedrive` (helper, not a sink kind) | OneDrive drive client through Graph |
 | `excel_template` | fills the pinned Excel template (`xlsx_patch`, `xlsx_formula`, `expr`) |
 | `mailer` | invoice mail: graph, smtp, inbox_rule, laptop_outlook, dry_run (`mailer_graph`, `mailer_smtp`, `eml`, `laptop_job`, `mail_body`, `mail_bounce`) |
 | `drive_files`, `folders`, `google_api` | shared helpers for the sinks above |
