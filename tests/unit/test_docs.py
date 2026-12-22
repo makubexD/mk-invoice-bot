@@ -56,6 +56,11 @@ def _names_whole_word(text: str, names: list[str]) -> list[str]:
     return [name for name in names if re.search(rf"\b{re.escape(name)}\b", text) is None]
 
 
+def _table_cell_names_missing(text: str, names: list[str]) -> list[str]:
+    """Return the names not present as a backticked table cell in ``text``."""
+    return [name for name in names if re.search(rf"\|\s*`{re.escape(name)}`\s*\|", text) is None]
+
+
 def _has_node(body: str, name: str) -> bool:
     """True when ``body`` defines a node with id ``name``, not just a label that mentions it."""
     return re.search(rf"^\s*{re.escape(name)}\s*[\[(]", body, re.MULTILINE) is not None
@@ -138,7 +143,7 @@ def test_platform_map_names_every_module() -> None:
     names = sorted(modules.AVAILABLE)
 
     assert names, "invoicebot.modules.AVAILABLE is empty"
-    missing = _names_whole_word(text, names)
+    missing = _table_cell_names_missing(text, names)
     assert not missing, f"modules missing from platform-map.md: {missing}"
 
 
@@ -148,7 +153,7 @@ def test_platform_map_names_every_flow() -> None:
     names = _flow_keys()
 
     assert names, "config/example.yaml has no flows"
-    missing = _names_whole_word(text, names)
+    missing = _table_cell_names_missing(text, names)
     assert not missing, f"flows missing from platform-map.md: {missing}"
 
 
@@ -158,7 +163,7 @@ def test_platform_map_names_every_sink_kind() -> None:
     names = _sink_kinds()
 
     assert names, "no sink kinds found in invoicebot.config.models.Sink"
-    missing = _names_whole_word(text, names)
+    missing = _table_cell_names_missing(text, names)
     assert not missing, f"sink kinds missing from platform-map.md: {missing}"
 
 
