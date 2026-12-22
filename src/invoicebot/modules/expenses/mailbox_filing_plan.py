@@ -130,12 +130,15 @@ def _book_cells(row: Row, accounts: Sequence[Account]) -> tuple[BookCells | None
     codes = tuple(a.sheet_code for a in accounts if a.active and a.currency == row.currency)
     if not codes:
         return None, _NO_BOOK_ROW
+    concept = f"({row.issuer}) -- {row.doc}"
+    if row.guia_docs:
+        concept = f"{concept}, {', '.join(sorted(row.guia_docs))}"
     return (
         BookCells(
             sheet_code=codes[0] if len(codes) == 1 else "",
             codes=codes if len(codes) > 1 else (),
             date_text=names.date_text(row.received),
-            concept=f"({row.issuer}) -- {row.doc}",
+            concept=concept,
             out_pen=row.total if row.currency == "PEN" else None,
             out_usd=row.total if row.currency == "USD" else None,
             issuer=row.issuer,
