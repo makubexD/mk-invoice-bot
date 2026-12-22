@@ -200,14 +200,43 @@ Wrong-ok cases to close, each gets one test that now reads `needs-human` (the is
   `...importe total S/ 10,000.00` -> `total`; `TOTAL US$ 100.00` + `Importe total en soles S/ 375.00` -> `total`).
 - Number and kind: taken only from the title; exactly one distinct number there; the title must hold `factura` or
   `boleta` as a word agreeing with the series kind, else `number`. `ESTADO DE CUENTA`, `COTIZACION ... Ref. factura
-  anterior F001-99` -> `needs-human`. `Serie: F001 Numero: 777` (no DOC match) -> `number`.
+anterior F001-99` -> `needs-human`. `Serie: F001 Numero: 777` (no DOC match) -> `number`.
 - Issuer RUC: match with `(?<!\d)` and `(?!\d)` instead of `\b` (`RUC20000000001` is found); an RUC on a line with
   `transportista`, `cliente` or `adquiriente` is never the issuer.
 - Guía number: exactly one distinct guía number in the title, else refuse (`Guia remitente: EG01-5` + `V001-9`).
 - `_guia_state`: also `ambiguous` when `reading.DOC` matches anywhere in the text (letter-spaced
   `F A C T U R A` or `FACT.` title citing a guía).
-Update section 1b to say each rule in one bullet.
+  Update section 1b to say each rule in one bullet.
 
-## Step 11: finish `[inline: review and PR]`
+## Step 11: close the fifth review's wrong-ok cases `[worker]`
+
+Files: `src/invoicebot/modules/expenses/pdf_invoice.py`, `tests/unit/test_pdf_invoice.py`, `docs/mailbox-filing.md`
+(section 1b). Test: `uv run pytest -q tests/unit/test_pdf_invoice.py tests/unit/test_mailbox_dry_run.py`.
+Every case gets one test that now reads `needs-human` (issuer `20999999991`, buyer `20100000001`, header = company line,
+RUC, `FACTURA ELECTRONICA`, `F001-00000123`, buyer line with its RUC):
+
+- Label at the line start: a candidate line must begin with the label (after a leading `:` or `-`); text before it refuses
+  the whole read (`Fondo de garantia 5% del importe total: S/ 59.00` after `Valor venta S/ 1,180.00`; `Orden de compra 4500
+importe total: S/ 5.00` -> `total`).
+- Deductions: when any line holds `detrac`, `retenc`, `percep`, `anticipo` or `neto`, a `total a pagar` or `importe a
+pagar` line is not a candidate (only `importe total` and `total general` are). `Importe Total (IGV incluido): S/
+1,180.00` + `Detraccion 12%: S/ 141.60` + `Total a pagar: S/ 1,038.40` -> `total`.
+- Competitors: a line with a total word and a money-less amount (`TOTAL 1,180.00`) refuses; a total-word line whose money is
+  on the next non-blank line competes (`TOTAL` then `S/ 1,180.00` then `Total a pagar: S/ 1,038.40` -> `total`); a line
+  with `igv` and a total word and a money competes whatever its tax wording; `Precio de venta S/ 1,180.00` + `Retencion 3%`
+  - `Total a pagar: S/ 1,144.60` -> `total` (deduction rule above).
+- Currency: `en soles` / `en dolares` lines holding a money compete, not dropped (`Importe total en dolares: US$ 100.00` +
+  `Total a pagar: S/ 370.00` -> `total`); a line with folded `moneda` naming soles or dolares that disagrees with the read
+  currency refuses (`Moneda: DOLARES` + `Importe Total: S/ 100.00` -> `total`).
+- Issuer: eleven digits split by spaces or dots (`20 999 999 991`, `20.555.555.551`) count as a RUC-like group; one found
+  next to two real RUCs refuses (`buyer`). Add `transportes`, `transporte`, `ose`, `proveedor de servicios electronicos` to
+  the forbidden words.
+- Number: refuse when any other `reading.DOC` number appears in the full text than the title's one, or the title line holding
+  it has `anticipo`, `relacionad`, `referencia` or `modifica` (`Factura de anticipo: F001-00000099` in the title with the real
+  number after line 8; two invoices in one PDF -> `number`).
+- Guía: a title with `transportista` refuses (`guia number`); an all-zero number refuses (`EG01-00000000`).
+  Update section 1b with one bullet per rule.
+
+## Step 12: finish `[inline: review and PR]`
 
 ruff, format, mypy, lint-imports, `py-code-reviewer` again, merge on `pr-ready`.
