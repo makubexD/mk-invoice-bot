@@ -11,8 +11,8 @@ from typing import Final, Literal
 from invoicebot.modules.expenses import reading
 from invoicebot.modules.expenses.names import doc_text
 
-#: A Peruvian RUC: eleven digits starting with 10, 15, 17 or 20.
-_RUC: Final = re.compile(r"\b(?:10|15|17|20)\d{9}\b")
+#: A Peruvian RUC: eleven digits starting with 10, 15, 17 or 20, never part of a longer number.
+_RUC: Final = re.compile(r"(?<!\d)(?:10|15|17|20)\d{9}(?!\d)")
 #: A guía's series and number: ``EG01-0000123`` reads as ``EG01-123``.
 _GUIA_NUMBER: Final = re.compile(r"\b(E[GV]\d{2}|[TV]\d{3})\s*-\s*(\d{1,8})\b")
 #: How many non-blank lines make a PDF's title.
@@ -27,14 +27,23 @@ _CREDIT_NOTE_SERIES: Final = ("FC", "FD", "BC", "BD")
 _GUIA_TITLE: Final = re.compile(r"\b(?:guia de remision|guia remision)\b")
 #: Folded invoice words, as whole words: a guía title with one anywhere is ambiguous.
 _INVOICE_WORD: Final = re.compile(r"\b(?:factura|boleta)\b")
+#: The folded word that names a factura, as a whole word.
+_FACTURA_WORD: Final = re.compile(r"\bfactura\b")
+#: The folded word that names a boleta, as a whole word.
+_BOLETA_WORD: Final = re.compile(r"\bboleta\b")
+#: A folded word that keeps the RUC on its line from being the issuer.
+_ISSUER_FORBIDDEN: Final = re.compile(r"\b(?:transportista|cliente|adquiriente)\b")
 #: The labels that name the total, as whole folded phrases and never after ``sub``.
 _TOTAL_LABEL: Final = re.compile(
     r"(?<!sub)(?<!sub )(?<!sub-)\b(?:importe total|total a pagar|importe a pagar|total general)\b"
 )
+#: A folded line that starts with the bare word ``total``: a competing total when it holds a money.
+_STARTS_TOTAL: Final = re.compile(r"^total\b")
 #: Folded words that mark a line as something else than the total, matched whole.
 _NOT_TOTAL: Final = re.compile(
     r"\b(?:op\.|gravad\w*|inafect\w*|exonerad\w*|gratuit\w*|igv\b|isc\b|detrac\w*|anticipo\w*"
-    r"|descuento\w*|percep\w*|retenc\w*|cuota\b|pendiente\b)"
+    r"|descuento\w*|percep\w*|retenc\w*|cuota\b|pendiente\b"
+    r"|retenid\w*|percibid\w*|detraid\w*|saldo\b|neto\b|en soles\b|en dolares\b)"
 )
 #: A money with its symbol; its shape matches what ``reading`` reads.
 _MONEY: Final = re.compile(
@@ -76,14 +85,18 @@ def _title_text(text: str) -> str:
     return " ".join(" ".join(lines).split())
 
 
-def _candidate_total(
-    line: str, folded: str, label_end: int, today: date
-) -> tuple[Decimal, Literal["PEN", "USD"]] | None:
-    """Return the one symbol-bearing money after the label on a candidate line, else None."""
-    moneys = list(_MONEY.finditer(folded))
-    if len(moneys) != 1 or moneys[0].start() < label_end:
+def _collapse(text: str) -> str:
+    """Return ``text`` folded and with whitespace collapsed to single spaces."""
+    return " ".join(reading.fold(text).split())
+
+
+def _line_total(collapsed: str, label_end: int, today: date) -> tuple[Decimal, Literal["PEN", "USD"]] | None:
+    """Return the one symbol-bearing money when the label line is exactly the label and that money."""
+    tail = collapsed[label_end:].strip()
+    tail = tail.lstrip(":").strip()
+    if _MONEY.fullmatch(tail) is None:
         return None
-    proof = reading.read_proof(line, today)
+    proof = reading.read_proof(tail, today)
     if proof.amount is None or proof.currency is None:
         return None
     return proof.amount, proof.currency
@@ -94,17 +107,19 @@ def _read_total(text: str, today: date) -> tuple[Decimal, Literal["PEN", "USD"]]
     found: set[tuple[Decimal, Literal["PEN", "USD"]]] = set()
     candidates = 0
     for line in text.splitlines():
-        folded = reading.fold(line)
-        label = _TOTAL_LABEL.search(folded)
-        if label is None or _NOT_TOTAL.search(folded):
-            continue
-        candidates += 1
-        if _APOSTROPHE_THOUSANDS.search(folded):
+        collapsed = _collapse(line)
+        label = _TOTAL_LABEL.search(collapsed)
+        not_total = _NOT_TOTAL.search(collapsed)
+        if label is not None and not not_total:
+            candidates += 1
+            if _APOSTROPHE_THOUSANDS.search(collapsed):
+                return None
+            money = _line_total(collapsed, label.end(), today)
+            if money is None:
+                return None
+            found.add(money)
+        elif _STARTS_TOTAL.match(collapsed) and not not_total and _MONEY.search(collapsed):
             return None
-        money = _candidate_total(line, folded, label.end(), today)
-        if money is None:
-            return None
-        found.add(money)
     if candidates == 0 or len(found) != 1:
         return None
     return next(iter(found))
@@ -112,22 +127,41 @@ def _read_total(text: str, today: date) -> tuple[Decimal, Literal["PEN", "USD"]]
 
 def _is_credit_note(text: str) -> bool:
     """Return True when the folded text names a credit or debit note or its series is one."""
-    if _CREDIT_NOTE_PHRASE.search(" ".join(reading.fold(text).split())):
+    if _CREDIT_NOTE_PHRASE.search(_collapse(text)):
         return True
     return any(found.group(1).startswith(_CREDIT_NOTE_SERIES) for found in reading.DOC.finditer(text.upper()))
 
 
 def _read_doc(text: str) -> tuple[Literal["factura", "boleta"], str] | None:
-    """Return the one distinct document number in the text, None when missing or several."""
+    """Return the one distinct document number in the title that its word agrees with, else None."""
+    title = _title_text(text)
+    folded = reading.fold(title)
     found: dict[str, Literal["factura", "boleta"]] = {}
-    for match in reading.DOC.finditer(text.upper()):
+    for match in reading.DOC.finditer(title.upper()):
         series, number = match.group(1), match.group(2)
         kind: Literal["factura", "boleta"] = "boleta" if series.startswith(("B", "EB")) else "factura"
         found[doc_text(series, number)] = kind
     if len(found) != 1:
         return None
     doc, kind = next(iter(found.items()))
+    word = _FACTURA_WORD if kind == "factura" else _BOLETA_WORD
+    if not word.search(folded):
+        return None
     return kind, doc
+
+
+def _rucs_in_order(text: str) -> list[tuple[str, bool]]:
+    """Return each distinct RUC in order, with whether its line forbids it as the issuer (R-9.16)."""
+    seen: set[str] = set()
+    ordered: list[tuple[str, bool]] = []
+    for line in text.splitlines():
+        forbidden = _ISSUER_FORBIDDEN.search(reading.fold(line)) is not None
+        for match in _RUC.finditer(line):
+            ruc = match.group(0)
+            if ruc not in seen:
+                seen.add(ruc)
+                ordered.append((ruc, forbidden))
+    return ordered
 
 
 def _guia_state(text: str) -> Literal["guia", "invoice", "ambiguous"]:
@@ -135,9 +169,39 @@ def _guia_state(text: str) -> Literal["guia", "invoice", "ambiguous"]:
     title = reading.fold(_title_text(text))
     if not _GUIA_TITLE.search(title):
         return "invoice"
-    if _INVOICE_WORD.search(reading.fold(text)):
+    if _INVOICE_WORD.search(_collapse(text)) or reading.DOC.search(text.upper()):
         return "ambiguous"
     return "guia"
+
+
+def _guia_number(text: str) -> str | None:
+    """Return the one distinct guía number in the title, None when missing or several."""
+    numbers = {
+        f"{match.group(1)}-{int(match.group(2))}"
+        for match in _GUIA_NUMBER.finditer(_title_text(text).upper())
+    }
+    if len(numbers) != 1:
+        return None
+    return next(iter(numbers))
+
+
+def _read_issuer(text: str, buyer_ruc: str) -> str | PdfUnreadable:
+    """Return the issuer, or why the two-RUC rule failed (R-9.16)."""
+    rucs = _rucs_in_order(text)
+    if len(rucs) < 2:
+        return PdfUnreadable("issuer")
+    if len(rucs) > 2:
+        return PdfUnreadable("buyer")
+    (first_ruc, first_forbidden), (second_ruc, second_forbidden) = rucs
+    if not first_forbidden:
+        issuer, buyer = first_ruc, second_ruc
+    elif not second_forbidden:
+        issuer, buyer = second_ruc, first_ruc
+    else:
+        return PdfUnreadable("issuer")
+    if buyer != buyer_ruc:
+        return PdfUnreadable("buyer")
+    return issuer
 
 
 def read_invoice(text: str, buyer_ruc: str, today: date) -> PdfInvoice | PdfUnreadable:
@@ -151,12 +215,9 @@ def read_invoice(text: str, buyer_ruc: str, today: date) -> PdfInvoice | PdfUnre
     total = _read_total(text, today)
     if total is None:
         return PdfUnreadable("total")
-    rucs = list(dict.fromkeys(_RUC.findall(text)))
-    if len(rucs) < 2:
-        return PdfUnreadable("issuer")
-    if len(rucs) > 2 or rucs[1] != buyer_ruc:
-        return PdfUnreadable("buyer")
-    issuer = rucs[0]
+    issuer = _read_issuer(text, buyer_ruc)
+    if isinstance(issuer, PdfUnreadable):
+        return issuer
     amount, currency = total
     return PdfInvoice(
         doc=doc,
@@ -176,7 +237,7 @@ def read_pdf(text: str, buyer_ruc: str, today: date) -> PdfInvoice | PdfGuia | P
         return PdfUnreadable("guia or invoice")
     if state == "invoice":
         return read_invoice(text, buyer_ruc, today)
-    found = _GUIA_NUMBER.search(_title_text(text).upper())
-    if found is None:
+    number = _guia_number(text)
+    if number is None:
         return PdfUnreadable("guia number")
-    return PdfGuia(f"{found.group(1)}-{int(found.group(2))}")
+    return PdfGuia(number)

@@ -48,17 +48,21 @@ XML row. Unreadable stays `needs-human`, reason `pdf unreadable: <field>` (`text
 - **Credit or debit note:** the folded text (whitespace collapsed) holds `nota de credito`, `nota credito`,
   `nota de debito`, `nota debito` or `documento que modifica`, or a document number has a series starting `FC`, `FD`,
   `BC` or `BD`: `credit note`.
-- **Total:** every line with a label `importe total`, `total a pagar`, `importe a pagar` or `total general` and none
-  of the not-total words (`igv`, `isc`, `detraccion`, `anticipo`, `cuota`, `pendiente` and the like) is a candidate;
-  no candidate, any candidate without one symbol-bearing money after its label, a money with an apostrophe thousands
-  separator (`1'180.00`), or candidates that differ is `total`. All candidates agreeing is the total.
-- **Number:** all document-number matches in the text must be one distinct number; two different ones are `number`.
-- **Issuer and buyer:** exactly two distinct RUCs in the text; the first is the issuer and the second must be the
-  buyer's RUC. One or none is `issuer`; three or more, or a second that is not the buyer's, is `buyer`.
-- **Guía title:** a guía's title says `guia de remision` or `guia remision` and no word `factura` or `boleta` appears
-  anywhere in the text; both together are `guia or invoice`.
-- **Guía number:** the first `EG01-5`, `EV01-5`, `T001-5` or `V001-5` style number in the title; none is
-  `guia number`.
+- **Total:** a candidate line is exactly a label (`importe total`, `total a pagar`, `importe a pagar` or
+  `total general`, whitespace collapsed) then one symbol-bearing money and nothing else, with none of the not-total
+  words (`igv`, `isc`, `detraccion`, `anticipo`, `cuota`, `pendiente`, `retenido`, `percibido`, `detraido`, `saldo`,
+  `neto`, `en soles`, `en dolares` and the like). A bare `TOTAL <money>` line competes, and a `-S/` or `(S/` money is
+  refused; no candidate, a candidate without that money, an apostrophe thousands separator (`1'180.00`) or candidates
+  that differ is `total`. All candidates agreeing is the total.
+- **Number:** the number and kind come only from the title: exactly one distinct document number there, and the title
+  must hold `factura` or `boleta` as a word agreeing with its series kind; else `number`.
+- **Issuer and buyer:** exactly two distinct RUCs in the text (a RUC is eleven digits, even glued to its label); the
+  issuer is the first one not on a `transportista`, `cliente` or `adquiriente` line, and the other must be the buyer's
+  RUC. One or none is `issuer`; three or more, or a buyer that is not the company's, is `buyer`.
+- **Guía title:** a guía's title says `guia de remision` or `guia remision`; a word `factura` or `boleta`, or a
+  document number, anywhere in the text makes it `guia or invoice`.
+- **Guía number:** exactly one distinct `EG01-5`, `EV01-5`, `T001-5` or `V001-5` style number in the title; none or
+  several is `guia number`.
 - **Guía row:** when the mail has exactly one distinct invoice, the guía gets its own row (`attachment_kind` `guia`,
   same folder as the invoice, name `Guia_<invoice number>_<guía number>.pdf`, status `ok`) and is filed beside the
   invoice. The invoice's book concept then names both: a new row reads `(<issuer ruc>) -- F001-123, EG01-5`; a
