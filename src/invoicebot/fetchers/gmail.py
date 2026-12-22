@@ -13,6 +13,7 @@ import asyncio
 import base64
 import contextlib
 import json
+import logging
 import re
 import urllib.parse
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -53,6 +54,8 @@ _METADATA_FORMAT = "metadata"
 
 #: The format ``attachments`` needs: the message's full MIME tree (D135).
 _FULL_FORMAT = "full"
+
+logger = logging.getLogger(__name__)
 
 #: How much of a failed response's body is read to see a rate-limit reason (R-6.4).
 _ERROR_BODY_MAX_BYTES = 64 * 1024
@@ -301,7 +304,11 @@ class GmailMailbox:
             try:
                 return await attempt()
             except GoogleTransient:
-                await self._sleep(_TRANSIENT_BASE_DELAY_S * 2 ** (retry - 1))
+                delay = _TRANSIENT_BASE_DELAY_S * 2 ** (retry - 1)
+                logger.warning(
+                    "gmail transient failure, retry %d of %d in %.0fs", retry, _TRANSIENT_ATTEMPTS - 1, delay
+                )
+                await self._sleep(delay)
         return await attempt()
 
     async def search(self, term: str, top: int) -> list[MailMessage]:
