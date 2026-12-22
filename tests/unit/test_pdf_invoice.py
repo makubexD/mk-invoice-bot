@@ -550,3 +550,166 @@ def test_subtotal_line_does_not_compete_with_the_total() -> None:
 
     assert isinstance(result, PdfInvoice)
     assert result.total == Decimal("1180.00")
+
+
+_STEP11_ISSUER = "20999999991"
+_STEP11_BUYER = "20100000001"
+_STEP11_HEADER = (
+    "ACME SERVICIOS S.A.C.\n"
+    f"RUC: {_STEP11_ISSUER}\n"
+    "FACTURA ELECTRONICA\n"
+    "F001-00000123\n"
+    "Senor(es): COMPRADOR SAC\n"
+    f"RUC: {_STEP11_BUYER}\n"
+)
+
+
+def test_total_label_mid_line_after_text_is_unreadable_total() -> None:
+    """R-9.16: text before a total label refuses the whole read of the total."""
+    body = "Valor venta S/ 1,180.00\nFondo de garantia 5% del importe total: S/ 59.00"
+
+    assert read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY) == PdfUnreadable("total")
+
+
+def test_total_label_after_a_purchase_order_is_unreadable_total() -> None:
+    """R-9.16: a total label preceded by another field on its line refuses the total."""
+    body = "Orden de compra 4500 importe total: S/ 5.00"
+
+    assert read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY) == PdfUnreadable("total")
+
+
+def test_payable_total_beside_a_deduction_is_no_candidate() -> None:
+    """R-9.16: with a deduction line, only importe total or total general is a candidate."""
+    body = "Importe Total (IGV incluido): S/ 1,180.00\nDetraccion 12%: S/ 141.60\nTotal a pagar: S/ 1,038.40"
+
+    assert read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY) == PdfUnreadable("total")
+
+
+def test_payable_total_beside_a_retention_is_no_candidate() -> None:
+    """R-9.16: with a retention line, a total a pagar line is no candidate, so no total is read."""
+    body = "Precio de venta S/ 1,180.00\nRetencion 3% S/ 35.40\nTotal a pagar: S/ 1,144.60"
+
+    assert read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY) == PdfUnreadable("total")
+
+
+def test_total_line_with_a_money_less_amount_is_unreadable_total() -> None:
+    """R-9.16: a total word with a money-less amount refuses the whole total read."""
+    body = "Importe Total: S/ 1,180.00\nTOTAL 1,180.00"
+
+    assert read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY) == PdfUnreadable("total")
+
+
+def test_total_word_with_its_money_on_the_next_line_competes() -> None:
+    """R-9.16: a total word whose money is on the next non-blank line competes with the labelled total."""
+    body = "TOTAL\nS/ 1,180.00\nTotal a pagar: S/ 1,038.40"
+
+    assert read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY) == PdfUnreadable("total")
+
+
+def test_igv_total_line_competes_whatever_its_tax_wording() -> None:
+    """R-9.16: a line with igv, a total word and a money competes with the labelled total."""
+    body = "Total IGV: S/ 180.00\nImporte Total: S/ 1,180.00"
+
+    assert read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY) == PdfUnreadable("total")
+
+
+def test_total_label_en_dolares_competes_with_a_soles_total() -> None:
+    """R-9.16: a total label naming dolares is not dropped and competes with a soles total."""
+    body = "Importe total en dolares: US$ 100.00\nTotal a pagar: S/ 370.00"
+
+    assert read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY) == PdfUnreadable("total")
+
+
+def test_moneda_dolares_disagreeing_with_a_soles_total_is_unreadable_total() -> None:
+    """R-9.16: a Moneda line naming dolares that disagrees with the read currency refuses the total."""
+    body = "Moneda: DOLARES\nImporte Total: S/ 100.00"
+
+    assert read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY) == PdfUnreadable("total")
+
+
+@pytest.mark.parametrize("split_ruc", ["20 999 999 991", "20.555.555.551"])
+def test_split_ruc_like_group_next_to_two_rucs_is_unreadable_buyer(split_ruc: str) -> None:
+    """R-9.16: eleven digits split by spaces or dots count as a third RUC-like group."""
+    body = f"Referencia: {split_ruc}\nImporte Total: S/ 118.00"
+
+    assert read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY) == PdfUnreadable("buyer")
+
+
+@pytest.mark.parametrize("word", ["Transportes", "Transporte", "OSE", "Proveedor de servicios electronicos"])
+def test_forbidden_issuer_word_on_the_issuer_line_is_unreadable_buyer(word: str) -> None:
+    """R-9.16: a RUC on a transportes, transporte, ose or PSE line is never the issuer."""
+    text = (
+        "ACME SERVICIOS S.A.C.\n"
+        f"{word} RUC: {_STEP11_ISSUER}\n"
+        "FACTURA ELECTRONICA\n"
+        "F001-00000123\n"
+        "Senor(es): COMPRADOR SAC\n"
+        f"RUC: {_STEP11_BUYER}\n"
+        "Importe Total: S/ 118.00"
+    )
+
+    assert read_invoice(text, _STEP11_BUYER, TODAY) == PdfUnreadable("buyer")
+
+
+def test_second_invoice_number_below_the_title_is_unreadable_number() -> None:
+    """R-9.16: another document number anywhere in the text than the title's refuses the number."""
+    body = "Importe Total: S/ 118.00\n" + "\n".join(["Relleno"] * 3) + "\nF001-00000456"
+
+    assert read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY) == PdfUnreadable("number")
+
+
+@pytest.mark.parametrize(
+    "doc_line",
+    [
+        "Factura de anticipo: F001-00000123",
+        "Documento relacionado: F001-00000123",
+        "Referencia: F001-00000123",
+        "Comprobante que modifica: F001-00000123",
+    ],
+)
+def test_title_line_naming_a_related_document_is_unreadable_number(doc_line: str) -> None:
+    """R-9.16: a title line holding the number as an advance, related, reference or modifying doc refuses."""
+    text = (
+        "ACME SERVICIOS S.A.C.\n"
+        f"RUC: {_STEP11_ISSUER}\n"
+        "FACTURA ELECTRONICA\n"
+        f"{doc_line}\n"
+        "Senor(es): COMPRADOR SAC\n"
+        f"RUC: {_STEP11_BUYER}\n"
+        "Importe Total: S/ 118.00"
+    )
+
+    assert read_invoice(text, _STEP11_BUYER, TODAY) == PdfUnreadable("number")
+
+
+def test_advance_number_in_title_with_the_real_number_after_the_title_is_unreadable_number() -> None:
+    """R-9.16: an advance invoice number in the title is refused even when the real one is below line 8."""
+    text = (
+        "ACME SERVICIOS S.A.C.\n"
+        f"RUC: {_STEP11_ISSUER}\n"
+        "FACTURA ELECTRONICA\n"
+        "Factura de anticipo: F001-00000099\n"
+        "Senor(es): COMPRADOR SAC\n"
+        f"RUC: {_STEP11_BUYER}\n"
+        "Relleno uno\n"
+        "Relleno dos\n"
+        "Relleno tres\n"
+        "F001-00000123\n"
+        "Importe Total: S/ 118.00"
+    )
+
+    assert read_invoice(text, _STEP11_BUYER, TODAY) == PdfUnreadable("number")
+
+
+def test_guia_title_with_transportista_is_unreadable_guia_number() -> None:
+    """R-9.16: a guía title naming a transportista refuses its number."""
+    text = f"GUÍA DE REMISIÓN ELECTRÓNICA\nTransportista: TRANSPORTES UNO\nEG01-0000005\nRUC {_STEP11_BUYER}"
+
+    assert read_pdf(text, _STEP11_BUYER, TODAY) == PdfUnreadable("guia number")
+
+
+def test_all_zero_guia_number_is_unreadable_guia_number() -> None:
+    """R-9.16: an all-zero guía number is refused."""
+    text = f"GUÍA DE REMISIÓN ELECTRÓNICA EG01-00000000\nRUC {_STEP11_BUYER}"
+
+    assert read_pdf(text, _STEP11_BUYER, TODAY) == PdfUnreadable("guia number")

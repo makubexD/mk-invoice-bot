@@ -13,6 +13,8 @@ from invoicebot.modules.expenses.names import doc_text
 
 #: A Peruvian RUC: eleven digits starting with 10, 15, 17 or 20, never part of a longer number.
 _RUC: Final = re.compile(r"(?<!\d)(?:10|15|17|20)\d{9}(?!\d)")
+#: Eleven digits split by spaces or dots: a RUC-like group (R-9.16).
+_SPLIT_RUC: Final = re.compile(r"(?<![\d.])\d(?:[ .]?\d){10}(?!\d)(?!\.\d)")
 #: A guía's series and number: ``EG01-0000123`` reads as ``EG01-123``.
 _GUIA_NUMBER: Final = re.compile(r"\b(E[GV]\d{2}|[TV]\d{3})\s*-\s*(\d{1,8})\b")
 #: How many non-blank lines make a PDF's title.
@@ -33,12 +35,23 @@ _SPELLED_NUMBER: Final = re.compile(r"\bserie\b")
 _FACTURA_WORD: Final = re.compile(r"\bfactura\b")
 #: The folded word that names a boleta, as a whole word.
 _BOLETA_WORD: Final = re.compile(r"\bboleta\b")
+#: A title line naming its document as another document: never the invoice's number.
+_RELATED_DOC: Final = re.compile(r"\b(?:anticipo|relacionad|referencia|modifica)\w*")
 #: A folded word that keeps the RUC on its line from being the issuer.
-_ISSUER_FORBIDDEN: Final = re.compile(r"\b(?:transportista|cliente|adquiriente)\b")
+_ISSUER_FORBIDDEN: Final = re.compile(
+    r"\b(?:transportista|transporte|transportes|cliente|adquiriente|ose"
+    r"|proveedor\s+de\s+servicios\s+electronicos)\b"
+)
+#: A guía title naming its transportista is refused.
+_GUIA_TRANSPORTISTA: Final = re.compile(r"\btransportista\b")
 #: The labels that name the total, as whole folded phrases and never after ``sub``.
 _TOTAL_LABEL: Final = re.compile(
     r"(?<!sub)(?<!sub )(?<!sub-)\b(?:importe total|total a pagar|importe a pagar|total general)\b"
 )
+#: Labels that are no candidate when any line holds a deduction.
+_PAY_TOTAL_LABELS: Final = frozenset({"total a pagar", "importe a pagar"})
+#: Folded words of a deduction line that restrict which total labels are candidates.
+_DEDUCTION: Final = re.compile(r"\b(?:detrac\w*|retenc\w*|percep\w*|anticipo\w*|neto\b)")
 #: A folded line naming a total under any label (never ``sub total``): it competes when it holds a money.
 _TOTAL_WORD: Final = re.compile(r"(?<!sub)(?<!sub )(?<!sub-)\b(?:total|importe|monto)\b")
 #: Words that keep a line from competing even when it names a total: a deduction, a part or a tax line.
@@ -46,21 +59,27 @@ _NOT_COMPETING: Final = re.compile(
     r"\b(?:op\.|gravad\w*|inafect\w*|exonerad\w*|gratuit\w*|isc\b|detrac\w*|detraid\w*|anticipo\w*"
     r"|descuento\w*|percep\w*|percibid\w*|retenc\w*|retenid\w*|cuota\b|pendiente\b|saldo\b)"
 )
-#: A tax word that still lets a line compete when it says the total includes the tax.
-_TAX_INCLUDED: Final = re.compile(r"\b(?:c/igv|con igv|incluido igv|incl\. igv)")
 #: Folded words that mark a line as something else than the total, matched whole.
 _NOT_TOTAL: Final = re.compile(
     r"\b(?:op\.|gravad\w*|inafect\w*|exonerad\w*|gratuit\w*|igv\b|isc\b|detrac\w*|anticipo\w*"
     r"|descuento\w*|percep\w*|retenc\w*|cuota\b|pendiente\b"
-    r"|retenid\w*|percibid\w*|detraid\w*|saldo\b|neto\b|en soles\b|en dolares\b)"
+    r"|retenid\w*|percibid\w*|detraid\w*|saldo\b|neto\b)"
 )
+#: The folded word ``igv``: a line with it competes whatever its tax wording.
+_IGV_WORD: Final = re.compile(r"\bigv\b")
 #: A money with its symbol; its shape matches what ``reading`` reads.
 _MONEY: Final = re.compile(
     r"(?:S/\.?|US\$|USD|\$)\s*(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?:,\d+)?(?!\d)",
     re.IGNORECASE,
 )
+#: A money-less amount on a total line: it refuses the whole read.
+_BARE_AMOUNT: Final = re.compile(r"(?<!\d)(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+)(?!\d)")
 #: A thousands separator written as an apostrophe, never read as money.
 _APOSTROPHE_THOUSANDS: Final = re.compile(r"\d'\d{3}")
+#: Folded currency words: a `moneda` line naming one must agree with the read currency.
+_MONEDA: Final = re.compile(r"\bmoneda\b")
+_DOLARES: Final = re.compile(r"\bdolares\b")
+_SOLES: Final = re.compile(r"\bsoles\b")
 
 
 @dataclass(frozen=True)
@@ -88,10 +107,14 @@ class PdfUnreadable:
     field: str
 
 
+def _title_lines(text: str) -> list[str]:
+    """Return a PDF's first ``_TITLE_LINES`` non-blank lines."""
+    return [line for line in text.splitlines() if line.strip()][:_TITLE_LINES]
+
+
 def _title_text(text: str) -> str:
     """Return a PDF's title: its first ``_TITLE_LINES`` non-blank lines, whitespace collapsed."""
-    lines = [line for line in text.splitlines() if line.strip()][:_TITLE_LINES]
-    return " ".join(" ".join(lines).split())
+    return " ".join(" ".join(_title_lines(text)).split())
 
 
 def _collapse(text: str) -> str:
@@ -99,8 +122,15 @@ def _collapse(text: str) -> str:
     return " ".join(reading.fold(text).split())
 
 
+def _label_at_start(collapsed: str, label: re.Match[str]) -> bool:
+    """Return True when a total label starts the line, after at most a leading ``:`` or ``-``."""
+    return collapsed[: label.start()].strip() in ("", ":", "-")
+
+
 def _line_total(collapsed: str, label_end: int, today: date) -> tuple[Decimal, Literal["PEN", "USD"]] | None:
     """Return the one symbol-bearing money when the label line is exactly the label and that money."""
+    if _APOSTROPHE_THOUSANDS.search(collapsed):
+        return None
     tail = collapsed[label_end:].strip()
     tail = tail.lstrip(":").strip()
     if _MONEY.fullmatch(tail) is None:
@@ -111,39 +141,102 @@ def _line_total(collapsed: str, label_end: int, today: date) -> tuple[Decimal, L
     return proof.amount, proof.currency
 
 
-def _competes(collapsed: str) -> bool:
-    """Return True when a folded line names a total under another label and holds a money (R-9.16)."""
-    if _TOTAL_WORD.search(collapsed) is None or _MONEY.search(collapsed) is None:
+def _label_candidate(
+    collapsed: str, label: re.Match[str], has_deduction: bool, today: date
+) -> tuple[bool, tuple[Decimal, Literal["PEN", "USD"]] | None]:
+    """Return whether a label line is a candidate and its total, or None money when malformed."""
+    if has_deduction and label.group(0) in _PAY_TOTAL_LABELS:
+        return False, None
+    return True, _line_total(collapsed, label.end(), today)
+
+
+def _rival_money(money: str, today: date) -> tuple[Decimal, Literal["PEN", "USD"]]:
+    """Return a rival money's amount and currency, or a sentinel no labelled total can equal."""
+    proof = reading.read_proof(money, today)
+    if proof.amount is None or proof.currency is None:
+        return Decimal(-1), "PEN"
+    return proof.amount, proof.currency
+
+
+def _competing_money(
+    collapsed: str, later: list[str], today: date
+) -> set[tuple[Decimal, Literal["PEN", "USD"]]] | None:
+    """Return a competing line's money, or None when it refuses the whole read (R-9.16)."""
+    rivals = [match.group(0) for match in _MONEY.finditer(collapsed)]
+    if rivals:
+        return {_rival_money(money, today) for money in rivals}
+    if _BARE_AMOUNT.search(collapsed) is not None:
+        return None
+    for line in later:
+        if not line:
+            continue
+        if _TOTAL_WORD.search(line) or _NOT_TOTAL.search(line) or _NOT_COMPETING.search(line):
+            return set()
+        next_rivals = [match.group(0) for match in _MONEY.finditer(line)]
+        if next_rivals:
+            return {_rival_money(money, today) for money in next_rivals}
+        return None if _BARE_AMOUNT.search(line) is not None else set()
+    return set()
+
+
+def _competing(collapsed: str) -> bool:
+    """Return True when a folded line names a total under another label (R-9.16)."""
+    if _TOTAL_WORD.search(collapsed) is None or _NOT_COMPETING.search(collapsed):
         return False
-    if _NOT_COMPETING.search(collapsed):
-        return False
-    return _TAX_INCLUDED.search(collapsed) is not None or _NOT_TOTAL.search(collapsed) is None
+    if _MONEY.search(collapsed) is not None:
+        return _NOT_TOTAL.search(collapsed) is None or _IGV_WORD.search(collapsed) is not None
+    return _NOT_TOTAL.search(collapsed) is None
+
+
+def _currency_disagrees(lines: list[str], currency: Literal["PEN", "USD"]) -> bool:
+    """Return True when a folded ``moneda`` line names a currency other than ``currency`` (R-9.16)."""
+    for line in lines:
+        if _MONEDA.search(line) is None:
+            continue
+        if _DOLARES.search(line) is not None and currency != "USD":
+            return True
+        if _SOLES.search(line) is not None and currency != "PEN":
+            return True
+    return False
+
+
+def _agreed_total(
+    found: set[tuple[Decimal, Literal["PEN", "USD"]]], candidates: int, lines: list[str]
+) -> tuple[Decimal, Literal["PEN", "USD"]] | None:
+    """Return the one agreed total, or None when missing, ambiguous or disagreeing with moneda."""
+    if candidates == 0 or len(found) != 1:
+        return None
+    total = next(iter(found))
+    if _currency_disagrees(lines, total[1]):
+        return None
+    return total
 
 
 def _read_total(text: str, today: date) -> tuple[Decimal, Literal["PEN", "USD"]] | None:
     """Return the one total all candidate lines agree on, or None when missing or ambiguous."""
+    lines = [_collapse(line) for line in text.splitlines()]
+    has_deduction = any(_DEDUCTION.search(line) for line in lines)
     found: set[tuple[Decimal, Literal["PEN", "USD"]]] = set()
     candidates = 0
-    for line in text.splitlines():
-        collapsed = _collapse(line)
+    for index, collapsed in enumerate(lines):
         label = _TOTAL_LABEL.search(collapsed)
         not_total = _NOT_TOTAL.search(collapsed)
+        if label is not None and not _label_at_start(collapsed, label):
+            return None
         if label is not None and not not_total:
+            is_candidate, money = _label_candidate(collapsed, label, has_deduction, today)
+            if not is_candidate:
+                continue
             candidates += 1
-            if _APOSTROPHE_THOUSANDS.search(collapsed):
-                return None
-            money = _line_total(collapsed, label.end(), today)
             if money is None:
                 return None
             found.add(money)
-        elif _competes(collapsed):
-            rivals = [reading.read_proof(m.group(0), today) for m in _MONEY.finditer(collapsed)]
-            found.update(
-                (r.amount, r.currency) if r.amount and r.currency else (Decimal(-1), "PEN") for r in rivals
-            )
-    if candidates == 0 or len(found) != 1:
-        return None
-    return next(iter(found))
+        elif _competing(collapsed):
+            rivals = _competing_money(collapsed, lines[index + 1 :], today)
+            if rivals is None:
+                return None
+            found.update(rivals)
+    return _agreed_total(found, candidates, lines)
 
 
 def _is_credit_note(text: str) -> bool:
@@ -154,23 +247,40 @@ def _is_credit_note(text: str) -> bool:
 
 
 def _read_doc(text: str) -> tuple[Literal["factura", "boleta"], str] | None:
-    """Return the one distinct document number in the title that its word agrees with, else None."""
+    """Return the one document number in the title that its word agrees with, else None (R-9.16)."""
     title = _title_text(text)
     folded = reading.fold(title)
     if _SPELLED_NUMBER.search(folded):
         return None
     found: dict[str, Literal["factura", "boleta"]] = {}
-    for match in reading.DOC.finditer(title.upper()):
-        series, number = match.group(1), match.group(2)
-        kind: Literal["factura", "boleta"] = "boleta" if series.startswith(("B", "EB")) else "factura"
-        found[doc_text(series, number)] = kind
+    for line in _title_lines(text):
+        matches = list(reading.DOC.finditer(line.upper()))
+        if matches and _RELATED_DOC.search(reading.fold(line)):
+            return None
+        for match in matches:
+            series, number = match.group(1), match.group(2)
+            kind: Literal["factura", "boleta"] = "boleta" if series.startswith(("B", "EB")) else "factura"
+            found[doc_text(series, number)] = kind
     if len(found) != 1:
         return None
     doc, kind = next(iter(found.items()))
     word = _FACTURA_WORD if kind == "factura" else _BOLETA_WORD
     if not word.search(folded):
         return None
+    documents = {doc_text(match.group(1), match.group(2)) for match in reading.DOC.finditer(text.upper())}
+    if documents != {doc}:
+        return None
     return kind, doc
+
+
+def _ruc_matches(line: str) -> list[tuple[int, str]]:
+    """Return each RUC or RUC-like group in ``line`` with its position (R-9.16)."""
+    found = [(match.start(), match.group(0)) for match in _RUC.finditer(line)]
+    for match in _SPLIT_RUC.finditer(line):
+        group = match.group(0)
+        if " " in group or "." in group:
+            found.append((match.start(), group))
+    return sorted(found)
 
 
 def _rucs_in_order(text: str) -> list[tuple[str, bool]]:
@@ -179,8 +289,7 @@ def _rucs_in_order(text: str) -> list[tuple[str, bool]]:
     ordered: list[tuple[str, bool]] = []
     for line in text.splitlines():
         forbidden = _ISSUER_FORBIDDEN.search(reading.fold(line)) is not None
-        for match in _RUC.finditer(line):
-            ruc = match.group(0)
+        for _, ruc in _ruc_matches(line):
             if ruc not in seen:
                 seen.add(ruc)
                 ordered.append((ruc, forbidden))
@@ -199,9 +308,13 @@ def _guia_state(text: str) -> Literal["guia", "invoice", "ambiguous"]:
 
 def _guia_number(text: str) -> str | None:
     """Return the one distinct guía number in the title, None when missing or several."""
+    title = _title_text(text)
+    if _GUIA_TRANSPORTISTA.search(reading.fold(title)):
+        return None
     numbers = {
         f"{match.group(1)}-{int(match.group(2))}"
-        for match in _GUIA_NUMBER.finditer(_title_text(text).upper())
+        for match in _GUIA_NUMBER.finditer(title.upper())
+        if int(match.group(2)) != 0
     }
     if len(numbers) != 1:
         return None

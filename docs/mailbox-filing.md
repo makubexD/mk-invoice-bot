@@ -48,21 +48,34 @@ XML row. Unreadable stays `needs-human`, reason `pdf unreadable: <field>` (`text
 - **Credit or debit note:** the folded text (whitespace collapsed) holds `nota de credito`, `nota credito`,
   `nota de debito`, `nota debito` or `documento que modifica`, or a document number has a series starting `FC`, `FD`,
   `BC` or `BD`: `credit note`.
-- **Total:** a candidate line is exactly a label (`importe total`, `total a pagar`, `importe a pagar` or
-  `total general`, whitespace collapsed) then one symbol-bearing money and nothing else, with none of the not-total
-  words (`igv`, `isc`, `detraccion`, `anticipo`, `cuota`, `pendiente`, `retenido`, `percibido`, `detraido`, `saldo`,
-  `neto`, `en soles`, `en dolares` and the like). Any other line with `total`, `importe` or `monto` (not `sub total`, not a deduction or tax-only line; `TOTAL C/IGV` counts) and a money competes, and must agree in amount and currency, and a `-S/` or `(S/` money is
-  refused; no candidate, a candidate without that money, an apostrophe thousands separator (`1'180.00`) or candidates
-  that differ is `total`. All candidates agreeing is the total.
+- **Total label:** a candidate line begins with a label (`importe total`, `total a pagar`, `importe a pagar` or
+  `total general`, whitespace collapsed; a leading `:` or `-` is allowed) then one symbol-bearing money and nothing
+  else; text before the label refuses the whole read. A candidate without that money, a `-S/` or `(S/` money, an
+  apostrophe thousands separator (`1'180.00`) or candidates that differ is `total`; all candidates agreeing is the
+  total. A label line carrying a not-total word (`igv`, `isc`, `detraccion`, `anticipo`, `cuota`, `pendiente`,
+  `retenido`, `percibido`, `detraido`, `saldo`, `neto` and the like) is not a candidate.
+- **Deductions:** when any line holds `detrac`, `retenc`, `percep`, `anticipo` or `neto`, a `total a pagar` or
+  `importe a pagar` line is not a candidate; only `importe total` and `total general` are.
+- **Competitors:** any other line with `total`, `importe` or `monto` (not `sub total`, not a deduction or tax-only
+  line) and a money competes and must agree in amount and currency; a line with a total word and a money-less amount
+  (`TOTAL 1,180.00`) refuses, a total-word line whose money is on the next non-blank line competes, and a line with
+  `igv`, a total word and a money competes whatever its tax wording. `en soles` and `en dolares` lines are not
+  dropped: they compete too.
+- **Currency:** a line with folded `moneda` naming `soles` or `dolares` that disagrees with the read currency refuses
+  as `total`.
 - **Number:** the number and kind come only from the title: exactly one distinct document number there, and the title
-  must hold `factura` or `boleta` as a word agreeing with its series kind; else `number`. A title with the word `serie` is `number` too (series and number apart).
-- **Issuer and buyer:** exactly two distinct RUCs in the text (a RUC is eleven digits, even glued to its label); the
-  issuer is the first one not on a `transportista`, `cliente` or `adquiriente` line, and the other must be the buyer's
-  RUC. One or none is `issuer`; three or more, or a buyer that is not the company's, is `buyer`.
+  must hold `factura` or `boleta` as a word agreeing with its series kind; else `number`. A title with the word `serie`
+  is `number` too (series and number apart). Any other document number anywhere in the full text, or a title line
+  holding the number with `anticipo`, `relacionado`, `referencia` or `modifica`, is `number`.
+- **Issuer and buyer:** exactly two distinct RUCs in the text (a RUC is eleven digits, even glued to its label; eleven
+  digits split by spaces or dots count as a RUC-like group); the issuer is the first one not on a `transportista`,
+  `transporte`, `transportes`, `ose`, `proveedor de servicios electronicos`, `cliente` or `adquiriente` line, and the
+  other must be the buyer's RUC. One or none is `issuer`; three or more, or a buyer that is not the company's, is
+  `buyer`.
 - **Guía title:** a guía's title says `guia de remision` or `guia remision`; a word `factura` or `boleta`, or a
   document number, anywhere in the text makes it `guia or invoice`.
-- **Guía number:** exactly one distinct `EG01-5`, `EV01-5`, `T001-5` or `V001-5` style number in the title; none or
-  several is `guia number`.
+- **Guía number:** exactly one distinct `EG01-5`, `EV01-5`, `T001-5` or `V001-5` style number in the title, never
+  all zeros; a title naming a `transportista` refuses; none or several is `guia number`.
 - **Guía row:** when the mail has exactly one distinct invoice, the guía gets its own row (`attachment_kind` `guia`,
   same folder as the invoice, name `Guia_<invoice number>_<guía number>.pdf`, status `ok`) and is filed beside the
   invoice. The invoice's book concept then names both: a new row reads `(<issuer ruc>) -- F001-123, EG01-5`; a
