@@ -324,12 +324,32 @@ async def _pdf_row(
     return _invoice_row(mail, check, seen, invoice, pdf, "read from pdf")
 
 
-def _guia_row(
-    mail: _Mail, guia: _Guia, invoice_indexes: Sequence[int], rows: Sequence[Row]
-) -> tuple[Row, int | None]:
-    """Return a guía row and the index of the one invoice row it belongs to, if any (R-9.16)."""
-    if len(invoice_indexes) != 1:
-        reason = "guia: several invoices" if invoice_indexes else "guia: no invoice"
+def _invoice_key(row: Row) -> tuple[str | None, str] | None:
+    """Return the distinct key of an invoice row that is ok or a duplicate, if it has one (R-9.16)."""
+    if row.attachment_kind != _INVOICE or row.status not in (_OK, _DUPLICATE) or row.doc is None:
+        return None
+    return (row.issuer, row.doc.upper())
+
+
+def _guia_target(rows: Sequence[Row]) -> tuple[int | None, str]:
+    """Return the ok invoice row a guía belongs to and why it has none when it does not (R-9.16)."""
+    keys: dict[tuple[str | None, str], list[int]] = {}
+    for index, row in enumerate(rows):
+        key = _invoice_key(row)
+        if key is not None:
+            keys.setdefault(key, []).append(index)
+    if len(keys) != 1:
+        return None, "guia: several invoices" if keys else "guia: no invoice"
+    indexes = next(iter(keys.values()))
+    ok_index = next((index for index in indexes if rows[index].status == _OK), None)
+    if ok_index is None:
+        return None, "guia: invoice already filed"
+    return ok_index, ""
+
+
+def _guia_row(mail: _Mail, guia: _Guia, invoice_index: int | None, rows: Sequence[Row], reason: str) -> Row:
+    """Return the guía row: named after its invoice's doc and folder when it has one (R-9.16)."""
+    if invoice_index is None:
         row = _row(
             mail,
             _GUIA,
@@ -338,39 +358,35 @@ def _guia_row(
             _NEEDS_HUMAN,
             reason,
         )
-        return replace(row, file_position=guia.pdf.position, guia=guia.number), None
-    index = invoice_indexes[0]
-    row = _row(
-        mail,
-        _GUIA,
-        rows[index].proposed_folder,
-        f"Guia_{guia.number}.pdf",
-        _OK,
-        "guia of invoice",
-    )
-    return replace(row, file_position=guia.pdf.position, guia=guia.number), index
+    else:
+        invoice = rows[invoice_index]
+        row = _row(
+            mail,
+            _GUIA,
+            invoice.proposed_folder,
+            f"Guia_{invoice.doc}_{guia.number}.pdf",
+            _OK,
+            "guia of invoice",
+        )
+    return replace(row, file_position=guia.pdf.position, guia=guia.number)
 
 
 def _add_guia_rows(mail: _Mail, rows: list[Row], guias: Sequence[_Guia]) -> list[Row]:
     """Return the rows plus one row per guía PDF, naming its number on the invoice row (R-9.16)."""
-    if not guias:
-        return rows
-    invoice_indexes = [
-        index
-        for index, row in enumerate(rows)
-        if row.attachment_kind == _INVOICE and row.status in (_OK, _DUPLICATE)
-    ]
     result = list(rows)
     seen: set[str] = set()
     docs: dict[int, list[str]] = {}
     for guia in guias:
-        guia_row, invoice_index = _guia_row(mail, guia, invoice_indexes, rows)
+        invoice_index, reason = _guia_target(rows)
+        guia_row = _guia_row(mail, guia, invoice_index, rows, reason)
+        if invoice_index is None:
+            result.append(guia_row)
+            continue
         if guia.number in seen:
-            guia_row = replace(guia_row, status=_DUPLICATE, reason="same mail")
+            result.append(replace(guia_row, status=_DUPLICATE, reason="same mail"))
+            continue
         seen.add(guia.number)
         result.append(guia_row)
-        if invoice_index is None:
-            continue
         numbers = docs.setdefault(invoice_index, [])
         if guia.number not in numbers:
             numbers.append(guia.number)

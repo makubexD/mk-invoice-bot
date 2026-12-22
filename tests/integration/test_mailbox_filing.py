@@ -469,7 +469,7 @@ async def test_apply_files_pdf_under_invoices_and_appends_one_book_row(db_pool: 
 
 _PDF_OWNER_RUC = "20000000002"
 _PDF_INVOICE_TEXT = (
-    f"FACTURA ELECTRÓNICA F001-1\nRUC 20000000001\nCliente RUC {_PDF_OWNER_RUC}\nTotal: S/ 120.00"
+    f"FACTURA ELECTRÓNICA F001-1\nRUC 20000000001\nCliente RUC {_PDF_OWNER_RUC}\nImporte Total: S/ 120.00"
 )
 _PDF_GUIA_TEXT = f"GUÍA DE REMISIÓN ELECTRÓNICA EG01-0000005\nRUC {_PDF_OWNER_RUC}"
 
@@ -513,7 +513,7 @@ async def test_apply_files_pdf_invoice_and_guia_from_pdf_text_and_books_one_row(
     folder_id = await _drive_folder_id(folders, "Empresa/Facturas/2026")
     assert folders.files_in(folder_id) == {
         "Factura_F001-1.pdf": _pdf("invoice"),
-        "Guia_EG01-5.pdf": _pdf("guia"),
+        "Guia_F001-1_EG01-5.pdf": _pdf("guia"),
     }
     assert len(sheet.writes) == 1
     spreadsheet_id, tab, row, first_col, values = sheet.writes[0]
@@ -531,7 +531,7 @@ async def test_apply_files_pdf_invoice_and_guia_from_pdf_text_and_books_one_row(
     assert sorted(log_row[1] for log_row in rows) == ["book", "file", "file"]
     assert sorted(log_row[3] for log_row in rows if log_row[1] == "file") == [
         "Factura_F001-1.pdf",
-        "Guia_EG01-5.pdf",
+        "Guia_F001-1_EG01-5.pdf",
     ]
     assert all(log_row[9] == "done" for log_row in rows)
     book_row = next(log_row for log_row in rows if log_row[1] == "book")

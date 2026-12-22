@@ -65,7 +65,7 @@ def _rule(name: str) -> tuple[int, str] | None:
 def _pdf_text(
     issuer: str = _ISSUER,
     buyer: str = _RUC,
-    total: str = "Total: S/ 118.00",
+    total: str = "Importe Total: S/ 118.00",
     doc: str = "FACTURA F001-123",
 ) -> str:
     return f"{doc}\nRUC {issuer}\nCliente RUC {buyer}\n{total}"
@@ -309,7 +309,7 @@ async def test_invoice_with_one_guia_gives_guia_row_in_invoice_folder() -> None:
         sender_domain="proveedor.example",
         attachment_kind="guia",
         proposed_folder="Empresa/Facturas/2025",
-        proposed_name="Guia_EG01-5.pdf",
+        proposed_name="Guia_F001-123_EG01-5.pdf",
         status="ok",
         reason="guia of invoice",
     )
@@ -362,6 +362,68 @@ async def test_second_guia_with_same_number_in_one_mail_is_duplicate() -> None:
         ("duplicate", "same mail"),
     ]
     assert rows[0].guia_docs == ("EG01-5",)
+
+
+async def test_guia_with_two_copies_of_one_invoice_is_ok() -> None:
+    """R-9.16: a second copy of one invoice is not a second invoice; guia_docs stays on the ok row."""
+    text = FileText(_pdf_text())
+    reader = _Reader({"uno.pdf": text, "dos.pdf": text, "guia.pdf": FileText(_guia_text())})
+
+    rows = await _classify([_pdf("uno.pdf"), _pdf("dos.pdf"), _pdf("guia.pdf")], reader=reader)
+
+    assert [(row.status, row.reason) for row in rows] == [
+        ("ok", "read from pdf"),
+        ("duplicate", "same mail"),
+        ("ok", "guia of invoice"),
+    ]
+    assert (rows[0].guia_docs, rows[1].guia_docs) == (("EG01-5",), ())
+    assert rows[2].proposed_name == "Guia_F001-123_EG01-5.pdf"
+
+
+async def test_guia_with_invoice_already_filed_needs_human() -> None:
+    """R-9.16: a guía whose invoice is an inventory duplicate is needs-human, guia: invoice already filed."""
+    reader = _Reader({"factura.pdf": FileText(_pdf_text()), "guia.pdf": FileText(_guia_text())})
+    inventory = [InventoryEntry(_ISSUER, "F001-123", "otro.pdf", 1)]
+
+    rows = await _classify([_pdf("factura.pdf"), _pdf("guia.pdf")], inventory, reader=reader)
+
+    assert (rows[1].status, rows[1].reason) == ("needs-human", "guia: invoice already filed")
+    assert rows[0].guia_docs == ()
+    assert rows[1].proposed_name == "att-1.pdf"
+
+
+async def test_two_suppliers_guia_with_same_number_get_different_names() -> None:
+    """R-9.16: two suppliers' guías with the same number name the invoice doc, so they do not collide."""
+    first = _Reader(
+        {
+            "factura.pdf": FileText(_pdf_text()),
+            "guia.pdf": FileText(_guia_text("EG01-0000005")),
+        }
+    )
+    second = _Reader(
+        {
+            "factura.pdf": FileText(_pdf_text(issuer=_OTHER_BUYER, doc="FACTURA F001-124")),
+            "guia.pdf": FileText(_guia_text("EG01-0000005")),
+        }
+    )
+
+    one = await _classify([_pdf("factura.pdf"), _pdf("guia.pdf")], reader=first)
+    two = await _classify([_pdf("factura.pdf"), _pdf("guia.pdf")], reader=second)
+
+    assert one[1].proposed_name == "Guia_F001-123_EG01-5.pdf"
+    assert two[1].proposed_name == "Guia_F001-124_EG01-5.pdf"
+
+
+async def test_repeated_guia_after_no_invoice_keeps_its_reason() -> None:
+    """R-9.16: a repeated guía number that is needs-human keeps guia: no invoice, not duplicate."""
+    reader = _Reader({"guia.pdf": FileText(_guia_text()), "guia2.pdf": FileText(_guia_text())})
+
+    rows = await _classify([_pdf("guia.pdf"), _pdf("guia2.pdf")], reader=reader)
+
+    assert [(row.status, row.reason) for row in rows] == [
+        ("needs-human", "guia: no invoice"),
+        ("needs-human", "guia: no invoice"),
+    ]
 
 
 async def test_xml_without_pdf_needs_human_not_ok() -> None:
