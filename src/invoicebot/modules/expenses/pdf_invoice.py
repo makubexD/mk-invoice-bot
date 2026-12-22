@@ -39,8 +39,15 @@ _ISSUER_FORBIDDEN: Final = re.compile(r"\b(?:transportista|cliente|adquiriente)\
 _TOTAL_LABEL: Final = re.compile(
     r"(?<!sub)(?<!sub )(?<!sub-)\b(?:importe total|total a pagar|importe a pagar|total general)\b"
 )
-#: A folded line that starts with the bare word ``total``: a competing total when it holds a money.
-_STARTS_TOTAL: Final = re.compile(r"^total\b")
+#: A folded line naming a total under any label (never ``sub total``): it competes when it holds a money.
+_TOTAL_WORD: Final = re.compile(r"(?<!sub)(?<!sub )(?<!sub-)\b(?:total|importe|monto)\b")
+#: Words that keep a line from competing even when it names a total: a deduction, a part or a tax line.
+_NOT_COMPETING: Final = re.compile(
+    r"\b(?:op\.|gravad\w*|inafect\w*|exonerad\w*|gratuit\w*|isc\b|detrac\w*|detraid\w*|anticipo\w*"
+    r"|descuento\w*|percep\w*|percibid\w*|retenc\w*|retenid\w*|cuota\b|pendiente\b|saldo\b)"
+)
+#: A tax word that still lets a line compete when it says the total includes the tax.
+_TAX_INCLUDED: Final = re.compile(r"\b(?:c/igv|con igv|incluido igv|incl\. igv)")
 #: Folded words that mark a line as something else than the total, matched whole.
 _NOT_TOTAL: Final = re.compile(
     r"\b(?:op\.|gravad\w*|inafect\w*|exonerad\w*|gratuit\w*|igv\b|isc\b|detrac\w*|anticipo\w*"
@@ -104,6 +111,15 @@ def _line_total(collapsed: str, label_end: int, today: date) -> tuple[Decimal, L
     return proof.amount, proof.currency
 
 
+def _competes(collapsed: str) -> bool:
+    """Return True when a folded line names a total under another label and holds a money (R-9.16)."""
+    if _TOTAL_WORD.search(collapsed) is None or _MONEY.search(collapsed) is None:
+        return False
+    if _NOT_COMPETING.search(collapsed):
+        return False
+    return _TAX_INCLUDED.search(collapsed) is not None or _NOT_TOTAL.search(collapsed) is None
+
+
 def _read_total(text: str, today: date) -> tuple[Decimal, Literal["PEN", "USD"]] | None:
     """Return the one total all candidate lines agree on, or None when missing or ambiguous."""
     found: set[tuple[Decimal, Literal["PEN", "USD"]]] = set()
@@ -120,8 +136,11 @@ def _read_total(text: str, today: date) -> tuple[Decimal, Literal["PEN", "USD"]]
             if money is None:
                 return None
             found.add(money)
-        elif _STARTS_TOTAL.match(collapsed) and not not_total and _MONEY.search(collapsed):
-            return None
+        elif _competes(collapsed):
+            rivals = [reading.read_proof(m.group(0), today) for m in _MONEY.finditer(collapsed)]
+            found.update(
+                (r.amount, r.currency) if r.amount and r.currency else (Decimal(-1), "PEN") for r in rivals
+            )
     if candidates == 0 or len(found) != 1:
         return None
     return next(iter(found))

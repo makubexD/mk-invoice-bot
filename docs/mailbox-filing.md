@@ -51,7 +51,7 @@ XML row. Unreadable stays `needs-human`, reason `pdf unreadable: <field>` (`text
 - **Total:** a candidate line is exactly a label (`importe total`, `total a pagar`, `importe a pagar` or
   `total general`, whitespace collapsed) then one symbol-bearing money and nothing else, with none of the not-total
   words (`igv`, `isc`, `detraccion`, `anticipo`, `cuota`, `pendiente`, `retenido`, `percibido`, `detraido`, `saldo`,
-  `neto`, `en soles`, `en dolares` and the like). A bare `TOTAL <money>` line competes, and a `-S/` or `(S/` money is
+  `neto`, `en soles`, `en dolares` and the like). Any other line with `total`, `importe` or `monto` (not `sub total`, not a deduction or tax-only line; `TOTAL C/IGV` counts) and a money competes, and must agree in amount and currency, and a `-S/` or `(S/` money is
   refused; no candidate, a candidate without that money, an apostrophe thousands separator (`1'180.00`) or candidates
   that differ is `total`. All candidates agreeing is the total.
 - **Number:** the number and kind come only from the title: exactly one distinct document number there, and the title

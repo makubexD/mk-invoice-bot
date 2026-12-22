@@ -516,3 +516,37 @@ def test_title_spelling_out_its_number_is_unreadable_number() -> None:
     )
 
     assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("number")
+
+
+_RIVAL_TITLE = (
+    f"ACME SERVICIOS S.A.C.\nRUC: {ISSUER}\nFACTURA ELECTRONICA\nF001-00000123\n"
+    f"Senor(es): COMPRADOR SAC\nRUC: {BUYER}\n"
+)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Op. Gravada S/ 1,000.00\nIGV 18% S/ 180.00\nMonto total S/ 1,180.00\nDetraccion 12% S/ 141.60\n"
+        "Importe a pagar S/ 1,038.40",
+        "OP. GRAVADA S/ 1,000.00\nIGV S/ 180.00\nTOTAL C/IGV S/ 1,180.00\nRetencion 3% S/ 35.40\n"
+        "TOTAL A PAGAR S/ 1,144.60",
+        "Valor de venta S/ 1,000.00\nIGV S/ 180.00\nPrecio de venta total S/ 1,180.00\n"
+        "Importe a pagar S/ 590.00",
+        "Moneda: DOLARES AMERICANOS\nMonto total US$ 1,180.00\nTipo de cambio 3.70\n"
+        "Total a pagar S/ 4,366.00",
+    ],
+)
+def test_total_under_another_label_that_disagrees_is_unreadable_total(body: str) -> None:
+    """R-9.16: a total under an unlisted label that differs from the labelled line is refused."""
+    assert read_invoice(_RIVAL_TITLE + body, BUYER, TODAY) == PdfUnreadable("total")
+
+
+def test_subtotal_line_does_not_compete_with_the_total() -> None:
+    """R-9.16: a subtotal line is no rival, the labelled total is read."""
+    body = "Sub total S/ 1,000.00\nIGV S/ 180.00\nImporte Total: S/ 1,180.00"
+
+    result = read_invoice(_RIVAL_TITLE + body, BUYER, TODAY)
+
+    assert isinstance(result, PdfInvoice)
+    assert result.total == Decimal("1180.00")
