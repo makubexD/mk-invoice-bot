@@ -18,7 +18,7 @@ the phases.
 | P3    | Exceptions list and missing statement months (`reconcile-exceptions`)                | [plan-reconcile-exceptions.md](plan-reconcile-exceptions.md)       | #660             | Built: yes. Merged: #660. Live: no. Not run live; no count of missing `EECC` months exists; needs the inventory run first (it reads `reconcile_inventory`).                                                                                                                                                               |
 | P4    | Live filing tool: `mailbox-file` / `mailbox-unfile` (step 7)                         | [plan-mailbox-filing.md](plan-mailbox-filing.md)                   | #663, #665, #668 | Built: yes. Merged: #663, #665, #668. Live: no. Dry run first, then `--apply` after the owner approves; decision page #668 waits for the owner's A/B/C; only mail with a readable XML is filed (35 PDF-only mails have no path).                                                                                          |
 | P5    | Old quotations and shipments loaded as history tables (step 6, tooling only)         | [plan-reconcile-history.md](plan-reconcile-history.md)             | #661             | Built: tooling only. Merged: #661. Live: no. #661 loads into history tables (dry run default), not into Ventas / Embarques; nothing maps history rows to live quotations or shipments, and no screen shows them; needs an owner decision on the target and a build.                                                       |
-| P6    | Parallel month-end report and read-only archive switch                               | this file, Phase 6 plan below                                      | none             | Built: no. Merged: none. Live: no. R-G38 is built (GA-030 in the monthly check, E-D265); design for the archive switch decided in E-D798 to E-D803, waiting for owner questions P6-a to P6-d; no switch built, no runbook.                                                                                                |
+| P6    | Parallel month-end report and read-only archive switch                               | this file, Phase 6 plan below                                      | none             | Built: no. Merged: none. Live: no. R-G38 is built (GA-030 in the monthly check, E-D265); design for the archive switch decided in E-D798 to E-D803, owner answered P6-a to P6-d on 2026-12-22 (all option 1); no switch built, no runbook.                                                                                |
 
 ## Order and gates
 
@@ -86,13 +86,13 @@ the runbook.
 - **E-D798** The month-end comparison report is the existing GA-030 line of the GA-023 monthly message, not a new
   message. A difference is named `{bank} · {currency} ({amount})`, the absolute in plus out difference, first entries then "y N más" (E-D265).
   Nothing new is shown or stored; step 3 only closes test gaps.
-- **E-D799** The report goes to whoever receives GA-023 today. A different recipient is owner question P6-a
+- **E-D799** The report goes to whoever receives GA-023 today. Owner answered P6-a (option 1, 2026-12-22): no other recipient
   (mock-up in `docs/mockups-recon-p6.md`).
 - **E-D800** The archive switch is one boolean in the expenses settings, `old_book_archived` (default false) and it is
   R-G39's stop-writing effect, so it keeps R-G39's gate: it can be turned on only while the last monthly check
   matched (GA-032's rule, checked at config load or first sync by reading the stored check result) and with
-  `generated_book` set. This is a spec change (R-G39 has no standalone flag): it needs the owner's OK (owner question
-  P6-c) and goes into the spec before step 4 is built.
+  `generated_book` set. This is a spec change (R-G39 has no standalone flag): the owner approved it (P6-c, option 1,
+  2026-12-22) and it is in the spec.
 - **E-D801** Review of #686 found the flag cannot be a skip in `sync.py` alone. (a) A bot row is `pending` until the
   old-book write makes it `present` (`book.py` `append_pending`), and the generated book and GA-030 read only
   `present` rows, so skipping the write would freeze both. A row's database state must stop depending on the old-book
@@ -102,15 +102,14 @@ the runbook.
   `screens_difference.py`, `reconcile.py`, `itf.py` and inside `sync.py` (`_rewrite_stale`, `_sync_itf`), through
   `book.py` and `book_owner.py` write functions. The guard goes at that seam, not in `sync.py`.
 - **E-D803** After the flip: GA-030 is no longer sent (the old book has no new rows, so it would only report
-  differences); the owner stops typing in the old book and owner rows are entered through the bot (owner question
-  P6-d). Still writable: the database, the generated "Libro de bancos", the copy built from the database. Flipping back
+  differences); the owner stops typing in the old book and owner rows are entered through the bot (owner answered P6-d, option 1, 2026-12-22). Still writable: the database, the generated "Libro de bancos", the copy built from the database. Flipping back
   is out of scope (rows held meanwhile would need a replay); the runbook says the flip is one-way. No menu, GA-026,
   GA-031 or GA-032 text is built (E-D266).
 - **E-D802** The " (archivo)" rename is not part of this switch: R-G39 pairs it with the final menu switch, which
-  waits for R-G41 to R-G48. Owner question P6-b asks whether to rename at the flag flip instead.
+  waits for R-G41 to R-G48. Owner answered P6-b (option 1, 2026-12-22): no rename at the flip; " (archivo)" comes later with the final menu switch.
 
-IDs E-D798 to E-D803 were checked against `specs/`, `docs/` and every sibling worktree (highest taken: E-D797). Add
-them to `specs/erp/mvp4a/spec.md` when the owner answers P6-a to P6-d. Steps 4 to 6 below do not start before then.
+IDs E-D798 to E-D803 were checked against `specs/`, `docs/` and every sibling worktree (highest taken: E-D797). They are in
+`specs/erp/mvp4a/spec.md`. The owner's answers (2026-12-22) are final, so steps 4 to 6 below may start.
 
 ### Step 3: read-only monthly comparison report `[worker]`
 
@@ -141,7 +140,7 @@ Files: `src/invoicebot/modules/expenses/settings.py` (`old_book_archived`, E-D80
 (no GA-030 when on, E-D803), `tests/integration/test_expenses_sync.py`. Tests: flag off keeps today's behavior; flag on
 writes nothing to the old book from any of the writers in E-D801; generated book and copy still refresh; the old book
 read still works; config validation refuses the flag without `generated_book` or without a matched last check. No
-rename (E-D802 unless P6-b says otherwise). Test: `uv run pytest -q tests/integration/test_expenses_sync.py`.
+rename (E-D802). Test: `uv run pytest -q tests/integration/test_expenses_sync.py`.
 
 ### Step 7: owner runbook `[worker]`
 
