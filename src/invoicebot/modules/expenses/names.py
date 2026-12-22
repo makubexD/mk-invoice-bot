@@ -125,9 +125,14 @@ def linked_concept(old: str, docs: Sequence[str]) -> str:
     found = PENDING_MARK.search(old)
     if found is None:
         return old
-    tail = f" -- {', '.join(sorted(docs))}"
-    closing = ")" if found.group(0).endswith(")") else ""
-    return f"{old[: found.start()]}{tail}{closing}{old[found.end() :]}"
+    joined = ", ".join(sorted(docs))
+    prefix = old[: found.start()]
+    suffix = old[found.end() :]
+    if not prefix.strip():
+        return f"{joined}{suffix}"
+    has_open_paren = prefix.count("(") > prefix.count(")")
+    closing = ")" if found.group(0).endswith(")") and has_open_paren else ""
+    return f"{prefix} -- {joined}{closing}{suffix}"
 
 
 def parse_concept(text: str) -> ParsedConcept | None:
