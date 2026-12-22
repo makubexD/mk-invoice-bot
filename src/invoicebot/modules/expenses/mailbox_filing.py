@@ -413,11 +413,12 @@ async def _file_drive(batch: _Batch, plan: FilePlan, files: Sequence[MailAttachm
     return True
 
 
-type _BookWrite = Literal["filed", "already filed", "row changed", "leader not filed"]
+type _BookWrite = Literal["filed", "already filed", "row changed", "leader not filed", "no account"]
 type _GroupKey = tuple[str, Literal["PEN", "USD"], str]
 
 #: The skip reason of a group member when a sibling was already filed as a linked group (R-9.16).
 _PARTLY_LINKED = "linked group partly filed: needs human"
+_NO_ACCOUNT = "no pending row to link and several accounts: add the book row by hand"
 
 
 def _book_total(cells: BookCells) -> Decimal | None:
@@ -429,7 +430,7 @@ def _invoice_group(cells: BookCells) -> InvoiceGroup | None:
     if total is None:
         return None
     currency: Literal["PEN", "USD"] = "PEN" if cells.out_pen is not None else "USD"
-    return InvoiceGroup(cells.sheet_code, currency, (cells.doc,), total, cells.received)
+    return InvoiceGroup(cells.sheet_code, currency, (cells.doc,), total, cells.received, cells.codes)
 
 
 def _group_key(book: BookCells | None) -> _GroupKey | None:
@@ -464,6 +465,7 @@ def _combined_group(plans: Sequence[FilePlan], key: _GroupKey) -> InvoiceGroup:
         tuple(doc for group in present for doc in group.docs),
         sum((group.total for group in present), Decimal("0")),
         max(group.received for group in present),
+        present[0].codes,
     )
 
 
@@ -608,12 +610,12 @@ def _hold_linked(
     """Hold plans named by another message's linked row and return the plans still to decide (R-9.16)."""
     remaining: list[FilePlan] = []
     for plan in plans:
-        key = (
-            (plan.book.sheet_code.strip().casefold(), plan.book.doc.casefold())
+        keys = (
+            [(code.strip().casefold(), plan.book.doc.casefold()) for code in plan.book.account_codes]
             if plan.book is not None
-            else None
+            else []
         )
-        writers = linked_docs.get(key, set()) if key is not None else set()
+        writers = set().union(*(linked_docs.get(key, set()) for key in keys))
         if any(message_id != plan.message_id for message_id in writers):
             draft.holds[plan] = _PARTLY_LINKED
         else:
@@ -705,6 +707,8 @@ async def _file_book(batch: _Batch, plan: FilePlan, cells: BookCells) -> _BookWr
     decision = batch.decisions.get(plan)
     if decision is not None and decision.kind == "link":
         return await _file_book_link(batch, plan, decision)
+    if not cells.sheet_code:
+        return "no account"
     log_id = await _insert_book_intent(batch, plan, cells.cells())
     if log_id is None:
         return "already filed"
@@ -724,6 +728,8 @@ def _book_result_outcome(plan: FilePlan, result: _BookWrite) -> Outcome:
         return Outcome(plan.message_id, "filed", plan.book_skip or "ok")
     if result == "leader not filed":
         return Outcome(plan.message_id, "skipped", "linked invoice not filed")
+    if result == "no account":
+        return Outcome(plan.message_id, "skipped", _NO_ACCOUNT)
     reason = "row changed" if result == "row changed" else "already filed"
     return Outcome(plan.message_id, "skipped", reason)
 
@@ -740,7 +746,7 @@ async def _file_book_only(batch: _Batch, plan: FilePlan, cells: BookCells) -> Ou
     if (human := _human_outcome(plan, decision)) is not None:
         return human
     if not batch.run.apply:
-        reason = _dry_run_book_reason(batch, plan, decision, "book row")
+        reason = _dry_run_book_reason(batch, plan, decision, _book_only_default(plan))
         return Outcome(plan.message_id, "would-file", reason)
     return _book_result_outcome(plan, await _file_book(batch, plan, cells))
 
@@ -773,9 +779,23 @@ def _dry_run_book_reason(batch: _Batch, plan: FilePlan, decision: LinkDecision |
     return default
 
 
+def _book_only_default(plan: FilePlan) -> str:
+    return "book row" if plan.book is not None and plan.book.sheet_code else _NO_ACCOUNT
+
+
 def _would_file_reason(batch: _Batch, plan: FilePlan, decision: LinkDecision | None) -> str:
     default = "file and book row" if plan.book is not None else "file"
+    if plan.book is not None and not plan.book.sheet_code:
+        default = f"file; {_NO_ACCOUNT}"
     return _dry_run_book_reason(batch, plan, decision, default)
+
+
+_FILED_BOOK_NOTES: dict[str, str] = {
+    "row changed": "file filed; book row changed: check the row, then run again",
+    "leader not filed": "file filed; linked invoice not filed: check the book, then run again",
+    "no account": f"file filed; {_NO_ACCOUNT}",
+    "already filed": "book row already filed",
+}
 
 
 async def _write_new(batch: _Batch, plan: FilePlan, files: Sequence[MailAttachment]) -> Outcome:
@@ -787,18 +807,8 @@ async def _write_new(batch: _Batch, plan: FilePlan, files: Sequence[MailAttachme
         return Outcome(plan.message_id, "skipped", "already filed")
     if plan.book is not None:
         result = await _file_book(batch, plan, plan.book)
-        if result == "row changed":
-            return Outcome(
-                plan.message_id, "filed", "file filed; book row changed: check the row, then run again"
-            )
-        if result == "leader not filed":
-            return Outcome(
-                plan.message_id,
-                "filed",
-                "file filed; linked invoice not filed: check the book, then run again",
-            )
-        if result == "already filed":
-            return Outcome(plan.message_id, "filed", "book row already filed")
+        if result in _FILED_BOOK_NOTES:
+            return Outcome(plan.message_id, "filed", _FILED_BOOK_NOTES[result])
     return Outcome(plan.message_id, "filed", plan.book_skip or "ok")
 
 

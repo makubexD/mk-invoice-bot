@@ -42,6 +42,8 @@ class InvoiceGroup:
     docs: tuple[str, ...]
     total: Decimal
     received: date
+    #: Every sheet code a row may carry when the currency has several accounts; empty otherwise.
+    codes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -78,13 +80,17 @@ def _text(cell: Cell) -> str:
     return cell
 
 
+def _folded_codes(group: InvoiceGroup) -> set[str]:
+    return {code.strip().casefold() for code in (group.codes or (group.sheet_code,))}
+
+
 def _candidate(group: InvoiceGroup, line: BookLine) -> _Candidate | None:
     cells = line.cells
     old_concept = _text(_cell(cells, _CONCEPT_COLUMN))
     mark = names.PENDING_MARK.search(old_concept)
     amount = amount_of(_cell(cells, _OUT_COLUMN[group.currency]))
     if (
-        _text(_cell(cells, _CODE_COLUMN)).strip().casefold() != group.sheet_code.strip().casefold()
+        _text(_cell(cells, _CODE_COLUMN)).strip().casefold() not in _folded_codes(group)
         or mark is None
         or mark.end() != len(old_concept.rstrip())
         or amount is None

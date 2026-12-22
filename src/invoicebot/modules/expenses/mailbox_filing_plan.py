@@ -49,6 +49,13 @@ class BookCells:
     issuer: str
     doc: str
     received: date
+    #: The active account codes of a currency with several accounts; ``sheet_code`` is then empty.
+    codes: tuple[str, ...] = ()
+
+    @property
+    def account_codes(self) -> tuple[str, ...]:
+        """Return every sheet code a pending row for this invoice may carry."""
+        return self.codes or (self.sheet_code,)
 
     def cells(self) -> list[Cell]:
         """Return columns A to G: the in columns and the other currency's out column stay empty."""
@@ -121,11 +128,13 @@ def _book_cells(row: Row, accounts: Sequence[Account]) -> tuple[BookCells | None
     ):
         return None, _NO_BOOK_ROW
     account = account_for(accounts, row.currency)
-    if account is None:
+    codes = tuple(a.sheet_code for a in accounts if a.active and a.currency == row.currency)
+    if account is None and len(codes) < 2:
         return None, _NO_BOOK_ROW
     return (
         BookCells(
-            sheet_code=account.sheet_code,
+            sheet_code=account.sheet_code if account is not None else "",
+            codes=codes if account is None else (),
             date_text=names.date_text(row.received),
             concept=f"({row.issuer}) -- {row.doc}",
             out_pen=row.total if row.currency == "PEN" else None,
