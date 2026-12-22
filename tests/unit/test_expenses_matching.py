@@ -254,6 +254,16 @@ def test_offer_eight_days_away_is_not_offered() -> None:
 
 
 @pytest.mark.parametrize(
+    ("offset", "offered"),
+    [(3, True), (4, True), (7, True), (-3, True), (-7, True), (8, False), (-8, False)],
+)
+def test_offer_seven_days_either_side(offset: int, offered: bool) -> None:
+    """E-D824: a row 3, 4 or 7 days after and 3 or 7 days before is offered; 8 days either side is not."""
+    row = _row(7, day=date.fromordinal(DAY.toordinal() + offset))
+    assert offer(_line(1), [row], 7) == ([row] if offered else [])
+
+
+@pytest.mark.parametrize(
     "row",
     [
         _row(7, amount="100.01"),
