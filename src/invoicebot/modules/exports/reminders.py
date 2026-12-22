@@ -37,8 +37,8 @@ class Window:
     until: time
 
     def holds(self, moment: datetime) -> bool:
-        """Whether ``moment``, in the owner's time zone, is inside."""
-        return self.start <= moment.time() <= self.until
+        """Whether ``moment``, in the owner's time zone, is inside; the end minute counts whole."""
+        return self.start <= moment.time().replace(second=0, microsecond=0) <= self.until
 
 
 def next_due(now: datetime, loading: date, window: Window, every: timedelta = _ON_THE_DAY) -> datetime:

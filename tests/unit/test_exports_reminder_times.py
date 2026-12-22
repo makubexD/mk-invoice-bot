@@ -54,3 +54,10 @@ def test_next_due_every_four_hours_stays_in_the_window(hour: int, day: int, then
     due = next_due(now, now.date(), window, timedelta(hours=4))
 
     assert due == datetime(2027, 1, then[0], then[1], 0, tzinfo=_LIMA)
+
+
+def test_the_last_minute_of_the_window_counts_whole() -> None:
+    """R-E18: a window set to 23:59 still holds at 23:59:30, the settings are in whole minutes."""
+    last = Window(time(0), time(23, 59))
+    assert last.holds(datetime(2027, 1, 14, 23, 59, 30, tzinfo=_LIMA))
+    assert not Window(time(7), time(23)).holds(datetime(2027, 1, 14, 23, 1, tzinfo=_LIMA))
