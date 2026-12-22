@@ -30,6 +30,7 @@ from integration.task_context import CFG, task_context
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel import store
 from invoicebot.kernel.access import Roles
+from invoicebot.kernel.after import AfterCommit
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import TaskContext
 from invoicebot.kernel.wiring import ModuleDeps
@@ -472,6 +473,58 @@ async def test_a_month_with_no_open_line_replies_ga_571(db_pool: Pool, tmp_path:
     assert _texts(replies) == [("GA-571", "Gastos\nEsa pregunta ya no está abierta.")]
 
 
+async def test_answering_the_line_opened_by_a_month_stores_it_and_sends_no_new_question(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G45, E-D797: answering a month's opened line stores it, keeps the stamp and sends no new question."""
+    chat = _chat(db_pool, tmp_path, sheet=FakeSheet(), folders=FakeFolders("root"))
+    await _matched(
+        db_pool,
+        (Line(date(2026, 10, 3), "TRANSFERENCIA OCT", "out", Decimal("50.00")),),
+        month=10,
+    )
+    await _matched(db_pool, (Line(DAY, "TRANSFERENCIA NOV", "out", Decimal("100.00")),))
+    await chat.press("gas_pend")
+    await chat.press("gas_pend_2026-11")
+
+    replies = await chat.press("gas_lin_exp:BA-PEN:2026-11:1")
+
+    assert _texts(replies) == [("GA-595", "Gastos\nRegístralo en /gastos; después lo reconozco.")]
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == ("expense", False, None, None)
+    assert await _stored(db_pool, ("BA-PEN", 2026, 10, 1)) == (None, True, None, None)
+
+
+async def test_a_month_button_job_for_a_line_parked_meanwhile_replies_ga_571(
+    db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G45, E-D797: a month-button job whose line was parked between press and job replies GA-571."""
+    chat = _chat(db_pool, tmp_path, sheet=FakeSheet(), folders=FakeFolders("root"))
+    await _matched(db_pool, (Line(DAY, "TRANSFERENCIA NOV", "out", Decimal("100.00")),))
+    await chat.ready()
+    deferred: list[tuple[AfterCommit, Any, Sequence[Any], str | None]] = []
+    original = AfterCommit.start
+
+    def defer(self: AfterCommit, module: Any, jobs: Sequence[Any], marker: str | None = None) -> None:
+        deferred.append((self, module, jobs, marker))
+
+    monkeypatch.setattr(AfterCommit, "start", defer)
+    await chat.press("gas_pend_2026-11")
+    async with db_pool.connection() as conn:
+        assert await bank_api.answer_line(conn, ("BA-PEN", 2026, 11, 1), "later")
+        await conn.commit()
+    before = await _max_outbox(db_pool)
+
+    assert len(deferred) == 1
+    for after, owner, jobs, marker in deferred:
+        original(after, owner, jobs, marker)
+        await after.settle()
+
+    sent = await _sent(db_pool, before)
+    assert [(message.rule_id, message.text) for message in sent] == [
+        ("GA-571", "Gastos\nEsa pregunta ya no está abierta.")
+    ]
+
+
 async def test_skip_asks_the_next_line_of_the_month_and_stores_nothing(db_pool: Pool, tmp_path: Path) -> None:
     """R-G45: Saltar asks the next line of the same month and leaves the skipped line unstored."""
     chat = _chat(db_pool, tmp_path, sheet=FakeSheet(), folders=FakeFolders("root"))
@@ -536,15 +589,15 @@ async def test_skip_on_the_only_line_of_its_month_replies_ga_603(db_pool: Pool, 
     assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == before
 
 
-async def test_bad_month_arg_replies_nothing(db_pool: Pool, tmp_path: Path) -> None:
+@pytest.mark.parametrize("arg", ["gas_pend_2026-13", "gas_pend_x"])
+async def test_bad_month_arg_replies_nothing(db_pool: Pool, tmp_path: Path, arg: str) -> None:
     """R-G45: a pending month argument with an impossible month or a bad shape replies nothing."""
     chat = _chat(db_pool, tmp_path, sheet=FakeSheet(), folders=FakeFolders("root"))
     await _matched(db_pool, (Line(DAY, "TRANSFERENCIA NOV", "out", Decimal("100.00")),))
 
-    for arg in ("gas_pend_2026-13", "gas_pend_x"):
-        replies = await chat.press(arg)
+    replies = await chat.press(arg)
 
-        assert list(replies) == []
+    assert list(replies) == []
 
 
 async def test_seven_months_offer_only_the_six_oldest_month_buttons(db_pool: Pool, tmp_path: Path) -> None:

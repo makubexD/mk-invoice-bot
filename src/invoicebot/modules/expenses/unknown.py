@@ -260,8 +260,13 @@ def parse_choice(arg: str) -> tuple[str, reconcile.DifferenceKey] | None:
     return found[1], (found[2], int(found[3]), int(found[4]), int(found[5]))
 
 
+def is_open_unknown(line: bank_api.OpenLine) -> bool:
+    """Tell whether an open line is still an unanswered unknown line (R-G45, E-D797)."""
+    return _unanswered(line) and _kind_of(line) == "other"
+
+
 def _unknown_lines(lines: Sequence[bank_api.OpenLine], codes: Collection[str]) -> list[bank_api.OpenLine]:
-    return [line for line in lines if line.code in codes and _unanswered(line) and _kind_of(line) == "other"]
+    return [line for line in lines if line.code in codes and is_open_unknown(line)]
 
 
 def _unanswered(line: bank_api.OpenLine) -> bool:

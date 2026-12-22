@@ -76,7 +76,7 @@ class _Reply:
 
 @screen("pend")
 async def _pending(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    """List the pending bank lines, resend the open questions or ask one month (R-G45, E-D742)."""
+    """List the pending bank lines, resend the open questions or ask one month (R-G45, E-D797, E-D742)."""
     if bank_api.AREA not in ctx.areas:
         await ctx.reply("K-002", area=AREA_TITLES[bank_api.AREA])
         return
@@ -94,8 +94,9 @@ async def _pending(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: 
         return
     record = ctx.texts[_PENDING_HEADER].format(n=len(lines))
     await ctx.reply(_BODY, record=record, lines=_pending_text(ctx.texts, accounts, listed))
-    if unknown.month_counts(listed, accounts):
-        await ctx.reply(_PICK_MONTH, buttons=_month_buttons(listed, accounts))
+    counts = unknown.month_counts(listed, accounts)
+    if counts:
+        await ctx.reply(_PICK_MONTH, buttons=_month_buttons(counts))
     env = seams.env(ctx.timezone)
     ctx.after_commit(_pending_job(env, ctx.person))
 
@@ -111,9 +112,8 @@ def _month_arg(arg: str) -> tuple[int, int] | None:
     return int(found[1]), month
 
 
-def _month_buttons(lines: Sequence[bank_api.OpenLine], accounts: Mapping[str, Account]) -> tuple[Button, ...]:
+def _month_buttons(counts: Mapping[tuple[int, int], int]) -> tuple[Button, ...]:
     # shortcut: only the six oldest months get a button; later months wait for the earlier ones to be answered
-    counts = unknown.month_counts(lines, accounts)
     return tuple(
         Button(
             id=f"gas_pend_{year}-{month:02d}",
@@ -130,7 +130,7 @@ async def _ask_month(
     accounts: Mapping[str, Account],
     month: tuple[int, int],
 ) -> None:
-    """Ask the first unanswered unknown line of ``month`` without stamping it (R-G45)."""
+    """Ask the first unanswered unknown line of ``month`` without stamping it (R-G45, E-D797)."""
     found = unknown.first_of_month(lines, accounts, *month)
     if found is None:
         await ctx.reply(_STALE)
@@ -154,7 +154,7 @@ async def _send_line_question(
 ) -> None:
     async with task.transaction() as conn:
         open_line = await bank_api.open_line(conn, key)
-        if open_line is None:
+        if open_line is None or not unknown.is_open_unknown(open_line):
             await task.notify(conn, person, _STALE)
             return
         await unknown.send_question(env, task, conn, open_line, [person], mark=False)
@@ -310,7 +310,7 @@ async def _ask_plain(ctx: ModuleContext, seams: Seams, open_line: bank_api.OpenL
 
 
 async def _skip(ctx: ModuleContext, seams: Seams, key: bank_api.LineKey) -> None:
-    """Ask the next unanswered unknown line of ``key``'s month without storing anything (R-G45)."""
+    """Ask the next unanswered unknown line of ``key``'s month without storing anything (R-G45, E-D797)."""
     accounts = {account.code: account for account in seams.settings.accounts}
     lines = await bank_api.open_lines(ctx.conn)
     found = unknown.next_in_month(lines, accounts, key)
