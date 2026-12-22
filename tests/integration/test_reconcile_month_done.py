@@ -26,6 +26,8 @@ MONTH = "2099-11"
 YEAR = 2099
 MONTH_NUMBER = 11
 ACCOUNT = "TEST-DONE"
+ACCOUNTS = (ACCOUNT,)
+OTHER_ACCOUNT = "TEST-OTHER"
 DAY = date(2099, 11, 2)
 OTHER_MONTH = "2099-12"
 
@@ -99,12 +101,14 @@ async def _statement(
     total_in: Decimal | None,
     total_out: Decimal | None,
     account: str = ACCOUNT,
+    lines_read_at: datetime | None = None,
+    lines_failed_at: datetime | None = None,
 ) -> None:
     """Insert one synthetic filed statement of the test month."""
     await conn.execute(
         "INSERT INTO bank_statements (account_code, year, month, file_id, file_name, total_in, "
-        "total_out, closing_balance, filed_by, filed_at) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        "total_out, closing_balance, filed_by, filed_at, lines_read_at, lines_failed_at) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (
             account,
             YEAR,
@@ -116,19 +120,21 @@ async def _statement(
             Decimal("0.00"),
             "test",
             datetime(2099, 11, 30, tzinfo=UTC),
+            lines_read_at,
+            lines_failed_at,
         ),
     )
 
 
-async def _expense(conn: Conn, invoice_state: str) -> int:
+async def _expense(conn: Conn, invoice_state: str, *, cancelled: bool = False) -> int:
     """Insert one synthetic expense in ``invoice_state`` and return its id."""
     party = await add_party(conn, "Proveedor Prueba")
     category = await category_id(conn, "Combustible")
     filed = invoice_state == "filed"
     cur = await conn.execute(
         "INSERT INTO expenses_expenses (number, year, month, nn, party_id, category_id, folder_name, "
-        "invoice_state, invoice_doc, invoice_file_id, created_by, created_at) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+        "invoice_state, invoice_doc, invoice_file_id, created_by, created_at, state, cancelled_at) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
         (
             f"G-{YEAR}-{MONTH_NUMBER:02d}-001",
             YEAR,
@@ -142,6 +148,8 @@ async def _expense(conn: Conn, invoice_state: str) -> int:
             "invoice-file" if filed else None,
             "test",
             datetime(2099, 11, 2, tzinfo=UTC),
+            "cancelled" if cancelled else "open",
+            datetime(2099, 11, 2, tzinfo=UTC) if cancelled else None,
         ),
     )
     row = await cur.fetchone()
@@ -163,8 +171,8 @@ async def _book_row(conn: Conn, expense_id: int) -> int:
 
 
 async def test_empty_month_fails_only_totals(conn: Conn) -> None:
-    """R-9.16: a month with no statement fails totals with count 1 and passes the rest."""
-    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS)
+    """R-9.16: a month with no statement for the expected account fails totals at 1 and passes the rest."""
+    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS, account_codes=ACCOUNTS)
 
     assert done.open_lines.name == "open_lines"
     assert done.open_lines.count == 0
@@ -195,7 +203,7 @@ async def test_open_lines_counts_unanswered_unmatched_lines(
     """R-9.16: an unmatched line fails open_lines unless its answer parks it."""
     await _bank_line(conn, 1, answer=answer)
 
-    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS)
+    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS, account_codes=ACCOUNTS)
 
     assert done.open_lines.name == "open_lines"
     assert done.open_lines.count == expected
@@ -210,7 +218,7 @@ async def test_without_document_counts_lines_of_missing_invoices(
     book_row = await _book_row(conn, expense)
     await _bank_line(conn, 1, book_row_id=book_row)
 
-    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS)
+    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS, account_codes=ACCOUNTS)
 
     assert done.without_document.name == "without_document"
     assert done.without_document.count == expected
@@ -234,19 +242,81 @@ async def test_totals_compares_statement_totals_with_line_sums(
     await _bank_line(conn, 2, direction="out", amount="20.00")
     await _statement(conn, total_in=total_in, total_out=total_out)
 
-    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS)
+    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS, account_codes=ACCOUNTS)
 
     assert done.totals.name == "totals"
     assert done.totals.count == expected
 
 
 async def test_totals_fails_a_statement_without_lines(conn: Conn) -> None:
-    """R-9.16: a filed statement with no stored lines fails totals."""
+    """R-9.16: a filed statement whose lines were never read fails totals."""
     await _statement(conn, total_in=Decimal("0.00"), total_out=Decimal("0.00"))
 
-    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS)
+    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS, account_codes=ACCOUNTS)
 
     assert done.totals.count == 1
+
+
+async def test_totals_fails_one_per_expected_account_without_statement(conn: Conn) -> None:
+    """R-9.16: two expected accounts with one filed statement fail totals with count 1."""
+    read_at = datetime(2099, 11, 30, tzinfo=UTC)
+    await _statement(conn, total_in=Decimal("0.00"), total_out=Decimal("0.00"), lines_read_at=read_at)
+
+    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS, account_codes=(ACCOUNT, OTHER_ACCOUNT))
+
+    assert done.totals.count == 1
+
+
+async def test_totals_passes_read_statement_with_no_lines(conn: Conn) -> None:
+    """R-9.16: a statement with lines read, no lines and zero totals passes totals."""
+    read_at = datetime(2099, 11, 30, tzinfo=UTC)
+    await _statement(conn, total_in=Decimal("0.00"), total_out=Decimal("0.00"), lines_read_at=read_at)
+
+    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS, account_codes=ACCOUNTS)
+
+    assert done.totals.count == 0
+
+
+async def test_totals_fails_failed_statement_with_no_lines(conn: Conn) -> None:
+    """R-9.16: a statement whose lines failed to read and has no lines fails totals."""
+    failed_at = datetime(2099, 11, 30, tzinfo=UTC)
+    await _statement(conn, total_in=Decimal("0.00"), total_out=Decimal("0.00"), lines_failed_at=failed_at)
+
+    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS, account_codes=ACCOUNTS)
+
+    assert done.totals.count == 1
+
+
+async def test_totals_passes_with_no_expected_accounts_and_no_statements(conn: Conn) -> None:
+    """R-9.16: with no expected accounts and no statements totals passes with count 0."""
+    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS, account_codes=())
+
+    assert done.totals.count == 0
+
+
+async def test_without_document_ignores_cancelled_expense(conn: Conn) -> None:
+    """R-9.16: a line of a cancelled expense in invoice_state missing does not fail without_document."""
+    expense = await _expense(conn, "missing", cancelled=True)
+    book_row = await _book_row(conn, expense)
+    await _bank_line(conn, 1, book_row_id=book_row)
+
+    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS, account_codes=ACCOUNTS)
+
+    assert done.without_document.count == 0
+
+
+async def test_open_lines_counts_asked_line_with_no_answer(conn: Conn) -> None:
+    """R-9.16: a line with asked_row_id set and no answer counts as an open line."""
+    await _bank_line(conn, 1)
+    await conn.execute(
+        "UPDATE bank_lines SET asked_row_id = 999 WHERE account_code = %s AND year = %s "
+        "AND month = %s AND nn = 1",
+        (ACCOUNT, YEAR, MONTH_NUMBER),
+    )
+
+    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS, account_codes=ACCOUNTS)
+
+    assert done.open_lines.count == 1
 
 
 async def test_other_month_and_other_account_lines_are_ignored(conn: Conn) -> None:
@@ -257,7 +327,7 @@ async def test_other_month_and_other_account_lines_are_ignored(conn: Conn) -> No
     await _extra_line(conn, "TEST-OTHER", YEAR, MONTH_NUMBER, 1, answer="skip")
     await _statement(conn, total_in=Decimal("10.00"), total_out=Decimal("20.00"))
 
-    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS)
+    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS, account_codes=ACCOUNTS)
 
     assert done.open_lines.count == 0
     assert done.totals.count == 0
@@ -273,7 +343,7 @@ async def test_compare_findings_counts_rows_of_the_month(
         (compare_month,),
     )
 
-    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS)
+    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS, account_codes=ACCOUNTS)
 
     assert done.compare_findings.name == "compare_findings"
     assert done.compare_findings.count == expected
@@ -282,7 +352,7 @@ async def test_compare_findings_counts_rows_of_the_month(
 async def test_month_done_rejects_invalid_month(conn: Conn) -> None:
     """R-9.16: month_done raises ValueError for a month outside 01-12."""
     with pytest.raises(ValueError, match="month must be YYYY-MM"):
-        await month_done(conn, "2026-13", open_answers=OPEN_ANSWERS)
+        await month_done(conn, "2026-13", open_answers=OPEN_ANSWERS, account_codes=ACCOUNTS)
 
 
 async def test_month_done_is_ok_when_all_four_checks_pass(conn: Conn) -> None:
@@ -293,7 +363,7 @@ async def test_month_done_is_ok_when_all_four_checks_pass(conn: Conn) -> None:
     await _bank_line(conn, 2, direction="out", amount="20.00", book_row_id=book_row)
     await _statement(conn, total_in=Decimal("10.00"), total_out=Decimal("20.00"))
 
-    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS)
+    done = await month_done(conn, MONTH, open_answers=OPEN_ANSWERS, account_codes=ACCOUNTS)
 
     assert done.ok
     assert render(done) == [

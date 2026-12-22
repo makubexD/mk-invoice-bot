@@ -6,16 +6,49 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 import invoicebot.cli as cli
+from invoicebot.kernel.config import ErpConfig
 from invoicebot.ops.reconcile_month_done import Check, MonthDone
 from invoicebot.settings import Settings
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE_CONFIG = REPO_ROOT / "config" / "example.yaml"
 MONTH = "2026-01"
+ERP: dict[str, Any] = {
+    "modules": {
+        "bank": {
+            "statements_folder_id": "synthetic-eecc-folder",
+            "accounts": [
+                {
+                    "code": "BANCO-A",
+                    "name": "Banco Uno",
+                    "currency": "PEN",
+                    "last4": "1234",
+                    "bank_folder": "Banco A",
+                    "currency_folder": "Soles",
+                    "first_month": "2026-01",
+                    "sheet_code": "banco a",
+                },
+                {
+                    "code": "BANCO-B",
+                    "name": "Banco Dos",
+                    "currency": "USD",
+                    "last4": "5678",
+                    "bank_folder": "Banco B",
+                    "currency_folder": "Dólares",
+                    "first_month": "2026-01",
+                    "sheet_code": "banco b",
+                    "active": False,
+                },
+            ],
+        }
+    }
+}
+ACCOUNT_CODES = ["BANCO-A"]
 ALL_PASS = MonthDone(
     open_lines=Check("open_lines", 0),
     without_document=Check("without_document", 0),
@@ -68,14 +101,19 @@ class _Pool:
 
 def _use(monkeypatch: pytest.MonkeyPatch, done: MonthDone) -> _Pool:
     pool = _Pool()
+    erp = ErpConfig.model_validate(ERP)
 
-    async def fake_month_done(conn: object, month: str, *, open_answers: tuple[str, ...]) -> MonthDone:
+    async def fake_month_done(
+        conn: object, month: str, *, open_answers: tuple[str, ...], account_codes: list[str]
+    ) -> MonthDone:
         assert conn is pool.conn
         assert month == MONTH
         assert open_answers == ("later", "expense", "sale", "gone")
+        assert account_codes == ACCOUNT_CODES
         pool.events.append(("month_done", None))
         return done
 
+    monkeypatch.setattr(cli, "_erp_in_use", lambda settings: erp)
     monkeypatch.setattr(cli, "create_pool", lambda url: pool)
     monkeypatch.setattr(cli, "month_done", fake_month_done)
     return pool
@@ -99,6 +137,20 @@ def test_reconcile_month_done_requires_database_url(capsys: pytest.CaptureFixtur
 
     assert exited.value.code == 2
     assert "DATABASE_URL must be set for the month check" in capsys.readouterr().err
+
+
+def test_reconcile_month_done_unreadable_erp_exits_2(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """R-9.16: an erp.yaml without modules.bank exits 2 before opening a connection."""
+    monkeypatch.setattr(cli, "_erp_in_use", lambda settings: ErpConfig())
+    settings = Settings(database_url="postgresql://synthetic/db", config_path=EXAMPLE_CONFIG)
+
+    with pytest.raises(SystemExit) as exited:
+        cli.main(["reconcile-month-done", "--month", MONTH], settings=settings)
+
+    assert exited.value.code == 2
+    assert "erp.yaml cannot be read for the month check (ValueError)" in capsys.readouterr().err
 
 
 def test_reconcile_month_done_all_pass_returns_0_and_prints_four_lines(

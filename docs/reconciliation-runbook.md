@@ -101,8 +101,9 @@ armado desde la base de datos) se escriben en paralelo.
 3. `open_lines`: líneas del estado de cuenta sin fila del libro sobre las que el bot todavía pregunta (`later`, `gone`,
    `expense` o `sale` sin fila); cuentan como abiertas. Una línea aparcada (`skip`) no falla.
 4. `without_document`: líneas enlazadas a un gasto cuyo documento sigue en `missing`.
-5. `totals`: estados de cuenta del mes sin totales, sin líneas, o cuyos totales no coinciden con la suma de sus líneas.
-   Un mes sin estado de cuenta archivado falla con 1 (ver [recon-missing-months-1222.md](recon-missing-months-1222.md)).
-   No detecta una cuenta con estado de cuenta y otra sin él.
+5. `totals`: estados de cuenta del mes sin totales, cuyas líneas nunca se leyeron o fallaron al leerse, o cuyos totales
+   no coinciden con la suma de sus líneas; suma además una falla por cada cuenta activa sin estado de cuenta archivado
+   para el mes. Compara los totales del estado de cuenta con sus líneas leídas; la comparación con el libro de la hoja
+   sigue siendo GA-030.
 6. `compare_findings`: falla mientras haya filas guardadas por `reconcile-compare` para ese mes; si nunca se corrió
    `reconcile-compare` para el mes, pasa sin avisar: córrelo antes.

@@ -689,18 +689,26 @@ def _reconcile_month_done(
 ) -> int:
     """Run ``reconcile-month-done``: print four pass/fail counts, exit 0 only when all pass (R-9.16).
 
-    Exits 2 when ``--month`` is not ``YYYY-MM`` or ``DATABASE_URL`` is not set.
+    Exits 2 when ``--month`` is not ``YYYY-MM``, ``DATABASE_URL`` is not set or ``erp.yaml`` cannot be read.
     """
     _month(parser, "--month", args.month)
     if settings.database_url is None:
         parser.error("DATABASE_URL must be set for the month check")
-    return asyncio.run(_run_reconcile_month_done(settings.database_url, args.month, show=show))
+    try:
+        bank = BankSettings.from_erp(_erp_in_use(settings))
+    except (ValueError, OSError, yaml.YAMLError) as error:
+        parser.error(f"erp.yaml cannot be read for the month check ({type(error).__name__})")
+    account_codes = [account.code for account in bank.active_accounts]
+    return asyncio.run(
+        _run_reconcile_month_done(settings.database_url, args.month, account_codes=account_codes, show=show)
+    )
 
 
 async def _run_reconcile_month_done(
     database_url: str,
     month: str,
     *,
+    account_codes: Sequence[str],
     show: Callable[[str], None],
 ) -> int:
     """Read the four month checks in one rolled-back connection and return 0 when all pass."""
@@ -709,7 +717,7 @@ async def _run_reconcile_month_done(
     try:
         async with pool.connection() as conn:
             await conn.set_read_only(True)
-            done = await month_done(conn, month, open_answers=OPEN_ANSWERS)
+            done = await month_done(conn, month, open_answers=OPEN_ANSWERS, account_codes=account_codes)
             await conn.rollback()
     finally:
         await pool.close()
