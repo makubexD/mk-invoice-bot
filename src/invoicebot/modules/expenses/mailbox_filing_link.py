@@ -81,10 +81,12 @@ def _text(cell: Cell) -> str:
 def _candidate(group: InvoiceGroup, line: BookLine) -> _Candidate | None:
     cells = line.cells
     old_concept = _text(_cell(cells, _CONCEPT_COLUMN))
+    mark = names.PENDING_MARK.search(old_concept)
     amount = amount_of(_cell(cells, _OUT_COLUMN[group.currency]))
     if (
-        _text(_cell(cells, _CODE_COLUMN)) != group.sheet_code
-        or names.PENDING_MARK.search(old_concept) is None
+        _text(_cell(cells, _CODE_COLUMN)).strip().casefold() != group.sheet_code.strip().casefold()
+        or mark is None
+        or mark.end() != len(old_concept.rstrip())
         or amount is None
         or abs(amount - group.total) > LINK_TOLERANCE
         or any(_text(_cell(cells, index)) != "" for index in range(_NOTES_FROM, _NOTES_TO))

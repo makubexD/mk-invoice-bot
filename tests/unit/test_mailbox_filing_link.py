@@ -128,6 +128,23 @@ def test_decide_other_sheet_code_adds_a_new_row() -> None:
     assert decide(_group(code="14"), [_line(code="15")], frozenset()).kind == "new"
 
 
+def test_decide_sheet_code_ignores_case_and_spaces() -> None:
+    """R-9.16: the sheet code matches ignoring surrounding spaces and letter case."""
+    assert decide(_group(code="N14"), [_line(code=" n14 ")], frozenset()).kind == "link"
+
+
+def test_decide_mark_followed_by_more_text_adds_a_new_row() -> None:
+    """R-9.16: a mark that is not at the end of the concept is not a pending row."""
+    line = _line(concept="(05_X -- PENDIENTE DE PAGO)")
+    assert decide(_group(), [line], frozenset()).kind == "new"
+
+
+def test_decide_mark_with_closing_parenthesis_after_name_links() -> None:
+    """R-9.16: a pending mark ending the concept after the name's closing parenthesis is a candidate."""
+    line = _line(concept="(02_Nestle) -- FACTURA PENDIENTE")
+    assert decide(_group(), [line], frozenset()).kind == "link"
+
+
 @pytest.mark.parametrize(
     ("day", "kind"),
     [("31/08/2026", "link"), ("30/08/2026", "new"), ("16/10/2026", "new")],
