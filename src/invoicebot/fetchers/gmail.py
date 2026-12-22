@@ -19,7 +19,6 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
 from email.errors import HeaderParseError
 from email.header import decode_header, make_header
-from typing import TypeVar
 
 import httpx
 
@@ -59,12 +58,10 @@ _FULL_FORMAT = "full"
 _ERROR_BODY_MAX_BYTES = 64 * 1024
 
 #: How many times one Gmail request is tried when Google reports a transient failure (R-6.4).
-_TRANSIENT_ATTEMPTS = 5
+_TRANSIENT_ATTEMPTS = 3
 
 #: Seconds before the first retry; each later retry waits twice as long (R-6.4).
 _TRANSIENT_BASE_DELAY_S = 1.0
-
-T = TypeVar("T")
 
 
 def _encoded_id(value: str) -> str:
@@ -291,7 +288,7 @@ class GmailMailbox:
         self._max_message_bytes = max_message_bytes
         self._sleep = sleep
 
-    async def _retrying(self, attempt: Callable[[], Awaitable[T]]) -> T:
+    async def _retrying[T](self, attempt: Callable[[], Awaitable[T]]) -> T:
         """Await ``attempt``, retrying a transient Google failure with exponential backoff (R-6.4).
 
         The first try runs at once; before retry ``n`` (1-based) it sleeps
