@@ -606,9 +606,29 @@ def test_total_word_with_its_money_on_the_next_line_competes() -> None:
     assert read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY) == PdfUnreadable("total")
 
 
-def test_igv_total_line_competes_whatever_its_tax_wording() -> None:
-    """R-9.16: a line with igv, a total word and a money competes with the labelled total."""
-    body = "Total IGV: S/ 180.00\nImporte Total: S/ 1,180.00"
+def test_igv_line_without_total_label_or_includes_word_does_not_compete() -> None:
+    """R-9.16: an igv line without a total label or includes word does not compete."""
+    body = "Op. Gravada: S/ 1,000.00\nTotal IGV: S/ 180.00\nImporte Total: S/ 1,180.00"
+
+    result = read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY)
+
+    assert isinstance(result, PdfInvoice)
+    assert result.total == Decimal("1180.00")
+
+
+@pytest.mark.parametrize(
+    "igv_line",
+    [
+        "Total IGV incluido: S/ 180.00",
+        "Total IGV inc.: S/ 180.00",
+        "Total IGV incluye: S/ 180.00",
+        "Total con IGV: S/ 180.00",
+        "Total c/igv: S/ 180.00",
+    ],
+)
+def test_igv_line_with_includes_word_competes_with_the_labelled_total(igv_line: str) -> None:
+    """R-9.16: an igv line with an includes word competes with the labelled total."""
+    body = f"{igv_line}\nImporte Total: S/ 1,180.00"
 
     assert read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY) == PdfUnreadable("total")
 
@@ -713,3 +733,122 @@ def test_all_zero_guia_number_is_unreadable_guia_number() -> None:
     text = f"GUÍA DE REMISIÓN ELECTRÓNICA EG01-00000000\nRUC {_STEP11_BUYER}"
 
     assert read_pdf(text, _STEP11_BUYER, TODAY) == PdfUnreadable("guia number")
+
+
+@pytest.mark.parametrize(
+    "item_line",
+    [
+        "1 NIU 2 500.00 1000.00",
+        "Cta. Banco de la Nacion 00 123 456789",
+    ],
+)
+def test_non_ruc_split_number_line_reads_the_invoice(item_line: str) -> None:
+    """R-9.16: a split group without a RUC prefix or with a money shape is ignored."""
+    text = _STEP11_HEADER + f"{item_line}\nImporte Total: S/ 118.00"
+
+    assert read_invoice(text, _STEP11_BUYER, TODAY) == PdfInvoice(
+        doc="F001-123", kind="Factura", issuer=_STEP11_ISSUER, total=Decimal("118.00"), currency="PEN"
+    )
+
+
+def test_split_issuer_ruc_is_never_returned_as_issuer() -> None:
+    """R-9.16: a split RUC group is never returned as the issuer."""
+    text = (
+        "ACME SERVICIOS S.A.C.\n"
+        "R.U.C. 20.999.999.991\n"
+        "FACTURA ELECTRONICA\n"
+        "F001-00000123\n"
+        "Senor(es): COMPRADOR SAC\n"
+        f"RUC: {_STEP11_BUYER}\n"
+        "Importe Total: S/ 118.00"
+    )
+
+    assert read_invoice(text, _STEP11_BUYER, TODAY) == PdfUnreadable("issuer")
+
+
+def test_item_row_with_no_issuer_ruc_is_unreadable_issuer() -> None:
+    """R-9.16: an item row split group is ignored, so the issuer RUC is missing."""
+    text = (
+        "FACTURA ELECTRONICA\n"
+        "F001-00000123\n"
+        "Senor(es): COMPRADOR SAC\n"
+        f"RUC: {_STEP11_BUYER}\n"
+        "1 NIU 2 500.00 1000.00\n"
+        "Importe Total: S/ 118.00"
+    )
+
+    assert read_invoice(text, _STEP11_BUYER, TODAY) == PdfUnreadable("issuer")
+
+
+def test_guia_title_line_with_related_number_is_unreadable_guia_number() -> None:
+    """R-9.16: a title line naming a related document refuses its guía number."""
+    text = (
+        "GUÍA DE REMISIÓN ELECTRÓNICA\n"
+        "Documento relacionado: EG01-00000055\n"
+        "V001-00000045\n"
+        f"RUC {_STEP11_BUYER}"
+    )
+
+    assert read_pdf(text, _STEP11_BUYER, TODAY) == PdfUnreadable("guia number")
+
+
+def test_guia_title_line_with_remitente_referencia_is_unreadable_guia_number() -> None:
+    """R-9.16: a title line naming a remitente or referencia refuses its guía number."""
+    text = f"GUÍA DE REMISIÓN ELECTRÓNICA\nGuia remitente referencia EG01-00000055\nRUC {_STEP11_BUYER}"
+
+    assert read_pdf(text, _STEP11_BUYER, TODAY) == PdfUnreadable("guia number")
+
+
+def test_plain_guia_remitente_title_reads_its_number() -> None:
+    """R-9.16: a plain guía remitente title line with its own number reads."""
+    text = f"GUÍA DE REMISIÓN REMITENTE EG01-0000005\nRUC {_STEP11_BUYER}"
+
+    assert read_pdf(text, _STEP11_BUYER, TODAY) == PdfGuia("EG01-5")
+
+
+@pytest.mark.parametrize(
+    "moneda_line",
+    [
+        "Moneda: DOLAR AMERICANO",
+        "Moneda: USD",
+        "Moneda: DOLARES",
+        "Moneda: US$",
+        "Moneda: DOLLAR",
+        "Moneda: DOLLARS",
+    ],
+)
+def test_moneda_dollar_word_disagreeing_with_a_soles_total_is_unreadable_total(moneda_line: str) -> None:
+    """R-9.16: a moneda line naming dollars disagrees with a soles total."""
+    body = f"{moneda_line}\nImporte Total: S/ 100.00"
+
+    assert read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY) == PdfUnreadable("total")
+
+
+@pytest.mark.parametrize("moneda_line", ["Moneda: SOL", "Moneda: SOLES", "Moneda: PEN"])
+def test_moneda_soles_word_disagreeing_with_a_dollar_total_is_unreadable_total(moneda_line: str) -> None:
+    """R-9.16: a moneda line naming soles disagrees with a dollar total."""
+    body = f"{moneda_line}\nImporte Total: US$ 100.00"
+
+    assert read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY) == PdfUnreadable("total")
+
+
+def test_pse_authorization_ruc_is_not_the_issuer() -> None:
+    """R-9.16: a RUC on an authorized PSE line is never the issuer."""
+    text = (
+        "ACME SERVICIOS S.A.C.\n"
+        "Autorizado mediante PSE NUBEFACT RUC 20600000001\n"
+        "FACTURA ELECTRONICA\n"
+        "F001-00000123\n"
+        "Senor(es): COMPRADOR SAC\n"
+        f"RUC: {_STEP11_BUYER}\n"
+        "Importe Total: S/ 118.00"
+    )
+
+    assert read_invoice(text, _STEP11_BUYER, TODAY) == PdfUnreadable("issuer")
+
+
+def test_total_word_line_with_bare_digits_refuses_the_total() -> None:
+    """R-9.16: a total-word line with a bare two-or-more digit run refuses the total."""
+    body = "Importe Total: S/ 1,180.00\nTOTAL 1038"
+
+    assert read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY) == PdfUnreadable("total")

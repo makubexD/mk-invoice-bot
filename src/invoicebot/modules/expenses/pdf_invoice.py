@@ -37,13 +37,21 @@ _FACTURA_WORD: Final = re.compile(r"\bfactura\b")
 _BOLETA_WORD: Final = re.compile(r"\bboleta\b")
 #: A title line naming its document as another document: never the invoice's number.
 _RELATED_DOC: Final = re.compile(r"\b(?:anticipo|relacionad|referencia|modifica)\w*")
+#: A money shape inside a split RUC group: the group is not a RUC-like group then.
+_MONEY_SHAPE: Final = re.compile(r"\d+\.\d{2}(?!\d)")
 #: A folded word that keeps the RUC on its line from being the issuer.
 _ISSUER_FORBIDDEN: Final = re.compile(
     r"\b(?:transportista|transporte|transportes|cliente|adquiriente|ose"
     r"|proveedor\s+de\s+servicios\s+electronicos)\b"
 )
+#: Folded words of a PSE or authorization line: its RUC is never a party RUC.
+_PSE_AUTHORIZATION: Final = re.compile(r"\b(?:pse|autorizado|resolucion|representacion)\b")
 #: A guía title naming its transportista is refused.
 _GUIA_TRANSPORTISTA: Final = re.compile(r"\btransportista\b")
+#: The guía title's own wording, whose ``remitente`` is not a related-document mark.
+_GUIA_TITLE_REMITENTE: Final = re.compile(r"\bguia\s+(?:de\s+)?remision\s+remitente\b")
+#: A guía title line naming a related document or a remitente refuses its number.
+_GUIA_RELATED_LINE: Final = re.compile(r"\b(?:anticipo|relacionad|referencia|modifica)\w*|\bremitente\b")
 #: The labels that name the total, as whole folded phrases and never after ``sub``.
 _TOTAL_LABEL: Final = re.compile(
     r"(?<!sub)(?<!sub )(?<!sub-)\b(?:importe total|total a pagar|importe a pagar|total general)\b"
@@ -65,21 +73,26 @@ _NOT_TOTAL: Final = re.compile(
     r"|descuento\w*|percep\w*|retenc\w*|cuota\b|pendiente\b"
     r"|retenid\w*|percibid\w*|detraid\w*|saldo\b|neto\b)"
 )
-#: The folded word ``igv``: a line with it competes whatever its tax wording.
+#: The folded word ``igv``: a line with it competes only with a total label or an includes word.
 _IGV_WORD: Final = re.compile(r"\bigv\b")
+#: A total label or includes word that lets an ``igv`` line compete.
+_IGV_COMPETES: Final = re.compile(
+    r"(?<!sub)(?<!sub )(?<!sub-)\b(?:importe total|total a pagar|total general)\b"
+    r"|\bincluid\w*|\binc\.|\bincluye\b|\bcon igv\b|\bc/igv\b"
+)
 #: A money with its symbol; its shape matches what ``reading`` reads.
 _MONEY: Final = re.compile(
     r"(?:S/\.?|US\$|USD|\$)\s*(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?:,\d+)?(?!\d)",
     re.IGNORECASE,
 )
-#: A money-less amount on a total line: it refuses the whole read.
-_BARE_AMOUNT: Final = re.compile(r"(?<!\d)(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+)(?!\d)")
+#: A money-less amount on a total line: any two-or-more digit run refuses the whole read.
+_BARE_AMOUNT: Final = re.compile(r"(?<!\d)\d{2,}(?!\d)")
 #: A thousands separator written as an apostrophe, never read as money.
 _APOSTROPHE_THOUSANDS: Final = re.compile(r"\d'\d{3}")
 #: Folded currency words: a `moneda` line naming one must agree with the read currency.
 _MONEDA: Final = re.compile(r"\bmoneda\b")
-_DOLARES: Final = re.compile(r"\bdolares\b")
-_SOLES: Final = re.compile(r"\bsoles\b")
+_DOLARES: Final = re.compile(r"\b(?:dolares|dolar|dollars|dollar|usd)\b|(?<!\w)us\$(?!\w)")
+_SOLES: Final = re.compile(r"\b(?:soles|sol|pen)\b")
 
 
 @dataclass(frozen=True)
@@ -183,6 +196,8 @@ def _competing(collapsed: str) -> bool:
     """Return True when a folded line names a total under another label (R-9.16)."""
     if _TOTAL_WORD.search(collapsed) is None or _NOT_COMPETING.search(collapsed):
         return False
+    if _IGV_WORD.search(collapsed) is not None and _IGV_COMPETES.search(collapsed) is None:
+        return False
     if _MONEY.search(collapsed) is not None:
         return _NOT_TOTAL.search(collapsed) is None or _IGV_WORD.search(collapsed) is not None
     return _NOT_TOTAL.search(collapsed) is None
@@ -273,12 +288,19 @@ def _read_doc(text: str) -> tuple[Literal["factura", "boleta"], str] | None:
     return kind, doc
 
 
+def _split_ruc_counts(group: str) -> bool:
+    """Return True when a split group is RUC-prefixed and holds no money shape (R-9.16)."""
+    if _MONEY_SHAPE.search(group) is not None:
+        return False
+    return _RUC.fullmatch(group.replace(" ", "").replace(".", "")) is not None
+
+
 def _ruc_matches(line: str) -> list[tuple[int, str]]:
     """Return each RUC or RUC-like group in ``line`` with its position (R-9.16)."""
     found = [(match.start(), match.group(0)) for match in _RUC.finditer(line)]
     for match in _SPLIT_RUC.finditer(line):
         group = match.group(0)
-        if " " in group or "." in group:
+        if (" " in group or "." in group) and _split_ruc_counts(group):
             found.append((match.start(), group))
     return sorted(found)
 
@@ -288,7 +310,10 @@ def _rucs_in_order(text: str) -> list[tuple[str, bool]]:
     seen: set[str] = set()
     ordered: list[tuple[str, bool]] = []
     for line in text.splitlines():
-        forbidden = _ISSUER_FORBIDDEN.search(reading.fold(line)) is not None
+        folded = reading.fold(line)
+        if _PSE_AUTHORIZATION.search(folded):
+            continue
+        forbidden = _ISSUER_FORBIDDEN.search(folded) is not None
         for _, ruc in _ruc_matches(line):
             if ruc not in seen:
                 seen.add(ruc)
@@ -306,10 +331,23 @@ def _guia_state(text: str) -> Literal["guia", "invoice", "ambiguous"]:
     return "guia"
 
 
+def _guia_title_line_is_related(text: str) -> bool:
+    """Return True when a title line holding a guía number names a related document or a remitente."""
+    for line in _title_lines(text):
+        if _GUIA_NUMBER.search(line.upper()) is None:
+            continue
+        folded = _GUIA_TITLE_REMITENTE.sub(" ", _collapse(line))
+        if _GUIA_RELATED_LINE.search(folded) is not None:
+            return True
+    return False
+
+
 def _guia_number(text: str) -> str | None:
     """Return the one distinct guía number in the title, None when missing or several."""
     title = _title_text(text)
     if _GUIA_TRANSPORTISTA.search(reading.fold(title)):
+        return None
+    if _guia_title_line_is_related(text):
         return None
     numbers = {
         f"{match.group(1)}-{int(match.group(2))}"
@@ -334,6 +372,8 @@ def _read_issuer(text: str, buyer_ruc: str) -> str | PdfUnreadable:
     elif not second_forbidden:
         issuer, buyer = second_ruc, first_ruc
     else:
+        return PdfUnreadable("issuer")
+    if _RUC.fullmatch(issuer) is None:
         return PdfUnreadable("issuer")
     if buyer != buyer_ruc:
         return PdfUnreadable("buyer")
