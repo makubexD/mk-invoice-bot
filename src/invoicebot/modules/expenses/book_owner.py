@@ -578,8 +578,11 @@ async def sync_owner_rows(
     holds a row the bot is still claiming; a pending row of another spreadsheet or tab does not block.
     Identical rows are told apart by their occurrence; a row is never deleted. Rows of another spreadsheet
     or tab, such as last year's, are neither matched nor retired (E-D092). New rows are marked ``origin``.
+    With ``old_book_archived`` it reads nothing and retires nothing (R-G39, E-D803).
     """
     async with book_guard(tx):
+        if book.old_book_archived:
+            return OwnerSync(0, [], skipped=False)
         if await _append_unresolved(tx, book):
             return OwnerSync(0, [], skipped=True)
         free = {found.number: found for found in await _read_sheet(sheets, book)}
@@ -636,16 +639,23 @@ async def correct_amount(
     """Write ``fix.amount`` into one book row's amount cell, on the sheet and in the database (R-G44).
 
     Works for any origin and kind; the row's other amounts stay. A pending row changes only in the
-    database, settling an earlier attempt first. A present row is found as a rewrite finds it and is
+    database, settling an earlier attempt first unless the old book is archived (settling reads it). A
+    present row is found as a rewrite finds it and is
     never marked gone; a missing row or a row already gone is ``not_found``, and an ambiguous one
     ``ambiguous``, as is a pending row held by an unsettled earlier attempt. A sheet row already
     holding the new amount is not written again. The owner sync's
     key of an owner or backfill row is recomputed in the same database update so the next sync keeps
-    it. An empty target amount raises ``ValueError``.
+    it. With ``old_book_archived`` a present row changes only in the database, as a pending row does
+    (R-G39, E-D801). An empty target amount raises ``ValueError``.
     """
     async with book_guard(tx):
         row = await _amount_row(tx, fix.row_id)
-        if row is not None and row.state == "pending" and row.sheet_row is not None:
+        if (
+            row is not None
+            and row.state == "pending"
+            and row.sheet_row is not None
+            and not book.old_book_archived  # R-G39, E-D801: settling reads the old book.
+        ):
             _, held = await settle_earlier_attempt(tx, sheets, book, row, now)
             if held:
                 return "ambiguous"
@@ -653,7 +663,7 @@ async def correct_amount(
         if row is None or row.state == "gone":
             return "not_found"
         edit = _edit_for(row, fix, actor=actor, now=now)
-        if row.state == "pending":
+        if row.state == "pending" or book.old_book_archived:
             await _store_amount(tx, edit, row.sheet_row, None)
             return "corrected"
         return await _correct_amount(tx, sheets, book, edit)

@@ -61,6 +61,10 @@ _FILE_LOCKED_LINE = "mailbox-file: another run holds the book lock"
 _UNFILE_LOCKED_LINE = "mailbox-unfile: another run holds the book lock"
 #: What the terminal shows when the book's tab is missing on ``--apply``.
 _MISSING_TAB_LINE = "mailbox-file: the book tab is missing"
+#: What the terminal shows when the old book is archived on ``mailbox-file --apply`` (R-G39, E-D801).
+_FILE_ARCHIVED_LINE = "mailbox-file: the old book is archived; nothing was written"
+#: What the terminal shows when the old book is archived on ``mailbox-unfile --apply`` (R-G39, E-D801).
+_UNFILE_ARCHIVED_LINE = "mailbox-unfile: the old book is archived; nothing was written"
 #: What the terminal shows when the filing fails; the failure's class name only.
 _FILE_FAILED = "mailbox-file: the filing failed ({kind})"
 #: What the terminal shows when the undo fails; the failure's class name only.
@@ -263,9 +267,12 @@ async def _file_with_clients(
 
 
 async def _run_file(context: FilingContext, request: _FileRequest) -> int:
-    """File the batch; 0 done, 1 when locked, the tab is missing, a call or an outcome failed (R-9.16)."""
+    """File the batch; 0 done, 1 when locked, archived, the tab is missing or an outcome failed (R-9.16)."""
     if context.settings.database_url is None:
         raise ValueError("mailbox-file needs DATABASE_URL")
+    if request.apply and request.expenses.book.old_book_archived:
+        context.show(_FILE_ARCHIVED_LINE)
+        return 1
     pool = create_pool(context.settings.database_url)
     try:
         await pool.open(wait=True)
@@ -312,9 +319,12 @@ async def _run_unfile(
     request: _UndoRequest,
     expenses: ExpenseSettings,
 ) -> int:
-    """Undo the batch; 0 done, 1 when locked, a call or an outcome failed (R-9.16)."""
+    """Undo the batch; 0 done, 1 when locked, archived, a call or an outcome failed (R-9.16)."""
     if context.settings.database_url is None:
         raise ValueError("mailbox-unfile needs DATABASE_URL")
+    if request.apply and expenses.book.old_book_archived:
+        context.show(_UNFILE_ARCHIVED_LINE)
+        return 1
     pool = create_pool(context.settings.database_url)
     try:
         await pool.open(wait=True)

@@ -8,7 +8,11 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from typing import Any
 
+from psycopg import AsyncConnection
+
+from invoicebot.kernel import store
 from invoicebot.kernel.log import error_where
 from invoicebot.kernel.registry import TaskContext, TaskDegraded
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
@@ -44,6 +48,20 @@ _PRESENT_SQL = """
     ORDER BY id
 """
 
+_ARCHIVE_ACTION = "old_book_archive_started"
+_ARCHIVE_SUBJECT = "old_book"
+
+_ARCHIVE_STARTED_SQL = """
+    SELECT 1 FROM k_audit
+    WHERE module = 'expenses' AND action = %s AND subject = %s
+    LIMIT 1
+"""
+
+_LAST_CHECK_SQL = """
+    SELECT result->'books'->>'match' FROM expenses_checks
+    ORDER BY ran_at DESC, id DESC LIMIT 1
+"""
+
 
 async def run(env: ExpensesEnv, task: TaskContext, *, itf_on: bool = False) -> None:
     """File what is staged, bring the book and its copy up to date and send the questions that follow.
@@ -59,6 +77,12 @@ async def run(env: ExpensesEnv, task: TaskContext, *, itf_on: bool = False) -> N
     refused: list[str] = []
     unavailable = False
     async with env.lock:
+        if env.settings.book.old_book_archived and not await _archive_allowed(task):
+            logger.error(
+                "expenses sync: old_book_archived is on but the last monthly check that compared the "
+                "books did not match; set it to false until a check matches. Nothing was synced"
+            )
+            raise TaskDegraded("old book archived without a matched check")
         try:
             await _file_staged(env, task, refused)
             synced = await _sync_book(env, task, refused)
@@ -80,6 +104,39 @@ async def run(env: ExpensesEnv, task: TaskContext, *, itf_on: bool = False) -> N
         await after.report_held(task)
     if unavailable or refused:
         raise TaskDegraded("storage unavailable" if unavailable else f"{len(refused)} step(s) refused")
+
+
+async def _archive_allowed(task: TaskContext) -> bool:
+    """Return whether the old book archive may start, writing its audit once (E-D800).
+
+    Once the "old_book_archive_started" audit row exists the old book is archived and GA-030 is no
+    longer computed, so later checks carry no "books" key and the run is allowed without reading
+    them. Before that row exists, the newest monthly check must be one that compared the books and
+    matched; a newer check that skipped the comparison does not count. The audit is written in the
+    same transaction as the check, so only the first allowed run records it.
+    """
+    async with task.transaction() as conn:
+        if await _archive_started(conn):
+            return True
+        if not await _books_check_matched(conn):
+            return False
+        await store.audit(
+            conn,
+            task.now(),
+            store.AuditEntry("bot", "expenses", _ARCHIVE_ACTION, _ARCHIVE_SUBJECT, {}),
+        )
+    return True
+
+
+async def _archive_started(conn: AsyncConnection[Any]) -> bool:
+    cur = await conn.execute(_ARCHIVE_STARTED_SQL, (_ARCHIVE_ACTION, _ARCHIVE_SUBJECT))
+    return await cur.fetchone() is not None
+
+
+async def _books_check_matched(conn: AsyncConnection[Any]) -> bool:
+    cur = await conn.execute(_LAST_CHECK_SQL)
+    row = await cur.fetchone()
+    return row is not None and row[0] == "true"
 
 
 @contextmanager
@@ -130,7 +187,12 @@ async def _match_statements(env: ExpensesEnv, task: TaskContext, refused: list[s
 async def _copy_book(env: ExpensesEnv, task: TaskContext, refused: list[str]) -> None:
     with _skipping_refused("the accountants' copy", refused):
         await copy.refresh(
-            task.transaction, env.sheets, env.settings.book, env.settings.accountants_copy, task.now()
+            task.transaction,
+            env.sheets,
+            env.settings.book,
+            env.settings.book_totals,
+            env.settings.accountants_copy,
+            task.now(),
         )
 
 

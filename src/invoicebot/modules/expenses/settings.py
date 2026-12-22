@@ -90,6 +90,8 @@ class BookSettings(BaseModel):
     spreadsheet_id: GoogleId
     tab: str
     first_row: int = Field(FIRST_BOOK_ROW, ge=FIRST_BOOK_ROW)
+    #: The old book stopped being written; only generated_book is written then (R-G39, E-D800).
+    old_book_archived: bool = False
 
 
 class CopySettings(BaseModel):
@@ -183,6 +185,13 @@ class ExpenseSettings(BaseModel):
         # Its year tabs would replace rows people typed (E-D264).
         if self.generated_book in (self.book.spreadsheet_id, self.accountants_copy.spreadsheet_id):
             raise ValueError("generated_book must be neither the book's file nor the accountants' copy's")
+        return self
+
+    @model_validator(mode="after")
+    def _archived_book_needs_generated(self) -> Self:
+        # R-G39: once the old book stops being written, the bot-built one is its only destination.
+        if self.book.old_book_archived and self.generated_book is None:
+            raise ValueError("old_book_archived needs generated_book")
         return self
 
     @model_validator(mode="after")

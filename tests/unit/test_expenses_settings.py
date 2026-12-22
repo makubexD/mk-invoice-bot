@@ -261,6 +261,33 @@ def test_a_total_cell_outside_the_header_is_refused(cell: str) -> None:
         ExpenseSettings.from_erp(_erp({"expenses": {**SECTION, "book_totals": totals}}))
 
 
+def test_old_book_is_not_archived_by_default() -> None:
+    """E-D800: the old book is written unless old_book_archived is set."""
+    assert ExpenseSettings.from_erp(_erp({"expenses": SECTION})).book.old_book_archived is False
+
+
+def test_an_archived_old_book_with_a_generated_book_loads() -> None:
+    """E-D800: old_book_archived with generated_book is a valid section."""
+    section = {
+        **SECTION,
+        "book": {**SECTION["book"], "old_book_archived": True},
+        "generated_book": "generated-sheet-id",
+    }
+
+    settings = ExpenseSettings.from_erp(_erp({"expenses": section}))
+
+    assert settings.book.old_book_archived is True
+    assert settings.generated_book == "generated-sheet-id"
+
+
+def test_an_archived_old_book_without_a_generated_book_is_refused() -> None:
+    """R-G39: old_book_archived needs generated_book."""
+    section = {**SECTION, "book": {**SECTION["book"], "old_book_archived": True}}
+
+    with pytest.raises(ValidationError, match="old_book_archived needs generated_book"):
+        ExpenseSettings.from_erp(_erp({"expenses": section}))
+
+
 def test_itf_start_is_unset_by_default() -> None:
     """R-G41: no itf_start means ITF is off."""
     assert ExpenseSettings.from_erp(_erp({"expenses": SECTION})).itf_start is None
