@@ -5,59 +5,67 @@ E-D835 to E-D837 (the highest id in the specs, docs and sibling worktrees is E-D
 
 ## The problem
 
-The sheet-vs-database compare (`reconcile-compare`, `reconcile-exceptions`) finds many old things that nothing explains:
-invoice files in the old Drive tree with no row in the book (`orphan_file`, 141 in the last read-only run), book rows
-with no file (`orphan_row`, 68), and rows the database does not have (`only_sheet`, 32). They run from Aug 2024 to Sep 2026. The new system started filing on 2026-10-23, the date the old working set was last edited. Before that date the
-old Drive and sheets were the books of record; the roadmap has no rule for what the new system does with the older
-files. Without a rule the bulk load (step 8 in `docs/plan-reconciliation.md`) cannot start, and nobody knows whether
-the 141 files are a backlog to file or just the past.
+The sheet-vs-database compare (`reconcile-compare`, `reconcile-exceptions`) finds many old things that nothing
+explains: invoice files in the old Drive tree with no row in the book (`orphan_file`), book rows with no file
+(`orphan_row`), and rows the database does not have (`only_sheet`).
 
-Nothing is lost whichever you pick: old files are never moved, renamed or written (the rule of the inventory), and
-statement lines stay as they are.
+The last read-only run (2026-12-22) covered 2025-01 to 2026-11, so its counts include October and November 2026, which
+are after the cut-off below: 141 orphan files, 68 orphan rows, 32 `only_sheet` (those 32 are unverified: the report says
+to check them before trusting). The number that matters here, how many sit before the cut-off, is not known yet; it
+needs a run limited to the months before it. The old findings go back to Aug 2024.
 
-## Option A: everything before 2026-10-23 is history (recommended)
+The old working set was last edited on 2026-10-23, and the bot's first book rows are from 25 October. Before that the
+old Drive and sheets were the books of record. The roadmap has no rule for what the new system does with the older
+files, so the bulk load (step 8 in `docs/plan-reconciliation.md`) cannot start.
 
-The old tree stays as it is. The new system files and reconciles only from the cut-off on. Older findings are listed
-once, marked "history", and never offered to you again.
+Nothing is lost whichever you pick: old files are never moved, renamed or written (the rule of the inventory).
+
+## Option A: everything before the cut-off is history (recommended)
+
+The old tree stays as it is. The new system files and reconciles only from the cut-off on. Older findings are kept in
+the report and marked "history"; they are not offered again and are not counted as exceptions.
 
 ```
-Conciliación: revisión de lo antiguo
-Hasta 22/10/2026: 141 archivos sin fila, 68 filas sin archivo.
-Quedan como historia. No se archiva nada de esto.
+Conciliación: lo anterior al corte
+Antes del 23/10/2026: 120 archivos sin fila, 60 filas sin archivo.
+Quedan como historia. No se archiva nada.
 [Ver la lista]  [Entendido]
 ```
 
-- What you do: one tap, **Entendido**. Optionally open the list once.
-- Written where: one setting in the database, the cut-off date (a config value, not code), and a "history" mark on
-  each finding in the report. No Drive write, no sheet write, no filing.
+- What you do: say "A" and give the cut-off date. The confirmation can be a report line you read; a bot screen is not
+  needed and is not part of this option.
+- Written where: one config value, the cut-off date. The reports mark and skip older findings. No Drive write, no
+  sheet write, no filing.
 - Reversible: yes. Change or remove the date and the findings count again; nothing was deleted.
-- Cost: smallest. The compare and exceptions reports read the cut-off and skip findings older than it.
+- Cost: smallest. The compare and exceptions reports read the cut-off.
 - Decisions that change: the roadmap line "treat as history or file" is settled. New E-D835: the cut-off and the
-  "history" mark. The "historic" flag of the inventory (it assumes a gap window from 25 Oct 2026) takes its date from
-  the same setting, so there is one place for it.
+  "history" mark. The inventory's historic flag is today a code constant (`HISTORIC_BEFORE`, 2026-10-23); it would read
+  the same config value, so there is one place for the date.
 - Risk: an old invoice you may still need for the tax trail is not in the new system. It is still in the old tree.
 
 ## Option B: file only what matches a statement line
 
-Old findings are filed only when a bank statement line confirms them (same amount and date within 3 days). The rest
-is history as in A.
+Old findings are filed only when a bank statement line confirms them (same amount, date within 3 days). The rest is
+history as in A.
 
 ```
 Archivos antiguos con línea de banco igual: 23
-Archivar estos 23 con su fila?
+¿Archivo estos 23 con su fila?
 [Ver la lista]  [Archivar 23]  [No]
 ```
 
-- What you do: look at the list once, tap **Archivar 23** (or **No**). A second look is possible before the tap.
-- Written where: for each match, the file goes to its month folder in the new structure and a book row is added
-  through the supported path (the same filing the October batch uses); the old copy is not touched.
-- Reversible: the new rows can be annulled one by one; the old copy stays. A wrong match is possible and costs a
-  correction each.
-- Cost: medium. A matcher between old files and statement lines, a batch preview, tests. It needs the old statement
-  files to be loaded first (step 7: 37 EECC months are still missing).
-- Decisions that change: new E-D836 (match rule and window); the filing rule "nothing before the cut-off" no longer
-  holds for matched files.
-- Risk: the statements do not cover cash or card payments, so some real invoices stay history anyway.
+- What you do: look at the list once, tap **Archivar 23** (or **No**).
+- Written where: for each match, the file goes to its year folder in the new structure and a book row is added; the
+  old copy is not touched.
+- Reversible: the new rows can be annulled one by one; the old copy stays. A wrong match costs a correction each.
+- Cost: medium to large. An orphan file today carries only its Drive id, number, year and month: no amount and no
+  issuer. So B needs a reader for old Drive PDFs (most are PDF-only, the same limit as the 35 mails), a matcher against
+  statement lines, a new "file an existing Drive file" path (no path does that today; the October batch files mail
+  attachments), and a batch preview. It also needs the old statements loaded first: 37 EECC months are reported
+  missing, expected to clear once #684 (the old file-name parser) is deployed.
+- Decisions that change: new E-D836 (match rule and window); "nothing before the cut-off" no longer holds for matched
+  files.
+- Risk: statements do not cover cash or card payments, so some real invoices stay history anyway.
 
 ## Option C: file everything with one bulk approval
 
@@ -65,23 +73,25 @@ Every old file with a readable number, issuer and total is filed in one batch af
 
 ```
 Archivo masivo (simulación)
-141 archivos: 118 listos, 23 necesitan revisión.
-[Archivar 118]  [Cancelar]
+Archivos: N. Listos: pocos. Necesitan revisión: la mayoría.
+[Ver el CSV]  [Cancelar]
 ```
 
-- What you do: read the dry-run CSV (118 lines), tap **Archivar 118**, then handle the 23 by hand.
-- Written where: 118 files and 118 book rows in one run; a filing log row per file.
+- What you do: read the dry-run CSV, approve a batch, then handle the rest by hand.
+- Written where: a file and a book row per approved line, and a filing log row per file.
 - Reversible: only by annulling each row. A bulk run that goes wrong is a big clean-up.
-- Cost: largest. The same reader that files mail today (and its PDF-only limits) now decides on years of files; each
-  wrong "ok" is a wrong tax record. Months of old rows would duplicate rows the old book already has.
-- Decisions that change: E-D837 (bulk approval, a stop threshold, a per-month cap) and the first-batch rule that
-  limits a run to 2 invoices.
-- Risk: duplicates against the old book, which is still the sheet of record until the archive switch.
+- Cost: largest. The same reader and the new Drive-file path as B, and the reader decides on years of PDFs; each wrong
+  "ok" is a wrong tax record. Expect most files to need review, for lack of an XML.
+- Decisions that change: new E-D837 (bulk approval, a stop threshold, a per-month cap) and the first-batch stop
+  threshold (any refusal, total mismatch or growing exceptions), which was written for a batch of 2.
+- Risk: a number written differently in the row than in the file (or two suppliers sharing a number) can make an
+  already-booked invoice look like an orphan, and filing it would double it.
 
 ## Recommendation
 
 **A.** The old tree is intact, the new system starts clean on a known date, and a missing old document is a lookup in
-the old Drive, not a data-loss event. B can follow later for the months where the statement is already loaded and an
+the old Drive, not a data-loss event. B can follow later for months where the statement is already loaded and an
 audit needs the rows, as its own decision; C is not worth the wrong-record risk.
 
-**Owner call:** A, B or C? If A: is 2026-10-23 the right cut-off, or should it be the end of that month?
+**Owner call:** A, B or C? If A: which cut-off, 2026-10-23 (last edit of the old set), 2026-10-25 (first bot rows) or
+the end of that month?
