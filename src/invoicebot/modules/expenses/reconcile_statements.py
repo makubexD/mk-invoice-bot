@@ -15,6 +15,10 @@ _YEAR_MAX = 2100
 _NUMERIC_PERIODS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?<!\d)(?P<year>\d{4})[-_](?P<month>\d{2})(?!\d)"),
     re.compile(r"(?<!\d)(?P<month>\d{2})-(?P<year>\d{4})(?!\d)"),
+    # Old bank-export names: ``2025_EECC_BCP_01_SOL`` (year, bank, month) ...
+    re.compile(r"(?<!\d)(?P<year>\d{4})_[a-z]+_bcp_(?P<month>\d{2})(?!\d)", re.IGNORECASE),
+    # ... and ``2025_EC_IBK_<account>_01_012025_SOL`` (month and year run together as MMYYYY).
+    re.compile(r"ibk_\d+_\d{2}_(?P<month>\d{2})(?P<year>\d{4})(?!\d)", re.IGNORECASE),
 )
 
 _MONTHS: dict[str, int] = {
