@@ -16,7 +16,7 @@ armado desde la base de datos) se escriben en paralelo.
 4. La línea solo se envía si `generated_book` está configurado. Es de solo lectura, no guarda nada y llega a quien
    recibe la revisión mensual.
 5. Si hay diferencia, busca una fila que hayas escrito en el libro antiguo y que el bot no haya leído, o una fila
-   borrada o editada a mano. Corrígela y espera la revisión del mes siguiente.
+   borrada o editada a mano. Corrígela. La revisión del mes siguiente compara solo ese mes: el mes corregido no se vuelve a comparar.
 
 ## 3. Cuándo se puede activar
 
@@ -27,13 +27,23 @@ armado desde la base de datos) se escriben en paralelo.
    de los contadores.
 3. Si la última revisión no coincidió, cada sincronización se rechaza con un error en el log ("old_book_archived is
    on but the last monthly check ... did not match") y la tarea queda marcada como degradada: no se sincroniza nada
-   hasta que pongas el interruptor en `false` o una revisión coincida.
+   hasta que pongas el interruptor en `false` y reinicies. Una revisión nunca lo desbloquea: con el interruptor
+   activo las revisiones ya no comparan los libros. Poner `false` es seguro mientras no haya corrido ninguna
+   sincronización permitida (no existe la fila de auditoría `old_book_archive_started`); después ya no.
+4. Antes de activar, deja de escribir en el libro antiguo y espera una sincronización diaria (o confirma que corrió
+   después de tu última edición): lo que escribas después no llega a la base de datos, al libro nuevo ni a la copia.
+5. Termina o deshaz cualquier lote de `mailbox-file` o `mailbox-unfile`: con el interruptor activo, `--apply` se
+   rechaza.
+6. Revisa que el bot ya tenga una vía para tus otras filas (ITF, comisiones, transferencias, cobros): `itf_start`
+   configurado y estados de cuenta leídos (E4d activo). Si no, esas filas no tendrán por dónde entrar y el cambio no
+   se deshace.
 
 ## 4. Cómo activar
 
 1. En `erp.yaml` (la copia viva está en `$LIVE_ROOT/config/erp.yaml`, nunca en el repositorio), dentro de
    `modules.expenses.book`, agrega `old_book_archived: true`.
-2. Comprueba la configuración:
+2. Comprueba la configuración (el check solo revisa el archivo: no confirma que los libros coincidieron; si no
+   dice `ok`, no reinicies):
 
    ```sh
    uv run python scripts/check_erp_config.py "$LIVE_ROOT/config/erp.yaml"
@@ -57,9 +67,11 @@ armado desde la base de datos) se escriben en paralelo.
 1. La base de datos sigue funcionando.
 2. El "Libro de bancos" generado se sigue actualizando.
 3. La copia de los contadores se vuelve a armar desde la base de datos, en el mismo archivo, pestaña y columnas A a
-   M (conservando las filas de encabezado del libro antiguo).
+   M (conservando las filas de encabezado del libro antiguo). Solo se escriben las columnas A a G y K; H, I, J, L y M
+   quedan vacías.
 4. El bot ya no escribe nada más en el libro antiguo.
-5. Una fila del bot se marca como presente en la base de datos sin una fila en la hoja.
+5. Una fila del bot se marca como presente en la base de datos sin una fila en la hoja. Si ya tenía elegida una fila
+   de la hoja, queda pendiente y aparece como retenida para que la resuelvas.
 6. GA-030 ya no se envía.
 7. El libro antiguo no se renombra (" (archivo)" llega después, con el interruptor final del menú, E-D802).
 8. Todavía no existe el interruptor en el menú.
@@ -75,6 +87,7 @@ armado desde la base de datos) se escriben en paralelo.
 ## 7. Si algo sale mal (no hay vuelta atrás)
 
 1. No hay forma de deshacer el interruptor.
-2. No lo pongas de nuevo en `false` una vez que se escribieron filas solo en la base de datos.
+2. No lo pongas de nuevo en `false` una vez que corrió una sincronización permitida y se escribieron filas solo en
+   la base de datos (la excepción segura está en la sección 3).
 3. En su lugar: deja el libro antiguo como archivo de solo lectura, corrige los datos en la base de datos o en el
    "Libro de bancos" generado a través del bot, y pide ayuda al desarrollador antes de tocar el ajuste.
