@@ -29,6 +29,7 @@ from integration.test_mailbox_filing import (
     _reader,
     _run,
     _scan,
+    _SentFile,
     _source,
     _target,
     _undo_target,
@@ -162,6 +163,36 @@ async def test_link_writes_column_c_of_the_pending_row_only(db_pool: Pool) -> No
     assert previous_cells == ["BCP S/", "13/10/2026", _OLD_CONCEPT, None, "120.00", None, None]
     folder_id = await _drive_folder_id(folders, "Empresa/Facturas/2026")
     assert folders.files_in(folder_id) == {_FILE_NAME: _pdf("m-file")}
+
+
+async def test_pending_row_link_names_the_invoice_and_its_guia(db_pool: Pool) -> None:
+    """R-9.16: a pending row linked to an invoice with a guía replaces the mark with both docs sorted."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    xml = _xml("m-file")
+    message, files = _invoice_message("m-file", xml_data=xml)
+    guia_pdf = _pdf("m-file-guia")
+    mailbox = _mailbox([(message, (*files, _SentFile("g1", "guia.pdf", guia_pdf)))])
+    reader = _FakeReader(
+        {
+            xml: _invoice_text_for("F001-1", "120.00", _RUC),
+            guia_pdf: FileText("GUIA DE REMISION ELECTRONICA EG01-5"),
+        }
+    )
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+    sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, _pending())
+
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, reader),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-file"], apply=True),
+    )
+
+    assert outcomes == [Outcome("m-file", "filed", "ok"), Outcome("m-file", "filed", "ok")]
+    assert sheet.writes == [(_BOOK.spreadsheet_id, _BOOK.tab, 7, "C", ("(02_Nestle -- EG01-5, F001-1)",))]
 
 
 _SECOND_PEN = Account(code="IBK", name="Banco Dos", currency="PEN", sheet_code="IBK S/")

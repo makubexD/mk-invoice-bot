@@ -63,6 +63,21 @@ def _statement_row() -> Row:
     )
 
 
+def _guia_row() -> Row:
+    return Row(
+        message_id=_MESSAGE_ID,
+        received=_RECEIVED,
+        sender_domain="proveedor.example",
+        attachment_kind="guia",
+        proposed_folder=_FOLDER,
+        proposed_name="Guia_EG01-5.pdf",
+        status="ok",
+        reason="guia of invoice",
+        file_position=1,
+        guia="EG01-5",
+    )
+
+
 def test_read_batch_returns_two_ids() -> None:
     """R-9.16: a valid batch file returns its two message ids in order."""
     assert read_batch("msg-1\nmsg_2\n") == ["msg-1", "msg_2"]
@@ -267,3 +282,47 @@ def test_statement_gives_no_book_cells_and_no_skip_reason() -> None:
 
     assert plan.book is None
     assert plan.book_skip == ""
+
+
+def test_invoice_with_guias_names_them_on_the_concept() -> None:
+    """R-9.16: an invoice row with guia_docs names the sorted guía numbers after its doc."""
+    invoice = replace(_invoice_row(), doc="F001-1", proposed_name="Factura_F001-1.pdf")
+    fresh = replace(invoice, guia_docs=("EG01-9", "EG01-5"))
+
+    plans = plan_message(_MESSAGE_ID, [invoice], [fresh], [_PEN_ACCOUNT])
+
+    assert plans[0].book is not None
+    assert plans[0].book.concept == "(20000000001) -- F001-1, EG01-5, EG01-9"
+
+
+def test_invoice_book_cells_keep_its_guia_docs() -> None:
+    """R-9.16: an invoice row's book cells carry its guía numbers for a link to name them."""
+    invoice = replace(_invoice_row(), doc="F001-1", proposed_name="Factura_F001-1.pdf")
+    fresh = replace(invoice, guia_docs=("EG01-9", "EG01-5"))
+
+    plans = plan_message(_MESSAGE_ID, [invoice], [fresh], [_PEN_ACCOUNT])
+
+    assert plans[0].book is not None
+    assert plans[0].book.guia_docs == ("EG01-9", "EG01-5")
+
+
+def test_guia_row_has_no_book_cells_and_no_skip_reason() -> None:
+    """R-9.16: a guía row is a file only: no book cells and an empty skip reason."""
+    plan = plan_message(_MESSAGE_ID, [_guia_row()], [_guia_row()], [_PEN_ACCOUNT])[0]
+
+    assert plan.book is None
+    assert plan.book_skip == ""
+
+
+def test_message_with_invoice_and_guia_plans_two_files_and_one_book() -> None:
+    """R-9.16: a message with an invoice and its guía plans both files and only the invoice's book."""
+    invoice = _invoice_row()
+    stored = [invoice, _guia_row()]
+    fresh = [replace(invoice, guia_docs=("EG01-5",)), _guia_row()]
+
+    plans = plan_message(_MESSAGE_ID, stored, fresh, [_PEN_ACCOUNT])
+
+    assert [plan.name for plan in plans] == [_NAME, "Guia_EG01-5.pdf"]
+    assert [plan.book is not None for plan in plans] == [True, False]
+    assert plans[0].book is not None
+    assert plans[0].book.concept == "(20000000001) -- F001-123, EG01-5"

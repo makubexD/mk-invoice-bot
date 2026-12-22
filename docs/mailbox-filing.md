@@ -37,6 +37,64 @@ Before approving, also check the row's issuer, total and currency: the book row 
 be forged. `--apply` re-reads the same message and binds only the kind, folder and name, so the amounts you approved
 are the ones in the unchanged mail.
 
+## 1b. A PDF with no XML, and the guía (owner rule, 2026-12-22)
+
+For the owner's own company the documents are the invoice PDF, plus the guía if one applies. An XML is never needed
+and never asked for. So a mail whose invoice PDF has no XML is read from the PDF, only when it is unambiguous; the
+title is the first eight non-blank lines, whitespace collapsed. The row is `ok` with reason `read from pdf`, and the
+CSV columns `issuer`, `doc`, `total` and `currency` show what was read, so you check them before `--apply`, as for an
+XML row. Unreadable stays `needs-human`, reason `pdf unreadable: <field>` (`text` when the PDF has none):
+
+- **Credit or debit note:** the folded text (whitespace collapsed) holds `nota de credito`, `nota credito`,
+  `nota de debito`, `nota debito` or `documento que modifica`, or a document number has a series starting `FC`, `FD`,
+  `BC` or `BD`: `credit note`.
+- **Total label:** a candidate line begins with a label (`importe total`, `total a pagar`, `importe a pagar` or
+  `total general`, whitespace collapsed; a leading `:` or `-` is allowed) then one symbol-bearing money and nothing
+  else; text before the label refuses the whole read. A candidate without that money, a `-S/` or `(S/` money, an
+  apostrophe thousands separator (`1'180.00`) or candidates that differ is `total`; all candidates agreeing is the
+  total. A label line carrying a not-total word (`igv`, `isc`, `detraccion`, `anticipo`, `cuota`, `pendiente`,
+  `retenido`, `percibido`, `detraido`, `saldo`, `neto` and the like) is not a candidate.
+- **Deductions:** when any line holds `detrac`, `retenc`, `percep`, `anticipo` or `neto`, a `total a pagar` or
+  `importe a pagar` line is not a candidate; only `importe total` and `total general` are.
+- **Competitors:** any other line with `total`, `importe` or `monto` (not `sub total`, not a deduction or tax-only
+  line) and a money competes and must agree in amount and currency; a line with a total word and a money-less amount
+  (any `\d{2,}` run without a symbol, like `TOTAL 1,180.00` or `TOTAL 1038`) refuses, a total-word line whose money
+  is on the next non-blank line competes, a total-word line whose next non-blank line holds neither a money nor a
+  bare amount (and is not itself a total, not-total or non-competing line) refuses too, and an `igv` line with a total
+  word and a money competes, except a plain tax line (`total igv`, `igv total`, or `igv` with an optional rate like
+  `18%` or `(18.00%)`, then an optional `:` and exactly one money). `en soles` and `en dolares` lines are not
+  dropped: they compete too.
+- **Currency:** a line with folded `moneda` reads only the text right after `moneda` and an optional `:` up to two
+  spaces or the end; dollars (`dolar`, `dolares`, `usd`, `us$`, `dollar`, `dollars`) or soles (`sol`, `soles`, `pen`)
+  as whole words there that disagrees with the read currency refuses as `total`.
+- **Number:** the number and kind come only from the title: exactly one distinct document number there, and the title
+  must hold `factura` or `boleta` as a word agreeing with its series kind; else `number`. A title with the word `serie`
+  is `number` too (series and number apart). Any other document number anywhere in the full text, or a title line
+  holding the number with `anticipo`, `relacionado`, `referencia` or `modifica`, is `number`.
+- **Issuer and buyer:** exactly two distinct RUCs in the text (a RUC is eleven digits, even glued to its label; eleven
+  digits split by spaces, dots or hyphens count as a RUC-like group only when, with the separators removed, they start
+  `10`, `15`, `17` or `20` and hold no money shape `\d+\.\d{2}`, otherwise they are ignored; a split group is never
+  returned as issuer or buyer, the issuer must be a plain eleven-digit RUC); the first party RUC is the issuer and
+  the second must be the buyer's RUC (if the first party RUC is on a `transportista`, `transporte`, `transportes`,
+  `ose`, `proveedor de servicios electronicos`, `cliente` or `adquiriente` line the read is refused as `issuer`,
+  never swapped with the second; a RUC on a `pse`, `autorizado` or `resolucion` line still counts toward three or
+  more but is never the issuer or the buyer; a `representacion` line's RUC is a party RUC like any other). One or
+  none is `issuer`; three or more, or a buyer that is not the company's, is `buyer`.
+- **Guía title:** a guía's title says `guia de remision` or `guia remision`; a word `factura` or `boleta`, or a
+  document number, anywhere in the text makes it `guia or invoice`.
+- **Guía number:** exactly one distinct `EG01-5`, `EV01-5`, `T001-5` or `V001-5` style number in the title, never
+  all zeros; a title naming a `transportista` refuses, and a title line holding a guía number with `anticipo`,
+  `relacionad`, `referencia`, `modifica` or `remitente` refuses too (a plain `GUIA DE REMISION REMITENTE` or
+  `GUIA DE REMISION ELECTRONICA REMITENTE` title line with only its own number still reads); none or several is
+  `guia number`.
+- **Guía row:** when the mail has exactly one distinct invoice, the guía gets its own row (`attachment_kind` `guia`,
+  same folder as the invoice, name `Guia_<invoice number>_<guía number>.pdf`, status `ok`) and is filed beside the
+  invoice. The invoice's book concept then names both: a new row reads `(<issuer ruc>) -- F001-123, EG01-5`; a
+  pending row it links lists all numbers sorted, like any link (section 3b), so `EG01-5, F001-123`. Several distinct
+  invoices in the mail: `needs-human`, `guia: several invoices`; none: `guia: no invoice`; the one invoice is already
+  in the old Drive inventory: `guia: invoice already filed`.
+- **XML mails are unchanged.** A mail with an XML still reads the XML; the PDF is read only when no XML pairs with it.
+
 ## 2. Batch file shape
 
 A batch file is UTF-8 text with one approved message id per line:
@@ -133,21 +191,26 @@ date from 45 days before the mail date up to the mail date, and columns H to K e
 
 Each outcome's action is `filed`, `would-file` (dry run), `skipped`, `refused` or `failed`, with a reason:
 
-| Reason          | Action    | Meaning                                                                                                            |
-| --------------- | --------- | ------------------------------------------------------------------------------------------------------------------ |
-| `ok`            | `filed`   | The file (and its book row when planned) was written.                                                              |
-| `no book row`   | `filed`   | The PDF was written; the invoice's book row was skipped for lack of data or account.                               |
-| `already filed` | `skipped` | A done log row already exists for that message, kind and name; filing is idempotent.                               |
-| `exists`        | `skipped` | A file of that name is already in the target folder and is not in the log; it is never adopted.                    |
-| `interrupted`   | `skipped` | An `intent` row from a crash is still live for that file; it stays blocked until a person looks.                   |
-| `changed`       | `refused` | The fresh `ok` rows differ in (kind, folder, name) from the run's stored `ok` rows; the message is refused whole.  |
-| `unknown`       | `refused` | The run has no stored `ok` row for that message; it is not what the owner approved.                                |
-| `gone`          | `refused` | The message is no longer found in the mailbox, including one older than the search window.                         |
-| `unreadable`    | `refused` | The message could not be read.                                                                                     |
-| `failed`        | `failed`  | A Drive, Sheets or Mail call failed for that item; the batch goes on and the command exits 1.                      |
-| `edited`        | `skipped` | Undo only: the book row was changed after filing, so it is not cleared.                                            |
-| `other folder`  | `skipped` | Undo only: the row's folder differs from the folder the dry run planned for that message; the file is not trashed. |
-| `other book`    | `skipped` | Undo only: the row's book or tab differs from the configured ones; the book row is not cleared.                    |
+| Reason                    | Action    | Meaning                                                                                                                                 |
+| ------------------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `ok`                      | `filed`   | The file (and its book row when planned) was written.                                                                                   |
+| `read from pdf`           | `filed`   | Dry run: an invoice PDF with no XML was read from its text and is `ok`; the issuer, doc, total and currency were read.                  |
+| `guia of invoice`         | `filed`   | Dry run: a guía PDF with exactly one invoice in its mail is `ok` and is filed beside it; its number goes on the invoice's book concept. |
+| `pdf unreadable: <field>` | `skipped` | Dry run `needs-human`: an unpaired PDF's text lacks `number`, `total`, `issuer`, `buyer` or `text`; nothing is filed.                   |
+| `guia: several invoices`  | `skipped` | Dry run `needs-human`: a guía PDF in a mail with several invoices; nothing is filed.                                                    |
+| `guia: no invoice`        | `skipped` | Dry run `needs-human`: a guía PDF in a mail with no invoice; nothing is filed.                                                          |
+| `no book row`             | `filed`   | The PDF was written; the invoice's book row was skipped for lack of data or account.                                                    |
+| `already filed`           | `skipped` | A done log row already exists for that message, kind and name; filing is idempotent.                                                    |
+| `exists`                  | `skipped` | A file of that name is already in the target folder and is not in the log; it is never adopted.                                         |
+| `interrupted`             | `skipped` | An `intent` row from a crash is still live for that file; it stays blocked until a person looks.                                        |
+| `changed`                 | `refused` | The fresh `ok` rows differ in (kind, folder, name) from the run's stored `ok` rows; the message is refused whole.                       |
+| `unknown`                 | `refused` | The run has no stored `ok` row for that message; it is not what the owner approved.                                                     |
+| `gone`                    | `refused` | The message is no longer found in the mailbox, including one older than the search window.                                              |
+| `unreadable`              | `refused` | The message could not be read.                                                                                                          |
+| `failed`                  | `failed`  | A Drive, Sheets or Mail call failed for that item; the batch goes on and the command exits 1.                                           |
+| `edited`                  | `skipped` | Undo only: the book row was changed after filing, so it is not cleared.                                                                 |
+| `other folder`            | `skipped` | Undo only: the row's folder differs from the folder the dry run planned for that message; the file is not trashed.                      |
+| `other book`              | `skipped` | Undo only: the row's book or tab differs from the configured ones; the book row is not cleared.                                         |
 
 ### Recovery after a crash or a `failed` outcome
 
