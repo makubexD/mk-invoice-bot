@@ -14,7 +14,7 @@ from psycopg_pool import AsyncConnectionPool
 from integration.catalog_db import clear_catalog
 from integration.expenses_db import add_party, category_id, clear_expenses
 from integration.expenses_fakes import FakeSheet
-from invoicebot.modules.expenses import book, changes, expenses
+from invoicebot.modules.expenses import book, book_owner, changes, expenses
 from invoicebot.modules.expenses.records import BookRow, InvoiceFile, NewExpense, NewPayment
 from invoicebot.modules.expenses.settings import Account, BookSettings
 
@@ -149,3 +149,69 @@ async def test_not_archived_append_still_writes_row_7(db_pool: Pool, sheet: Fake
     ]
     (row,) = await _rows(db_pool)
     assert (row.state, row.sheet_row, row.synced_at) == ("present", FIRST_DATA_ROW, NOW)
+
+
+async def test_archived_correct_income_updates_the_database_row_only(db_pool: Pool, sheet: FakeSheet) -> None:
+    """R-G39, E-D801: archived correct_income on a present row changes the database and writes no cell."""
+    async with db_pool.connection() as conn:
+        row_id = await book.record_income(
+            conn,
+            book.NewIncome(ACCOUNT, date(2026, 11, 14), Decimal("100.00"), "PEN", "Cliente COT-1"),
+            ref="r1",
+            actor="bot",
+            now=NOW,
+        )
+    assert (await _append(db_pool, sheet, BOOK)).written == [FIRST_DATA_ROW]
+    sheet.writes.clear()
+    new = book.NewIncome(ACCOUNT, date(2026, 11, 14), Decimal("250.00"), "PEN", "Cliente COT-2")
+    outcome = await book.correct_income(
+        db_pool.connection, sheet, ARCHIVED, row_id, new, actor="bot", now=NOW
+    )
+    assert outcome == "corrected"
+    assert sheet.writes == []
+    (row,) = await _rows(db_pool)
+    assert (row.in_pen, row.concept, row.synced_at) == (Decimal("250.00"), "Cliente COT-2", NOW)
+
+
+async def test_archived_correct_amount_changes_the_database_amount_only(
+    db_pool: Pool, sheet: FakeSheet
+) -> None:
+    """R-G39, E-D801: archived correct_amount on a present bot row writes the database, not the sheet."""
+    await _open(db_pool)
+    assert (await _append(db_pool, sheet, BOOK)).written == [FIRST_DATA_ROW]
+    (row,) = await _rows(db_pool)
+    sheet.writes.clear()
+    fix = book_owner.AmountCorrection(row.id, "out", "PEN", Decimal("1100.00"))
+    outcome = await book_owner.correct_amount(db_pool.connection, sheet, ARCHIVED, fix, actor="ana", now=NOW)
+    assert outcome == "corrected"
+    assert sheet.writes == []
+    (stored,) = await _rows(db_pool)
+    assert (stored.out_pen, stored.in_pen, stored.synced_at) == (Decimal("1100.00"), None, NOW)
+
+
+async def test_archived_sync_owner_rows_reads_nothing_and_adds_nothing(
+    db_pool: Pool, sheet: FakeSheet
+) -> None:
+    """R-G39, E-D803: archived sync_owner_rows returns right away and adds no owner row."""
+    sheet.seed(
+        "book-sheet-id",
+        "2026",
+        FIRST_DATA_ROW,
+        ["BCP S/", "01/12/2026", "ITF", Decimal("10.00"), None, None, None],
+    )
+    result = await book_owner.sync_owner_rows(db_pool.connection, sheet, ARCHIVED, NOW)
+    assert result == book_owner.OwnerSync(0, [], skipped=False)
+    assert await _rows(db_pool) == []
+
+
+async def test_not_archived_sync_owner_rows_still_reads_the_sheet(db_pool: Pool, sheet: FakeSheet) -> None:
+    """R-G39: with the flag off, sync_owner_rows still reads the sheet and records its owner row."""
+    sheet.seed(
+        "book-sheet-id",
+        "2026",
+        FIRST_DATA_ROW,
+        ["BCP S/", "01/12/2026", "ITF", Decimal("10.00"), None, None, None],
+    )
+    result = await book_owner.sync_owner_rows(db_pool.connection, sheet, BOOK, NOW)
+    assert (result.added, result.skipped) == (1, False)
+    assert [(r.origin, r.sheet_row) for r in await _rows(db_pool)] == [("owner", FIRST_DATA_ROW)]

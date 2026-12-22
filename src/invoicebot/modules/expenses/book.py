@@ -954,7 +954,8 @@ async def _correct(
             return "not_found"
         new = change.new_row(row)
         outcome: Correction = "corrected"
-        if row.state == "present":
+        # R-G39, E-D801: with the old book archived only the database row changes, as for a pending row.
+        if row.state == "present" and not book.old_book_archived:
             outcome = await _rewrite_change(tx, sheets, book, row, change, now)
         if outcome == "corrected":
             async with tx() as conn:
