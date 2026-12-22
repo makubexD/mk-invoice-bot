@@ -24,7 +24,7 @@ _RECORD = "GA-579"
 _QUESTION = "GA-580"
 _REMEMBERED = "GA-581"
 _PREFIX = "gas_lin_"
-_CHOICES = ("x", "xo", "xn", "loan", "exp", "sale", "oth", "later", "again", "ask")
+_CHOICES = ("x", "xo", "xn", "loan", "exp", "sale", "oth", "later", "skip", "again", "ask")
 _CHOICE_ARG = re.compile(rf"({'|'.join(_CHOICES)}):{reconcile.KEY_ARG.pattern}")
 _LETTERS = re.compile(r"[^\W\d_]+")
 _QUESTION_BUTTONS = (
@@ -34,6 +34,7 @@ _QUESTION_BUTTONS = (
     ("sale", "is_sale"),
     ("oth", "other_line"),
     ("later", "later"),
+    ("skip", "skip"),
 )
 _REMEMBERED_TITLES = {
     "exchange": "exchange",
@@ -159,6 +160,44 @@ def pending_question(
     return None
 
 
+def month_counts(lines: Sequence[bank_api.OpenLine], codes: Collection[str]) -> dict[tuple[int, int], int]:
+    """Return the unanswered unknown lines per ``(year, month)``, in first-appearance order (R-G45)."""
+    counts: dict[tuple[int, int], int] = {}
+    for line in _unknown_lines(lines, codes):
+        month = (line.year, line.month)
+        counts[month] = counts.get(month, 0) + 1
+    return counts
+
+
+def first_of_month(
+    lines: Sequence[bank_api.OpenLine], codes: Collection[str], year: int, month: int
+) -> bank_api.OpenLine | None:
+    """Return the first unanswered unknown line of ``(year, month)``, or None (R-G45)."""
+    return next(
+        (line for line in _unknown_lines(lines, codes) if (line.year, line.month) == (year, month)),
+        None,
+    )
+
+
+def next_in_month(
+    lines: Sequence[bank_api.OpenLine], codes: Collection[str], key: bank_api.LineKey
+) -> bank_api.OpenLine | None:
+    """Return the next unanswered unknown line of ``key``'s month, wrapping to the first (R-G45)."""
+    month_lines = [
+        line for line in _unknown_lines(lines, codes) if (line.year, line.month) == (key[1], key[2])
+    ]
+    after = False
+    for line in month_lines:
+        if after:
+            return line
+        if _key(line) == key:
+            after = True
+    for line in month_lines:
+        if _key(line) != key:
+            return line
+    return None
+
+
 def question(
     texts: Mapping[str, str],
     account: Account,
@@ -167,7 +206,7 @@ def question(
 ) -> tuple[str, str, tuple[Button, ...]]:
     """Return the GA-579 record, lines and buttons of ``open_line``'s question (R-G45, E-D741).
 
-    ``prior`` is the remembered answer and counterpart, or None for the plain question with six buttons.
+    ``prior`` is the remembered answer and counterpart, or None for the plain question with seven buttons.
     """
     line = open_line.line
     key = _key(open_line)
@@ -219,6 +258,15 @@ def parse_choice(arg: str) -> tuple[str, reconcile.DifferenceKey] | None:
     if found is None:
         return None
     return found[1], (found[2], int(found[3]), int(found[4]), int(found[5]))
+
+
+def is_open_unknown(line: bank_api.OpenLine) -> bool:
+    """Tell whether an open line is still an unanswered unknown line (R-G45, E-D797)."""
+    return _unanswered(line) and _kind_of(line) == "other"
+
+
+def _unknown_lines(lines: Sequence[bank_api.OpenLine], codes: Collection[str]) -> list[bank_api.OpenLine]:
+    return [line for line in lines if line.code in codes and is_open_unknown(line)]
 
 
 def _unanswered(line: bank_api.OpenLine) -> bool:

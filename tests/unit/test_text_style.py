@@ -218,6 +218,8 @@ _DATA_TITLES = frozenset(
         "kernel.screens: title",
         "kernel.summary: item.title",
         "modules.admin.handler: AREA_TITLES[area]",
+        # A month's name and its count of open lines, cut to fit a button.
+        "modules.expenses.screens_unknown: cut(f'{bank_api.month_name(month).capitalize()} ({count})')",
         # The phone number itself, to choose among a card's numbers.
         "modules.admin.invite_number: f'+{c.number}'",
         "modules.admin.handler: names.get(c.covered, c.covered)[:TITLE_MAX_CHARS]",

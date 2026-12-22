@@ -192,7 +192,7 @@ async def test_later_on_the_remembered_question_stores_later(db_pool: Pool, tmp_
 
     asked = await chat.press("gas_pend")
 
-    assert [(button.id, button.title) for button in asked[1].buttons] == [
+    assert [(button.id, button.title) for button in asked[-1].buttons] == [
         ("gas_lin_again:BA-PEN:2026-11:1", "Préstamo de socio"),
         ("gas_lin_ask:BA-PEN:2026-11:1", "Otra cosa"),
         ("gas_lin_later:BA-PEN:2026-11:1", "Después"),
@@ -288,6 +288,7 @@ async def test_ask_on_the_loan_question_shows_the_plain_question_and_drops_the_n
         "gas_lin_sale:BA-PEN:2026-11:1",
         "gas_lin_oth:BA-PEN:2026-11:1",
         "gas_lin_later:BA-PEN:2026-11:1",
+        "gas_lin_skip:BA-PEN:2026-11:1",
     ]
     typed = await chat.send("Ana")
 
@@ -454,8 +455,8 @@ async def test_again_with_nothing_remembered_replies_ga_571(db_pool: Pool, tmp_p
     assert await _rows(db_pool) == []
 
 
-async def test_ask_sends_the_same_line_question_with_six_buttons(db_pool: Pool, tmp_path: Path) -> None:
-    """R-G45: ask replies the plain GA-580 question of the same line with its six buttons."""
+async def test_ask_sends_the_same_line_question_with_seven_buttons(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G45: ask replies the plain GA-580 question of the same line with its seven buttons."""
     sheet, folders = FakeSheet(), FakeFolders("root")
     chat = _chat(db_pool, tmp_path, sheet=sheet, folders=folders)
     await _matched(
@@ -478,6 +479,7 @@ async def test_ask_sends_the_same_line_question_with_six_buttons(db_pool: Pool, 
         "gas_lin_sale:BA-PEN:2026-11:1",
         "gas_lin_oth:BA-PEN:2026-11:1",
         "gas_lin_later:BA-PEN:2026-11:1",
+        "gas_lin_skip:BA-PEN:2026-11:1",
     ]
     assert await _line(db_pool) == (None, None, None, False)
     assert await _rows(db_pool) == []
