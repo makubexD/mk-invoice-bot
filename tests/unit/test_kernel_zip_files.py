@@ -95,6 +95,13 @@ def test_unpack_pdf_over_cap_has_no_data_and_is_too_big_while_others_keep_theirs
     ]
 
 
+def test_unpack_pdfs_over_the_total_budget_are_too_big() -> None:
+    """R-G55: PDFs that each fit the cap but together pass two caps give Unopened.TOO_BIG."""
+    data = _zip([(f"{index}.pdf", b"%PDF-1.7" + bytes([index]) * 10) for index in range(3)])
+    assert unpack(data, _limits(pdf=20)) is Unopened.TOO_BIG
+    assert isinstance(unpack(data, _limits(pdf=40)), list)
+
+
 def test_unpack_empty_zip_gives_empty_list() -> None:
     """R-G55: an empty zip gives no entries."""
     assert unpack(_zip([]), _limits()) == []

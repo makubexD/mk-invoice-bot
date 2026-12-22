@@ -37,6 +37,11 @@ The locked set is audited by `pip-audit` on every pull request and push to `main
 (`.github/workflows/dependency-audit.yml`, also run by hand from the Actions tab). GitHub turns a scheduled workflow off
 after 60 days without repository activity on a public repository.
 
+Pillow 13.0.0 has GHSA-rr9w-vmjp-9cg9 (`ImageMath` divide of INT32_MIN by -1 crashes the process) with no fixed release
+(audit 2026-12-22). CI ignores it (`ci.yml`, `dependency-audit.yml`). Nothing under `src/` uses `ImageMath`, and the only
+`Image.open` (`modules/exports/images.py`) takes a fixed set of formats. Remove both `--ignore-vuln` flags when Pillow ships a
+fix, and recheck if `ImageMath` is ever used.
+
 ## Dependency updates not yet applied
 
 Checked 2026-12-14. `pip-audit` and OSV report nothing for the locked set, but neither sees the native code
