@@ -315,10 +315,9 @@ async def _pdf_row(
     text = await check.reader.read(pdf.file)
     if not text.text:
         return _pdf_unreadable_row(mail, pdf, "text")
-    number = pdf_invoice.guia_number(text.text)
-    if number is not None:
-        return _Guia(pdf, number)
-    found = pdf_invoice.read_invoice(text.text, check.buyer_ruc, today)
+    found = pdf_invoice.read_pdf(text.text, check.buyer_ruc, today)
+    if isinstance(found, pdf_invoice.PdfGuia):
+        return _Guia(pdf, found.number)
     if isinstance(found, pdf_invoice.PdfUnreadable):
         return _pdf_unreadable_row(mail, pdf, found.field)
     invoice = _Invoice(found.kind, found.doc, found.issuer, found.total, found.currency)
