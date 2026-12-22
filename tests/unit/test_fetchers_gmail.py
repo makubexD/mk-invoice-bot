@@ -36,9 +36,14 @@ class FakeTokens:
 
 
 @contextlib.asynccontextmanager
-async def _make_mailbox(handler: Handler) -> AsyncIterator[GmailMailbox]:
+async def _make_mailbox(handler: Handler, delays: list[float] | None = None) -> AsyncIterator[GmailMailbox]:
+    recorded = delays if delays is not None else []
+
+    async def sleep(delay: float) -> None:
+        recorded.append(delay)
+
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        yield GmailMailbox(http, FakeTokens(), ACCOUNT, TIMEOUT_S, MAX_MESSAGE_BYTES)
+        yield GmailMailbox(http, FakeTokens(), ACCOUNT, TIMEOUT_S, MAX_MESSAGE_BYTES, sleep=sleep)
 
 
 def _part(name: str, attachment_id: str, size: int) -> dict[str, object]:
@@ -325,3 +330,151 @@ async def test_search_returns_the_sender_and_the_decoded_subject() -> None:
         [message] = await mailbox.search("F001-123", 10)
 
     assert (message.sender, message.subject) == ("Someone <someone@example.com>", "Facturación")
+
+
+async def test_search_retries_a_transient_metadata_failure() -> None:
+    """R-6.4: a metadata GET answering a rate limit twice is retried until it succeeds."""
+    metadata_calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == MESSAGES_PATH:
+            return httpx.Response(200, json={"messages": [{"id": "msg_1"}]})
+        metadata_calls.append(request)
+        if len(metadata_calls) <= 2:
+            return _rate_limit_response()
+        return httpx.Response(200, json={"id": "msg_1", "internalDate": INTERNAL_DATE_MS})
+
+    delays: list[float] = []
+    async with _make_mailbox(handler, delays) as mailbox:
+        messages = await mailbox.search("F001-123", 10)
+
+    assert messages == [MailMessage(id="msg_1", received_at=RECEIVED_AT)]
+    assert len(metadata_calls) == 3
+    assert delays == [1.0, 2.0]
+
+
+async def test_search_stops_retrying_a_429_after_three_attempts() -> None:
+    """R-6.4: a metadata GET that always answers 429 raises MailboxError after three attempts."""
+    metadata_calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == MESSAGES_PATH:
+            return httpx.Response(200, json={"messages": [{"id": "msg_1"}]})
+        metadata_calls.append(request)
+        return httpx.Response(429)
+
+    delays: list[float] = []
+    async with _make_mailbox(handler, delays) as mailbox:
+        with pytest.raises(MailboxError) as raised:
+            await mailbox.search("F001-123", 10)
+
+    assert isinstance(raised.value.__cause__, GoogleTransient)
+    assert len(metadata_calls) == 3
+    assert delays == [1.0, 2.0]
+
+
+async def test_search_does_not_retry_a_404() -> None:
+    """R-6.4: a 404 metadata GET is final: one request and no sleep."""
+    metadata_calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == MESSAGES_PATH:
+            return httpx.Response(200, json={"messages": [{"id": "msg_1"}]})
+        metadata_calls.append(request)
+        return httpx.Response(404)
+
+    delays: list[float] = []
+    async with _make_mailbox(handler, delays) as mailbox:
+        with pytest.raises(MailboxError) as raised:
+            await mailbox.search("F001-123", 10)
+
+    assert isinstance(raised.value.__cause__, GoogleError)
+    assert not isinstance(raised.value.__cause__, GoogleTransient)
+    assert len(metadata_calls) == 1
+    assert delays == []
+
+
+async def test_attachments_retries_a_503_on_the_full_message_read() -> None:
+    """R-6.4: a full-message read answering 503 once is retried and returns the attachments."""
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if len(calls) == 1:
+            return httpx.Response(503)
+        return httpx.Response(
+            200,
+            json={"payload": {"parts": [_part("factura.xml", "att_1", 123)]}},
+        )
+
+    delays: list[float] = []
+    async with _make_mailbox(handler, delays) as mailbox:
+        attachments = await mailbox.attachments("msg_1")
+
+    assert attachments == [MailAttachment(id="att_1", name="factura.xml", size=123)]
+    assert len(calls) == 2
+    assert delays == [1.0]
+
+
+async def test_search_retries_a_429_on_the_list_request() -> None:
+    """R-6.4: a list request answering 429 once is retried and returns the messages."""
+    list_calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == MESSAGES_PATH:
+            list_calls.append(request)
+            if len(list_calls) == 1:
+                return httpx.Response(429)
+            return httpx.Response(200, json={"messages": [{"id": "msg_1"}]})
+        return httpx.Response(200, json={"id": "msg_1", "internalDate": INTERNAL_DATE_MS})
+
+    delays: list[float] = []
+    async with _make_mailbox(handler, delays) as mailbox:
+        messages = await mailbox.search("F001-123", 10)
+
+    assert messages == [MailMessage(id="msg_1", received_at=RECEIVED_AT)]
+    assert len(list_calls) == 2
+    assert delays == [1.0]
+
+
+async def test_download_retries_a_503_on_the_attachment_read() -> None:
+    """R-6.4: an attachment read answering 503 once is retried and returns the attachment bytes."""
+    content = b"%PDF-1.7 synthetic"
+    encoded = base64.urlsafe_b64encode(content).decode().rstrip("=")
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if len(calls) == 1:
+            return httpx.Response(503)
+        return httpx.Response(200, json={"data": encoded, "size": len(content)})
+
+    delays: list[float] = []
+    async with _make_mailbox(handler, delays) as mailbox:
+        data = await mailbox.download("msg_1", "att_1", max_bytes=100)
+
+    assert data == content
+    assert len(calls) == 2
+    assert delays == [1.0]
+
+
+async def test_attachments_retries_a_streamed_403_rate_limit_once() -> None:
+    """R-6.4: a streamed 403 rate limit on the full-message read is retried and returns the attachments."""
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if len(calls) == 1:
+            return _rate_limit_response()
+        return httpx.Response(
+            200,
+            json={"payload": {"parts": [_part("factura.xml", "att_1", 123)]}},
+        )
+
+    delays: list[float] = []
+    async with _make_mailbox(handler, delays) as mailbox:
+        attachments = await mailbox.attachments("msg_1")
+
+    assert attachments == [MailAttachment(id="att_1", name="factura.xml", size=123)]
+    assert len(calls) == 2
+    assert delays == [1.0]

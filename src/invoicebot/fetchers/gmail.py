@@ -9,12 +9,13 @@ never a URL, a path, a body or the search term (R-9.16).
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import contextlib
 import json
 import re
 import urllib.parse
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
 from email.errors import HeaderParseError
 from email.header import decode_header, make_header
@@ -24,7 +25,12 @@ import httpx
 from invoicebot.fetchers.base import MailboxError
 from invoicebot.fetchers.graph_mail import MailAttachment, MailMessage
 from invoicebot.sinks.base import TokenSource
-from invoicebot.sinks.google_api import GoogleError, auth_headers, raise_google_error
+from invoicebot.sinks.google_api import (
+    GoogleError,
+    GoogleTransient,
+    auth_headers,
+    raise_google_error,
+)
 
 #: The Gmail endpoint; the only host this client talks to (D135).
 GMAIL_URL = "https://gmail.googleapis.com/gmail/v1/users/me"
@@ -50,6 +56,12 @@ _FULL_FORMAT = "full"
 
 #: How much of a failed response's body is read to see a rate-limit reason (R-6.4).
 _ERROR_BODY_MAX_BYTES = 64 * 1024
+
+#: How many times one Gmail request is tried when Google reports a transient failure (R-6.4).
+_TRANSIENT_ATTEMPTS = 3
+
+#: Seconds before the first retry; each later retry waits twice as long (R-6.4).
+_TRANSIENT_BASE_DELAY_S = 1.0
 
 
 def _encoded_id(value: str) -> str:
@@ -255,7 +267,8 @@ class _BodyTooLarge(Exception):
 class GmailMailbox:
     """One Google account's mailbox, over Gmail and an injected client (R-5.2, D135).
 
-    Long-lived: one instance per account the inbox fetcher reads.
+    Long-lived: one instance per account the inbox fetcher reads. Transient
+    Google failures are retried with exponential backoff (R-6.4).
     """
 
     def __init__(
@@ -265,12 +278,31 @@ class GmailMailbox:
         account: str,
         timeout_s: float,
         max_message_bytes: int,
+        *,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._http = http
         self._tokens = tokens
         self._account = account
         self._timeout_s = timeout_s
         self._max_message_bytes = max_message_bytes
+        self._sleep = sleep
+
+    async def _retrying[T](self, attempt: Callable[[], Awaitable[T]]) -> T:
+        """Await ``attempt``, retrying a transient Google failure with exponential backoff (R-6.4).
+
+        The first try runs at once; before retry ``n`` (1-based) it sleeps
+        :data:`_TRANSIENT_BASE_DELAY_S` times ``2 ** (n - 1)`` seconds.
+
+        Raises:
+            GoogleTransient: the last attempt failed transiently.
+        """
+        for retry in range(1, _TRANSIENT_ATTEMPTS):
+            try:
+                return await attempt()
+            except GoogleTransient:
+                await self._sleep(_TRANSIENT_BASE_DELAY_S * 2 ** (retry - 1))
+        return await attempt()
 
     async def search(self, term: str, top: int) -> list[MailMessage]:
         """Return the ``top`` newest messages with attachments matching ``term`` (R-5.2).
@@ -285,13 +317,18 @@ class GmailMailbox:
         async with _mailbox_errors():
             clean = term.replace('"', "").replace("\\", "")
             headers = auth_headers(await self._tokens.token())
-            response = await self._http.get(
-                f"{GMAIL_URL}/messages",
-                params={"q": _QUERY.format(term=clean), "maxResults": str(top)},
-                headers=headers,
-                timeout=self._timeout_s,
-            )
-            raise_google_error(response, self._account)
+
+            async def _list() -> httpx.Response:
+                response = await self._http.get(
+                    f"{GMAIL_URL}/messages",
+                    params={"q": _QUERY.format(term=clean), "maxResults": str(top)},
+                    headers=headers,
+                    timeout=self._timeout_s,
+                )
+                raise_google_error(response, self._account)
+                return response
+
+            response = await self._retrying(_list)
             messages = [await self._message(hit, headers) for hit in _hits(_json_dict(response))]
             return sorted(messages, key=lambda message: message.received_at, reverse=True)
 
@@ -370,23 +407,29 @@ class GmailMailbox:
     ) -> bytes:
         """Stream the GET response and return its body, refusing one over ``cap`` bytes.
 
+        A transient Google failure retries the whole request (R-6.4).
+
         Raises:
             GoogleError: Gmail answers with an error.
             _BodyTooLarge: the received body passed ``cap`` bytes.
         """
-        chunks: list[bytes] = []
-        total = 0
-        async with self._http.stream(
-            "GET", url, params=params, headers=headers, timeout=self._timeout_s
-        ) as response:
-            if not response.is_success:
-                raise_google_error(await _read_error(response), self._account)
-            async for chunk in response.aiter_bytes():
-                total += len(chunk)
-                if total > cap:
-                    raise _BodyTooLarge()
-                chunks.append(chunk)
-        return b"".join(chunks)
+
+        async def _attempt() -> bytes:
+            chunks: list[bytes] = []
+            total = 0
+            async with self._http.stream(
+                "GET", url, params=params, headers=headers, timeout=self._timeout_s
+            ) as response:
+                if not response.is_success:
+                    raise_google_error(await _read_error(response), self._account)
+                async for chunk in response.aiter_bytes():
+                    total += len(chunk)
+                    if total > cap:
+                        raise _BodyTooLarge()
+                    chunks.append(chunk)
+            return b"".join(chunks)
+
+        return await self._retrying(_attempt)
 
     async def _message(self, item: object, headers: dict[str, str]) -> MailMessage:
         """Return one list hit with its arrival time, asking for metadata only.
@@ -398,14 +441,18 @@ class GmailMailbox:
             raise GoogleError()
         message_id = _string(item.get("id"))
         message_path = _encoded_id(message_id)
-        response = await self._http.get(
-            f"{GMAIL_URL}/messages/{message_path}",
-            params={"format": _METADATA_FORMAT},
-            headers=headers,
-            timeout=self._timeout_s,
-        )
-        raise_google_error(response, self._account)
-        body = _json_dict(response)
+
+        async def _fetch() -> httpx.Response:
+            response = await self._http.get(
+                f"{GMAIL_URL}/messages/{message_path}",
+                params={"format": _METADATA_FORMAT},
+                headers=headers,
+                timeout=self._timeout_s,
+            )
+            raise_google_error(response, self._account)
+            return response
+
+        body = _json_dict(await self._retrying(_fetch))
         return MailMessage(
             id=message_id,
             received_at=_received_at(body),
