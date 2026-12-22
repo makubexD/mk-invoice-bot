@@ -1351,3 +1351,27 @@ Found in the follow-up to the partner desk (PR #664). Nothing is built for these
 
 - **Blocks:** nothing.
 - **Source:** brief 1221-1325 (partner follow-ups).
+
+### 87. Mailbox filing: a linked bot row is read by the bot as deleted
+
+The mailbox-filing tool links an invoice to a pending bank row by writing the document numbers into column C. When that row belongs to a bot expense, the concept goes from `(14_Grifo Sur) -- FACTURA PENDIENTE` to `(14_Grifo Sur) -- FE07-35196`. A test with the real expense sync (`tests/integration/test_expenses_book_owner.py`) shows the sync does not revert it. It reads the changed concept as the owner's edit: the bot row becomes `gone` (the bot then tells the person who owns that expense that its row was removed), and the sheet row becomes an owner row. Nothing is written back and the sheet keeps the linked concept. The expense itself still says the invoice is missing.
+
+```
+Today (and A): the tool links the row; at the next sync
+Bot:   El libro ya no tiene la fila de (14_Grifo Sur). (the row is "gone")
+       (the expense still says FACTURA PENDIENTE)
+
+B: the tool does not link a row that a bot expense owns
+Tool:  skipped: needs human: bot expense row
+       (the invoice is filed by the bot's own flow, as today)
+
+C: after the link the bot is told which expense got its invoice
+       (the expense becomes invoiced, the row stays present)
+```
+
+| Options                                                                                                                                                                                                                               | Recommended and why                                                                                                         |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| A. As today: the row goes `gone` and the sheet row is an owner row / B. The tool skips pending rows that belong to a bot expense / C. The tool also updates the expense (a bigger change, the tool would touch the expenses database) | B: it is small and keeps the book and the expense saying the same thing. C is the right end state but needs its own design. |
+
+- **Blocks:** the live batch of the mailbox filing link, for rows of bot expenses.
+- **Source:** brief 1221-2126 (item 6 of the PENDIENTE link follow-ups, PR #677).
