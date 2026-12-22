@@ -178,7 +178,7 @@ async def next_free_row(sheets: SheetValues, book: BookSettings) -> int:
     return book.first_row + (used[-1] + 1 if used else 0)
 
 
-async def _mark_present(tx: Tx, row: BookRow, now: datetime, *, concept: str, sheet_row: int) -> None:
+async def _mark_present(tx: Tx, row: BookRow, now: datetime, *, concept: str, sheet_row: int | None) -> None:
     async with tx() as conn:
         await conn.execute(
             "UPDATE expenses_book_rows SET state = 'present', concept = %s, synced_at = %s WHERE id = %s",
@@ -303,11 +303,20 @@ async def append_pending(tx: Tx, sheets: SheetValues, book: BookSettings, now: d
     A row stores its chosen sheet row, with an audit marker, before the write, and a second marker right after
     it, so the next run can tell a write that never landed (retried) from one the sheet then changed (held,
     never appended again, listed in ``held``). A write that is not read back as written stops the run.
-    ``StorageUnavailable`` stops it too, keeping what was committed.
+    ``StorageUnavailable`` stops it too, keeping what was committed. With ``old_book_archived`` each pending
+    row is marked present with no ``sheet_row`` and the sheet is not touched (R-G39, E-D801).
     """
     written: list[int] = []
     held: list[int] = []
     async with book_guard(tx):
+        # R-G39, E-D801: the old book is not written; the database stays the truth.
+        if book.old_book_archived:
+            for row_id in await _pending(tx):
+                row = await _fresh(tx, row_id, "pending")
+                if row is None:
+                    continue
+                await _mark_present(tx, row, now, concept=row.concept, sheet_row=None)
+            return AppendResult([], stopped=False, held=[])
         for row_id in await _pending(tx):
             row = await _fresh(tx, row_id, "pending")
             if row is None:
@@ -407,7 +416,9 @@ async def rewrite_expense(
     """Rewrite column C of the expense's present rows whose concept is no longer the target (R-G16).
 
     A row is rewritten only where it is uniquely found; one that is gone or ambiguous is reported, never
-    guessed. ``StorageUnavailable`` stops the run, and the next run retries the row.
+    guessed. ``StorageUnavailable`` stops the run, and the next run retries the row. With
+    ``old_book_archived`` the concept changes only in the database and nothing is written or reported
+    (R-G39, E-D801).
     """
     result = RewriteResult([], [], [])
     async with book_guard(tx):
@@ -418,6 +429,9 @@ async def rewrite_expense(
             async with tx() as conn:
                 target = await target_concept(conn, row)
             if row.concept == target:
+                continue
+            if book.old_book_archived:  # R-G39, E-D801: the concept lives in the database, not the sheet.
+                await _mark_rewritten(tx, row, target, now)
                 continue
             written, found = await _rewrite_one(tx, sheets, book, row, target, now)
             if written is not None:
@@ -439,8 +453,15 @@ async def rewrite_expense(
 async def rewrite_at(
     tx: Tx, sheets: SheetValues, book: BookSettings, book_row_id: int, sheet_row: int, now: datetime
 ) -> bool:
-    """Rewrite the row at ``sheet_row``, the owner's pick among matches; False if it no longer fits."""
+    """Rewrite the row at ``sheet_row``, the owner's pick among matches; False if it no longer fits.
+
+    With ``old_book_archived`` there is no sheet to pick from, so it returns False without touching the
+    sheet (R-G39, E-D801).
+    """
     async with book_guard(tx):
+        # R-G39, E-D801: the old book is not written, so no sheet row is rewritten.
+        if book.old_book_archived:
+            return False
         row = await _fresh(tx, book_row_id, "present")
         if row is None:
             return False
