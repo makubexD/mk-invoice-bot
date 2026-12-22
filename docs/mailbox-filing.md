@@ -153,21 +153,26 @@ date from 45 days before the mail date up to the mail date, and columns H to K e
 
 Each outcome's action is `filed`, `would-file` (dry run), `skipped`, `refused` or `failed`, with a reason:
 
-| Reason          | Action    | Meaning                                                                                                            |
-| --------------- | --------- | ------------------------------------------------------------------------------------------------------------------ |
-| `ok`            | `filed`   | The file (and its book row when planned) was written.                                                              |
-| `no book row`   | `filed`   | The PDF was written; the invoice's book row was skipped for lack of data or account.                               |
-| `already filed` | `skipped` | A done log row already exists for that message, kind and name; filing is idempotent.                               |
-| `exists`        | `skipped` | A file of that name is already in the target folder and is not in the log; it is never adopted.                    |
-| `interrupted`   | `skipped` | An `intent` row from a crash is still live for that file; it stays blocked until a person looks.                   |
-| `changed`       | `refused` | The fresh `ok` rows differ in (kind, folder, name) from the run's stored `ok` rows; the message is refused whole.  |
-| `unknown`       | `refused` | The run has no stored `ok` row for that message; it is not what the owner approved.                                |
-| `gone`          | `refused` | The message is no longer found in the mailbox, including one older than the search window.                         |
-| `unreadable`    | `refused` | The message could not be read.                                                                                     |
-| `failed`        | `failed`  | A Drive, Sheets or Mail call failed for that item; the batch goes on and the command exits 1.                      |
-| `edited`        | `skipped` | Undo only: the book row was changed after filing, so it is not cleared.                                            |
-| `other folder`  | `skipped` | Undo only: the row's folder differs from the folder the dry run planned for that message; the file is not trashed. |
-| `other book`    | `skipped` | Undo only: the row's book or tab differs from the configured ones; the book row is not cleared.                    |
+| Reason                    | Action    | Meaning                                                                                                                                 |
+| ------------------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `ok`                      | `filed`   | The file (and its book row when planned) was written.                                                                                   |
+| `read from pdf`           | `filed`   | Dry run: an invoice PDF with no XML was read from its text and is `ok`; the issuer, doc, total and currency were read.                  |
+| `guia of invoice`         | `filed`   | Dry run: a guía PDF with exactly one invoice in its mail is `ok` and is filed beside it; its number goes on the invoice's book concept. |
+| `pdf unreadable: <field>` | `skipped` | Dry run `needs-human`: an unpaired PDF's text lacks `number`, `total`, `currency`, `issuer`, `buyer` or `text`; nothing is filed.       |
+| `guia: several invoices`  | `skipped` | Dry run `needs-human`: a guía PDF in a mail with several invoices; nothing is filed.                                                    |
+| `guia: no invoice`        | `skipped` | Dry run `needs-human`: a guía PDF in a mail with no invoice; nothing is filed.                                                          |
+| `no book row`             | `filed`   | The PDF was written; the invoice's book row was skipped for lack of data or account.                                                    |
+| `already filed`           | `skipped` | A done log row already exists for that message, kind and name; filing is idempotent.                                                    |
+| `exists`                  | `skipped` | A file of that name is already in the target folder and is not in the log; it is never adopted.                                         |
+| `interrupted`             | `skipped` | An `intent` row from a crash is still live for that file; it stays blocked until a person looks.                                        |
+| `changed`                 | `refused` | The fresh `ok` rows differ in (kind, folder, name) from the run's stored `ok` rows; the message is refused whole.                       |
+| `unknown`                 | `refused` | The run has no stored `ok` row for that message; it is not what the owner approved.                                                     |
+| `gone`                    | `refused` | The message is no longer found in the mailbox, including one older than the search window.                                              |
+| `unreadable`              | `refused` | The message could not be read.                                                                                                          |
+| `failed`                  | `failed`  | A Drive, Sheets or Mail call failed for that item; the batch goes on and the command exits 1.                                           |
+| `edited`                  | `skipped` | Undo only: the book row was changed after filing, so it is not cleared.                                                                 |
+| `other folder`            | `skipped` | Undo only: the row's folder differs from the folder the dry run planned for that message; the file is not trashed.                      |
+| `other book`              | `skipped` | Undo only: the row's book or tab differs from the configured ones; the book row is not cleared.                                         |
 
 ### Recovery after a crash or a `failed` outcome
 

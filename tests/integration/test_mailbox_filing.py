@@ -190,9 +190,13 @@ def _target(folders: FakeFolders, sheet: FakeSheet) -> FilingTarget:
     )
 
 
-def _source(mailbox: _FakeMailbox, reader: _FakeReader) -> MailSource:
+def _source(mailbox: _FakeMailbox, reader: _FakeReader, *, buyer_ruc: str = _RUC) -> MailSource:
     return MailSource(
-        mailbox=mailbox, reader=reader, statement_rule=_statement_rule, buyer_ruc=_RUC, today=_TODAY
+        mailbox=mailbox,
+        reader=reader,
+        statement_rule=_statement_rule,
+        buyer_ruc=buyer_ruc,
+        today=_TODAY,
     )
 
 
@@ -299,14 +303,21 @@ class _BrokenMailbox(_FakeMailbox):
         return await super().attachments(message_id)
 
 
-async def _scan(pool: Pool, run_id: uuid.UUID, mailbox: _FakeMailbox, reader: _FakeReader) -> None:
+async def _scan(
+    pool: Pool,
+    run_id: uuid.UUID,
+    mailbox: _FakeMailbox,
+    reader: _FakeReader,
+    *,
+    buyer_ruc: str = _RUC,
+) -> None:
     async with pool.connection() as conn, conn.transaction():
         await scan(
             mailbox,
             reader,
             conn,
             ReportTarget(sink=_Sink(), csv_folder="csv-folder", escape=lambda cell: cell),
-            run=Run(since=_SINCE, run_id=run_id, buyer_ruc=_RUC, today=_TODAY),
+            run=Run(since=_SINCE, run_id=run_id, buyer_ruc=buyer_ruc, today=_TODAY),
             statement_rule=_statement_rule,
         )
 
@@ -454,6 +465,108 @@ async def test_apply_files_pdf_under_invoices_and_appends_one_book_row(db_pool: 
     ]
     items = await folders.children(folder_id)
     assert [(item.name, item.id) for item in items] == [(_FILE_NAME, file_row[4])]
+
+
+_PDF_OWNER_RUC = "20000000002"
+_PDF_INVOICE_TEXT = (
+    f"FACTURA ELECTRÓNICA F001-1\nRUC 20000000001\nCliente RUC {_PDF_OWNER_RUC}\nTotal: S/ 120.00"
+)
+_PDF_GUIA_TEXT = f"GUÍA DE REMISIÓN ELECTRÓNICA EG01-0000005\nRUC {_PDF_OWNER_RUC}"
+
+
+async def test_apply_files_pdf_invoice_and_guia_from_pdf_text_and_books_one_row(
+    db_pool: Pool,
+) -> None:
+    """R-9.16: a PDF-only invoice and its guía file together, book one row naming both and undo both."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox(
+        [
+            (
+                _Message("m-pdf", _RECEIVED, _SENDER),
+                (
+                    _SentFile("p1", "factura.pdf", _pdf("invoice")),
+                    _SentFile("p2", "guia.pdf", _pdf("guia")),
+                ),
+            )
+        ]
+    )
+    reader = _FakeReader(
+        {
+            _pdf("invoice"): FileText(_PDF_INVOICE_TEXT),
+            _pdf("guia"): FileText(_PDF_GUIA_TEXT),
+        }
+    )
+    await _scan(db_pool, run_id, mailbox, reader, buyer_ruc=_PDF_OWNER_RUC)
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+    sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, ["existing row"])
+
+    outcomes = await file_batch(
+        db_pool,
+        _source(mailbox, reader, buyer_ruc=_PDF_OWNER_RUC),
+        _target(folders, sheet),
+        _run(run_id, batch_id, ["m-pdf"], apply=True),
+    )
+
+    assert outcomes == [Outcome("m-pdf", "filed", "ok"), Outcome("m-pdf", "filed", "ok")]
+    folder_id = await _drive_folder_id(folders, "Empresa/Facturas/2026")
+    assert folders.files_in(folder_id) == {
+        "Factura_F001-1.pdf": _pdf("invoice"),
+        "Guia_EG01-5.pdf": _pdf("guia"),
+    }
+    assert len(sheet.writes) == 1
+    spreadsheet_id, tab, row, first_col, values = sheet.writes[0]
+    assert (spreadsheet_id, tab, row, first_col) == (_BOOK.spreadsheet_id, _BOOK.tab, 8, "A")
+    assert list(values) == [
+        "BCP S/",
+        "04/11/2026",
+        "(20000000001) -- F001-1, EG01-5",
+        None,
+        Decimal("120.00"),
+        None,
+        None,
+    ]
+    rows = await _log_rows(db_pool, batch_id)
+    assert sorted(log_row[1] for log_row in rows) == ["book", "file", "file"]
+    assert sorted(log_row[3] for log_row in rows if log_row[1] == "file") == [
+        "Factura_F001-1.pdf",
+        "Guia_EG01-5.pdf",
+    ]
+    assert all(log_row[9] == "done" for log_row in rows)
+    book_row = next(log_row for log_row in rows if log_row[1] == "book")
+    file_ids = sorted(log_row[4] for log_row in rows if log_row[1] == "file")
+    assert sorted(folders.trashed) == []
+    assert await sheet.read(_BOOK.spreadsheet_id, _BOOK.tab, 8, 8, "A", "G") == [
+        [
+            "BCP S/",
+            "04/11/2026",
+            "(20000000001) -- F001-1, EG01-5",
+            None,
+            Decimal("120.00"),
+            None,
+            None,
+        ]
+    ]
+
+    undo_outcomes = await undo_batch(db_pool, _undo_target(folders, sheet), batch_id=batch_id, apply=True)
+
+    assert undo_outcomes == [
+        UndoOutcome("m-pdf", "file", "undone", "ok"),
+        UndoOutcome("m-pdf", "book", "undone", "ok"),
+        UndoOutcome("m-pdf", "file", "undone", "ok"),
+    ]
+    assert sorted(folders.trashed) == file_ids
+    assert await sheet.read(_BOOK.spreadsheet_id, _BOOK.tab, book_row[7], book_row[7], "A", "G") == [
+        [None, None, None, None, None, None, None]
+    ]
+    done_rows = await _log_done_rows(db_pool, batch_id)
+    assert [(kind, state) for kind, state, _ in done_rows] == [
+        ("file", "undone"),
+        ("book", "undone"),
+        ("file", "undone"),
+    ]
+    assert all(undone_at is not None for _, _, undone_at in done_rows)
 
 
 async def test_apply_twice_files_once_books_once_and_skips_already_filed(db_pool: Pool) -> None:
