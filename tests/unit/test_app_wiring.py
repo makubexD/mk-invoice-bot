@@ -361,7 +361,7 @@ def test_sunat_validation_off_registers_the_skipping_recheck_step(tmp_path: Path
     """D125: with validation off the recheck step is registered and only skips, so no recheck job fails."""
     cfg = _sunat_config(tmp_path, enabled=False)
 
-    handlers = _validation_handlers(cfg, cast(Any, None), cast(Any, None), None)
+    handlers = _validation_handlers(cfg, cast(Any, None), cast(Any, None), None, None)
 
     assert set(handlers) == {VALIDATE_STEP, SUNAT_RECHECK_STEP}
     assert handlers[SUNAT_RECHECK_STEP] is skip_recheck
@@ -376,7 +376,7 @@ def test_sunat_validation_on_with_secrets_registers_the_recheck_step(tmp_path: P
 
     assert secrets is not None
     assert secrets.enabled
-    handlers = _validation_handlers(cfg, cast(Any, None), cast(Any, None), secrets)
+    handlers = _validation_handlers(cfg, cast(Any, None), cast(Any, None), secrets, None)
     assert set(handlers) == {VALIDATE_STEP, SUNAT_RECHECK_STEP}
 
 

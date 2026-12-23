@@ -664,7 +664,7 @@ class _Started:
     guarded_http: httpx.AsyncClient
     probe_http: httpx.AsyncClient
     # The apiperu check of received receipts, only for capture's own jobs (R-4.4).
-    validator: Validator | None = None
+    validator: Validator | None
 
 
 def _job_handlers(started: _Started) -> dict[str, Handler]:
@@ -1352,7 +1352,7 @@ def _view_handlers(steps: _ViewSteps, view: Config) -> dict[str, Handler]:
         ROUTE_STEP: make_route_handler(pool, view, steps.directory, compile_rules(view.routing)),
         FETCH_STEP: make_fetch_handler(pool, view, steps.directory, {}, data_dir),
         ATTACH_STEP: make_attach_handler(pool, view, steps.sources, data_dir, view.limits.media),
-        **_validation_handlers(view, pool, steps.http, steps.sunat_secrets),
+        **_validation_handlers(view, pool, steps.http, steps.sunat_secrets, None),
     }
 
 
@@ -1373,7 +1373,7 @@ def _validation_handlers(
     pool: Pool,
     http: httpx.AsyncClient,
     secrets: Secrets | None,
-    validator: Validator | None = None,
+    validator: Validator | None,
 ) -> dict[str, Handler]:
     """Return the validation handlers for both steps: the validez API, else apiperu, else none.
 

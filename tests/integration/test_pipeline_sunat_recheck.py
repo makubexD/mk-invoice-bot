@@ -434,7 +434,7 @@ async def test_validation_off_skips_a_queued_recheck(
     profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
     cfg = _config(profile_id)
     invoice_id = await _fetching_invoice(db_pool, profile_id, _reading(await _today(db_pool)), rechecks=0)
-    handler = _validation_handlers(cfg, db_pool, cast(Any, None), None)[SUNAT_RECHECK_STEP]
+    handler = _validation_handlers(cfg, db_pool, cast(Any, None), None, None)[SUNAT_RECHECK_STEP]
 
     await handler(_job(1, invoice_id))
 
