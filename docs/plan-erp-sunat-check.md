@@ -4,7 +4,7 @@ When a photo's reading reaches validation, ask SUNAT (through `mk_sunat.validate
 document exists (D243). If it does, the six values sent are confirmed. In every other case the flow goes on as it does
 today.
 
-**Waits for:** a `mk-sunat-api` release with `validate_document` (merged there, not yet tagged).
+**Uses:** `mk-sunat-api` v0.4.0, released 2026-12-23, which has `validate_document`.
 
 ## Owner answers, 2026-12-23
 
