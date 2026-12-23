@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -16,6 +17,7 @@ from invoicebot.config.models import MediaMaxBytes
 from invoicebot.fetchers.base import FetchInvoice, FetchReason, MailboxError
 from invoicebot.fetchers.email_inbox import SEARCH_TOP, EmailInboxFetcher
 from invoicebot.fetchers.graph_mail import MailAttachment, MailMessage
+from invoicebot.kernel.files import FileText, MediaFile
 
 # From tests/synthetic_rucs.txt.
 SYNTHETIC_RUC = "20000000001"
@@ -96,6 +98,18 @@ class FakeMailbox:
         if len(data) > max_bytes:
             raise ValueError("the attachment is over the limit")
         return data
+
+
+class FakeReader:
+    """Returns one text for every file and records the files it was given."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.files: list[MediaFile] = []
+
+    async def read(self, file: MediaFile) -> FileText:
+        self.files.append(file)
+        return FileText(self.text)
 
 
 def _invoice(numero: str = NUMERO) -> FetchInvoice:
@@ -443,3 +457,73 @@ async def test_fetch_reports_an_xml_over_the_limit_at_download_as_invalid(tmp_pa
 
     assert result.reason is FetchReason.XML_INVALID
     assert result.files == ()
+
+
+async def test_fetch_pdf_only_with_serie_numero_and_ruc_is_ok(tmp_path: Path) -> None:
+    """R-5.2: without an XML required, a PDF naming the invoice and RUC is OK with one pdf file."""
+    message = _message("M1", datetime(2026, 11, 13, 10, 0, tzinfo=UTC))
+    attachment = _attachment("A1", "F001-123.pdf", len(PDF))
+    mailbox = FakeMailbox([message], {"M1": [attachment]}, {"A1": PDF})
+    reader = FakeReader(f"Factura Electronica F001-123 RUC {SYNTHETIC_RUC}")
+
+    result = await EmailInboxFetcher(mailbox, MEDIA_MAX_BYTES, reader).fetch(
+        replace(_invoice(), xml_required=False), tmp_path
+    )
+
+    assert result.reason is FetchReason.OK
+    (file,) = result.files
+    assert file.kind == "pdf"
+    assert file.path == tmp_path / "pdf.pdf"
+    assert file.sha256 == hashlib.sha256(PDF).hexdigest()
+    assert [given.name for given in reader.files] == ["invoice.pdf"]
+
+
+async def test_fetch_pdf_only_without_the_ruc_is_not_found_yet(tmp_path: Path) -> None:
+    """R-5.2: without an XML required, a PDF lacking the issuer RUC is not accepted."""
+    message = _message("M1", datetime(2026, 11, 13, 10, 0, tzinfo=UTC))
+    attachment = _attachment("A1", "F001-123.pdf", len(PDF))
+    mailbox = FakeMailbox([message], {"M1": [attachment]}, {"A1": PDF})
+    reader = FakeReader("Factura Electronica F001-123")
+
+    result = await EmailInboxFetcher(mailbox, MEDIA_MAX_BYTES, reader).fetch(
+        replace(_invoice(), xml_required=False), tmp_path
+    )
+
+    assert result.reason is FetchReason.NOT_FOUND_YET
+    assert result.files == ()
+
+
+async def test_fetch_matching_xml_still_wins_over_a_pdf_alone(tmp_path: Path) -> None:
+    """R-5.2: a matching XML is used even when XML is not required and a PDF is present."""
+    xml = _xml()
+    message = _message("M1", datetime(2026, 11, 13, 10, 0, tzinfo=UTC))
+    xml_attachment = _attachment("A1", "F001-123.xml", len(xml))
+    pdf_attachment = _attachment("A2", "F001-123.pdf", len(PDF))
+    mailbox = FakeMailbox(
+        [message],
+        {"M1": [xml_attachment, pdf_attachment]},
+        {"A1": xml, "A2": PDF},
+    )
+    reader = FakeReader("")
+
+    result = await EmailInboxFetcher(mailbox, MEDIA_MAX_BYTES, reader).fetch(
+        replace(_invoice(), xml_required=False), tmp_path
+    )
+
+    assert result.reason is FetchReason.OK
+    assert {file.kind for file in result.files} == {"xml", "pdf"}
+    assert reader.files == []
+
+
+async def test_fetch_pdf_only_with_xml_required_is_not_found_yet(tmp_path: Path) -> None:
+    """R-5.2: with XML required, a PDF naming the invoice is still not enough."""
+    message = _message("M1", datetime(2026, 11, 13, 10, 0, tzinfo=UTC))
+    attachment = _attachment("A1", "F001-123.pdf", len(PDF))
+    mailbox = FakeMailbox([message], {"M1": [attachment]}, {"A1": PDF})
+    reader = FakeReader(f"Factura Electronica F001-123 RUC {SYNTHETIC_RUC}")
+
+    result = await EmailInboxFetcher(mailbox, MEDIA_MAX_BYTES, reader).fetch(_invoice(), tmp_path)
+
+    assert result.reason is FetchReason.NOT_FOUND_YET
+    assert result.files == ()
+    assert reader.files == []

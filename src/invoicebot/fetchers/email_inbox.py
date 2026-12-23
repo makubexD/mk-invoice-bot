@@ -30,7 +30,9 @@ from invoicebot.fetchers.base import (
     is_pdf,
 )
 from invoicebot.fetchers.graph_mail import MailAttachment, MailMessage
+from invoicebot.fetchers.pdf_match import names_invoice
 from invoicebot.fetchers.portal import invoice_reading, sha256_hex
+from invoicebot.kernel.files import FileReader
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +40,8 @@ logger = logging.getLogger(__name__)
 SEARCH_TOP = 25
 #: XML attachments downloaded per fetch before the fetcher gives up (S11.9).
 MAX_XML_DOWNLOADS = 5
+#: PDF attachments downloaded to look for one that names the invoice (D242).
+MAX_PDF_DOWNLOADS = 5
 #: How far before the invoice date a message may have arrived (S11.9).
 DATE_SLACK = timedelta(days=1)
 
@@ -75,9 +79,15 @@ class _Match:
 class EmailInboxFetcher:
     """Find an invoice's XML and PDF in a flow's mailbox (S11.9, R-5.2)."""
 
-    def __init__(self, mailbox: Mailbox, max_bytes: MediaMaxBytes) -> None:
+    def __init__(
+        self,
+        mailbox: Mailbox,
+        max_bytes: MediaMaxBytes,
+        reader: FileReader | None = None,
+    ) -> None:
         self._mailbox = mailbox
         self._max_bytes = max_bytes
+        self._reader = reader
 
     async def fetch(self, invoice: FetchInvoice, out_dir: Path) -> FetchResult:
         """Fetch ``invoice`` from the mailbox and report why (S11.9, R-5.2)."""
@@ -98,9 +108,57 @@ class EmailInboxFetcher:
         messages = _newest_first(_merge_messages(searches), invoice.fecha)
         pattern = _name_pattern(invoice)
         match, reason = await self._find_xml(messages, invoice, pattern)
-        if match is None:
-            return _result(reason if reason is not None else FetchReason.NOT_FOUND_YET)
-        return await self._ok_result(match, pattern, out_dir)
+        if match is not None:
+            return await self._ok_result(match, pattern, out_dir)
+        pdf = await self._find_pdf(messages, invoice, pattern)
+        if pdf is not None:
+            return FetchResult(FetchReason.OK, (_write("pdf", pdf, out_dir),), None)
+        return _result(reason if reason is not None else FetchReason.NOT_FOUND_YET)
+
+    async def _find_pdf(
+        self,
+        messages: list[MailMessage],
+        invoice: FetchInvoice,
+        pattern: re.Pattern[str],
+    ) -> bytes | None:
+        """Return the first matching PDF that names the invoice, when no XML is needed (R-5.2, D242)."""
+        if self._reader is None or invoice.xml_required:
+            return None
+        downloaded = 0
+        for message in messages:
+            if downloaded >= MAX_PDF_DOWNLOADS:
+                break
+            data, used = await self._pdf_in_message(message, invoice, pattern, MAX_PDF_DOWNLOADS - downloaded)
+            downloaded += used
+            if data is not None:
+                return data
+        return None
+
+    async def _pdf_in_message(
+        self,
+        message: MailMessage,
+        invoice: FetchInvoice,
+        pattern: re.Pattern[str],
+        remaining: int,
+    ) -> tuple[bytes | None, int]:
+        """Try one message's PDF attachments, returning a matching PDF's bytes and downloads made."""
+        reader = self._reader
+        if reader is None:
+            return None, 0
+        attachments = await self._mailbox.attachments(message.id)
+        downloaded = 0
+        for attachment in attachments:
+            if downloaded >= remaining:
+                break
+            if not _matches(attachment, ".pdf", pattern) or attachment.size > self._max_bytes.pdf:
+                continue
+            data = await _download(self._mailbox, message.id, attachment, self._max_bytes.pdf)
+            if data is None:
+                continue
+            downloaded += 1
+            if is_pdf(data) and await names_invoice(reader, data, invoice, need_issuer=True):
+                return data, downloaded
+        return None, downloaded
 
     async def _find_xml(
         self,

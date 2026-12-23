@@ -111,7 +111,7 @@ from invoicebot.kernel.capture_docs import CaptureFlow, capture_flows, effective
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.context import fit_buttons
 from invoicebot.kernel.daily import repeat
-from invoicebot.kernel.files import ChannelMedia, MediaSlot
+from invoicebot.kernel.files import ChannelMedia, FileReader, MediaSlot
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.google_say import sign_in_say
 from invoicebot.kernel.google_state import account_state
@@ -2135,13 +2135,14 @@ def _fetcher_builders(
     shared: _FetcherDeps,
 ) -> dict[str, _FetcherBuilder]:
     """Return a builder per fetcher this build runs; adding a fetcher adds an entry (S7.1)."""
+    reader = HelperReader(cfg.extraction, cfg.limits.media, shared.prefixes.image, HEAVY)
     portal = PortalFetcher(
         directory,
         cfg.limits.media.max_bytes,
         cfg.retrieval.portal_timeout_s,
         learned=shared.learned,
         helper_command=browser_command(shared.prefixes, DEFAULT_HELPER_COMMAND),
-        reader=HelperReader(cfg.extraction, cfg.limits.media, shared.prefixes.image, HEAVY),
+        reader=reader,
     )
     qr_url = QrUrlFetcher(
         guarded_http,
@@ -2152,7 +2153,9 @@ def _fetcher_builders(
     return {
         PORTAL_FETCHER: lambda _name, _flow: portal,
         QR_URL_FETCHER: lambda _name, _flow: qr_url,
-        EMAIL_INBOX_FETCHER: lambda name, flow: _email_inbox_fetcher(name, flow, settings, cfg, inbox),
+        EMAIL_INBOX_FETCHER: lambda name, flow: _email_inbox_fetcher(
+            name, flow, settings, cfg, inbox, reader
+        ),
         SUNAT_SOL: lambda _name, _flow: shared.sol,
         PERUNIO_FETCHER: lambda name, flow: PerunioFetcher(
             shared.port,
@@ -2212,6 +2215,7 @@ def _email_inbox_fetcher(
     settings: Settings,
     cfg: Config,
     deps: _InboxDeps,
+    reader: FileReader | None = None,
 ) -> Fetcher | None:
     """Return the flow's mailbox fetcher, or ``None`` with a warning when it cannot run (D98).
 
@@ -2229,7 +2233,7 @@ def _email_inbox_fetcher(
     else:
         mailbox, reason = builders[inbox.provider](inbox)
         if mailbox is not None:
-            return EmailInboxFetcher(mailbox, cfg.limits.media.max_bytes)
+            return EmailInboxFetcher(mailbox, cfg.limits.media.max_bytes, reader)
     logger.warning("email_inbox fetcher disabled", extra={"flow": name, "reason": reason})
     return None
 
