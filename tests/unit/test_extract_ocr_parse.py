@@ -968,3 +968,22 @@ def test_parse_ocr_ignores_a_dni_of_the_wrong_shape(rules: ParsingRules, line: s
     fields = _fields(_ocr(f"RUC: {SYNTHETIC_RUC}", line), rules)
 
     assert "num_doc_adq" not in fields
+
+
+def test_parse_ocr_repaired_serie_is_inferred_and_keeps_the_read_form(rules: ParsingRules) -> None:
+    """R-2.3: FOO1 fixed to F001 is flagged, with FOO1 kept beside it; numero is not flagged."""
+    fields = parse_ocr(_ocr(f"RUC {SYNTHETIC_RUC}", "FOO1-123"), rules).reading.fields
+
+    assert (fields["serie"].value, fields["serie"].flag, fields["serie"].alternative) == (
+        "F001",
+        "inferred",
+        "FOO1",
+    )
+    assert (fields["numero"].flag, fields["numero"].alternative) == (None, None)
+
+
+def test_parse_ocr_serie_read_as_printed_is_not_flagged(rules: ParsingRules) -> None:
+    """R-2.3: an unrepaired serie carries no flag and no alternative."""
+    serie = parse_ocr(_ocr(f"RUC {SYNTHETIC_RUC}", "F001-123"), rules).reading.fields["serie"]
+
+    assert (serie.flag, serie.alternative) == (None, None)

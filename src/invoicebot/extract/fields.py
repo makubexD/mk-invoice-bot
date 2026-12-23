@@ -78,6 +78,7 @@ _READING_KEYS = frozenset({"fields", "document_url"})
 _READING_OPTIONAL_KEYS = frozenset({"printed_url", "url_strip"})
 _FIELD_KEYS = frozenset({"value", "source", "confidence"})
 _FIELD_KEYS_WITH_FLAG = _FIELD_KEYS | {"flag"}
+_OPTIONAL_FIELD_KEY = "alternative"
 _SOURCES = frozenset(get_args(Source))
 _FLAGS = frozenset(get_args(Flag))
 
@@ -97,6 +98,8 @@ class Field:
     source: Source
     confidence: float
     flag: Flag | None = None
+    #: The form read before a repair, such as ``FOO1`` for a serie fixed to ``F001`` (D246). Never logged.
+    alternative: str | None = None
 
     def __post_init__(self) -> None:
         """Replace every unsafe character with a space and strip the edges (R-12.8)."""
@@ -140,21 +143,26 @@ class Reading:
 def reading_to_json(reading: Reading) -> dict[str, Any]:
     """Render a reading as the JSON object the helper and ``fields_json`` carry (R-2.6)."""
     payload: dict[str, Any] = {
-        "fields": {
-            name: {
-                "value": field.value,
-                "source": field.source,
-                "confidence": field.confidence,
-                "flag": field.flag,
-            }
-            for name, field in reading.fields.items()
-        },
+        "fields": {name: _field_to_json(field) for name, field in reading.fields.items()},
         "document_url": reading.document_url,
         "printed_url": reading.printed_url,
     }
     if reading.url_strip is not None:
         # Written only when read: the previous release refuses the key (rollback, D191).
         payload["url_strip"] = reading.url_strip
+    return payload
+
+
+def _field_to_json(field: Field) -> dict[str, Any]:
+    """Render one field; ``alternative`` only when set, since the previous release refuses the key (D246)."""
+    payload = {
+        "value": field.value,
+        "source": field.source,
+        "confidence": field.confidence,
+        "flag": field.flag,
+    }
+    if field.alternative is not None:
+        payload[_OPTIONAL_FIELD_KEY] = field.alternative
     return payload
 
 
@@ -227,7 +235,10 @@ def _field_from_json(name: object, raw: object) -> Field:
     """Return one field from its JSON object, validating its name, shape and values (R-2.6)."""
     if not isinstance(name, str):
         raise ValueError("reading field name must be a string")
-    if not isinstance(raw, dict) or frozenset(raw) not in (_FIELD_KEYS, _FIELD_KEYS_WITH_FLAG):
+    if not isinstance(raw, dict) or frozenset(raw) - {_OPTIONAL_FIELD_KEY} not in (
+        _FIELD_KEYS,
+        _FIELD_KEYS_WITH_FLAG,
+    ):
         raise ValueError(
             f"field {name!r} must be an object with exactly value, source and confidence, and optionally flag"
         )
@@ -235,6 +246,9 @@ def _field_from_json(name: object, raw: object) -> Field:
     source = raw["source"]
     confidence = _confidence(raw["confidence"])
     flag = raw.get("flag")
+    alternative = raw.get(_OPTIONAL_FIELD_KEY)
+    if alternative is not None and not isinstance(alternative, str):
+        raise ValueError(f"field {name!r} alternative must be a string or null")
     if not isinstance(value, str):
         raise ValueError(f"field {name!r} value must be a string")
     if not isinstance(source, str) or source not in _SOURCES:
@@ -244,7 +258,11 @@ def _field_from_json(name: object, raw: object) -> Field:
     if flag is not None and (not isinstance(flag, str) or flag not in _FLAGS):
         raise ValueError(f"field {name!r} flag must be one of {sorted(_FLAGS)} or null")
     return Field(
-        value=value, source=cast(Source, source), confidence=confidence, flag=cast(Flag | None, flag)
+        value=value,
+        source=cast(Source, source),
+        confidence=confidence,
+        flag=cast(Flag | None, flag),
+        alternative=alternative,
     )
 
 

@@ -151,13 +151,15 @@ def _conflicting(reading: Reading) -> list[str]:
 def _failed_checks(reading: Reading, rates: Sequence[Decimal]) -> list[str]:
     """Return ``serie``, ``total``, ``base`` and ``igv`` when their R-2.4 check fails.
 
+    A repaired (``inferred``) serie counts as failed (D246).
+
     A failed totals check names ``total``, plus ``base`` and ``igv`` when read below full confidence: any of
     them may be the misread one, and a full-confidence value stays trusted (D223). A sum off by no more than
     the tolerance, with a member read by OCR, names only the members below full confidence (D246).
     """
     failed: list[str] = []
     serie = reading.fields.get("serie")
-    if serie is not None and not check_serie(serie.value):
+    if serie is not None and (not check_serie(serie.value) or serie.flag == "inferred"):
         failed.append("serie")
 
     base = reading.amount("base")

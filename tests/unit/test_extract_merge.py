@@ -2,7 +2,15 @@
 
 from __future__ import annotations
 
-from invoicebot.extract.fields import FULL_CONFIDENCE, ISSUER_NAME, Field, Flag, Reading
+from invoicebot.extract.fields import (
+    FULL_CONFIDENCE,
+    ISSUER_NAME,
+    Field,
+    Flag,
+    Reading,
+    reading_from_json,
+    reading_to_json,
+)
 from invoicebot.extract.merge import best_of_reads, merge
 from invoicebot.extract.qr_payload import parse_qr_payload
 
@@ -875,3 +883,33 @@ def test_best_of_reads_tipo_is_not_filtered_by_the_kept_serie_when_the_qr_gives_
     result = best_of_reads(_numbered("B001"), [_numbered("F001", "01")], frozenset({"serie", "numero"}))
 
     assert result.value("tipo") == "01"
+
+
+def _repaired_serie(confidence: float = OCR_CONFIDENCE) -> Field:
+    return Field("F001", "ocr", confidence, "inferred", "FOO1")
+
+
+def test_reading_json_round_trip_keeps_the_alternative_only_when_set() -> None:
+    """R-2.6: the alternative survives the round trip; a field without one is written as before."""
+    reading = _reading({"serie": _repaired_serie(), "numero": _ocr_field("123")})
+
+    payload = reading_to_json(reading)
+
+    assert reading_from_json(payload) == reading
+    assert set(payload["fields"]["numero"]) == {"value", "source", "confidence", "flag"}
+    assert payload["fields"]["serie"]["alternative"] == "FOO1"
+
+
+def test_merge_agreeing_qr_clears_a_repaired_serie_flag() -> None:
+    """R-2.3: a QR that gives the repaired value confirms it."""
+    merged = merge(_reading({"serie": _repaired_serie()}), _reading({"serie": _qr_field("F001")}))
+
+    assert (merged.fields["serie"].flag, merged.fields["serie"].confidence) == (None, FULL_CONFIDENCE)
+
+
+def test_best_of_reads_unrepaired_serie_outranks_a_repaired_one() -> None:
+    """D212: a later pass that printed the serie wins over a repaired one with higher confidence."""
+    kept = _reading({"serie": _repaired_serie(0.9), "numero": _ocr_field("123")})
+    other = _reading({"serie": _ocr_field("F001"), "numero": _ocr_field("123")})
+
+    assert best_of_reads(kept, [other]).fields["serie"].flag is None

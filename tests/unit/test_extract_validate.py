@@ -412,3 +412,10 @@ def test_doubtful_fields_qr_total_with_ocr_base_off_by_cents_names_the_base() ->
     reading = _reading(_valid_fields(base=_field("40.92", 0.9, source="ocr")))
 
     assert doubtful_fields(reading, THRESHOLD, RATES) == ("base",)
+
+
+def test_doubtful_fields_repaired_serie_is_named_at_full_confidence() -> None:
+    """R-2.4: an inferred serie is doubtful whatever its confidence."""
+    reading = _reading(_valid_fields(serie=_field("F001", flag="inferred", source="ocr")))
+
+    assert doubtful_fields(reading, THRESHOLD, RATES) == ("serie",)
