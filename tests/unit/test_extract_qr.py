@@ -14,7 +14,7 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from invoicebot.extract import __main__ as helper
-from invoicebot.extract.fields import reading_from_json
+from invoicebot.extract.fields import QR_ISSUER, reading_from_json, without_hints
 from invoicebot.extract.image import variants
 from invoicebot.extract.names import QrDecoder, QrVariant
 from invoicebot.extract.qr import OPENCV_DECODER, ZXING_DECODER, read_invoice_qr
@@ -248,7 +248,9 @@ def test_helper_read_text_memory_error_keeps_the_qr_reading(
     payload = json.loads(capsys.readouterr().out)
     assert payload["error"] is None
     assert payload["ocr"] is False
-    assert reading_from_json(payload["reading"]) == EXPECTED
+    reading = reading_from_json(payload["reading"])
+    assert reading.value(QR_ISSUER) == SYNTHETIC_RUC
+    assert without_hints(reading) == EXPECTED
 
 
 def test_helper_reads_a_qr_photo_from_stdin(
@@ -265,7 +267,9 @@ def test_helper_reads_a_qr_photo_from_stdin(
 
     payload = json.loads(capsys.readouterr().out)
     assert payload["error"] is None
-    assert reading_from_json(payload["reading"]) == EXPECTED
+    reading = reading_from_json(payload["reading"])
+    assert reading.value(QR_ISSUER) == SYNTHETIC_RUC
+    assert without_hints(reading) == EXPECTED
 
 
 def test_helper_stdin_over_the_byte_cap_is_unreadable(
