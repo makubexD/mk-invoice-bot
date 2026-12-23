@@ -47,6 +47,9 @@ def _invoice(serie: str = "F001", numero: str = "123") -> FetchInvoice:
         "Factura Electronica F001-00000123 S/ 118.50",
         "Factura F001 - 123 S/ 118.50",
         "Factura f001-123 S/ 118.50",
+        "Factura F001-123 S/.118.50",
+        "Factura F001-123 S/118.50",
+        "Factura F001-123 US$118.50",
     ],
 )
 async def test_pdf_naming_the_invoice_matches(text: str) -> None:
@@ -109,6 +112,8 @@ async def test_pdf_is_read_as_pdf() -> None:
         "FACTURA F001-123",
         "NOTA DE CREDITO ELECTRONICA\nModifica la factura F001-123 TOTAL 118.50",
         "NOTA DE DÉBITO F001-123 TOTAL 118.50",
+        "Documento que modifica: FACTURA F001-123\nNOTA DE CREDITO 118.50",
+        "FACTURA F001-123 NOTA CREDITO 118.50",
         "GUÍA DE REMISIÓN REMITENTE\nDoc. relacionado F001-123 118.50",
     ],
 )
@@ -120,5 +125,5 @@ async def test_pdf_without_the_total_or_citing_the_invoice_does_not_match(text: 
 @pytest.mark.asyncio
 async def test_invoice_that_cites_its_guia_matches() -> None:
     """R-5.6: a factura that mentions a guia below its title is still the invoice."""
-    text = "FACTURA ELECTRONICA F001-123\nGuia de remision: T001-5\nTOTAL 118.50"
+    text = "Guia de remision: T001-5\nFACTURA ELECTRONICA F001-123\nTOTAL 118.50"
     assert await names_invoice(FakeReader(text), PDF, _invoice(), need_issuer=False) is True

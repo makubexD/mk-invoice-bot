@@ -159,3 +159,14 @@ async def test_first_pdf_pdf_only_of_a_vendor_without_a_ruc_is_none() -> None:
     reader = FakeReader({"F001-123.pdf": _pdf_text()})
 
     assert await candidates.first_pdf([pdf], reader, ruc=None, company=_company()) is None
+
+
+async def test_first_pdf_beside_an_xml_of_another_number_is_none() -> None:
+    """R-G20: an XML that disagrees with the PDF leaves it to a person."""
+    xml = FileText(
+        None, kind="factura", doc="F001 - 999", total=Decimal("30.00"), currency="PEN", issuer=ISSUER
+    )
+    reader = FakeReader({"F001-123.pdf": _pdf_text(), "factura.xml": xml})
+    files = [_pdf("F001-123.pdf"), _xml_file()]
+
+    assert await candidates.first_pdf(files, reader, ruc=ISSUER, company=_company()) is None

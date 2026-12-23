@@ -570,12 +570,16 @@ async def test_fetch_stops_after_three_pdf_downloads(tmp_path: Path) -> None:
     assert len(mailbox.downloaded) == 3
 
 
-async def test_fetch_takes_no_pdf_alone_beside_a_contradicting_xml(tmp_path: Path) -> None:
+@pytest.mark.parametrize("later", [[], [("A3", b"<CDR/>")]])
+async def test_fetch_takes_no_pdf_alone_beside_a_contradicting_xml(
+    tmp_path: Path, later: list[tuple[str, bytes]]
+) -> None:
     """R-5.6: a mailed XML that contradicts the invoice rules out a PDF alone."""
     xml = _xml("999")
     message = _message("M1", datetime(2026, 11, 13, 10, 0, tzinfo=UTC))
     attachments = [_attachment("A1", "F001-123.xml", len(xml)), _attachment("A2", "F001-123.pdf", len(PDF))]
-    mailbox = FakeMailbox([message], {"M1": attachments}, {"A1": xml, "A2": PDF})
+    attachments += [_attachment(key, "R-F001-123.xml", len(data)) for key, data in later]
+    mailbox = FakeMailbox([message], {"M1": attachments}, {"A1": xml, "A2": PDF, **dict(later)})
     reader = FakeReader(f"Factura F001-123 RUC {SYNTHETIC_RUC} 118.50")
 
     result = await EmailInboxFetcher(mailbox, MEDIA_MAX_BYTES, reader).fetch(

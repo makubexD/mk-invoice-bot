@@ -135,10 +135,11 @@ class EmailInboxFetcher:
         tried = 0
         for message in messages:
             for attachment in await self._mailbox.attachments(message.id):
-                if tried >= MAX_PDF_DOWNLOADS:
-                    return _only(found)
                 if not _matches(attachment, ".pdf", pattern) or attachment.size > self._max_bytes.pdf:
                     continue
+                if tried >= MAX_PDF_DOWNLOADS:
+                    # One left unread could differ from the one found.
+                    return None
                 tried += 1
                 data = await _download(self._mailbox, message.id, attachment, self._max_bytes.pdf)
                 if data is None or not is_pdf(data):
@@ -164,7 +165,7 @@ class EmailInboxFetcher:
             )
             downloaded += used
             if reason is not None:
-                last_reason = reason
+                last_reason = _keep_mismatch(last_reason, reason)
             if match is not None:
                 return match, None
         return None, last_reason
@@ -186,17 +187,17 @@ class EmailInboxFetcher:
             if downloaded >= remaining:
                 break
             if attachment.size > self._max_bytes.xml:
-                last_reason = FetchReason.XML_INVALID
+                last_reason = _keep_mismatch(last_reason, FetchReason.XML_INVALID)
                 continue
             data = await _download(self._mailbox, message.id, attachment, self._max_bytes.xml)
             if data is None:
-                last_reason = FetchReason.XML_INVALID
+                last_reason = _keep_mismatch(last_reason, FetchReason.XML_INVALID)
                 continue
             downloaded += 1
             reason = _xml_outcome(data, invoice)
             if reason is None:
                 return _Match(message, attachment, data, tuple(attachments)), downloaded, None
-            last_reason = reason
+            last_reason = _keep_mismatch(last_reason, reason)
         return None, downloaded, last_reason
 
     async def _ok_result(
@@ -235,6 +236,11 @@ class EmailInboxFetcher:
         if reader is None or invoice.xml_required or _matches(attachment, ".pdf", pattern):
             return data
         return data if await names_invoice(reader, data, invoice, need_issuer=True) else None
+
+
+def _keep_mismatch(current: FetchReason | None, new: FetchReason) -> FetchReason:
+    """Return ``new``, unless a mismatch was already seen: a later unreadable XML must not hide it."""
+    return current if current is FetchReason.XML_MISMATCH else new
 
 
 def _only(found: set[bytes]) -> bytes | None:

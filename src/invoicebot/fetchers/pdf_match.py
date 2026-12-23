@@ -15,10 +15,12 @@ from invoicebot.kernel.files import FileReader, MediaFile
 _PDF_MIME = "application/pdf"
 _PDF_NAME = "invoice.pdf"
 
-#: A document that cites an invoice without being it.
-_CITING_TITLE = re.compile(r"NOTA\s+DE\s+(?:CR[EÉ]DITO|D[EÉ]BITO)|GU[IÍ]A\s+DE\s+REMISI[OÓ]N", re.IGNORECASE)
+#: A credit or debit note cites an invoice wherever it says so; text order follows the drawing, not the page.
+_NOTE = re.compile(r"NOTA\s+(?:DE\s+)?(?:CR[EÉ]DITO|D[EÉ]BITO)|DOCUMENTO\s+QUE\s+MODIFICA", re.IGNORECASE)
+#: A guía's title, not the "Guía de remisión: ..." field a factura carries.
+_GUIA_TITLE = re.compile(r"GU[IÍ]A\s+DE\s+REMISI[OÓ]N(?![^\n]{0,20}:)", re.IGNORECASE)
 _INVOICE_TITLE = re.compile(r"\b(?:FACTURA|BOLETA)\b", re.IGNORECASE)
-_AMOUNT = re.compile(r"(?<![\d.,])(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}(?![.,]?\d)")
+_AMOUNT = re.compile(r"(?:(?<=[Ss]/\.)|(?<![\d.,]))(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}(?![.,]?\d)")
 
 
 def _doc_pattern(invoice: FetchInvoice) -> re.Pattern[str]:
@@ -34,12 +36,14 @@ def _names_issuer(text: str, ruc: str) -> bool:
 
 
 def _is_citing_document(text: str) -> bool:
-    """Return whether ``text`` is a note or a guía: its title comes before any factura or boleta one."""
-    citing = _CITING_TITLE.search(text)
-    if citing is None:
+    """Return whether ``text`` is a note, or a guía whose title comes before any factura or boleta one."""
+    if _NOTE.search(text) is not None:
+        return True
+    guia = _GUIA_TITLE.search(text)
+    if guia is None:
         return False
     title = _INVOICE_TITLE.search(text)
-    return title is None or citing.start() < title.start()
+    return title is None or guia.start() < title.start()
 
 
 def _states_total(text: str, total: Decimal) -> bool:
