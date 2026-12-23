@@ -18,6 +18,8 @@ company is not filed and offers no flow, only [Corregir cliente] and [Cancelar] 
 only inferred is asked about before anything is refused on it (BR-R04, BR-R12). If the stored XML names another buyer,
 delivery asks first (BR-F30).
 
+**Trusted buyers (D248).** A QR that names exactly our own RUC, and the owner's DNI on a boleta, route with no question.
+
 ## 2. Flows
 
 The docs call them by name (RK EXPORT, CIGNIUM); the config uses the flow key. Only the key exists in code.
