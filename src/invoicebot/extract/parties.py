@@ -4,7 +4,15 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from invoicebot.extract.fields import ISSUER_NAME, RUC_DOCUMENT_TYPE, RUC_LENGTH, Field, Reading
+from invoicebot.extract.fields import (
+    FULL_CONFIDENCE,
+    ISSUER_NAME,
+    QR_ISSUER,
+    RUC_DOCUMENT_TYPE,
+    RUC_LENGTH,
+    Field,
+    Reading,
+)
 
 
 def with_own_buyer(reading: Reading, own_rucs: frozenset[str]) -> Reading:
@@ -29,6 +37,22 @@ def with_own_buyer(reading: Reading, own_rucs: frozenset[str]) -> Reading:
         "num_doc_adq": reading.fields["ruc_emisor"],
     }
     return replace(reading, fields=fields)
+
+
+def confirm_own_buyer(reading: Reading, own_rucs: frozenset[str]) -> Reading:
+    """Trust a QR buyer that is exactly one of our RUCs, whatever the link's host (D248).
+
+    It needs an issuer that was read and is not ours, the QR's own issuer included. Only
+    the buyer's flag and confidence change; any other reading is returned as it is.
+    """
+    buyer = reading.fields.get("num_doc_adq")
+    if buyer is None or buyer.source != "qr" or buyer.flag != "inferred" or buyer.value not in own_rucs:
+        return reading
+    issuer = reading.value("ruc_emisor")
+    if issuer is None or issuer in own_rucs or reading.value(QR_ISSUER) in own_rucs:
+        return reading
+    confirmed = replace(buyer, confidence=FULL_CONFIDENCE, flag=None)
+    return replace(reading, fields={**reading.fields, "num_doc_adq": confirmed})
 
 
 def _is_ruc_buyer(reading: Reading) -> bool:

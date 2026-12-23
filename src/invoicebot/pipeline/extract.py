@@ -39,7 +39,7 @@ from invoicebot.extract.fields import (
 )
 from invoicebot.extract.names import QrDecoder, QrStatus, QrVariant
 from invoicebot.extract.padron import with_padron
-from invoicebot.extract.parties import with_own_buyer
+from invoicebot.extract.parties import confirm_own_buyer, with_own_buyer
 from invoicebot.extract.validate import (
     RULE_BAD_RUC,
     RULE_UNSUPPORTED_TIPO,
@@ -428,7 +428,7 @@ def _classify(
     qr_issuer = reading.fields.get(QR_ISSUER)
     if qr_issuer is not None and qr_issuer.flag != "inferred" and qr_issuer.value == owner_ruc:
         return RULE_OWN_ISSUE, replace(reading, fields={**reading.fields, "ruc_emisor": qr_issuer})
-    reading = with_own_buyer(reading, own_rucs)
+    reading = with_own_buyer(confirm_own_buyer(reading, own_rucs), own_rucs)
     if reading.missing_required():
         # Keep the partial reading so BR-E06 can still see an issuer RUC it did read.
         return RULE_UNREADABLE, reading

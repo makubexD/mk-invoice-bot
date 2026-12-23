@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from invoicebot.extract.fields import ISSUER_NAME, Field, Reading
-from invoicebot.extract.parties import with_own_buyer
+import pytest
+
+from invoicebot.extract.fields import ISSUER_NAME, QR_ISSUER, Field, Flag, Reading, Source
+from invoicebot.extract.parties import confirm_own_buyer, with_own_buyer
 
 #: From tests/synthetic_rucs.txt; no real RUC may appear here.
 OWN = "20000000001"
@@ -157,3 +159,53 @@ def test_own_issuer_with_junk_buyer_is_not_swapped() -> None:
     assert result.value("num_doc_adq") == WORK
     assert result.fields["num_doc_adq"].flag == "inferred"
     assert result.fields["tipo_doc_adq"].value == "6"
+
+
+def _bought(
+    buyer: str | None,
+    source: Source = "qr",
+    flag: Flag | None = "inferred",
+    issuer: str | None = STORE,
+    qr_issuer: str | None = None,
+) -> Reading:
+    """Return a reading with a buyer read by ``source`` and the given issuer."""
+    fields = {"total": Field(value="49.90", source="ocr", confidence=0.8)}
+    if buyer is not None:
+        confidence = 0.9 if source == "qr" else 0.4
+        fields["num_doc_adq"] = Field(value=buyer, source=source, confidence=confidence, flag=flag)
+    if issuer is not None:
+        fields["ruc_emisor"] = Field(value=issuer, source="qr", confidence=0.9)
+    if qr_issuer is not None:
+        fields[QR_ISSUER] = Field(value=qr_issuer, source="qr", confidence=0.9)
+    return Reading(fields=fields, document_url="https://example.test/invoice")
+
+
+@pytest.mark.parametrize("buyer", [OWN, WORK])
+def test_own_qr_buyer_is_confirmed(buyer: str) -> None:
+    """D248: a QR buyer that is exactly our RUC loses its flag; nothing else changes."""
+    reading = _bought(buyer)
+
+    result = confirm_own_buyer(reading, OWN_RUCS)
+
+    assert result.fields["num_doc_adq"] == Field(value=buyer, source="qr", confidence=1.0)
+    assert {**result.fields, "num_doc_adq": reading.fields["num_doc_adq"]} == reading.fields
+    assert result.document_url == reading.document_url
+
+
+@pytest.mark.parametrize(
+    "reading",
+    [
+        _bought(OWN, source="ocr", flag=None),
+        _bought(OWN, source="ocr"),
+        _bought(OWN, source="ocr", flag="conflict"),
+        _bought(STORE, issuer=DNI),
+        _bought(OWN, issuer=WORK),
+        _bought(OWN, issuer=None),
+        _bought(WORK, qr_issuer=OWN),
+        _bought(None),
+    ],
+    ids=["ocr", "ocr-inferred", "conflict", "not-ours", "own-issuer", "no-issuer", "own-qr-issuer", "none"],
+)
+def test_other_buyers_are_left_as_read(reading: Reading) -> None:
+    """D248: anything but our own RUC from a QR, with a foreign issuer, is unchanged."""
+    assert confirm_own_buyer(reading, OWN_RUCS) is reading
