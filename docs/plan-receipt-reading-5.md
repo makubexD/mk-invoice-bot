@@ -4,8 +4,9 @@ Roadmap: `docs/plan-receipt-reading.md`. Rules: `specs/06-business-rules.md`; th
 
 ## What the measurement showed (2026-12-23)
 
-The local set is 9 photos with expected files (`~/receipt-learning-set`). The live host has no kept case yet, and it
-does not run phase 4.
+The local set is 9 photos with expected files (`~/receipt-learning-set`). The live host has no kept case yet (no photo
+has arrived since phase 1 was deployed), and it does not run phase 4. The repo's `extraction` config equals the live
+one.
 
 - Required fields: 51 of 54 right. The other 3 are missing, and no OCR pass read them, so candidates alone recover
   nothing.
@@ -13,7 +14,8 @@ does not run phase 4.
   flattening recover only `numero`.
 - One photo misses `fecha_emision`. No view tried recovers it (CLAHE, flattening, sharpening, 3x bands, 2 degrees,
   four page modes).
-- `scripts/accuracy_report.py` today: wrong-but-sure 1, right-but-doubtful 13, `pass: no`.
+- `scripts/accuracy_report.py` today: wrong-but-sure 1 (`service_charge`, read by OCR, on one photo),
+  right-but-doubtful 13, `pass: no`. It is not a required field and this phase does not fix it.
 
 So this phase adds the two tilted views and returns candidates. The angles come from one photo: the kept live set is
 the real test, and the phase is not marked done on the local set alone.
@@ -48,11 +50,12 @@ Test: `uv run pytest -q tests/unit/test_helper.py`
 Files: `src/invoicebot/extract/candidates.py` (new), `tests/unit/test_extract_candidates.py` (new).
 
 `candidates(reading, reads, threshold) -> dict[str, list[str]]`. `reading` is the final `Reading`; `reads` are the
-field mappings of each OCR pass and of the QR, in their JSON form (`{"value", "source", "confidence", ...}`). A
+`Reading`s of each OCR pass and of the QR. A
 `REQUIRED` field is unsettled when `reading` lacks it, holds it with a flag, or holds it below `threshold`. For each
 unsettled one: the values of `reading` (and its `alternative`) and of every read, distinct by
 `merge.same_value`, the reading's value first, then by how many reads gave it, then by highest confidence. At most
-`MAX_CANDIDATES = 4` (the phase 6 cap of SUNAT calls). A field with no value anywhere has no key. No other field is
+`MAX_CANDIDATES = 4` per field, a size limit of this result only; how
+phase 6 spends its SUNAT calls across fields is phase 6's own limit. A field with no value anywhere has no key. No other field is
 ever returned, so no name or buyer is.
 
 Cases:
@@ -72,8 +75,10 @@ Test: `uv run pytest -q tests/unit/test_extract_candidates.py`
 
 Files: `src/invoicebot/extract/__main__.py`, `src/invoicebot/pipeline/extract.py`, `tests/unit/test_helper.py`.
 
-The photo result gains `"candidates"`, from `candidates(reading, ...)` over the fields of `passes` and of the QR
-reading when there is one, with `review_threshold`. `_HelperResult` gains
+Files also: `tests/integration/test_pipeline_extract.py`.
+
+The photo result gains `"candidates"`, from `candidates(reading, ...)` over the passes (each built with
+`reading_from_json` from its fields) and the QR reading when there is one, with `review_threshold`. `_HelperResult` gains
 `candidates: dict[str, list[str]] = {}` (the model forbids extra keys, so both change together). The PDF and the
 unreadable results carry no key.
 
@@ -83,8 +88,9 @@ Cases:
 - A QR value that disputes the OCR one is among that field's candidates.
 - A sure reading returns `"candidates": {}`.
 - `_HelperResult` accepts a payload with and without the key.
+- Extracting a result with candidates puts no candidate value in any log record (integration).
 
-Test: `uv run pytest -q tests/unit/test_helper.py`
+Test: `uv run pytest -q tests/unit/test_helper.py tests/integration/test_pipeline_extract.py`
 
 ## Step 4: Keep the candidates out of the case record `[worker]`
 
@@ -124,7 +130,7 @@ Test: `uv run pytest -q tests/unit/test_rules_parity.py`
 Files: `specs/spikes/accuracy.md`, `docs/plan-receipt-reading.md`.
 
 Run the report over `~/receipt-learning-set` with its padrón and the live own RUCs and DNI, passed at run time and
-written nowhere. Gate: no per-field rate drops, wrong-but-sure is at most 1, the `serie` and `numero` photo reads in
+written nowhere. Gate: no per-field rate drops, the only wrong-but-sure is still that `service_charge`, the `serie` and `numero` photo reads in
 full, and the slowest read is under the OCR timeout. If the gate fails, stop and tell the owner. Add a section with
 the counts, naming the fields still not found. Put in the roadmap row that the phase is built and waits for the kept
 live set; do not tick it.
