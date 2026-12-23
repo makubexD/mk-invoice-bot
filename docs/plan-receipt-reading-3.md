@@ -83,7 +83,8 @@ already read, for a PDF too; only an error before or during the QR read gives `n
 
 Cases: a QR photo gives `decoded`; a photo with a failed code and nothing else readable gives `error: unreadable` with
 `checksum_failed`; a blank photo gives `not_found`; too many pages and unreadable bytes give `null`; `deskew` raising `cv2.error` after a failed code gives `unreadable`
-with `checksum_failed`. The failed-code cases fake `helper.read_invoice_qr`, so step 6 cannot change their result.
+with `checksum_failed`; a PDF with no text layer whose `preprocess` raises `cv2.error`, and one whose `read_text`
+raises `MemoryError`, after a failed code, both give `unreadable` with `checksum_failed`. The failed-code cases fake `helper.read_invoice_qr`, so step 6 cannot change their result.
 
 Test: `uv run pytest -q tests/unit/test_extract_qr.py`
 
@@ -131,14 +132,17 @@ Test: `uv run pytest -q tests/unit/test_extract_qr_rescue.py`
 Files: `src/invoicebot/extract/qr.py`, `src/invoicebot/extract/names.py`, `tests/unit/test_extract_qr.py`.
 
 When both passes give no hit with fields, the status is `checksum_failed` and there are corners, call `rescue_qr` with
-`deadline = time.monotonic() + RESCUE_S` (`2.0`). A text that parses as SUNAT is the hit (decoder `rescue`, variant
-`original`, status `decoded`); anything else leaves the read as it was (a field-less URL hit stays). `QrDecoder` gains `rescue`. The time comes out of the retry budget, which
+`deadline = time.monotonic() + RESCUE_S` (`2.0`). A text that gives fields is the hit (decoder `rescue`, variant
+`original`, status `decoded`). A URL with no fields becomes the hit, with the same decoder, variant and status, only
+when there is no hit yet. Anything else leaves the read as it was, and a field-less URL hit already found stays. `QrDecoder` gains `rescue`. The time comes out of the retry budget, which
 starts before the QR read; the first OCR read keeps its full `ocr.timeout_s`, and the total stays under
 `helper_timeout_s`.
 
 Cases (`rescue_qr` faked): text returned gives a hit with decoder `rescue`; a URL payload from an unlisted host is
 still `inferred` after `with_url_trust`; `None` and a non-SUNAT text leave `checksum_failed`; not called when a payload
-decoded, when nothing was located, or when corners are `None`; the closed-set test lists the three decoders.
+decoded, when nothing was located, or when corners are `None`; a
+field-less URL hit with a failed code calls the rescue, and a rescued payload with fields replaces it; a rescued
+field-less URL with no earlier hit is kept; the closed-set test lists the three decoders.
 
 Test: `uv run pytest -q tests/unit/test_extract_qr.py tests/unit/test_extract_qr_rescue.py`
 
@@ -147,12 +151,14 @@ Test: `uv run pytest -q tests/unit/test_extract_qr.py tests/unit/test_extract_qr
 Files: `scripts/learning_report.py`, `scripts/export_learning_set.py`, `tests/unit/test_learning_report.py`,
 `tests/integration/test_export_learning_set.py`.
 
-- The report splits "not decoded" into `located, checksum failed` and `not located` from the record's `qr`; a record
-  without the key (kept before this phase) stays `not decoded`. A
+- The report looks at the record's `qr` before its `decoder`: `checksum_failed` counts as `located, checksum failed`
+  even when a decoder is set (a field-less URL hit), and `not_found` as `not located`; a record without the key (kept
+  before this phase) is counted as today. A
   record with `qr: "decoded"` and no decoder counts as `decoded, no fields`.
-- The export sets `has_qr` when `qr` is `checksum_failed` too, so that case is no longer counted to check.
+- The export sets `has_qr` when `qr` is `decoded` or `checksum_failed` too, so those cases are no longer counted to
+  check.
 
-Cases: one record for each of the four report lines; an export of a `checksum_failed` record has `has_qr: true` and no
+Cases: one record for each of the four report lines, `checksum_failed` with decoder `zxing` counting as `located, checksum failed`; an export of a `checksum_failed` record, and of a `decoded` one with no decoder, has `has_qr: true` and no
 `check`; an old record without `qr` behaves as today.
 
 Test: `uv run pytest -q tests/unit/test_learning_report.py tests/integration/test_export_learning_set.py`
