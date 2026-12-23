@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from decimal import Decimal
 from urllib.parse import urlencode
 
 import pytest
 
+from invoicebot.extract.corroborate import corroborate
 from invoicebot.extract.fields import BUYER_DNI_ANCHORED, ISSUER_NAME, QR_ISSUER, Field, Flag, Reading, Source
 from invoicebot.extract.merge import merge
 from invoicebot.extract.parties import confirm_own_buyer, confirm_own_dni, with_own_buyer
@@ -296,6 +298,20 @@ def _scanned(
 )
 def test_a_disputed_qr_confirms_no_buyer(reading: Reading) -> None:
     """D248: a QR the print disputes, with nothing agreeing, may be another document's."""
+    assert confirm_own_buyer(reading, OWN_RUCS) is reading
+
+
+def test_a_disputed_qr_confirms_no_qr_dni() -> None:
+    """D248: the dispute holds back the QR's own DNI too."""
+    scanned = _scanned({"total": OTHER_TOTAL}, buyer=DNI)
+
+    assert confirm_own_dni(scanned, DNI) is scanned
+
+
+def test_the_dispute_survives_corroboration() -> None:
+    """D248: the corroboration pass keeps the dispute ``merge`` recorded."""
+    reading = corroborate(_scanned({"total": OTHER_TOTAL}), (Decimal("0.18"),))
+
     assert confirm_own_buyer(reading, OWN_RUCS) is reading
 
 
