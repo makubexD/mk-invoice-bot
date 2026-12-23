@@ -390,8 +390,9 @@ BACKUP_REASON_DESC: dict[str, str] = {
 #: BR-O12 ``reason_desc``: why apiperu refuses every check (D244).
 APIPERU_REASON_DESC: dict[str, str] = {
     "quota": "se acabaron las consultas de apiperu de este mes",
-    "token": "apiperu rechazó el token",
+    "auth": "apiperu rechazó el token",
 }
+
 #: BR-O11 ``reason_desc``: what the host's webhook watch could not mend (D240).
 WEBHOOK_WATCH_REASON_DESC: dict[str, str] = {
     "stuck": "Telegram sigue sin entregar los mensajes y no pude repararlo",

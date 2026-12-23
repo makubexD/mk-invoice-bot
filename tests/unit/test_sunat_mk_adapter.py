@@ -550,7 +550,7 @@ async def test_validator_cancellation_passes_through(monkeypatch: pytest.MonkeyP
     ("error", "told"),
     [
         (mk_sunat.QuotaExhausted("x"), ["quota"]),
-        (mk_sunat.AuthFailed("x"), ["token"]),
+        (mk_sunat.AuthFailed("x"), ["auth"]),
         (mk_sunat.SourceChanged("x"), []),
     ],
 )

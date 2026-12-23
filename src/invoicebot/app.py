@@ -261,7 +261,12 @@ from invoicebot.store.retention import prune
 from invoicebot.sunat import token as sunat
 from invoicebot.sunat.credits import RecordingPort, credits_left
 from invoicebot.sunat.factory import build_port, file_starts, key_downloads
-from invoicebot.sunat.mk_adapter import APIPERU_ADAPTER, APIPERU_SECRETS, ApiperuValidator
+from invoicebot.sunat.mk_adapter import (
+    APIPERU_ADAPTER,
+    APIPERU_SECRETS,
+    ApiperuRefusal,
+    ApiperuValidator,
+)
 from invoicebot.sunat.perunio_state import PerunioNotices
 from invoicebot.sunat.port import SunatPort
 from invoicebot.sunat.validator import Validator
@@ -390,6 +395,8 @@ RESET_DRAIN_S = 30.0
 PG_DUMP_CMD = ("pg_dump",)
 #: BR-O04's alert ceiling: at most one backup-failure alert per twelve hours.
 BACKUP_ALERT_EVERY = timedelta(hours=12)
+#: The rule id of the apiperu refusal alert, and its rate-limit key's prefix (BR-O12).
+RULE_APIPERU_ALERT = "BR-O12"
 #: BR-O12's alert ceiling: at most one apiperu refusal alert per reason per day.
 APIPERU_ALERT_EVERY = timedelta(hours=24)
 #: BR-O05's alert ceiling: at most one rejected-config alert per reason per hour.
@@ -1318,12 +1325,17 @@ def _apiperu_validator(cfg: Config, store: SecretStore, pool: Pool) -> Validator
     return ApiperuValidator(secrets, cfg.sunat.timeout_seconds, partial(_alert_apiperu_refused, pool, cfg))
 
 
-async def _alert_apiperu_refused(pool: Pool, cfg: Config, reason: str) -> None:
+async def _alert_apiperu_refused(pool: Pool, cfg: Config, reason: ApiperuRefusal) -> None:
     """Queue BR-O12's rate-limited admin alert for a refused apiperu check (BR-O12)."""
-    text = MESSAGES["BR-O12"].format(reason_desc=APIPERU_REASON_DESC[reason])
+    text = MESSAGES[RULE_APIPERU_ALERT].format(reason_desc=APIPERU_REASON_DESC[reason])
     async with pool.connection() as conn, conn.transaction():
         await queue_rate_limited_alert(
-            conn, cfg.profiles, f"BR-O12:{reason}", APIPERU_ALERT_EVERY, "BR-O12", text
+            conn,
+            cfg.profiles,
+            f"{RULE_APIPERU_ALERT}:{reason}",
+            APIPERU_ALERT_EVERY,
+            RULE_APIPERU_ALERT,
+            text,
         )
 
 

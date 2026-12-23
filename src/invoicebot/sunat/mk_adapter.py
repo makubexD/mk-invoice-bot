@@ -165,10 +165,13 @@ class PadronTables:
         )
 
 
+#: Why apiperu refuses every check until someone acts (BR-O12).
+ApiperuRefusal = Literal["quota", "auth"]
+
 #: The library errors that mean every later check is refused too, with BR-O12's reason for each.
-_REFUSALS: tuple[tuple[type[mk_sunat.SunatError], str], ...] = (
+_REFUSALS: tuple[tuple[type[mk_sunat.SunatError], ApiperuRefusal], ...] = (
     (mk_sunat.QuotaExhausted, "quota"),
-    (mk_sunat.AuthFailed, "token"),
+    (mk_sunat.AuthFailed, "auth"),
 )
 
 
@@ -179,12 +182,12 @@ class ApiperuValidator:
         self,
         secrets: Secrets,
         timeout_seconds: float,
-        on_refused: Callable[[str], Awaitable[None]],
+        on_refused: Callable[[ApiperuRefusal], Awaitable[None]],
         client: httpx.AsyncClient | None = None,
     ) -> None:
         """Read the apiperu token at once.
 
-        ``on_refused`` hears ``quota`` or ``token`` when apiperu refuses the call for that reason.
+        ``on_refused`` hears why apiperu refuses the call (BR-O12).
         """
         self._on_refused = on_refused
         self._cfg = mk_sunat.SunatConfig(
