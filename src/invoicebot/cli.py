@@ -25,7 +25,6 @@ import argparse
 import asyncio
 import hmac
 import logging
-import re
 import secrets
 import sys
 import tempfile
@@ -146,7 +145,7 @@ from invoicebot.kernel.wiring import ModuleDeps, erp_registry
 from invoicebot.logging import configure_logging
 from invoicebot.module_switch import SwitchRequest, switch_module
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
-from invoicebot.modules.bank.api import statement_rule
+from invoicebot.modules.bank.api import OPEN_ANSWERS, statement_rule
 from invoicebot.modules.bank.settings import BankAccount, BankSettings
 from invoicebot.modules.catalog.api import CatalogSettings
 from invoicebot.modules.expenses.mailbox_dry_run import (
@@ -178,6 +177,7 @@ from invoicebot.ops.reconcile_inventory import (
     count_lines,
     run_inventory,
 )
+from invoicebot.ops.reconcile_month_done import month_done, render, year_month
 from invoicebot.ops.reset import reset
 from invoicebot.pipeline.commands import menu_entries
 from invoicebot.pipeline.intake_config import admin_profiles, intake_settings
@@ -292,6 +292,7 @@ def main(
         "catalog-import",
         "module",
         "reconcile-history",
+        "reconcile-month-done",
     }:
         return _database_command(parser, resolved, cfg, args, http_transport, show)
     directory = load_directory(resolved.config_path.parent)
@@ -339,6 +340,7 @@ def _add_load_parsers(subparsers: argparse._SubParsersAction[argparse.ArgumentPa
     _add_reconcile_compare_parser(subparsers)
     _add_reconcile_exceptions_parser(subparsers)
     _add_reconcile_history_parser(subparsers)
+    _add_reconcile_month_done_parser(subparsers)
     _add_mailbox_dry_run_parser(subparsers)
     _add_mailbox_filing_parsers(subparsers)
 
@@ -414,6 +416,17 @@ def _add_reconcile_history_parser(
         action="store_true",
         help="insert the planned history; without it nothing is written",
     )
+
+
+def _add_reconcile_month_done_parser(
+    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
+    """Add ``reconcile-month-done`` (R-9.16)."""
+    done = subparsers.add_parser(
+        "reconcile-month-done",
+        help="check whether one reconciliation month is done: four pass/fail counts (R-9.16)",
+    )
+    done.add_argument("--month", required=True, help="month to check, YYYY-MM")
 
 
 def _add_mailbox_dry_run_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -601,18 +614,26 @@ def _database_command(
     transport: httpx.AsyncBaseTransport | None,
     show: Callable[[str], None],
 ) -> int:
-    """Dispatch the commands that work on the live database: ``rehearse``, ``invoice``, ``catalog-import``."""
+    """Dispatch the commands that work on the live database.
+
+    The commands are ``rehearse``, ``invoice``, ``catalog-import``, ``reconcile-history``,
+    ``reconcile-month-done``, ``reset`` and ``module``.
+    """
     if args.command == "rehearse":
-        return _rehearse(parser, settings, cfg, args)
-    if args.command == "catalog-import":
-        return _catalog_import(parser, settings, cfg, args, show)
-    if args.command == "reconcile-history":
-        return _reconcile_history(parser, settings, args, show)
-    if args.command == "reset":
-        return _reset(parser, settings, cfg, args, transport)
-    if args.command == "module":
-        return _module_switch(parser, settings, cfg, args, show)
-    return _invoice_forget(parser, settings, cfg, args, transport)
+        status = _rehearse(parser, settings, cfg, args)
+    elif args.command == "catalog-import":
+        status = _catalog_import(parser, settings, cfg, args, show)
+    elif args.command == "reconcile-history":
+        status = _reconcile_history(parser, settings, args, show)
+    elif args.command == "reconcile-month-done":
+        status = _reconcile_month_done(parser, settings, args, show)
+    elif args.command == "reset":
+        status = _reset(parser, settings, cfg, args, transport)
+    elif args.command == "module":
+        status = _module_switch(parser, settings, cfg, args, show)
+    else:
+        status = _invoice_forget(parser, settings, cfg, args, transport)
+    return status
 
 
 def _reconcile_history(
@@ -657,6 +678,57 @@ async def _run_reconcile_history(
     show("applied" if apply else "dry run, nothing written")
     show(render_report(plan, existing))
     return 0
+
+
+def _reconcile_month_done(
+    parser: argparse.ArgumentParser,
+    settings: Settings,
+    args: argparse.Namespace,
+    show: Callable[[str], None],
+) -> int:
+    """Run ``reconcile-month-done``: print four pass/fail counts, exit 0 only when all pass (R-9.16).
+
+    Exits 2 when ``--month`` is not ``YYYY-MM``, ``DATABASE_URL`` is not set, ``erp.yaml`` cannot be
+    read or the database cannot be read; exit 1 means only that a check failed.
+    """
+    _month(parser, "--month", args.month)
+    if settings.database_url is None:
+        parser.error("DATABASE_URL must be set for the month check")
+    try:
+        bank = BankSettings.from_erp(_erp_in_use(settings))
+    except (ValueError, OSError, yaml.YAMLError) as error:
+        parser.error(f"erp.yaml cannot be read for the month check ({type(error).__name__})")
+    account_firsts = {account.code: account.first for account in bank.active_accounts}
+    try:
+        return asyncio.run(
+            _run_reconcile_month_done(
+                settings.database_url, args.month, account_firsts=account_firsts, show=show
+            )
+        )
+    except (psycopg.Error, psycopg_pool.PoolTimeout) as error:
+        parser.error(f"the month check could not read the database ({type(error).__name__})")
+
+
+async def _run_reconcile_month_done(
+    database_url: str,
+    month: str,
+    *,
+    account_firsts: Mapping[str, tuple[int, int]],
+    show: Callable[[str], None],
+) -> int:
+    """Read the four month checks in one rolled-back connection and return 0 when all pass."""
+    pool = create_pool(database_url)
+    await pool.open(wait=True)
+    try:
+        async with pool.connection() as conn:
+            await conn.set_read_only(True)
+            done = await month_done(conn, month, open_answers=OPEN_ANSWERS, account_firsts=account_firsts)
+            await conn.rollback()
+    finally:
+        await pool.close()
+    for line in render(done):
+        show(line)
+    return 0 if done.ok else 1
 
 
 def _catalog_import(
@@ -994,13 +1066,11 @@ def _reconcile_compare(
         parser.error(str(error))
 
 
-#: A ``--from``/``--to`` month bound, ``YYYY-MM`` (R-9.16).
-_MONTH = re.compile(r"\d{4}-(?:0[1-9]|1[0-2])")
-
-
 def _month(parser: argparse.ArgumentParser, option: str, value: str) -> None:
     """End the command with exit 2 when ``value`` is not a ``YYYY-MM`` month."""
-    if _MONTH.fullmatch(value) is None:
+    try:
+        year_month(value)
+    except ValueError:
         parser.error(f"{option} must be a month (YYYY-MM)")
 
 

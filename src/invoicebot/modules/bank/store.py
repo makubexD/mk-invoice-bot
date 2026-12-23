@@ -333,7 +333,8 @@ type LineKey = tuple[str, int, int, int]
 #: The answers a person can give an unknown line (R-G45).
 type Answer = Literal["exchange", "exchange_own", "loan", "other", "expense", "sale", "later"]
 
-_OPEN_ANSWERS = ("later", "expense", "sale", "gone")
+# The month-done check also reads this set of open answers (R-9.16).
+OPEN_ANSWERS = ("later", "expense", "sale", "gone")
 _REMEMBERED = ("exchange", "exchange_own", "loan", "other")
 _OPEN = "l.book_row_id IS NULL AND (l.answer IS NULL OR l.answer = ANY(%s))"
 _ANSWERABLE = _OPEN + " AND (l.answer IS NOT NULL OR l.asked_row_id IS NULL)"
@@ -402,7 +403,7 @@ def _open_line(values: tuple[Any, ...]) -> OpenLine:
 
 async def open_lines(conn: Conn) -> list[OpenLine]:
     """The open lines of matched statements, oldest statement first (R-G45)."""
-    cur = await conn.execute(_OPEN_SELECT, (list(_OPEN_ANSWERS),))
+    cur = await conn.execute(_OPEN_SELECT, (list(OPEN_ANSWERS),))
     return [_open_line(values) for values in await cur.fetchall()]
 
 
@@ -412,7 +413,7 @@ async def open_line(conn: Conn, key: LineKey) -> OpenLine | None:
     An unanswered difference question is not open here.
     """
     code, year, month, nn = key
-    cur = await conn.execute(_ONE_SELECT, (list(_OPEN_ANSWERS), code, year, month, nn))
+    cur = await conn.execute(_ONE_SELECT, (list(OPEN_ANSWERS), code, year, month, nn))
     found = await cur.fetchone()
     return None if found is None else _open_line(found)
 
@@ -456,7 +457,7 @@ async def answer_line(
     code, year, month, nn = key
     cur = await conn.execute(
         _ANSWER_LINE_SQL,
-        (answer, counterpart, row_id, code, year, month, nn, list(_OPEN_ANSWERS)),
+        (answer, counterpart, row_id, code, year, month, nn, list(OPEN_ANSWERS)),
     )
     return cur.rowcount == 1
 
@@ -466,7 +467,7 @@ async def link_line(conn: Conn, key: LineKey, row_id: int) -> bool:
     code, year, month, nn = key
     cur = await conn.execute(
         _LINK_LINE_SQL,
-        (row_id, code, year, month, nn, list(_OPEN_ANSWERS)),
+        (row_id, code, year, month, nn, list(OPEN_ANSWERS)),
     )
     return cur.rowcount == 1
 
