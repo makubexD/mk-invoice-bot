@@ -302,8 +302,8 @@ Capture can ask SUNAT, through apiperu, whether each receipt issued to the compa
 does nothing while the validez API is on. The plan has 100 calls a month, and asking again about a receipt that was
 not found uses one too.
 
-Before turning it on, decide whether to cap the calls. There is no limit of ours: each edit of one of the six values
-asks again, so one sender can use up the month, and a refused token or a used-up quota only writes a warning to the log.
+There is no limit of ours: each edit of one of the six values asks again, so one sender can use up the month. A used-up
+quota or a refused token alerts the admins, at most once a day (BR-O12).
 
 The token is already in the live secret store as `apiperu_token`. Turn the check on only after the new image has been
 running well, because an older image refuses the `sunat.apiperu` key:

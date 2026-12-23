@@ -8,7 +8,7 @@ around it. A cancellation from outside keeps its type and carries ``paid_files``
 import asyncio
 import dataclasses
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import date
 from decimal import Decimal
 from typing import Any, Literal, TypedDict
@@ -165,13 +165,28 @@ class PadronTables:
         )
 
 
+#: The library errors that mean every later check is refused too, with BR-O12's reason for each.
+_REFUSALS: tuple[tuple[type[mk_sunat.SunatError], str], ...] = (
+    (mk_sunat.QuotaExhausted, "quota"),
+    (mk_sunat.AuthFailed, "token"),
+)
+
+
 class ApiperuValidator:
     """A ``Validator`` that asks apiperu through ``mk_sunat`` (R-4.4)."""
 
     def __init__(
-        self, secrets: Secrets, timeout_seconds: float, client: httpx.AsyncClient | None = None
+        self,
+        secrets: Secrets,
+        timeout_seconds: float,
+        on_refused: Callable[[str], Awaitable[None]],
+        client: httpx.AsyncClient | None = None,
     ) -> None:
-        """Read the apiperu token at once."""
+        """Read the apiperu token at once.
+
+        ``on_refused`` hears ``quota`` or ``token`` when apiperu refuses the call for that reason.
+        """
+        self._on_refused = on_refused
         self._cfg = mk_sunat.SunatConfig(
             providers=("perunio",),
             sol_enabled=False,
@@ -194,6 +209,7 @@ class ApiperuValidator:
             )
         except mk_sunat.SunatError as err:
             logger.warning("sunat: apiperu gave no answer: %s", type(err).__name__)
+            await self._report(err)
             return None
         except Exception as err:  # never let the queue retry this and pay again
             logger.error("sunat: unexpected apiperu failure: %s at %s", type(err).__name__, error_where(err))
@@ -202,6 +218,18 @@ class ApiperuValidator:
             logger.warning("sunat: apiperu answered an unknown code %s", answer.codigo)
             return None
         return CpStatus(estado_cp=int(answer.codigo), estado_ruc=None, cond_domi_ruc=None)
+
+    async def _report(self, err: mk_sunat.SunatError) -> None:
+        """Pass on a refusal that stops every later check too (BR-O12)."""
+        reason = next((name for kind, name in _REFUSALS if isinstance(err, kind)), None)
+        if reason is None:
+            return
+        try:
+            await self._on_refused(reason)
+        except Exception as failure:  # as above: a retry would call apiperu again
+            logger.error(
+                "sunat: apiperu alert failed: %s at %s", type(failure).__name__, error_where(failure)
+            )
 
 
 def _validation_request(reading: Reading) -> tuple[str, str, str, int, date, Decimal] | None:

@@ -2,6 +2,7 @@
 
 import asyncio
 import time
+from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
@@ -400,9 +401,13 @@ async def test_an_unexpected_failure_reading_the_rate_is_unavailable_not_a_crash
             await _port(client).exchange_rate(LISTED_DAY)
 
 
-def _validator() -> ApiperuValidator:
+async def _ignore(reason: str) -> None:
+    """Hear a refusal and do nothing."""
+
+
+def _validator(on_refused: Callable[[str], Awaitable[None]] = _ignore) -> ApiperuValidator:
     secrets = SecretStore({APIPERU_KEY: "test-token"}).scoped(APIPERU_ADAPTER, set(APIPERU_SECRETS))
-    return ApiperuValidator(secrets, TIMEOUT)
+    return ApiperuValidator(secrets, TIMEOUT, on_refused)
 
 
 def _reading(**overrides: str | None) -> Reading:
@@ -539,3 +544,35 @@ async def test_validator_cancellation_passes_through(monkeypatch: pytest.MonkeyP
 
     with pytest.raises(asyncio.CancelledError):
         await _validator().check(_reading())
+
+
+@pytest.mark.parametrize(
+    ("error", "told"),
+    [
+        (mk_sunat.QuotaExhausted("x"), ["quota"]),
+        (mk_sunat.AuthFailed("x"), ["token"]),
+        (mk_sunat.SourceChanged("x"), []),
+    ],
+)
+async def test_validator_tells_only_a_refusal(
+    monkeypatch: pytest.MonkeyPatch, error: BaseException, told: list[str]
+) -> None:
+    """BR-O12: a used-up quota or a refused token is reported; other errors are not."""
+    _answering(monkeypatch, error)
+    heard: list[str] = []
+
+    async def on_refused(reason: str) -> None:
+        heard.append(reason)
+
+    assert await _validator(on_refused).check(_reading()) is None
+    assert heard == told
+
+
+async def test_validator_a_failed_alert_is_still_no_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """BR-O12: an alert that cannot be queued never makes the queue call apiperu again."""
+    _answering(monkeypatch, mk_sunat.QuotaExhausted("x"))
+
+    async def on_refused(reason: str) -> None:
+        raise psycopg.OperationalError("down")
+
+    assert await _validator(on_refused).check(_reading()) is None

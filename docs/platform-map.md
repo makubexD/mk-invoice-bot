@@ -64,7 +64,8 @@ Bank:    new statement -> compare with the sheet
 
 **SUNAT existence check (R-4.4, D244).** Off until `sunat.apiperu.enabled` is set, and unused while the validez API is
 on. Capture asks apiperu at validation about each receipt issued to the company, and again when one was not found. It
-sends the issuer's RUC, type, series, number, issue date and total, nothing else. The plan has 100 calls a month.
+sends the issuer's RUC, type, series, number, issue date and total, nothing else. The plan has 100 calls a month; a used-up quota or a
+refused token alerts the admins (BR-O12).
 Mailbox filing, purchases and ERP receipt users do not check yet.
 
 **Switches.** There is no per-flow enable flag. A flow is live when it is under `flows:` in `config/example.yaml`
