@@ -12,7 +12,8 @@ counts, field names and the verdict only: no field value, RUC or file name is ev
 
 ``--own-ruc RUC`` (repeatable) gives our own RUCs: an own RUC read as the issuer becomes the buyer first,
 as in the pipeline (D222). The first one given is the owner's: a buyer RUC read up to three digits off
-it, with a buyer name that matches its padrón name, becomes the buyer (D223).
+it, with a buyer name that matches its padrón name, becomes the buyer (D223). ``--owner-dni DNI`` is the
+owner's, trusted as the buyer of a boleta (D248).
 A report with any wrong-but-sure field prints ``pass: no`` (D222).
 
 ``--padron FILE`` is a private YAML mapping of RUC to razón social, kept beside the golden set:
@@ -43,7 +44,7 @@ from invoicebot.extract.buyer_match import match_buyer, neighbour_rucs, own_matc
 from invoicebot.extract.fields import UNCHECKED_BUYER_RUC, Reading, reading_from_json, without_hints
 from invoicebot.extract.merge import same_value
 from invoicebot.extract.padron import with_padron
-from invoicebot.extract.parties import with_own_buyer
+from invoicebot.extract.parties import confirm_own_buyer, confirm_own_dni, with_own_buyer
 from invoicebot.pipeline.extract import extract_helper_env, helper_argv
 from invoicebot.pipeline.summary import review_fields
 
@@ -56,6 +57,7 @@ MEDIA_KINDS: dict[str, AttachmentKind] = {".jpg": "photo", ".png": "photo", ".pd
 #: The padrón file is a small private mapping; a larger one is refused before it is read (D216).
 PADRON_MAX_BYTES = 1_000_000
 RUC_LENGTH = 11
+DNI_LENGTH = 8
 
 
 @dataclass(frozen=True)
@@ -200,19 +202,31 @@ def _with_buyer_match(
     return match_buyer(reading, names_by_ruc, owner_ruc, neighbours)
 
 
+@dataclass(frozen=True)
+class OwnIds:
+    """Our own identifiers, which the pipeline takes from config (D222, D223, D248)."""
+
+    rucs: frozenset[str] = frozenset()
+    owner_ruc: str | None = None
+    owner_dni: str | None = None
+
+
 def as_stored(
     reading: Reading | None,
     padron: Mapping[str, str] | None,
     own_rucs: frozenset[str] = frozenset(),
     owner_ruc: str | None = None,
+    owner_dni: str | None = None,
 ) -> Reading | None:
     """Return ``reading`` as the pipeline stores it, in its order (D216, D222, D223).
 
-    Our own RUC read as the issuer moves to the buyer, then the padrón lookup, if given, then the
+    A buyer D248 trusts is confirmed, then our own RUC read as the issuer moves to the buyer, then
+    the padrón lookup, if given, then the
     buyer match against the own RUCs found in the padrón (only with ``owner_ruc``), then no OCR hints.
     """
     if reading is None:
         return None
+    reading = confirm_own_dni(confirm_own_buyer(reading, own_rucs), owner_dni)
     reading = with_own_buyer(reading, own_rucs)
     if padron is not None:
         reading = apply_padron(reading, padron)
@@ -248,17 +262,17 @@ def build_report(
     cfg: Config,
     today: date,
     padron: Mapping[str, str] | None = None,
-    own_rucs: frozenset[str] = frozenset(),
-    owner_ruc: str | None = None,
+    own: OwnIds | None = None,
 ) -> Report:
     """Score every pair in ``set_dir`` and return the set's aggregate report (R-2.9)."""
+    own = own or OwnIds()
     pairs = _pairs(set_dir)
     scores: list[Score] = []
     counts: dict[str, tuple[int, int]] = {}
     revisa = Revisa()
     for pair in pairs:
         expected = load_expected(pair.expected)
-        reading = as_stored(_read_media(pair, cfg), padron, own_rucs, owner_ruc)
+        reading = as_stored(_read_media(pair, cfg), padron, own.rucs, own.owner_ruc, own.owner_dni)
         revisa = revisa.plus(revisa_counts(reading, expected, cfg, today))
         scores.append(score(reading, expected))
         for name, (right, total) in _field_hits(reading, expected).items():
@@ -338,6 +352,13 @@ def _own_ruc(value: str) -> str:
     return value
 
 
+def _owner_dni(value: str) -> str:
+    """Return ``value`` when it is an 8-digit DNI; the error echoes nothing (D248)."""
+    if not (len(value) == DNI_LENGTH and value.isascii() and value.isdigit()):
+        raise argparse.ArgumentTypeError("the owner's DNI must be 8 digits")
+    return value
+
+
 def _parser() -> argparse.ArgumentParser:
     """Return the command-line parser for the accuracy report."""
     parser = argparse.ArgumentParser(description="Report a golden set's R-2.9 accuracy.")
@@ -357,6 +378,12 @@ def _parser() -> argparse.ArgumentParser:
             "one of our own RUCs (11 digits, repeatable); read as the issuer it becomes the buyer (D222); "
             "the first is the owner's, for the buyer match (D223)"
         ),
+    )
+    parser.add_argument(
+        "--owner-dni",
+        type=_owner_dni,
+        default=None,
+        help="the owner's DNI (8 digits), trusted as the buyer of a boleta (D248)",
     )
     parser.add_argument(
         "--write",
@@ -387,8 +414,11 @@ def main(argv: list[str] | None = None) -> int:
             load_config(CONFIG_PATH),
             today,
             padron,
-            frozenset(args.own_ruc),
-            args.own_ruc[0] if args.own_ruc else None,
+            OwnIds(
+                frozenset(args.own_ruc),
+                args.own_ruc[0] if args.own_ruc else None,
+                args.owner_dni,
+            ),
         )
     except subprocess.SubprocessError:
         print("error: the extract helper failed for one pair", file=sys.stderr)
