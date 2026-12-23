@@ -18,7 +18,7 @@ _PDF_NAME = "invoice.pdf"
 #: A credit or debit note cites an invoice wherever it says so; text order follows the drawing, not the page.
 _NOTE = re.compile(r"NOTA\s+(?:DE\s+)?(?:CR[EÉ]DITO|D[EÉ]BITO)|DOCUMENTO\s+QUE\s+MODIFICA", re.IGNORECASE)
 #: A guía's title, not the "Guía de remisión: ..." field a factura carries.
-_GUIA_TITLE = re.compile(r"GU[IÍ]A\s+DE\s+REMISI[OÓ]N(?![^\n]{0,20}:)", re.IGNORECASE)
+_GUIA_TITLE = re.compile(r"GU[IÍ]A\s+DE\s+REMISI[OÓ]N(?!\s*:)", re.IGNORECASE)
 _INVOICE_TITLE = re.compile(r"\b(?:FACTURA|BOLETA)\b", re.IGNORECASE)
 _AMOUNT = re.compile(r"(?:(?<=[Ss]/\.)|(?<![\d.,]))(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}(?![.,]?\d)")
 

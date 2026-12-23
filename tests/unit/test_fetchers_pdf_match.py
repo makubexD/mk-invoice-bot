@@ -114,6 +114,7 @@ async def test_pdf_is_read_as_pdf() -> None:
         "NOTA DE DÉBITO F001-123 TOTAL 118.50",
         "Documento que modifica: FACTURA F001-123\nNOTA DE CREDITO 118.50",
         "FACTURA F001-123 NOTA CREDITO 118.50",
+        "GUÍA DE REMISIÓN ELECTRÓNICA RUC: 20000000001\nF001-123 118.50",
         "GUÍA DE REMISIÓN REMITENTE\nDoc. relacionado F001-123 118.50",
     ],
 )

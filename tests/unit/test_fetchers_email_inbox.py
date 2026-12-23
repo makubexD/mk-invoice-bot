@@ -602,3 +602,17 @@ async def test_fetch_drops_an_unrelated_lone_pdf_when_the_xml_will_not_be_kept(t
     )
 
     assert [file.kind for file in result.files] == ["xml"]
+
+
+async def test_fetch_takes_no_pdf_when_one_is_left_unread_at_the_cap(tmp_path: Path) -> None:
+    """R-5.6: a fourth matching PDF could differ from the one found, so neither is taken."""
+    messages = [_message(f"M{i}", datetime(2026, 11, 13, 10, 10 - i, tzinfo=UTC)) for i in range(4)]
+    attachments = {m.id: [_attachment(f"A{m.id}", "F001-123.pdf", len(PDF))] for m in messages}
+    files = {f"A{m.id}": PDF for m in messages} | {"AM3": PDF + b" x"}
+    reader = FakeReader(f"Factura F001-123 RUC {SYNTHETIC_RUC} 118.50")
+
+    result = await EmailInboxFetcher(
+        FakeMailbox(messages, attachments, files), MEDIA_MAX_BYTES, reader
+    ).fetch(replace(_invoice(), xml_required=False), tmp_path)
+
+    assert result.reason is FetchReason.NOT_FOUND_YET
