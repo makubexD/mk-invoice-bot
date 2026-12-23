@@ -6,17 +6,19 @@ today.
 
 **Waits for:** the owner's answer below, and the `mk-sunat-api` release with `validate_document`.
 
+## Owner answers, 2026-12-23
+
+1. **A found receipt:** the issuer, type, series, number, date and total take a new source, shown as "SUNAT", and are
+   no longer doubtful. The buttons go, and a held flow B mail is sent, only when nothing else is doubtful (IGV, base,
+   buyer, a sum that does not add up, an old date).
+2. **Voided and the other codes:** as documented. Codes 2, 3 and 4 follow BR-V02, BR-V05 and BR-V06, with their
+   existing texts. apiperu's docs list only `"1"`, so SUNAT's numbering is assumed; any other code changes nothing.
+
 ## Open for the owner (answer before step 1)
 
-1. **What a found receipt changes.** Proposed: the issuer, type, series, number, date and total take a new source,
-   shown as "SUNAT", and are no longer doubtful. The buttons go, and a held flow B mail is sent, only when nothing
-   else is doubtful (IGV, base, buyer, a sum that does not add up, an old date). The other way: add one "confirmed in
-   SUNAT" line and leave the buttons as they are.
-2. **A receipt SUNAT does not have** is only logged. Telling the sender in the summary is new chat text: built only if
-   the owner asks.
-3. **A voided receipt.** SUNAT's own codes are 0 not found, 1 accepted, 2 voided, 3 authorized, 4 not authorized;
-   apiperu's docs list only `"1"`. The library returns `unknown` with the code for 2 to 4, so as planned a voided
-   receipt changes nothing. Telling the sender is new chat text: built only if the owner asks.
+- **A receipt SUNAT does not have:** whether the sender is told, and whether it is checked again (BR-V01).
+
+**Rework the design and steps 2 to 5 after that answer:** they still treat every code but `"1"` as only logged.
 
 ## Design
 
