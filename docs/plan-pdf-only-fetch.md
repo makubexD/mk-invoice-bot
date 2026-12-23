@@ -24,10 +24,11 @@ Test: `uv run pytest -q tests/integration/test_pipeline_fetch.py`
 
 ## Step 2: does this PDF name the invoice `[worker]`
 
-Files: `src/invoicebot/fetchers/pdf_match.py` (new, text through `invoicebot.filetext`, run in a thread by the caller),
-`tests/unit/test_fetchers_pdf_match.py` (new).
+Files: `src/invoicebot/fetchers/pdf_match.py` (new, text through the `kernel.files.FileReader` port, so PDF parsing stays
+in the sandboxed helper; fetchers may not import `filetext`, which imports `pipeline`),
+`tests/unit/test_fetchers_pdf_match.py` (new, fake reader).
 
-`names_invoice(data: bytes, invoice: FetchInvoice, *, need_issuer: bool) -> bool`.
+`async names_invoice(reader: FileReader, data: bytes, invoice: FetchInvoice, *, need_issuer: bool) -> bool`.
 
 Cases: `F001-123` and `F001-00000123` match numero `123`; `F001-1234` does not; another serie does not; with
 `need_issuer`, the RUC present is true and absent is false; no text, encrypted or broken PDF is false.
@@ -36,7 +37,8 @@ Test: `uv run pytest -q tests/unit/test_fetchers_pdf_match.py && uv run lint-imp
 
 ## Step 3: portal accepts a PDF alone `[worker]`
 
-Files: `src/invoicebot/fetchers/portal.py`, `tests/integration/test_fetchers_portal.py`.
+Files: `src/invoicebot/fetchers/portal.py` (optional `reader: FileReader | None`, none means XML as today),
+`src/invoicebot/app.py` (pass a `HelperReader`), `tests/integration/test_fetchers_portal.py`.
 
 Cases: XML not required and a PDF naming the invoice is `OK`; a PDF naming another invoice is `MISSING_DOCS`; XML
 present and mismatching is still `XML_MISMATCH`; XML required and PDF only is still `MISSING_DOCS`.
@@ -45,7 +47,8 @@ Test: `uv run pytest -q tests/integration/test_fetchers_portal.py`
 
 ## Step 4: mailbox fetcher accepts a PDF alone `[worker]`
 
-Files: `src/invoicebot/fetchers/email_inbox.py`, `tests/unit/test_fetchers_email_inbox.py`.
+Files: `src/invoicebot/fetchers/email_inbox.py` (same optional `reader`), `src/invoicebot/app.py` (pass it),
+`tests/unit/test_fetchers_email_inbox.py`.
 
 The XML search runs first, as today. Only with no XML match and XML not required: try PDF attachments whose name
 matches, at most 5 downloads within the PDF cap, newest mail first, `need_issuer=True`.
