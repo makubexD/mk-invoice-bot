@@ -20,7 +20,8 @@ from invoicebot.extract import qr
 from invoicebot.extract.fields import QR_ISSUER, reading_from_json, without_hints
 from invoicebot.extract.image import variants
 from invoicebot.extract.names import QrDecoder, QrVariant
-from invoicebot.extract.qr import OPENCV_DECODER, ZXING_DECODER, read_invoice_qr
+from invoicebot.extract.pdf import TooManyPages
+from invoicebot.extract.qr import OPENCV_DECODER, ZXING_DECODER, QrRead, read_invoice_qr
 from invoicebot.extract.qr_payload import parse_qr_payload
 
 # Synthetic RUC from tests/synthetic_rucs.txt. No real RUC may appear here.
@@ -397,7 +398,7 @@ def test_helper_read_text_memory_error_reports_unreadable_and_exits_zero(
     payload = json.loads(capsys.readouterr().out)
     assert payload.pop("passes")
     assert payload.pop("ms") >= 0
-    assert payload == helper._unreadable(ocr=False)
+    assert payload == helper._unreadable(ocr=False, qr="not_found")
 
 
 def test_helper_read_text_memory_error_keeps_the_qr_reading(
@@ -470,3 +471,126 @@ def test_unknown_variant_or_decoder_name_is_rejected(type_: object) -> None:
     """R-9.16: a variant or decoder name outside the closed set fails validation."""
     with pytest.raises(ValidationError):
         TypeAdapter(type_).validate_python("other")
+
+
+FAILED_READ = QrRead(None, "checksum_failed", None)
+
+
+def _run_helper(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    data: bytes,
+    *extra: str,
+) -> dict[str, object]:
+    """Run the helper on ``data`` and return the object it printed."""
+    monkeypatch.setattr(helper, "limit_resources", lambda: None)
+    _feed_stdin(monkeypatch, data)
+    assert helper.main([*_argv(), *extra]) == 0
+    return json.loads(capsys.readouterr().out)
+
+
+def _png(image: np.ndarray) -> bytes:
+    return cv2.imencode(".png", image)[1].tobytes()
+
+
+def _raise(error: Exception) -> Callable[..., None]:
+    def explode(*_args: object, **_kwargs: object) -> None:
+        raise error
+
+    return explode
+
+
+@pytest.fixture
+def no_ocr_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    """OCR returns nothing."""
+    monkeypatch.setattr(helper, "read_text", lambda *_args, **_kwargs: None)
+
+
+@pytest.fixture
+def failed_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The QR search finds only a code that fails its checksum."""
+    monkeypatch.setattr(helper, "read_invoice_qr", lambda _gray: FAILED_READ)
+
+
+@pytest.mark.usefixtures("no_ocr_text")
+@pytest.mark.parametrize(
+    ("image", "status"),
+    [
+        (_paste(_canvas(*CANVAS), _code(PAYLOAD), 100, 100), "decoded"),
+        (_canvas(*CANVAS), "not_found"),
+    ],
+    ids=["qr_photo", "blank_photo"],
+)
+def test_helper_photo_reports_the_qr_status(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    image: np.ndarray,
+    status: str,
+) -> None:
+    """R-2.1, R-9.16: every photo result says how the QR search ended."""
+    assert _run_helper(monkeypatch, capsys, _png(image))["qr"] == status
+
+
+@pytest.mark.usefixtures("no_ocr_text", "failed_code")
+def test_helper_failed_code_with_nothing_read_is_reported(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """R-2.1, BR-E01: a located code with nothing read is unreadable and says why."""
+    result = _run_helper(monkeypatch, capsys, _png(_canvas(*CANVAS)))
+
+    assert (result["error"], result["qr"]) == ("unreadable", "checksum_failed")
+
+
+@pytest.mark.usefixtures("failed_code")
+def test_helper_error_after_the_qr_read_keeps_its_status(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """R-2.1, BR-E01: a later OpenCV error does not lose what the QR search found."""
+    monkeypatch.setattr(helper, "deskew", _raise(cv2.error("boom")))
+
+    result = _run_helper(monkeypatch, capsys, _png(_canvas(*CANVAS)))
+
+    assert (result["error"], result["qr"]) == ("unreadable", "checksum_failed")
+
+
+@pytest.mark.usefixtures("failed_code")
+@pytest.mark.parametrize(
+    ("name", "error"),
+    [("preprocess", cv2.error("boom")), ("read_text", MemoryError())],
+    ids=["preprocess", "read_text"],
+)
+def test_helper_pdf_error_after_the_qr_read_keeps_its_status(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    error: Exception,
+) -> None:
+    """R-2.15, BR-E01: a PDF with no text layer reports the status already read."""
+    monkeypatch.setattr(helper, "open_pdf", lambda *_args: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(helper, "page_text", lambda _document: "")
+    monkeypatch.setattr(helper, "render_gray", lambda *_args: _canvas(*CANVAS))
+    monkeypatch.setattr(helper, name, _raise(error))
+
+    result = _run_helper(monkeypatch, capsys, b"%PDF", "pdf", "2", "40")
+
+    assert (result["error"], result["qr"]) == ("unreadable", "checksum_failed")
+
+
+def test_helper_unreadable_bytes_report_no_qr_status(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """R-9.16: an image that does not decode was never searched."""
+    result = _run_helper(monkeypatch, capsys, b"not an image")
+
+    assert (result["error"], result["qr"]) == ("unreadable", None)
+
+
+def test_helper_too_many_pages_reports_no_qr_status(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """BR-E07: a PDF over the page cap was never searched."""
+    monkeypatch.setattr(helper, "open_pdf", _raise(TooManyPages()))
+
+    result = _run_helper(monkeypatch, capsys, b"%PDF", "pdf", "2", "40")
+
+    assert (result["error"], result["qr"]) == ("too_many_pages", None)

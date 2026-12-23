@@ -22,7 +22,7 @@ from invoicebot.extract.fields import REQUIRED, Field, Flag, Reading
 from invoicebot.extract.ocr import OcrText, OcrWord
 from invoicebot.extract.ocr_parse import OcrReading
 from invoicebot.extract.parsing_rules import ParsingRules, load_rules
-from invoicebot.extract.qr import QrRead
+from invoicebot.extract.qr import QrHit, QrRead
 from invoicebot.helper import run_helper
 
 #: Several times a pipe buffer, so the write blocks once the helper has gone.
@@ -525,7 +525,7 @@ def _fake_qr(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
         document_url=None,
         printed_url=None,
     )
-    hit = helper.QrHit(reading=reading, variant="original", decoder="zxing")
+    hit = QrHit(reading=reading, variant="original", decoder="zxing")
     monkeypatch.setattr(helper, "read_invoice_qr", lambda _gray: QrRead(hit, "decoded", None))
 
 
@@ -820,7 +820,7 @@ def _qr_hit_on(host: str) -> Any:
         fields={"serie": Field(value=QR_SERIE, source="qr", confidence=1.0)},
         document_url=f"https://{host}{QR_URL_PATH}",
     )
-    return helper.QrHit(reading=reading, variant="original", decoder="zxing")
+    return QrHit(reading=reading, variant="original", decoder="zxing")
 
 
 def _text_reading(source: str) -> Reading:

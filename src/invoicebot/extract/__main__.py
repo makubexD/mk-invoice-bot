@@ -15,9 +15,12 @@ within the OCR budget (D198, D216).
 A text-layer PDF is parsed directly and its fields carry the
 ``pdf`` source; a PDF without enough text is rendered on page 1 and read as a photo (R-2.15).
 It writes exactly one JSON object to stdout: ``{"reading": {...} | null, "variant": ...,
-"decoder": ..., "ocr": bool, "error": null | "unreadable" | "too_many_pages"}``, where ``ocr``
-says whether Tesseract returned text. A photo's result also holds ``"ms"``, the time of the whole
-read, and ``"passes"``, one entry per OCR read in order: ``{"psm", "size", "ms", "fields"}``, with no
+"decoder": ..., "qr": null | "decoded" | "checksum_failed" | "not_found", "ocr": bool,
+"error": null | "unreadable" | "too_many_pages"}``, where ``ocr``
+says whether Tesseract returned text and ``qr`` is how the search for a QR ended (D247), ``null``
+when no page was searched or
+the search itself failed. A photo's result also holds ``"ms"``, the time of the whole read, and 
+``"passes"``, one entry per OCR read in order: ``{"psm", "size", "ms", "fields"}``, with no
 name the OCR read (R-2.16). OpenCV, Tesseract, zxing and pypdfium2 live here and are
 released when the process exits (D78). Nothing else is printed: stderr is discarded by the
 handler because it could carry decoded text (R-9.16). A rules file that cannot be read exits
@@ -51,11 +54,12 @@ from invoicebot.extract.corroborate import corroborate
 from invoicebot.extract.fields import FULL_CONFIDENCE, REQUIRED, Reading, reading_to_json, without_hints
 from invoicebot.extract.image import ImageUnreadable, crop_receipt, load_gray
 from invoicebot.extract.merge import best_of_reads, merge, qr_corroborated
+from invoicebot.extract.names import QrStatus
 from invoicebot.extract.ocr import OcrText, binarize, deskew, preprocess, read_text
 from invoicebot.extract.ocr_parse import parse_ocr
 from invoicebot.extract.parsing_rules import ParsingRules, load_rules
 from invoicebot.extract.pdf import TooManyPages, open_pdf, page_text, render_gray, text_to_ocr
-from invoicebot.extract.qr import QrHit, read_invoice_qr
+from invoicebot.extract.qr import QrRead, read_invoice_qr
 from invoicebot.extract.qr_payload import with_url_trust
 from invoicebot.extract.url_strip import STRIP_TIMEOUT_S, read_url_strip
 
@@ -223,13 +227,16 @@ def _read_photo(
     started = time.monotonic()
     read_started = time.perf_counter()
     passes: list[dict[str, Any]] = []
+    read: QrRead | None = None
     try:
         gray = load_gray(data, max_px)
-        hit = read_invoice_qr(gray).hit
+        read = read_invoice_qr(gray)
         straight = deskew(gray)
         processed = binarize(straight)
     except (ImageUnreadable, cv2.error, MemoryError):
-        return {**_unreadable(ocr=False), "passes": passes, "ms": _elapsed_ms(read_started)}
+        failed = _unreadable(ocr=False, qr=None if read is None else read.status)
+        return {**failed, "passes": passes, "ms": _elapsed_ms(read_started)}
+    hit = read.hit
     first_started = time.perf_counter()
     try:
         text = read_text(processed, ocr_cfg)
@@ -250,7 +257,7 @@ def _read_photo(
     if text is not None and ocr_reading is not None and ocr_reading.printed_url is None:
         ocr_reading = _with_url_strip(source, text, ocr_cfg, rules, ocr_reading)
     reading = corroborate(merge(ocr_reading, qr_reading), igv_rates)
-    payload = _payload(reading, hit, ocr_ran=text is not None)
+    payload = _payload(reading, read, ocr_ran=text is not None)
     return {**payload, "passes": passes, "ms": _elapsed_ms(read_started)}
 
 
@@ -498,21 +505,29 @@ def _pdf_payload(document: PdfDocument, options: _Options) -> dict[str, Any]:
     try:
         layer = page_text(document)
         gray = render_gray(document, options.max_px)
-        hit = read_invoice_qr(gray).hit
+        read = read_invoice_qr(gray)
     except (ValueError, cv2.error):
         return _unreadable(ocr=False)
-    qr_reading = None if hit is None else with_url_trust(hit.reading, options.rules.qr_url_hosts)
+    try:
+        return _pdf_page(layer, gray, read, options)
+    except MemoryError:
+        return _unreadable(ocr=False, qr=read.status)
+
+
+def _pdf_page(layer: str, gray: np.ndarray, read: QrRead, options: _Options) -> dict[str, Any]:
+    """Return the result for page 1 once its QR has been searched for (R-2.15)."""
+    qr_reading = None if read.hit is None else with_url_trust(read.hit.reading, options.rules.qr_url_hosts)
     if _non_space_chars(layer) >= options.pdf_min_text_chars:
         reading = corroborate(merge(_pdf_reading(layer, options.rules), qr_reading), options.igv_rates)
-        return _payload(reading, hit, ocr_ran=False)
+        return _payload(reading, read, ocr_ran=False)
     try:
         processed = preprocess(gray)
     except cv2.error:
-        return _unreadable(ocr=False)
+        return _unreadable(ocr=False, qr=read.status)
     text = read_text(processed, options.ocr)
     ocr_reading = None if text is None else parse_ocr(text, options.rules).reading
     reading = corroborate(merge(ocr_reading, qr_reading), options.igv_rates)
-    return _payload(reading, hit, ocr_ran=text is not None)
+    return _payload(reading, read, ocr_ran=text is not None)
 
 
 def _pdf_reading(text: str, rules: ParsingRules) -> Reading:
@@ -530,27 +545,43 @@ def _non_space_chars(text: str) -> int:
     return sum(1 for char in text if not char.isspace())
 
 
-def _payload(reading: Reading, hit: QrHit | None, *, ocr_ran: bool) -> dict[str, Any]:
-    """Return the helper's result object for ``reading`` and its QR hit (R-2.1, R-2.15)."""
+def _payload(reading: Reading, read: QrRead, *, ocr_ran: bool) -> dict[str, Any]:
+    """Return the helper's result object for ``reading`` and its QR search (R-2.1, R-2.15)."""
     if not reading.fields:
-        return _unreadable(ocr=ocr_ran)
+        return _unreadable(ocr=ocr_ran, qr=read.status)
+    hit = read.hit
     return {
         "reading": reading_to_json(reading),
         "variant": None if hit is None else hit.variant,
         "decoder": None if hit is None else hit.decoder,
+        "qr": read.status,
         "ocr": ocr_ran,
         "error": None,
     }
 
 
-def _unreadable(*, ocr: bool) -> dict[str, Any]:
+def _unreadable(*, ocr: bool, qr: QrStatus | None = None) -> dict[str, Any]:
     """Return the result for an input where neither reader found a field."""
-    return {"reading": None, "variant": None, "decoder": None, "ocr": ocr, "error": UNREADABLE}
+    return {
+        "reading": None,
+        "variant": None,
+        "decoder": None,
+        "qr": qr,
+        "ocr": ocr,
+        "error": UNREADABLE,
+    }
 
 
 def _too_many_pages() -> dict[str, Any]:
     """Return the result for a PDF over the page cap (BR-E07, R-2.15)."""
-    return {"reading": None, "variant": None, "decoder": None, "ocr": False, "error": TOO_MANY_PAGES}
+    return {
+        "reading": None,
+        "variant": None,
+        "decoder": None,
+        "qr": None,
+        "ocr": False,
+        "error": TOO_MANY_PAGES,
+    }
 
 
 def _emit(payload: dict[str, Any]) -> None:
