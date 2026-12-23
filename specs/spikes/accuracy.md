@@ -97,3 +97,20 @@ product rounded to the cent (IGV). Counts only.
 The two sources overlap, so they are not added up. 3 duplicate XML files and 8 readings with an amount from another
 source were left out. SUNAT's published sample XMLs and test fixtures were not counted. The sample is small. The IGV
 tolerance stays at 0.05.
+
+## QR rescue, 2026-12-23
+
+Receipt reading phase 3 (D247), in the app image with no network. Counts and times only.
+
+- The failed live receipt, at the helper's size cap: decoded by the rescue, 893 ms for the whole QR search.
+- 30 perturbed copies of it (small turn, scale, brightness, noise, JPEG), with the 2 s rescue cap:
+
+| Direct | Rescued | Failed | Wrong text | Median ms | Worst ms |
+| -----: | ------: | -----: | ---------: | --------: | -------: |
+|      0 |      19 |     11 |          0 |       765 |     2305 |
+
+Every failed copy ended as `checksum_failed`.
+
+- Accuracy run before and after this phase (the private set, 9 photos, and the golden set, 12 pairs): the same lines.
+  No field rate fell. Private set `wrong_but_sure` stays 1, as at the baseline. Its right-but-doubtful count is 13
+  against the baseline's 12, before this phase as well as after.
