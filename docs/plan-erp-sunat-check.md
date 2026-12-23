@@ -4,7 +4,7 @@ When a photo's reading reaches validation, ask SUNAT (through `mk_sunat.validate
 document exists (D243). If it does, the six values sent are confirmed. In every other case the flow goes on as it does
 today.
 
-**Waits for:** the owner's answer below, and the `mk-sunat-api` release with `validate_document`.
+**Waits for:** a `mk-sunat-api` release with `validate_document` (merged there, not yet tagged).
 
 ## Owner answers, 2026-12-23
 
@@ -17,21 +17,26 @@ today.
 3. **A receipt SUNAT does not have:** as BR-V01: filed, the existing summary line, and checked again after 24 h, at
    most 3 times. The daily re-check must ask apiperu too, so each missing receipt spends up to 4 calls.
 
-**Not yet reworked:** the design and steps 2 to 5 below still treat every code but `"1"` as only logged. Rework them
-for answers 2 and 3 (`sunat/verdict.py`, the `sunat_recheck` job), then review the plan at high before step 1.
-
 ## Design
 
-- **Owner decisions:** D243 (every receipt issued to the company, never one it issued). From 2026-12-22: apiperu only
-  validates (downloads stay as they are), 100 calls a month, buttons when the quota is out.
+- **Owner decisions:** D243 (every receipt issued to the company, never one it issued) and the answers above. From
+  2026-12-22: apiperu only validates (downloads stay as they are), 100 calls a month, buttons when the quota is out.
 - **Which receipts:** the buyer is `owner.ruc` or `work.ruc` (so not a DNI boleta), and the issuer is neither.
-- **Never a rejection.** `not_found` can mean the issuer has not reported it yet, so it changes nothing and is logged.
-  A failure of any kind changes nothing and is logged by its class name.
-- **When:** at `VALIDATING`, after the routing questions (buyer, date, duplicate), which are asked as today. It changes
-  only the summary's doubt line and buttons and the mail hold.
-- **Quota:** apiperu's own limit (`QuotaExhausted`, which changes nothing). No counter of ours: apiperu documents an
-  HTTP 429 past the plan's limit (docs.apiperu.dev/errores). An edited receipt is checked again. Several candidates per receipt need a reader that offers alternatives; that belongs to the
-  receipt-reading plan.
+- **One verdict path.** apiperu's code, `"0"` to `"4"`, becomes `CpStatus.estado_cp` with no issuer state. It is
+  stored by `set_sunat_status` and judged by `sunat/verdict.py` as the validez answer is: BR-V01, V02, V05, V06, and
+  BR-V03 from the padrón. The Excel export reads it unchanged.
+- **Confirmed values:** codes 1 and 3 give the six values sent the source `sunat`. Codes 0, 2 and 4 do not.
+- **No answer** (a `mk_sunat` error, the quota included, a code outside 0 to 4, or a reading that cannot make the
+  request) is not BR-V04: no line, no re-check, the buttons stay. The stored status is set to null, so an edited
+  receipt never keeps the old values' answer. It is logged by class name or code.
+- **Re-check (BR-V01):** after 24 h, at most 3 times, so at most 4 calls for one reading. A re-check with no answer
+  counts and is tried again 24 h later. As D125, a re-check never changes the state or the reading: one that finds
+  code 1 releases no held mail, and one that finds 2 or 4 alerts the admins.
+- **When:** at `VALIDATING`, after the routing questions (buyer, date, duplicate), which are asked as today. An
+  edited receipt goes through routing again and is checked again.
+- **Quota:** apiperu's own limit. No counter of ours: apiperu documents an HTTP 429 past the plan's limit
+  (docs.apiperu.dev/errores). Several candidates per receipt need a reader that offers alternatives; that belongs to
+  the receipt-reading plan.
 - **Capture only,** with the official `validez` check off (with it on, that check covers capture). ERP receipt users
   go through the same handler and are not checked. Mailbox filing and purchases are not checked either.
 - **Off by default:** `sunat.apiperu.enabled: false`. On, it needs `apiperu_token` in the age store, checked at
@@ -39,23 +44,26 @@ for answers 2 and 3 (`sunat/verdict.py`, the `sunat_recheck` job), then review t
 
 ## Step 1: spec, config and pin `[inline: spec text and a new pin]`
 
-Files: `specs/05-open-questions.md` (D244: these decisions, citing D243), `specs/02-requirements.md` (a requirement
-beside R-4.1 for this check; R-2.6 gains the new source), `specs/03-design.md`, `specs/erp/mvp1/spec.md` (R-S2's tag),
-`config/example.yaml` and `src/invoicebot/config/models.py` (`sunat.apiperu.enabled`, the whole block optional),
-`pyproject.toml` with `uv.lock` (the new tag), `tests/unit/test_config_models.py` (block absent is off; unknown key
-refused).
+Files: `specs/05-open-questions.md` (D244: these decisions, citing D243; BR-V04 does not apply to apiperu),
+`specs/02-requirements.md` (a requirement beside R-4.1 for this check; R-2.6 gains the new source),
+`specs/06-business-rules.md` (BR-V01, V02, V05, V06 also read apiperu's code), `specs/03-design.md`,
+`specs/erp/mvp1/spec.md` (R-S2's tag), `config/example.yaml` and `src/invoicebot/config/models.py`
+(`sunat.apiperu.enabled`, the whole block optional), `pyproject.toml` with `uv.lock` (the new tag),
+`tests/unit/test_config_models.py` (block absent is off; unknown key refused).
 
 Test: `uv run pytest -q tests/unit/test_config_models.py tests/unit/test_docs.py`
 
 ## Step 2: the port and its adapter `[worker]`
 
-Files: `src/invoicebot/sunat/validator.py` (new: a `Validator` protocol, `async exists(reading) -> bool`),
+Files: `src/invoicebot/sunat/validator.py` (new: a `Validator` protocol, `async check(reading) -> CpStatus | None`),
 `src/invoicebot/sunat/mk_adapter.py` (the implementation: it is the only module that may import `mk_sunat`, R-S2; the
 timeout is `sunat.timeout_seconds`), `tests/unit/test_sunat_mk_adapter.py`.
 
-Cases: `accepted` is true; `not_found` and `unknown` are false and log the state; each `mk_sunat` error, `DocKey`'s
-included, is false and logs the class name only; a reading without issuer, type, series, a whole number, an ISO date or
-a finite total is false with no request.
+The code is read from `Validation.codigo`, not `estado`, which folds 2, 3 and 4 into `unknown`.
+
+Cases: each of `"0"` to `"4"` gives that `estado_cp` with `estado_ruc` and `cond_domi_ruc` `None`; `"5"` and `"01"`
+give `None` and log the code; each `mk_sunat` error, `DocKey`'s included, gives `None` and logs the class name only; a
+reading without issuer, type, series, a whole number, an ISO date or a finite total gives `None` with no request.
 
 Test: `uv run pytest -q tests/unit/test_sunat_mk_adapter.py && uv run lint-imports`
 
@@ -64,7 +72,7 @@ Test: `uv run pytest -q tests/unit/test_sunat_mk_adapter.py && uv run lint-impor
 Files: `src/invoicebot/extract/fields.py` (source `sunat`), `src/invoicebot/rules/messages_es.py` (its `SOURCE_DESC`
 word), `src/invoicebot/extract/confirm.py` (`confirmed_by_sunat(reading)`: `ruc_emisor`, `tipo`, `serie`, `numero`,
 `fecha_emision`, `total` get source `sunat`, confidence 1 and no flag), `tests/unit/test_extract_confirm.py`. Check
-`pipeline/questions.py` `summary_buttons` and `pipeline/summary.py` treat `sunat` like `xml`.
+that `pipeline/questions.py` `summary_buttons` and `pipeline/summary.py` treat `sunat` like `xml`.
 
 Cases: the six fields change and no other; a doubtful `igv` stays doubtful; a failed base plus IGV sum still names
 `total`; all confirmed and nothing else doubtful gives no buttons.
@@ -73,33 +81,57 @@ A rollback to the previous image cannot read an invoice saved with the new sourc
 
 Test: `uv run pytest -q tests/unit/test_extract_confirm.py`
 
-## Step 4: use it `[inline: wiring and transaction order]`
+## Step 4: check at validation `[inline: transaction order]`
 
-Files: `src/invoicebot/pipeline/validate.py` (on the path with `validez` off; the new argument defaults to `None`),
-`src/invoicebot/app.py` (scoped view `apiperu` with `apiperu_token`, the startup check, the `secrets:apiperu` reload
-code; capture builds the adapter, the receipt users' view does not), `tests/integration/test_pipeline_validate.py`,
+Files: `src/invoicebot/pipeline/validate.py` (on the path with `validez` off; the new `validator` argument defaults to
+`None`; one function says whether a reading qualifies), `tests/integration/test_pipeline_validate.py`.
+
+Order: the receipt qualifies; call with no connection held; then, in the transaction that moves the invoice on, save
+the status, the confirmed reading (codes 1 and 3) and the verdict.
+
+| Case                                  | Expected                                             |
+| ------------------------------------- | ---------------------------------------------------- |
+| clear reading, code 1                 | one call, no SUNAT line                              |
+| doubtful, code 1, then `post_summary` | no buttons                                           |
+| code 3                                | BR-V05 line, fields confirmed                        |
+| code 0                                | BR-V01 line, buttons stay, re-check in 24 h          |
+| code 2, code 4                        | `CONFIRM_INVALID` with BR-V02, BR-V06; not confirmed |
+| no answer                             | moved on, no line, no re-check, status null          |
+| issuer not `HABIDO` in the padrón     | BR-V03 line                                          |
+| flow B (buyer `work.ruc`), code 1     | held mail released                                   |
+| issuer is `owner.ruc` or `work.ruc`   | no call                                              |
+| buyer is `owner.dni`                  | no call                                              |
+| `/cancelar` during the call           | nothing saved                                        |
+| `validez` on                          | no apiperu call                                      |
+
+Test: `uv run pytest -q tests/integration/test_pipeline_validate.py`
+
+## Step 5: re-check and wiring `[inline: wiring]`
+
+Files: `src/invoicebot/pipeline/sunat_recheck.py` (the handler takes the function that asks, and the status that
+judges a missing answer: none for `validez`, as today, and code 0 for apiperu), `src/invoicebot/app.py` (three
+handlers: `validez`, else apiperu, else `skip_recheck`; today `secrets is None` would skip every apiperu re-check;
+scoped view `apiperu` with `apiperu_token`, the startup check, the `secrets:apiperu` reload code; capture builds the
+adapter, the receipt users' view does not), `tests/integration/test_pipeline_sunat_recheck.py`,
 `tests/unit/test_app_wiring.py`.
 
-Order: the receipt qualifies; call with no connection held; on true, save the confirmed reading in the transaction that
-moves the invoice on.
+| Case                              | Expected                                         |
+| --------------------------------- | ------------------------------------------------ |
+| apiperu on, `validez` off, code 0 | the queued job is served by the apiperu re-check |
+| code 0 every time                 | 4 calls in all, then no job                      |
+| no answer on a re-check           | counted, next in 24 h, never minutes             |
+| no answer on all 3 re-checks      | 4 calls in all                                   |
+| re-check finds 1                  | status stored, reading and state unchanged       |
+| re-check finds 2 or 4             | admin alert                                      |
+| reading no longer qualifies       | no call                                          |
+| `validez` on                      | re-check behaves as today                        |
+| switch off                        | no adapter built, `skip_recheck`                 |
+| switch on, no token               | startup refused, reload `secrets:apiperu`        |
+| receipt user's receipt            | no call                                          |
 
-| Case                                  | Expected                                  |
-| ------------------------------------- | ----------------------------------------- |
-| clear reading, found                  | one call                                  |
-| doubtful, found, then `post_summary`  | no buttons                                |
-| doubtful, not found or provider error | one call, buttons stay                    |
-| flow B (buyer `work.ruc`), found      | one call, held mail released              |
-| issuer is `owner.ruc` or `work.ruc`   | no call                                   |
-| buyer is `owner.dni`                  | no call                                   |
-| `/cancelar` during the call           | nothing saved                             |
-| `validez` on                          | no apiperu call                           |
-| switch off                            | no adapter built                          |
-| switch on, no token                   | startup refused, reload `secrets:apiperu` |
-| receipt user's receipt                | no call                                   |
+Test: `uv run pytest -q tests/integration/test_pipeline_sunat_recheck.py tests/unit/test_app_wiring.py`
 
-Test: `uv run pytest -q tests/integration/test_pipeline_validate.py tests/unit/test_app_wiring.py`
-
-## Step 5: docs and turn-on `[inline: owner-facing steps]`
+## Step 6: docs and turn-on `[inline: owner-facing steps]`
 
 Files: `docs/platform-map.md` (the new outbound call and what is sent: issuer RUC, type, series, number, date, total;
 in the D243 table, capture is built and mailbox filing, purchases and ERP receipt users are not), `deploy/README.md`
