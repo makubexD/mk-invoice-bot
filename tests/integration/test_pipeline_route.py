@@ -2052,3 +2052,36 @@ async def test_a_press_from_another_menu_of_the_tipo_question_is_stale(
     row, sent = await _sent(db_pool, profile_id, invoice_id)
     assert row == ("CONFIRMING", "BR-R12")
     assert sent[-1][1] == "BR-S02"
+
+
+async def test_a_boleta_with_no_buyer_is_always_asked(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-R03, D246: a boleta with no buyer is asked, even from an issuer filed before."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    today = await _today(db_pool)
+    for _ in range(2):
+        earlier = await _routing_invoice(db_pool, profile_id, _reading(today, buyer=OWNER_RUC))
+        await _run(db_pool, cfg, earlier)
+        async with db_pool.connection() as conn, conn.transaction():
+            await set_state(conn, earlier, "DONE")
+    fields = dict(_reading(today, tipo=BOLETA).fields)
+    del fields["tipo_doc_adq"], fields["num_doc_adq"]
+
+    invoice_id = await _routing_invoice(db_pool, profile_id, Reading(fields=fields, document_url=None))
+    await _run(db_pool, cfg, invoice_id)
+
+    async with db_pool.connection() as conn:
+        row = await _invoice(conn, invoice_id)
+        outbox = await _outbox(conn, profile_id)
+        jobs = await _jobs(conn, invoice_id)
+    assert row == ("CONFIRMING", "BR-R03", None)
+    assert jobs == []
+    _, rule_id, buttons = outbox[-1]
+    assert rule_id == "BR-R03"
+    assert buttons == [
+        {"id": button_id(invoice_id, "pick", 0, 0), "title": "Mi empresa (Google)"},
+        {"id": button_id(invoice_id, "pick", 1, 0), "title": "Boletas a mi DNI"},
+        {"id": button_id(invoice_id, "cancel"), "title": "Cancelar"},
+    ]
