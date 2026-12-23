@@ -4,8 +4,8 @@ zxing (QR and PDF417) tries every image variant from :func:`invoicebot.extract.i
 with both binarizers first; OpenCV's built-in detector, which adds no dependency, runs over them
 only when zxing gave neither a SUNAT payload nor a code that failed its checksum (D247). The text
 of a failed code is never read; its bent image is rescued within ``RESCUE_S``. A failure on a code
-also read on the same variant is ignored, and one on another variant counts only while nothing
-decoded.
+also read on the same variant is ignored, and one on another variant counts only while no URL was
+kept.
 A code that decodes but is not a SUNAT payload is skipped; a URL is
 kept only when no variant yields a data payload (R-2.8).
 ``cv2`` and ``zxingcpp`` are imported at module top because lint forbids imports inside
