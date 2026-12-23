@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from invoicebot.extract.buyer_match import is_near_ruc
 from invoicebot.extract.fields import (
     BUYER_DNI_ANCHORED,
     FULL_CONFIDENCE,
@@ -12,6 +13,7 @@ from invoicebot.extract.fields import (
     QR_ISSUER,
     RUC_DOCUMENT_TYPE,
     RUC_LENGTH,
+    UNCHECKED_BUYER_RUC,
     Field,
     Reading,
 )
@@ -48,13 +50,17 @@ def confirm_own_buyer(reading: Reading, own_rucs: frozenset[str]) -> Reading:
     """Trust a QR buyer that is exactly one of our RUCs, whatever the link's host (D248).
 
     It needs an issuer that was read and is not ours (the ``QR_ISSUER`` hint too, should a
-    link ever give one), and a QR that the printed text does not contradict. Only the
-    buyer's flag and confidence change; any other reading is returned as it is.
+    link ever give one), a QR that the printed text does not contradict, and no printed buyer
+    RUC, failing its check digit, too far from the buyer to be its misread. Only the buyer's
+    flag and confidence change; any other reading is returned as it is.
     """
     buyer = reading.fields.get("num_doc_adq")
     if buyer is None or buyer.source != "qr" or buyer.flag != "inferred" or buyer.value not in own_rucs:
         return reading
     if QR_DISPUTED in reading.fields:
+        return reading
+    printed = reading.value(UNCHECKED_BUYER_RUC)
+    if printed is not None and not is_near_ruc(buyer.value, printed):
         return reading
     issuer = reading.value("ruc_emisor")
     if issuer is None or issuer in own_rucs or reading.value(QR_ISSUER) in own_rucs:
@@ -66,9 +72,10 @@ def confirm_own_buyer(reading: Reading, own_rucs: frozenset[str]) -> Reading:
 def confirm_own_dni(reading: Reading, owner_dni: str | None) -> Reading:
     """Trust the owner's DNI as the buyer of a boleta (D248).
 
-    The DNI comes from a QR that the printed text does not contradict, or from OCR when it is
-    tied to a buyer label. The issuer was read, and the boleta's ``tipo`` is not flagged. Only the
-    buyer's flag and confidence change.
+    The DNI comes from a QR, or from OCR when it is tied to a buyer label; a QR that the printed
+    text contradicts holds back both, as does a printed buyer RUC failing its check digit. The
+    issuer was read, and the boleta's ``tipo`` is not flagged. Only the buyer's flag and
+    confidence change.
     """
     buyer = reading.fields.get("num_doc_adq")
     tipo = reading.fields.get("tipo")
@@ -76,7 +83,7 @@ def confirm_own_dni(reading: Reading, owner_dni: str | None) -> Reading:
         return reading
     if tipo is None or tipo.value != _BOLETA or tipo.flag is not None:
         return reading
-    if reading.value("ruc_emisor") is None or QR_DISPUTED in reading.fields:
+    if reading.value("ruc_emisor") is None or {QR_DISPUTED, UNCHECKED_BUYER_RUC} & reading.fields.keys():
         return reading
     anchored = buyer.source == "ocr" and reading.value(BUYER_DNI_ANCHORED) == owner_dni
     if buyer.source != "qr" and not anchored:

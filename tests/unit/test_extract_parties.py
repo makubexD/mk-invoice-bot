@@ -9,7 +9,18 @@ from urllib.parse import urlencode
 import pytest
 
 from invoicebot.extract.corroborate import corroborate
-from invoicebot.extract.fields import BUYER_DNI_ANCHORED, ISSUER_NAME, QR_ISSUER, Field, Flag, Reading, Source
+from invoicebot.extract.fields import (
+    BUYER_DNI_ANCHORED,
+    ISSUER_NAME,
+    QR_DISPUTED,
+    QR_ISSUER,
+    UNCHECKED_BUYER_RUC,
+    Field,
+    Flag,
+    Reading,
+    Source,
+    without_hints,
+)
 from invoicebot.extract.merge import merge
 from invoicebot.extract.parties import confirm_own_buyer, confirm_own_dni, with_own_buyer
 from invoicebot.extract.qr_payload import parse_qr_payload, with_url_trust
@@ -313,6 +324,38 @@ def test_the_dispute_survives_corroboration() -> None:
     reading = corroborate(_scanned({"total": OTHER_TOTAL}), (Decimal("0.18"),))
 
     assert confirm_own_buyer(reading, OWN_RUCS) is reading
+
+
+def _with_printed_ruc(reading: Reading, ruc: str) -> Reading:
+    """Return ``reading`` with a printed buyer RUC that failed its check digit."""
+    hint = Field(value=ruc, source="ocr", confidence=0.9)
+    return replace(reading, fields={**reading.fields, UNCHECKED_BUYER_RUC: hint})
+
+
+def test_another_printed_buyer_ruc_holds_back_the_qr_buyer() -> None:
+    """D248: the paper is made out to someone else, though that RUC was misread."""
+    reading = _with_printed_ruc(_bought(OWN), "20999999999")
+
+    assert confirm_own_buyer(reading, OWN_RUCS) is reading
+
+
+def test_a_misread_of_our_own_ruc_still_confirms_the_qr_buyer() -> None:
+    """D248: a printed RUC one digit off ours is our own, misread."""
+    result = confirm_own_buyer(_with_printed_ruc(_bought(OWN), "20000000009"), OWN_RUCS)
+
+    assert result.fields["num_doc_adq"].flag is None
+
+
+def test_a_printed_buyer_ruc_holds_back_the_qr_dni() -> None:
+    """D248: a boleta naming a RUC, even misread, is not surely the owner's."""
+    reading = _with_printed_ruc(_boleta(source="qr", hint=None), "20999999999")
+
+    assert confirm_own_dni(reading, DNI) is reading
+
+
+def test_the_dispute_is_never_stored() -> None:
+    """D248: the dispute is a hint the pipeline drops."""
+    assert QR_DISPUTED not in without_hints(_scanned({"total": OTHER_TOTAL})).fields
 
 
 def test_a_disputed_qr_confirms_no_anchored_dni() -> None:
