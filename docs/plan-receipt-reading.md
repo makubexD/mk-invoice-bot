@@ -54,6 +54,3 @@ Owner answers (2026-12-23), binding on each phase's plan:
 - Phase 8 (R-5.9): a flow A receipt SUNAT confirmed is filed at once, marked "PDF pendiente"; the PDF is attached
   when it arrives.
 - Phase 10: try the second engine offline on the kept set first; decide on the host after the results.
-
-- Before the first export (open, from the phase 1 review): a `total` or date whose source is `sunat` counts as proven,
-  though apiperu answered code 0 for a wrong one (D245). Should such a case be checked by eye first?
