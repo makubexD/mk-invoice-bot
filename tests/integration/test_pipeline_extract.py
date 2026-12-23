@@ -1872,6 +1872,50 @@ async def test_learning_record_of_the_first_read_is_kept(
     assert path.read_bytes() == b"first read"
 
 
+async def test_qr_status_is_logged_and_kept(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """R-9.16, R-2.16: the helper's QR status is in the step's log line and in the kept record."""
+    caplog.set_level(logging.INFO)
+    result = _HelperResult(
+        reading=None, variant=None, decoder=None, qr="checksum_failed", ocr=True, error="unreadable"
+    )
+
+    async def _fake_run_extract_helper(*_args: Any, **_kwargs: Any) -> _HelperResult:
+        return result
+
+    monkeypatch.setattr(extract_module, "run_extract_helper", _fake_run_extract_helper)
+    invoice_id, _ = await _invoice_with_photo(db_pool, _write_blank_photo(tmp_path / f"status{PNG}"))
+
+    await _run_keeping(db_pool, invoice_id, tmp_path)
+
+    assert [getattr(record, "qr", None) for record in caplog.records if record.message == "step done"] == [
+        "checksum_failed"
+    ]
+    assert json.loads(_record_path(tmp_path, invoice_id).read_text())["qr"] == "checksum_failed"
+
+
+@pytest.mark.parametrize(
+    ("extra", "status"), [("", None), (', "qr": "not_found"', "not_found")], ids=["absent", "present"]
+)
+def test_helper_result_qr_status_is_optional(extra: str, status: str | None) -> None:
+    """R-9.16: a result without ``qr`` parses as before."""
+    stdout = f'{{"reading": null, "variant": null, "decoder": null, "ocr": true, "error": null{extra}}}'
+
+    assert extract_module._parse_result(stdout.encode()).qr == status
+
+
+def test_helper_result_with_an_unknown_qr_status_is_refused() -> None:
+    """R-9.16: a status outside the closed set fails as any malformed result does."""
+    stdout = b'{"reading": null, "variant": null, "decoder": null, "qr": "maybe", "ocr": true, "error": null}'
+
+    with pytest.raises(RuntimeError, match="malformed JSON"):
+        extract_module._parse_result(stdout)
+
+
 async def test_learning_record_holds_no_hint_fields(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

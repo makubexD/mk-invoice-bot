@@ -43,6 +43,7 @@ EXTRA_FIELDS = (
     "duration_ms",
     "variant",
     "decoder",
+    "qr",
     "expected",
     "actual",
 )
