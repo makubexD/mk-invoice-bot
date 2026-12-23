@@ -230,7 +230,7 @@ from invoicebot.queue.outbox import OutboxSender, Transport
 from invoicebot.queue.worker import HEAVY, Handler, Worker
 from invoicebot.reload import reload_config
 from invoicebot.routing.router import CompiledRule, compile_rules
-from invoicebot.rules.messages_es import BACKUP_REASON_DESC, MESSAGES
+from invoicebot.rules.messages_es import APIPERU_REASON_DESC, BACKUP_REASON_DESC, MESSAGES
 from invoicebot.runtime_config import ConfigRejected, RuntimeConfig, load_runtime_config
 from invoicebot.sandbox import (
     HelperPrefixes,
@@ -261,7 +261,12 @@ from invoicebot.store.retention import prune
 from invoicebot.sunat import token as sunat
 from invoicebot.sunat.credits import RecordingPort, credits_left
 from invoicebot.sunat.factory import build_port, file_starts, key_downloads
-from invoicebot.sunat.mk_adapter import APIPERU_ADAPTER, APIPERU_SECRETS, ApiperuValidator
+from invoicebot.sunat.mk_adapter import (
+    APIPERU_ADAPTER,
+    APIPERU_SECRETS,
+    ApiperuRefusal,
+    ApiperuValidator,
+)
 from invoicebot.sunat.perunio_state import PerunioNotices
 from invoicebot.sunat.port import SunatPort
 from invoicebot.sunat.validator import Validator
@@ -390,6 +395,10 @@ RESET_DRAIN_S = 30.0
 PG_DUMP_CMD = ("pg_dump",)
 #: BR-O04's alert ceiling: at most one backup-failure alert per twelve hours.
 BACKUP_ALERT_EVERY = timedelta(hours=12)
+#: The rule id of the apiperu refusal alert, and its rate-limit key's prefix (BR-O12).
+RULE_APIPERU_ALERT = "BR-O12"
+#: BR-O12's alert ceiling: at most one apiperu refusal alert per reason per day.
+APIPERU_ALERT_EVERY = timedelta(hours=24)
 #: BR-O05's alert ceiling: at most one rejected-config alert per reason per hour.
 CONFIG_ALERT_EVERY = timedelta(hours=1)
 #: Retention runs half an hour after the backup, so it prunes what the dump kept (S15.1).
@@ -599,7 +608,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             graph_http=graph_http,
             guarded_http=guarded_http,
             probe_http=probe_http,
-            validator=_apiperu_validator(cfg, store),
+            validator=_apiperu_validator(cfg, store, pool),
         )
         handlers = _job_handlers(started)
         deliver = _deliver_handlers(settings, cfg, runtime.directory, graph_http, pool, store)
@@ -1308,10 +1317,26 @@ def _apiperu_secrets(cfg: Config, store: SecretStore) -> Secrets | None:
     return store.scoped(APIPERU_ADAPTER, set(APIPERU_SECRETS))
 
 
-def _apiperu_validator(cfg: Config, store: SecretStore) -> Validator | None:
+def _apiperu_validator(cfg: Config, store: SecretStore, pool: Pool) -> Validator | None:
     """Build the apiperu check, or None when it is off (R-4.4)."""
     secrets = _apiperu_secrets(cfg, store)
-    return None if secrets is None else ApiperuValidator(secrets, cfg.sunat.timeout_seconds)
+    if secrets is None:
+        return None
+    return ApiperuValidator(secrets, cfg.sunat.timeout_seconds, partial(_alert_apiperu_refused, pool, cfg))
+
+
+async def _alert_apiperu_refused(pool: Pool, cfg: Config, reason: ApiperuRefusal) -> None:
+    """Queue BR-O12's rate-limited admin alert for a refused apiperu check (BR-O12)."""
+    text = MESSAGES[RULE_APIPERU_ALERT].format(reason_desc=APIPERU_REASON_DESC[reason])
+    async with pool.connection() as conn, conn.transaction():
+        await queue_rate_limited_alert(
+            conn,
+            cfg.profiles,
+            f"{RULE_APIPERU_ALERT}:{reason}",
+            APIPERU_ALERT_EVERY,
+            RULE_APIPERU_ALERT,
+            text,
+        )
 
 
 def _sunat_secrets_problem(cfg: Config, store: SecretStore) -> str | None:

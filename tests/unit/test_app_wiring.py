@@ -385,14 +385,14 @@ def test_apiperu_off_builds_no_validator_and_skips_rechecks(tmp_path: Path) -> N
     cfg = _sunat_config(tmp_path, enabled=False)
     store = SecretStore(_base_secrets())
 
-    assert _apiperu_validator(cfg, store) is None
+    assert _apiperu_validator(cfg, store, cast(Any, None)) is None
     assert _sunat_secrets_problem(cfg, store) is None
 
 
 def test_apiperu_on_serves_the_recheck_with_apiperu(tmp_path: Path) -> None:
     """R-4.4: with the validez API off, the apiperu check serves the recheck step."""
     cfg = _apiperu_config(tmp_path)
-    validator = _apiperu_validator(cfg, SecretStore({"apiperu_token": "synthetic-token"}))
+    validator = _apiperu_validator(cfg, SecretStore({"apiperu_token": "synthetic-token"}), cast(Any, None))
 
     handlers = _validation_handlers(cfg, cast(Any, None), cast(Any, None), None, validator)
 

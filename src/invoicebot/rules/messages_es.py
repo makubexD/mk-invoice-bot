@@ -332,6 +332,7 @@ MESSAGES: dict[str, str] = {
     "BR-O09": "🕒 La tarea diaria «{task}» no ha corrido en más de {hours} h. Mira el registro del bot.",
     "BR-O10": "📚 El padrón de RUC no se actualiza hace {days} días. Mira el registro del bot.",
     "BR-O11": "🔗 Vigilante del webhook: {reason_desc}. Mira el registro del equipo.",
+    "BR-O12": "🧾 No puedo consultar a SUNAT: {reason_desc}. Los comprobantes siguen sin esa verificación.",
     "GAP_admin": "🧩 Falta configurar: {kind_desc} — {subject}.{issue_line}",
     "GAP_DIGEST_admin": "🧩 Pendientes de configuración:\n{gap_lines}",
 }
@@ -384,6 +385,12 @@ BACKUP_REASON_DESC: dict[str, str] = {
     "encrypt": "no pude cifrar el respaldo",
     "upload": "no pude subirlo a OneDrive",
     "unfinished": "no llegó a terminar",
+}
+
+#: BR-O12 ``reason_desc``: why apiperu refuses every check (D244).
+APIPERU_REASON_DESC: dict[str, str] = {
+    "quota": "se acabaron las consultas de apiperu de este mes",
+    "auth": "apiperu rechazó el token",
 }
 
 #: BR-O11 ``reason_desc``: what the host's webhook watch could not mend (D240).
