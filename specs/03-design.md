@@ -207,9 +207,11 @@ Terminal states: `DONE`, `CANCELLED`, `FAILED` (reprocessable).
    - Decode to grayscale with `cv2.imdecode`, so no color copy is kept, then downscale to ≤ 2000 px on the long side.
      The QR cascade (steps 2–3) and OCR (step 4) both run on every photo, and step 5 merges their readings (D81).
 
-2. **QR cascade** (stop at the first data payload that parses as SUNAT; a URL payload is kept only when no variant gives data, R-2.8):
-   1. Image variants in turn (`extract/image.py`): the original, a 2× upscale, the bottom 40% at 3×, a sharpened copy, then three rotations.
-   2. On each variant, zxing-cpp `read_barcodes(formats=QRCode|PDF417)` first (older CPEs used PDF417), then OpenCV's built-in `QRCodeDetector` (`extract/qr.py`).
+2. **QR cascade** (`extract/qr.py`, D247; stop at the first data payload that parses as SUNAT; a URL payload is kept only when no variant gives data, R-2.8). Image variants (`extract/image.py`): the original, a 2× upscale, the bottom 40% at 3×, a sharpened copy, then three rotations.
+   1. zxing-cpp `read_barcodes(formats=QRCode|PDF417)` (older CPEs used PDF417) on every variant, with both the local-average and the global-histogram binarizer and errors returned. Only a valid result is parsed. A QR code located but not valid sets the status `checksum_failed`; its corners are kept from the original variant only.
+   2. OpenCV's `QRCodeDetector` over the variants, only when step 1 gave neither a SUNAT payload nor a failed code. A URL payload with no fields is not a SUNAT payload.
+   3. **Rescue** of a bent code: straighten it from the failed code's position and decode again, at most 2 s. A rescued payload is judged like any other (D217 unchanged).
+   - The helper reports only closed sets (R-9.16): decoder `zxing`, `opencv`, `rescue`; QR status `decoded`, `checksum_failed`, `not_found`.
 3. **QR parse:**
    - Split on `|`, strip, and map by position. Real payloads have 9 to 11 parts; a payload whose document-type or buyer-type part is wrong or empty is repaired from the serie letter and the buyer number (D79).
    - Validate the RUC check digit, `tipo` in `extraction.supported_tipos`, the serie regex, decimals, and the date (`yyyy-mm-dd` per RS 114-2019 Anexo VI; `dd/mm/yyyy` tolerated).
