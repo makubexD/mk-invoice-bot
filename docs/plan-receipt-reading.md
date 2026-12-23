@@ -14,7 +14,7 @@ Each phase gets its own `docs/plan-receipt-reading-<n>.md` when it starts.
 
 | Phase | Stage    | What                                                                                                                                                  | Done when                                                                                              |
 | ----- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| 1     | Read     | Keep every photo and its telemetry; record the baseline                                                                                               | A new photo leaves a replayable case and a record; the baseline is in `specs/spikes/accuracy.md`       |
+| 1 ✅  | Read     | Keep every photo and its telemetry; record the baseline                                                                                               | A new photo leaves a replayable case and a record; the baseline is in `specs/spikes/accuracy.md`       |
 | 2     | Safety   | Close the wrong-value and wrong-flow holes in today's code (below)                                                                                    | Each hole has a test that holds or flags it                                                            |
 | 3     | Read     | QR: zxing first on every variant with both binarizers; "located, checksum failed" reported and never parsed; then the rescue of a bent code (cap 2 s) | The failed live case decodes with a valid checksum; no wrong text on the perturbed set                 |
 | 4     | Flow     | Flow from what is already read: the document's buyer checked against it first, then exact own RUC, near-miss with name, own DNI on a boleta           | The rescued case routes with no question; a decoy set shows no wrong flow                              |
@@ -54,3 +54,6 @@ Owner answers (2026-12-23), binding on each phase's plan:
 - Phase 8 (R-5.9): a flow A receipt SUNAT confirmed is filed at once, marked "PDF pendiente"; the PDF is attached
   when it arrives.
 - Phase 10: try the second engine offline on the kept set first; decide on the host after the results.
+
+- Before the first export (open, from the phase 1 review): a `total` or date whose source is `sunat` counts as proven,
+  though apiperu answered code 0 for a wrong one (D245). Should such a case be checked by eye first?
