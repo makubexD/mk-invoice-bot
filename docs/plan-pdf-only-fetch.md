@@ -66,7 +66,29 @@ XML column before changing it.
 
 Test: `uv run pytest -q tests/integration/test_pipeline_fetch.py tests/integration/test_flow_a.py`
 
-## Step 6: docs `[inline: spec text]`
+## Step 6: expenses file a PDF with no XML `[inline: decides what is filed without a person]`
+
+Files: `src/invoicebot/modules/expenses/candidates.py`, `src/invoicebot/modules/expenses/mail_filing.py`,
+`tests/unit/test_expenses_first_pdf.py` (new).
+
+`first_pdf` with no matching XML reads the PDF with `pdf_invoice.read_pdf`, as the batch filing does; number, total,
+currency and issuer must all be read, else it stays as today. This covers the inbox link and the R-G20 search.
+
+Cases: PDF only, all read, is a candidate; a value unread is none; vendor RUC different is none; XML pair unchanged.
+
+Test: `uv run pytest -q tests/unit/test_expenses_first_pdf.py`
+
+## Step 7: purchases accept the factura without an XML `[inline: paid download, kept pair schema]`
+
+Files: `src/invoicebot/modules/purchases/screens_invoice.py`, `src/invoicebot/modules/purchases/records.py`,
+`tests/integration/test_purchases_invoice.py`.
+
+`_pair` asks SUNAT for the PDF alone and files it. Check first what reads the kept XML (`fetched_pair`), and keep the
+credit already paid when a fetch fails part way.
+
+Test: `uv run pytest -q tests/integration/test_purchases_invoice.py`
+
+## Step 8: docs `[inline: spec text]`
 
 Files: `specs/02-requirements.md` (R-5.1, R-5.6), `specs/06-business-rules.md` (BR-F16), `docs/platform-map.md`
 (the XML table and remove the gap).
