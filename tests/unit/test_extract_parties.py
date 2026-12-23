@@ -261,7 +261,7 @@ def test_other_dnis_are_left_as_read(reading: Reading, owner_dni: str | None) ->
 def _disputed(reading: Reading, *names: str) -> Reading:
     """Return ``reading`` with total and date, those in ``names`` flagged ``conflict``."""
     extra = {
-        name: Field(value="1", source="qr", confidence=0.9, flag="conflict" if name in names else None)
+        name: Field(value="1", source="ocr", confidence=0.9, flag="conflict" if name in names else None)
         for name in ("total", "fecha_emision")
     }
     return replace(reading, fields={**reading.fields, **extra})

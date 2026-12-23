@@ -85,12 +85,14 @@ def confirm_own_dni(reading: Reading, owner_dni: str | None) -> Reading:
 
 
 def _contradicted(reading: Reading) -> bool:
-    """Tell whether every read one of total and date is in ``conflict`` (D248).
+    """Tell whether the printed total or date disputes the QR and neither confirms it (D248).
 
-    Then the QR is likely another document's, such as a second receipt in the photo.
+    Then the QR is likely another document's, such as a second receipt in the photo. A field
+    both readers agree on keeps the OCR source with no flag; one only the QR gave proves nothing.
     """
-    flags = [reading.fields[name].flag for name in ("total", "fecha_emision") if name in reading.fields]
-    return bool(flags) and all(flag == "conflict" for flag in flags)
+    anchors = [reading.fields[name] for name in ("total", "fecha_emision") if name in reading.fields]
+    agreed = any(field.source == "ocr" and field.flag is None for field in anchors)
+    return not agreed and any(field.flag == "conflict" for field in anchors)
 
 
 def _is_ruc_buyer(reading: Reading) -> bool:

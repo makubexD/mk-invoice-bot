@@ -126,7 +126,7 @@ def _crossed_readers() -> Reading:
     return merge(Reading(fields=fields, document_url=None), qr)
 
 
-def _another_documents_qr() -> Reading:
+def _another_documents_qr(*, date_read: bool = True) -> Reading:
     """Return the merge of a printed receipt with a QR that differs on total and date."""
     qr = _reading(_buyer(OWNER_RUC))
     other = {
@@ -134,6 +134,8 @@ def _another_documents_qr() -> Reading:
         "fecha_emision": Field("2026-01-02", "ocr", FULL_CONFIDENCE),
     }
     printed = {name: field for name, field in qr.fields.items() if not name.endswith("_adq")}
+    if not date_read:
+        del printed["fecha_emision"], other["fecha_emision"]
     doubted = {name: replace(field, flag="inferred") for name, field in qr.fields.items()}
     return merge(
         Reading(fields={**printed, **other}, document_url=None),
@@ -290,6 +292,7 @@ class Case:
         pytest.param(Case(_dni_receipt(anchored=True, dni=OTHER_DNI), ASKED), id="another-persons-dni"),
         pytest.param(Case(_dni_receipt(anchored=True, tipo="01"), ASKED), id="anchored-dni-factura"),
         pytest.param(Case(_another_documents_qr(), ASKED), id="another-documents-qr"),
+        pytest.param(Case(_another_documents_qr(date_read=False), ASKED), id="another-documents-qr-total"),
         pytest.param(Case(_printed_dni("CLIENTE: ANA DNI 40000000"), _filed(DNI_FLOW)), id="printed-dni"),
         pytest.param(Case(_printed_dni("CLIENTE: CLIENTES VARIOS", "DNI 40000000"), ASKED), id="nobody"),
     ],
