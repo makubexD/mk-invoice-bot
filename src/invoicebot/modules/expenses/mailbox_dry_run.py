@@ -16,7 +16,7 @@ from typing import Any, Literal, Protocol
 from psycopg import AsyncConnection
 
 from invoicebot.kernel.files import FileReader, MediaFile
-from invoicebot.modules.expenses import drive, mail_filing, names
+from invoicebot.modules.expenses import drive, mail_filing, names, pdf_invoice
 
 type Status = Literal["ok", "duplicate", "needs-human"]
 type StatementRule = Callable[[str], tuple[int, str] | None]
@@ -51,6 +51,7 @@ _COMPANY = "Empresa"
 _FACTURAS = "Facturas"
 _EECC = "EECC"
 _INVOICE = "invoice"
+_GUIA = "guia"
 _STATEMENT = "statement"
 _CREDIT_NOTE = "nota_credito"
 _OK: Status = "ok"
@@ -88,6 +89,8 @@ class Row:
     doc: str | None = field(default=None, compare=False)
     total: Decimal | None = field(default=None, compare=False)
     currency: str | None = field(default=None, compare=False)
+    guia: str | None = field(default=None, compare=False)
+    guia_docs: tuple[str, ...] = field(default=(), compare=False)
 
 
 @dataclass(frozen=True)
@@ -124,6 +127,35 @@ class _Mail:
     message_id: str
     received: date | None
     sender_domain: str
+
+
+@dataclass(frozen=True)
+class MailCheck:
+    """How one mail is read and checked: its reader, statement rule, inventory and buyer RUC (R-9.16)."""
+
+    reader: FileReader
+    statement_rule: StatementRule
+    inventory: Sequence[InventoryEntry]
+    buyer_ruc: str
+
+
+@dataclass(frozen=True)
+class _Invoice:
+    """An invoice's values as an XML or a PDF gave them, before the shared row rules (R-9.16)."""
+
+    kind: str
+    doc: str
+    issuer: str | None
+    total: Decimal | None
+    currency: str | None
+
+
+@dataclass(frozen=True)
+class _Guia:
+    """An unpaired PDF whose text carries a guía number, with its mail position (R-9.16)."""
+
+    pdf: MailAttachment
+    number: str
 
 
 def _sender_domain(header: str) -> str:
@@ -229,19 +261,152 @@ def _statement_row(
     )
 
 
+def _invoice_row(
+    mail: _Mail,
+    check: MailCheck,
+    seen: set[tuple[str | None, str]],
+    invoice: _Invoice,
+    attachment: MailAttachment,
+    ok_reason: str,
+) -> Row:
+    """Return an invoice row with the folder, name and duplicate rules shared by XML and PDF sources."""
+    # shortcut: FileText has no XML issue date, so the folder takes the mail's year.
+    year = mail.received.year if mail.received else None
+    folder = None if year is None else f"{_COMPANY}/{_FACTURAS}/{year}"
+    name = names.invoice_file_name(invoice.kind, invoice.doc)
+    size = len(attachment.file.data)
+    key = (invoice.issuer, invoice.doc.upper())
+    if key in seen:
+        status, reason = _DUPLICATE, "same mail"
+    elif _in_inventory_document(check.inventory, invoice.issuer, invoice.doc, name, size):
+        status, reason = _DUPLICATE, "inventory"
+    else:
+        status, reason = _OK, ok_reason
+    seen.add(key)
+    return replace(
+        _row(mail, _INVOICE, folder, name, status, reason),
+        issuer=invoice.issuer,
+        file_position=attachment.position,
+        doc=invoice.doc,
+        total=invoice.total,
+        currency=invoice.currency,
+    )
+
+
+def _pdf_unreadable_row(mail: _Mail, pdf: MailAttachment, missing: str) -> Row:
+    return _row(
+        mail,
+        _INVOICE,
+        None,
+        _anonymous_name(pdf.position, pdf.file.name),
+        _NEEDS_HUMAN,
+        f"pdf unreadable: {missing}",
+    )
+
+
+async def _pdf_row(
+    mail: _Mail,
+    pdf: MailAttachment,
+    check: MailCheck,
+    seen: set[tuple[str | None, str]],
+    today: date,
+) -> Row | _Guia:
+    """Return the row for an unpaired PDF, or its number when it is a guía PDF (R-9.16)."""
+    text = await check.reader.read(pdf.file)
+    if not text.text:
+        return _pdf_unreadable_row(mail, pdf, "text")
+    found = pdf_invoice.read_pdf(text.text, check.buyer_ruc, today)
+    if isinstance(found, pdf_invoice.PdfGuia):
+        return _Guia(pdf, found.number)
+    if isinstance(found, pdf_invoice.PdfUnreadable):
+        return _pdf_unreadable_row(mail, pdf, found.field)
+    invoice = _Invoice(found.kind, found.doc, found.issuer, found.total, found.currency)
+    return _invoice_row(mail, check, seen, invoice, pdf, "read from pdf")
+
+
+def _invoice_key(row: Row) -> tuple[str | None, str] | None:
+    """Return the distinct key of an invoice row that is ok or a duplicate, if it has one (R-9.16)."""
+    if row.attachment_kind != _INVOICE or row.status not in (_OK, _DUPLICATE) or row.doc is None:
+        return None
+    return (row.issuer, row.doc.upper())
+
+
+def _guia_target(rows: Sequence[Row]) -> tuple[int | None, str]:
+    """Return the ok invoice row a guía belongs to and why it has none when it does not (R-9.16)."""
+    keys: dict[tuple[str | None, str], list[int]] = {}
+    for index, row in enumerate(rows):
+        key = _invoice_key(row)
+        if key is not None:
+            keys.setdefault(key, []).append(index)
+    if len(keys) != 1:
+        return None, "guia: several invoices" if keys else "guia: no invoice"
+    indexes = next(iter(keys.values()))
+    ok_index = next((index for index in indexes if rows[index].status == _OK), None)
+    if ok_index is None:
+        return None, "guia: invoice already filed"
+    return ok_index, ""
+
+
+def _guia_row(mail: _Mail, guia: _Guia, invoice_index: int | None, rows: Sequence[Row], reason: str) -> Row:
+    """Return the guía row: named after its invoice's doc and folder when it has one (R-9.16)."""
+    if invoice_index is None:
+        row = _row(
+            mail,
+            _GUIA,
+            None,
+            _anonymous_name(guia.pdf.position, guia.pdf.file.name),
+            _NEEDS_HUMAN,
+            reason,
+        )
+    else:
+        invoice = rows[invoice_index]
+        row = _row(
+            mail,
+            _GUIA,
+            invoice.proposed_folder,
+            f"Guia_{invoice.doc}_{guia.number}.pdf",
+            _OK,
+            "guia of invoice",
+        )
+    return replace(row, file_position=guia.pdf.position, guia=guia.number)
+
+
+def _add_guia_rows(mail: _Mail, rows: list[Row], guias: Sequence[_Guia]) -> list[Row]:
+    """Return the rows plus one row per guía PDF, naming its number on the invoice row (R-9.16)."""
+    result = list(rows)
+    seen: set[str] = set()
+    docs: dict[int, list[str]] = {}
+    for guia in guias:
+        invoice_index, reason = _guia_target(rows)
+        guia_row = _guia_row(mail, guia, invoice_index, rows, reason)
+        if invoice_index is None:
+            result.append(guia_row)
+            continue
+        if guia.number in seen:
+            result.append(replace(guia_row, status=_DUPLICATE, reason="same mail"))
+            continue
+        seen.add(guia.number)
+        result.append(guia_row)
+        numbers = docs.setdefault(invoice_index, [])
+        if guia.number not in numbers:
+            numbers.append(guia.number)
+    for index, numbers in docs.items():
+        result[index] = replace(result[index], guia_docs=tuple(numbers))
+    return result
+
+
 async def _invoice_rows(
     mail: _Mail,
     xmls: Sequence[MailAttachment],
     pdfs: Sequence[MailAttachment],
-    reader: FileReader,
-    inventory: Sequence[InventoryEntry],
-    buyer_ruc: str,
+    check: MailCheck,
+    today: date,
 ) -> list[Row]:
     partners, unpaired = _pair_by_stem(xmls, pdfs)
     rows: list[Row] = []
     seen: set[tuple[str | None, str]] = set()
     for xml, partner in zip(xmls, partners, strict=True):
-        text = await reader.read(xml.file)
+        text = await check.reader.read(xml.file)
         if text.kind == _CREDIT_NOTE:
             rows.append(
                 _row(
@@ -267,7 +432,7 @@ async def _invoice_rows(
                 )
             )
             continue
-        if text.buyer != buyer_ruc:
+        if text.buyer != check.buyer_ruc:
             rows.append(
                 _row(
                     mail,
@@ -286,49 +451,31 @@ async def _invoice_rows(
                 )
             )
             continue
-        # shortcut: FileText has no XML issue date, so the folder takes the mail's year.
-        year = mail.received.year if mail.received else None
-        folder = None if year is None else f"{_COMPANY}/{_FACTURAS}/{year}"
         kind = text.kind.capitalize() if text.kind else "Factura"
-        name = names.invoice_file_name(kind, doc)
-        size = len(partner.file.data)
-        key = (ruc, doc.upper())
-        if key in seen:
-            status, reason = _DUPLICATE, "same mail"
-        elif _in_inventory_document(inventory, ruc, doc, name, size):
-            status, reason = _DUPLICATE, "inventory"
-        else:
-            status, reason = _OK, ""
-        seen.add(key)
-        rows.append(
-            replace(
-                _row(mail, _INVOICE, folder, name, status, reason),
-                issuer=text.issuer,
-                file_position=partner.position,
-                doc=doc,
-                total=text.total,
-                currency=text.currency,
-            )
-        )
+        invoice = _Invoice(kind, doc, ruc, text.total, text.currency)
+        rows.append(_invoice_row(mail, check, seen, invoice, partner, ""))
+    guias: list[_Guia] = []
     for pdf in unpaired:
-        rows.append(
-            _row(mail, _INVOICE, None, _anonymous_name(pdf.position, pdf.file.name), _NEEDS_HUMAN, "no xml")
-        )
-    return rows
+        found = await _pdf_row(mail, pdf, check, seen, today)
+        if isinstance(found, _Guia):
+            guias.append(found)
+        else:
+            rows.append(found)
+    return _add_guia_rows(mail, rows, guias)
 
 
 async def classify(
     mail_in: Mail,
     files: Sequence[MailAttachment],
-    reader: FileReader,
-    statement_rule: StatementRule,
-    inventory: Sequence[InventoryEntry],
-    buyer_ruc: str,
+    check: MailCheck,
+    today: date,
 ) -> list[Row]:
     """Return the dry-run rows for one mail: what filing each attachment would propose (R-9.16).
 
     XMLs pair with PDFs by stem first, then by position among the unpaired; a mail carries few invoices.
-    An invoice XML whose buyer is not ``buyer_ruc`` (the company RUC) is ``needs-human``, "buyer mismatch".
+    An invoice XML whose buyer is not ``check.buyer_ruc`` (the company RUC) is ``needs-human``,
+    "buyer mismatch". An unpaired PDF is read from its text; a guía PDF becomes its own row when the
+    mail has exactly one invoice.
     """
     mail = _Mail(mail_in.message_id, mail_in.received, _sender_domain(mail_in.sender))
     taken: list[MailAttachment] = []
@@ -345,7 +492,7 @@ async def classify(
     xmls = [item for item in taken if item.file.mime == _XML_MIME]
     invoice_pdfs: list[MailAttachment] = []
     for pdf in pdfs:
-        statement = _statement_row(mail, pdf, statement_rule, inventory)
+        statement = _statement_row(mail, pdf, check.statement_rule, check.inventory)
         if statement is not None:
             rows.append(statement)
         elif _STATEMENT_NAME.fullmatch(pdf.file.name):
@@ -361,7 +508,7 @@ async def classify(
             )
         else:
             invoice_pdfs.append(pdf)
-    rows.extend(await _invoice_rows(mail, xmls, invoice_pdfs, reader, inventory, buyer_ruc))
+    rows.extend(await _invoice_rows(mail, xmls, invoice_pdfs, check, today))
     return rows
 
 
@@ -433,11 +580,12 @@ class ReportSink(Protocol):
 
 @dataclass(frozen=True)
 class Run:
-    """One dry run: the first day read, the buyer to check and the id its rows are stored under."""
+    """One dry run: the first day read, the buyer to check, the id its rows are stored under and today."""
 
     since: date
     run_id: uuid.UUID
     buyer_ruc: str
+    today: date
 
 
 @dataclass(frozen=True)
@@ -507,15 +655,13 @@ class MailRead:
 async def read_mail(
     mailbox: DryRunMailbox,
     message: MailboxHead,
-    reader: FileReader,
-    statement_rule: StatementRule,
-    inventory: Sequence[InventoryEntry],
-    buyer_ruc: str,
+    check: MailCheck,
+    today: date,
 ) -> MailRead:
     """Return one message's rows and downloaded files, reporting over-cap or extra files.
 
     ``rows`` skips non-PDF/XML files; ``files`` holds the downloaded attachments that went into ``classify``,
-    which checks every invoice's buyer against ``buyer_ruc``.
+    which checks every invoice's buyer against ``check.buyer_ruc``.
     """
     received = message.received_at.date()
     mail = _Mail(message.id, received, _sender_domain(message.sender))
@@ -537,9 +683,7 @@ async def read_mail(
         else:
             files.append(MailAttachment(position, file))
     rows = [
-        *await classify(
-            Mail(message.id, received, message.sender), files, reader, statement_rule, inventory, buyer_ruc
-        ),
+        *await classify(Mail(message.id, received, message.sender), files, check, today),
         *too_big,
     ]
     if extra:
@@ -578,6 +722,7 @@ async def scan(
     inserted on the caller's connection without committing.
     """
     inventory = await load_inventory(conn)
+    check = MailCheck(reader, statement_rule, inventory, run.buyer_ruc)
     messages = await mailbox.search("", SEARCH_TOP)
     rows: list[Row] = []
     for message in messages:
@@ -585,9 +730,7 @@ async def scan(
         if received < run.since:
             break
         try:
-            rows.extend(
-                (await read_mail(mailbox, message, reader, statement_rule, inventory, run.buyer_ruc)).rows
-            )
+            rows.extend((await read_mail(mailbox, message, check, run.today)).rows)
         except MessageUnreadable:
             mail = _Mail(message.id, received, _sender_domain(message.sender))
             rows.append(_row(mail, None, None, "", _NEEDS_HUMAN, "unreadable"))

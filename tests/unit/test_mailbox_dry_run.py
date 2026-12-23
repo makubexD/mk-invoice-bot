@@ -20,6 +20,7 @@ from invoicebot.modules.expenses.mailbox_dry_run import (
     InventoryEntry,
     Mail,
     MailAttachment,
+    MailCheck,
     Row,
     StatementRule,
     _is_capped,
@@ -30,7 +31,10 @@ from invoicebot.modules.expenses.mailbox_dry_run import (
 from invoicebot.text import escape_formula
 
 _RUC = "20000000001"
+_ISSUER = "20000000002"
+_OTHER_BUYER = "20000000003"
 _RECEIVED = date(2025, 12, 30)
+_TODAY = date(2026, 11, 30)
 _SENDER = '"Proveedor Uno" <facturas@proveedor.example>'
 _STATEMENT_NAME = "2026-01_BANCO-A_SOL_1234.pdf"
 _INVOICE_READ = FileText("", doc="F001-123", issuer=_RUC, kind="factura", buyer=_RUC)
@@ -56,6 +60,19 @@ def _xml(name: str = "factura.xml") -> MediaFile:
 
 def _rule(name: str) -> tuple[int, str] | None:
     return (2026, name) if name == _STATEMENT_NAME else None
+
+
+def _pdf_text(
+    issuer: str = _ISSUER,
+    buyer: str = _RUC,
+    total: str = "Importe Total: S/ 118.00",
+    doc: str = "FACTURA F001-123",
+) -> str:
+    return f"{doc}\nRUC {issuer}\nCliente RUC {buyer}\n{total}"
+
+
+def _guia_text(number: str = "EG01-0000005") -> str:
+    return f"GUÍA DE REMISIÓN ELECTRÓNICA {number}\nRUC {_RUC}"
 
 
 @dataclass(frozen=True)
@@ -94,10 +111,14 @@ async def _classify(
     sender: str = _SENDER,
     rule: StatementRule = _rule,
     reader: FileReader | None = None,
+    buyer_ruc: str = _RUC,
 ) -> list[Row]:
     positioned = [MailAttachment(position, file) for position, file in enumerate(files)]
     return await classify(
-        Mail("m-1", _RECEIVED, sender), positioned, reader or _Reader(), rule, inventory or [], _RUC
+        Mail("m-1", _RECEIVED, sender),
+        positioned,
+        MailCheck(reader or _Reader(), rule, inventory or [], buyer_ruc),
+        _TODAY,
     )
 
 
@@ -108,7 +129,7 @@ async def test_read_mail_returns_rows_and_downloaded_files() -> None:
     mailbox = _Mailbox({"a1": ("factura.pdf", pdf.data), "a2": ("factura.xml", xml.data)})
     message = _Message("m-1", datetime(2025, 12, 30, 12, 0, tzinfo=UTC), _SENDER)
 
-    read = await read_mail(mailbox, message, _Reader(), _rule, [], _RUC)
+    read = await read_mail(mailbox, message, MailCheck(_Reader(), _rule, [], _RUC), _TODAY)
 
     assert read.files == [
         MailAttachment(0, MediaFile(pdf.data, "application/pdf", "factura.pdf")),
@@ -205,13 +226,204 @@ async def test_invoice_with_same_name_and_size_in_inventory_is_duplicate() -> No
 
 
 async def test_pdf_without_xml_needs_human() -> None:
-    """R-9.16: a PDF with no XML beside it needs a human, reason no xml, with an anonymous name."""
+    """R-9.16: a PDF with no XML beside it and empty text needs a human, reason pdf unreadable: text."""
     rows = await _classify([_pdf()])
 
     assert len(rows) == 1
-    assert (rows[0].status, rows[0].reason) == ("needs-human", "no xml")
+    assert (rows[0].status, rows[0].reason) == ("needs-human", "pdf unreadable: text")
     assert (rows[0].attachment_kind, rows[0].proposed_folder) == ("invoice", None)
     assert rows[0].proposed_name == "att-0.pdf"
+
+
+async def test_pdf_only_mail_reads_the_invoice_from_its_text() -> None:
+    """R-9.16: a PDF with no XML and readable invoice text is one ok row, reason read from pdf."""
+    reader = _Reader({"factura.pdf": FileText(_pdf_text())})
+
+    rows = await _classify([_pdf()], reader=reader)
+
+    assert len(rows) == 1
+    row = rows[0]
+    assert (row.status, row.reason) == ("ok", "read from pdf")
+    assert (row.attachment_kind, row.proposed_folder, row.proposed_name) == (
+        "invoice",
+        "Empresa/Facturas/2025",
+        "Factura_F001-123.pdf",
+    )
+    assert (row.issuer, row.file_position, row.doc, row.total, row.currency) == (
+        _ISSUER,
+        0,
+        "F001-123",
+        Decimal("118.00"),
+        "PEN",
+    )
+
+
+async def test_pdf_with_another_buyer_is_unreadable_buyer() -> None:
+    """R-9.16: a PDF whose buyer RUC is not the company RUC is needs-human, pdf unreadable: buyer."""
+    reader = _Reader({"factura.pdf": FileText(_pdf_text(buyer=_OTHER_BUYER))})
+
+    rows = await _classify([_pdf()], reader=reader)
+
+    assert len(rows) == 1
+    assert (rows[0].status, rows[0].reason) == ("needs-human", "pdf unreadable: buyer")
+    assert rows[0].proposed_name == "att-0.pdf"
+
+
+async def test_pdf_without_a_total_is_unreadable_total() -> None:
+    """R-9.16: a PDF with no total amount is needs-human, pdf unreadable: total."""
+    reader = _Reader({"factura.pdf": FileText(_pdf_text(total=""))})
+
+    rows = await _classify([_pdf()], reader=reader)
+
+    assert len(rows) == 1
+    assert (rows[0].status, rows[0].reason) == ("needs-human", "pdf unreadable: total")
+    assert rows[0].proposed_name == "att-0.pdf"
+
+
+async def test_second_pdf_with_same_doc_in_one_mail_is_duplicate() -> None:
+    """R-9.16: a second PDF with the same number in one mail is a duplicate, reason same mail."""
+    text = FileText(_pdf_text())
+    reader = _Reader({"uno.pdf": text, "dos.pdf": text})
+
+    rows = await _classify([_pdf("uno.pdf"), _pdf("dos.pdf")], reader=reader)
+
+    assert [(row.status, row.reason) for row in rows] == [
+        ("ok", "read from pdf"),
+        ("duplicate", "same mail"),
+    ]
+
+
+async def test_invoice_with_one_guia_gives_guia_row_in_invoice_folder() -> None:
+    """R-9.16: one invoice and one guía give an ok guía row and the invoice's guia_docs."""
+    reader = _Reader({"factura.pdf": FileText(_pdf_text()), "guia.pdf": FileText(_guia_text())})
+
+    rows = await _classify([_pdf("factura.pdf"), _pdf("guia.pdf")], reader=reader)
+
+    assert len(rows) == 2
+    invoice, guia = rows
+    assert (invoice.attachment_kind, invoice.status, invoice.reason) == ("invoice", "ok", "read from pdf")
+    assert invoice.guia_docs == ("EG01-5",)
+    assert guia == Row(
+        message_id="m-1",
+        received=_RECEIVED,
+        sender_domain="proveedor.example",
+        attachment_kind="guia",
+        proposed_folder="Empresa/Facturas/2025",
+        proposed_name="Guia_F001-123_EG01-5.pdf",
+        status="ok",
+        reason="guia of invoice",
+    )
+    assert (guia.file_position, guia.guia) == (1, "EG01-5")
+
+
+async def test_guia_with_two_invoices_needs_human_several_invoices() -> None:
+    """R-9.16: a guía in a mail with two ok invoices is needs-human, guia: several invoices."""
+    reader = _Reader(
+        {
+            "uno.pdf": FileText(_pdf_text(doc="FACTURA F001-123")),
+            "dos.pdf": FileText(_pdf_text(doc="FACTURA F001-124")),
+            "guia.pdf": FileText(_guia_text()),
+        }
+    )
+
+    rows = await _classify([_pdf("uno.pdf"), _pdf("dos.pdf"), _pdf("guia.pdf")], reader=reader)
+
+    assert len(rows) == 3
+    assert (rows[2].status, rows[2].reason) == ("needs-human", "guia: several invoices")
+    assert (rows[0].guia_docs, rows[1].guia_docs) == ((), ())
+
+
+async def test_guia_alone_needs_human_no_invoice() -> None:
+    """R-9.16: a guía alone in a mail is needs-human, guia: no invoice."""
+    reader = _Reader({"guia.pdf": FileText(_guia_text())})
+
+    rows = await _classify([_pdf("guia.pdf")], reader=reader)
+
+    assert len(rows) == 1
+    assert (rows[0].status, rows[0].reason) == ("needs-human", "guia: no invoice")
+    assert (rows[0].attachment_kind, rows[0].proposed_name) == ("guia", "att-0.pdf")
+    assert (rows[0].file_position, rows[0].guia) == (0, "EG01-5")
+
+
+async def test_second_guia_with_same_number_in_one_mail_is_duplicate() -> None:
+    """R-9.16: a second guía with the same number in one mail is a duplicate, reason same mail."""
+    reader = _Reader(
+        {
+            "factura.pdf": FileText(_pdf_text()),
+            "guia.pdf": FileText(_guia_text()),
+            "guia2.pdf": FileText(_guia_text()),
+        }
+    )
+
+    rows = await _classify([_pdf("factura.pdf"), _pdf("guia.pdf"), _pdf("guia2.pdf")], reader=reader)
+
+    assert [(row.status, row.reason) for row in rows[1:]] == [
+        ("ok", "guia of invoice"),
+        ("duplicate", "same mail"),
+    ]
+    assert rows[0].guia_docs == ("EG01-5",)
+
+
+async def test_guia_with_two_copies_of_one_invoice_is_ok() -> None:
+    """R-9.16: a second copy of one invoice is not a second invoice; guia_docs stays on the ok row."""
+    text = FileText(_pdf_text())
+    reader = _Reader({"uno.pdf": text, "dos.pdf": text, "guia.pdf": FileText(_guia_text())})
+
+    rows = await _classify([_pdf("uno.pdf"), _pdf("dos.pdf"), _pdf("guia.pdf")], reader=reader)
+
+    assert [(row.status, row.reason) for row in rows] == [
+        ("ok", "read from pdf"),
+        ("duplicate", "same mail"),
+        ("ok", "guia of invoice"),
+    ]
+    assert (rows[0].guia_docs, rows[1].guia_docs) == (("EG01-5",), ())
+    assert rows[2].proposed_name == "Guia_F001-123_EG01-5.pdf"
+
+
+async def test_guia_with_invoice_already_filed_needs_human() -> None:
+    """R-9.16: a guía whose invoice is an inventory duplicate is needs-human, guia: invoice already filed."""
+    reader = _Reader({"factura.pdf": FileText(_pdf_text()), "guia.pdf": FileText(_guia_text())})
+    inventory = [InventoryEntry(_ISSUER, "F001-123", "otro.pdf", 1)]
+
+    rows = await _classify([_pdf("factura.pdf"), _pdf("guia.pdf")], inventory, reader=reader)
+
+    assert (rows[1].status, rows[1].reason) == ("needs-human", "guia: invoice already filed")
+    assert rows[0].guia_docs == ()
+    assert rows[1].proposed_name == "att-1.pdf"
+
+
+async def test_two_suppliers_guia_with_same_number_get_different_names() -> None:
+    """R-9.16: two suppliers' guías with the same number name the invoice doc, so they do not collide."""
+    first = _Reader(
+        {
+            "factura.pdf": FileText(_pdf_text()),
+            "guia.pdf": FileText(_guia_text("EG01-0000005")),
+        }
+    )
+    second = _Reader(
+        {
+            "factura.pdf": FileText(_pdf_text(issuer=_OTHER_BUYER, doc="FACTURA F001-124")),
+            "guia.pdf": FileText(_guia_text("EG01-0000005")),
+        }
+    )
+
+    one = await _classify([_pdf("factura.pdf"), _pdf("guia.pdf")], reader=first)
+    two = await _classify([_pdf("factura.pdf"), _pdf("guia.pdf")], reader=second)
+
+    assert one[1].proposed_name == "Guia_F001-123_EG01-5.pdf"
+    assert two[1].proposed_name == "Guia_F001-124_EG01-5.pdf"
+
+
+async def test_repeated_guia_after_no_invoice_keeps_its_reason() -> None:
+    """R-9.16: a repeated guía number that is needs-human keeps guia: no invoice, not duplicate."""
+    reader = _Reader({"guia.pdf": FileText(_guia_text()), "guia2.pdf": FileText(_guia_text())})
+
+    rows = await _classify([_pdf("guia.pdf"), _pdf("guia2.pdf")], reader=reader)
+
+    assert [(row.status, row.reason) for row in rows] == [
+        ("needs-human", "guia: no invoice"),
+        ("needs-human", "guia: no invoice"),
+    ]
 
 
 async def test_xml_without_pdf_needs_human_not_ok() -> None:
@@ -391,7 +603,9 @@ async def test_anonymous_name_uses_the_attachment_position_in_the_mail() -> None
     """R-9.16: an anonymous name carries the 0-based attachment position in the mail."""
     files = [MailAttachment(5, _pdf("enorme.pdf"))]
 
-    rows = await classify(Mail("m-1", _RECEIVED, _SENDER), files, _Reader(), _rule, [], _RUC)
+    rows = await classify(
+        Mail("m-1", _RECEIVED, _SENDER), files, MailCheck(_Reader(), _rule, [], _RUC), _TODAY
+    )
 
     assert rows[0].proposed_name == "att-5.pdf"
 

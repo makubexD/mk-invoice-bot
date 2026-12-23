@@ -13,6 +13,7 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
@@ -195,6 +196,7 @@ def _mail_source(
         reader=reader,
         statement_rule=statement_rule(bank.accounts, bank.file_name),
         buyer_ruc=buyer_ruc,
+        today=datetime.now().astimezone().date(),
     )
 
 

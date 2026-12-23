@@ -33,7 +33,7 @@ from collections import Counter
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -1325,7 +1325,7 @@ async def _run_mailbox_dry_run(
                 reader,
                 conn,
                 ReportTarget(sink=sink, csv_folder=request.csv_folder, escape=escape_formula),
-                run=Run(request.since, uuid.uuid4(), cfg.owner.ruc),
+                run=Run(request.since, uuid.uuid4(), cfg.owner.ruc, datetime.now().astimezone().date()),
                 statement_rule=statement_rule(request.accounts, request.statement_pattern),
             )
     except (

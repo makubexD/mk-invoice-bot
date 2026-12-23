@@ -11,6 +11,7 @@ import uuid
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any, Literal, Protocol
 
@@ -28,6 +29,7 @@ from invoicebot.modules.expenses.mailbox_dry_run import (
     InventoryEntry,
     MailAttachment,
     MailboxHead,
+    MailCheck,
     MessageUnreadable,
     Row,
     StatementRule,
@@ -184,6 +186,7 @@ class MailSource:
     reader: FileReader
     statement_rule: StatementRule
     buyer_ruc: str
+    today: date
 
 
 @dataclass(frozen=True)
@@ -430,7 +433,9 @@ def _invoice_group(cells: BookCells) -> InvoiceGroup | None:
     if total is None:
         return None
     currency: Literal["PEN", "USD"] = "PEN" if cells.out_pen is not None else "USD"
-    return InvoiceGroup(cells.sheet_code, currency, (cells.doc,), total, cells.received, cells.codes)
+    return InvoiceGroup(
+        cells.sheet_code, currency, (cells.doc, *cells.guia_docs), total, cells.received, cells.codes
+    )
 
 
 def _group_key(book: BookCells | None) -> _GroupKey | None:
@@ -863,10 +868,13 @@ async def _plan_message(batch: _Batch, message_id: str, head: MailboxHead | None
         mail = await read_mail(
             batch.source.mailbox,
             head,
-            batch.source.reader,
-            batch.source.statement_rule,
-            batch.inventory,
-            batch.source.buyer_ruc,
+            MailCheck(
+                batch.source.reader,
+                batch.source.statement_rule,
+                batch.inventory,
+                batch.source.buyer_ruc,
+            ),
+            batch.source.today,
         )
     except MessageUnreadable:
         return [Outcome(message_id, "refused", "unreadable")]
