@@ -145,7 +145,9 @@ def _write_golden(
         return ["there"]
     if not set(REQUIRED) <= set(proven) or reading.fecha() is None:
         return ["unproven"]
-    decoded = record is not None and record.get("decoder") is not None
+    decoded = record is not None and (
+        record.get("decoder") is not None or record.get("qr") in {"decoded", "checksum_failed"}
+    )
     has_qr = decoded or any(field.source == "qr" for field in reading.fields.values())
     fields = {name: reading.fields[name].value for name in proven if name in EXPECTED_FIELDS}
     # The photo first: the JSON's presence then means the pair is complete.
