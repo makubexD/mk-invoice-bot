@@ -79,3 +79,15 @@ the patches fastapi 0.168.3, opentelemetry-api 1.46.2, playwright 1.66.1, public
 (pre-commit hook too), soupsieve 4.1.6 and the two type stubs. `requires-python` is unchanged. Minor or major
 releases, not applied: filelock 4.7, import-linter 2.18, markdown-it-py 4.4, mypy 2.5, platformdirs 4.16, rapidfuzz
 4.0 (major), starlette 1.11, uvicorn 0.58 and uv 0.14 (image).
+
+## Weekly audit 2026-12-23
+
+No Critical, High or Medium finding (receipt-reading phase 1 and the rest of the input surface were swept). Open items:
+
+| Severity | Item                                                                                                                                                                     |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Low      | Kept photos (`pipeline/learning.py` `keep_photo`) have no byte budget or per-sender cap; an admitted abusive sender can fill the disk. Needs a config key: owner's call. |
+| Low      | Removing a person (`kernel/removal.py`) leaves their kept photos in `learning/<id>/` until `forget --purge` per invoice.                                                 |
+| Low      | `record.json` keeps `num_doc_adq`, a boleta buyer's DNI. R-2.16 promises only no OCR name; owner to confirm or drop it for DNI type.                                     |
+| Low      | `scripts/export_learning_set.py` refuses git checkouts only; an output folder inside a synced folder would upload real photos. Note it in the usage text.                |
+| Fixed    | `keep_reading` raised `KeyError` on a malformed reading and could fail the extract job; it now only logs.                                                                |

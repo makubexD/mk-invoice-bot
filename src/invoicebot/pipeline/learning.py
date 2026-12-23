@@ -49,17 +49,19 @@ def keep_reading(data_dir: Path, invoice_id: int, result: Mapping[str, Any]) -> 
 
     The first read is kept: an existing file is left as it is. A failure is only logged.
     """
-    record = dict(result)
-    reading = record.get("reading")
-    if reading is not None:
-        fields = {name: field for name, field in reading["fields"].items() if name not in HINTS}
-        # ``url_strip`` is raw OCR text, which could hold a name.
-        kept = {name: value for name, value in reading.items() if name != "url_strip"}
-        record["reading"] = {**kept, "fields": fields}
     try:
+        record = dict(result)
+        reading = record.get("reading")
+        if reading is not None:
+            fields = {name: field for name, field in reading["fields"].items() if name not in HINTS}
+            # ``url_strip`` is raw OCR text, which could hold a name.
+            kept = {name: value for name, value in reading.items() if name != "url_strip"}
+            record["reading"] = {**kept, "fields": fields}
         _write_once(_case_dir(data_dir, invoice_id) / _RECORD, json.dumps(record))
     except FileExistsError:
         return
+    except (KeyError, AttributeError, TypeError) as err:
+        _log.warning("reading not kept", extra={"invoice_id": invoice_id, "error_type": type(err).__name__})
     except OSError as err:
         _log.warning(
             "reading not kept",
