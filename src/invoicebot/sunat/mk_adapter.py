@@ -1,4 +1,4 @@
-"""The one module that imports ``mk_sunat``: a ``SunatPort`` over the library (R-S2).
+"""The one module that imports ``mk_sunat``: a ``SunatPort`` and a ``Validator`` over it (R-S2, R-4.4).
 
 It maps the port's types to the library's and the library's errors to the port's.
 The library's ``timeout_seconds`` bounds the whole call, so no timeout is added
@@ -19,10 +19,12 @@ import psycopg
 from psycopg import AsyncConnection
 from pydantic import SecretStr
 
+from invoicebot.extract.fields import Reading
 from invoicebot.logging import error_where
 from invoicebot.secrets import Secrets
 from invoicebot.store import padron
 from invoicebot.store.db import Pool
+from invoicebot.store.invoices import CpStatus
 from invoicebot.sunat.port import (
     FILE_KINDS,
     DocFile,
@@ -53,6 +55,13 @@ ADAPTER = "perunio"
 #: The secrets this adapter declares.
 PERUNIO_KEY = "perunio_api_key"
 SECRETS = frozenset({PERUNIO_KEY})
+
+#: The same pair for the apiperu check (R-4.4).
+APIPERU_ADAPTER = "apiperu"
+APIPERU_KEY = "apiperu_token"
+APIPERU_SECRETS = frozenset({APIPERU_KEY})
+#: The codes apiperu passes on that mean SUNAT's ``estadoCp`` (D244); any other is no answer.
+_ESTADO_CP_CODES = frozenset({"0", "1", "2", "3", "4"})
 
 
 def _port_file(file: mk_sunat.DocFile) -> DocFile:
@@ -154,6 +163,57 @@ class PadronTables:
             locales=(),
             descargado_at=loaded,
         )
+
+
+class ApiperuValidator:
+    """A ``Validator`` that asks apiperu through ``mk_sunat`` (R-4.4)."""
+
+    def __init__(
+        self, secrets: Secrets, timeout_seconds: float, client: httpx.AsyncClient | None = None
+    ) -> None:
+        """Read the apiperu token at once."""
+        self._cfg = mk_sunat.SunatConfig(
+            providers=("perunio",),
+            sol_enabled=False,
+            apiperu_token=SecretStr(secrets.get(APIPERU_KEY)),
+            timeout_seconds=timeout_seconds,
+        )
+        self._client = client
+
+    async def check(self, reading: Reading) -> CpStatus | None:
+        """Ask once about ``reading``; ``None``, with no request, when it cannot make one."""
+        request = _validation_request(reading)
+        if request is None:
+            return None
+        ruc, tipo, serie, numero, issued, total = request
+        try:
+            # ``modo`` is not sent; every receipt checked is one the company received
+            key = mk_sunat.DocKey(ruc_emisor=ruc, tipo=tipo, serie=serie, numero=numero, modo="recibido")
+            answer = await mk_sunat.validate_document(
+                self._cfg, key, issue_date=issued, total=total, client=self._client
+            )
+        except mk_sunat.SunatError as err:
+            logger.warning("sunat: apiperu gave no answer: %s", type(err).__name__)
+            return None
+        except Exception as err:  # never let the queue retry this and pay again
+            logger.error("sunat: unexpected apiperu failure: %s at %s", type(err).__name__, error_where(err))
+            return None
+        if answer.codigo not in _ESTADO_CP_CODES:
+            logger.warning("sunat: apiperu answered an unknown code %s", answer.codigo)
+            return None
+        return CpStatus(estado_cp=int(answer.codigo), estado_ruc=None, cond_domi_ruc=None)
+
+
+def _validation_request(reading: Reading) -> tuple[str, str, str, int, date, Decimal] | None:
+    """Return the issuer, type, series, number, date and total to ask about, or ``None`` if one is missing."""
+    ruc, tipo, serie = (reading.value(name) for name in ("ruc_emisor", "tipo", "serie"))
+    numero = reading.value("numero")
+    issued, total = reading.fecha(), reading.amount("total")
+    if ruc is None or tipo is None or serie is None or numero is None:
+        return None
+    if issued is None or total is None or not (numero.isascii() and numero.isdigit()):
+        return None
+    return ruc, tipo, serie, int(numero), issued, total
 
 
 class MkSunatPort:
