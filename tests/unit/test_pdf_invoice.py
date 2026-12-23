@@ -1031,6 +1031,17 @@ def test_importe_en_letras_header_without_labelled_total_is_unreadable_total() -
     assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("total")
 
 
+def test_importe_en_letras_line_holding_a_money_competes_with_the_total() -> None:
+    """R-9.16: an ``IMPORTE EN LETRAS`` line that also holds a money competes with Importe Total."""
+    text = (
+        f"FACTURA F001-9\nRUC {ISSUER}\nRUC {BUYER}\n"
+        "IMPORTE EN LETRAS: SON CIENTO VEINTE CON 00/100 SOLES   TOTAL S/ 999.00\n"
+        "Importe Total: S/ 120.00"
+    )
+
+    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("total")
+
+
 def test_split_series_and_number_lines_read_the_doc() -> None:
     """R-9.16: a series line directly followed by its number line joins into the document number."""
     text = f"FACTURA ELECTRÓNICA\nF001\n00001234\nRUC {ISSUER}\nRUC {BUYER}\nImporte Total: S/ 50.00"
@@ -1098,6 +1109,38 @@ def test_read_pdf_joins_split_series_and_number() -> None:
 
     assert read_pdf(text, BUYER, TODAY) == PdfInvoice(
         doc="F001-1234", kind="Factura", issuer=ISSUER, total=Decimal("50.00"), currency="PEN"
+    )
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "FACTURA ELECTRONICA\nF001\n12\nN° 00001234",
+        "FACTURA ELECTRONICA\nF001\n\n\n\n1",
+        "FACTURA ELECTRONICA\nF001\n-\n\n7",
+    ],
+    ids=["two-digits-lines", "blank-lines-between", "lone-dash-line"],
+)
+def test_too_loose_split_series_join_is_unreadable_number(title: str) -> None:
+    """R-9.16: a second digits line, blank lines or a lone dash line stop the series-number join."""
+    text = f"{title}\nRUC {ISSUER}\nRUC {BUYER}\nImporte Total: S/ 50.00"
+
+    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("number")
+
+
+def test_guia_split_series_line_is_not_joined_and_unreadable_guia_number() -> None:
+    """R-9.16: a guía series line is never joined with the digits line below it."""
+    text = "GUIA DE REMISION ELECTRONICA\nEG01\n123"
+
+    assert read_pdf(text, BUYER, TODAY) == PdfUnreadable("guia number")
+
+
+def test_title_with_its_doc_does_not_join_a_table_item_code_and_quantity() -> None:
+    """R-9.16: an item code alone above a quantity is not joined when the title already has its doc."""
+    text = f"FACTURA F001-9\nRUC {ISSUER}\nRUC {BUYER}\nCodigo\nE100\n2\nImporte Total: S/ 50.00"
+
+    assert read_invoice(text, BUYER, TODAY) == PdfInvoice(
+        doc="F001-9", kind="Factura", issuer=ISSUER, total=Decimal("50.00"), currency="PEN"
     )
 
 

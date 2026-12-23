@@ -17,13 +17,14 @@ _RUC: Final = re.compile(r"(?<!\d)(?:10|15|17|20)\d{9}(?!\d)")
 _SPLIT_RUC: Final = re.compile(r"(?<![\d.])(?=(\d(?:[ .\-]?\d){10}(?!\d)(?!\.\d)))")
 #: A guía's series and number: ``EG01-0000123`` reads as ``EG01-123``.
 _GUIA_NUMBER: Final = re.compile(r"\b(E[GV]\d{2}|[TV]\d{3})\s*-\s*(\d{1,8})\b")
-#: A series line alone followed by a digits-only line: joined into ``SERIES-NUMBER`` (R-9.16).
+#: A series line alone followed directly by a digits-only line: joined into ``SERIES-NUMBER`` (R-9.16).
 _SPLIT_NUMBER: Final = re.compile(
-    r"^[ \t]*([FBE](?=[A-Z0-9]{0,2}[0-9])[A-Z0-9]{3})[ \t]*\n"
-    r"(?:[ \t]*\n)*"
-    r"[ \t]*(?:[-‐‑–—−]\s*|N[°º]\.?\s*)?([0-9]{1,8})[ \t]*$",
+    r"^[ \t]*(?!E[GV])([FBE](?=[A-Z0-9]{0,2}[0-9])[A-Z0-9]{3})[ \t]*\n"
+    r"[ \t]*(?:[-‐‑–—−][ \t]*|N[°º]\.?[ \t]*)?(\d{1,8})[ \t]*$",
     re.MULTILINE,
 )
+#: A title line that is only a series-number's digits, with an optional dash or ``N°`` prefix (R-9.16).
+_DIGITS_LINE: Final = re.compile(r"^[ \t]*(?:[-‐‑–—−][ \t]*|N[°º]\.?[ \t]*)?\d{1,8}[ \t]*$")
 #: How many non-blank lines make a PDF's title.
 _TITLE_LINES: Final = 8
 #: The folded phrases that mark a text as a credit or debit note, as whole words.
@@ -74,8 +75,7 @@ _TOTAL_WORD: Final = re.compile(r"(?<!sub)(?<!sub )(?<!sub-)\b(?:total|importe|m
 #: Words that keep a line from competing even when it names a total: a deduction, a part or a tax line.
 _NOT_COMPETING: Final = re.compile(
     r"\b(?:op\.|gravad\w*|inafect\w*|exonerad\w*|gratuit\w*|isc\b|detrac\w*|detraid\w*|anticipo\w*"
-    r"|descuento\w*|percep\w*|percibid\w*|retenc\w*|retenid\w*|cuotas?\b|pendiente\b|saldo\b"
-    r"|importe en letras\b)"
+    r"|descuento\w*|percep\w*|percibid\w*|retenc\w*|retenid\w*|cuotas?\b|pendiente\b|saldo\b)"
 )
 #: Folded words that mark a line as something else than the total, matched whole.
 _NOT_TOTAL: Final = re.compile(
@@ -132,9 +132,27 @@ class PdfUnreadable:
     field: str
 
 
+def _title_split(text: str) -> tuple[str, str]:
+    """Split ``text`` after the end of its eighth non-blank line (R-9.16)."""
+    lines = text.splitlines(keepends=True)
+    non_blank = 0
+    for index, line in enumerate(lines):
+        if not line.strip():
+            continue
+        non_blank += 1
+        if non_blank == _TITLE_LINES:
+            return "".join(lines[: index + 1]), "".join(lines[index + 1 :])
+    return text, ""
+
+
 def _join_split_number(text: str) -> str:
-    """Join a lone series line and the digits-only line below it into ``SERIES-NUMBER`` (R-9.16)."""
-    return _SPLIT_NUMBER.sub(r"\1-\2", text)
+    """Join a title's lone series line and next-line number into ``SERIES-NUMBER`` (R-9.16)."""
+    head, tail = _title_split(text)
+    if any(reading.DOC.search(line.upper()) is not None for line in head.splitlines()):
+        return text
+    if sum(1 for line in head.splitlines() if _DIGITS_LINE.fullmatch(line)) != 1:
+        return text
+    return _SPLIT_NUMBER.sub(r"\1-\2", head, count=1) + tail
 
 
 def _title_lines(text: str) -> list[str]:
@@ -211,6 +229,8 @@ def _competing_money(
 
 def _competing(collapsed: str) -> bool:
     """Return True when a folded line names a total under another label (R-9.16)."""
+    if "importe en letras" in collapsed and _MONEY.search(collapsed) is None:
+        return False
     if _TOTAL_WORD.search(collapsed) is None or _NOT_COMPETING.search(collapsed):
         return False
     if _PLAIN_TAX_LINE.fullmatch(collapsed) is not None:
@@ -435,7 +455,6 @@ def read_invoice(text: str, buyer_ruc: str, today: date) -> PdfInvoice | PdfUnre
 
 def read_pdf(text: str, buyer_ruc: str, today: date) -> PdfInvoice | PdfGuia | PdfUnreadable:
     """Read a PDF's text as a guía by its title, else as an invoice (R-9.16)."""
-    text = _join_split_number(text)
     if _is_credit_note(text):
         return PdfUnreadable("credit note")
     state = _guia_state(text)
