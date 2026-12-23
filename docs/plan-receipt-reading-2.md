@@ -27,8 +27,10 @@ Files: `specs/02-requirements.md`, `specs/06-business-rules.md`, `specs/05-open-
 - `config/example.yaml` uses `BR-R11` in a commented example: renumber it there.
 - Texts also for the buyer-only question of step 7 (no `{flow}`), and BR-F30's buttons.
 - R-4.4, D244: a lost SUNAT proof after an edit is low confidence, not `conflict`.
+- Parity needs a catalog entry and a text for each new row, so this step also adds them to
+  `src/invoicebot/rules/catalog.py` and `messages_es.py`; later steps only use them.
 
-Test: none; read the diff.
+Test: `uv run pytest -q tests/unit/test_rules_parity.py`
 
 ## Step 2: Count correct receipts that are a few cents off `[inline: private data]`
 

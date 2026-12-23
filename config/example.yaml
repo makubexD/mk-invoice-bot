@@ -106,7 +106,7 @@ routing:
       flow: personal_dni
     # Example for later: a second company, or route by issuer. A new rule needs its own
     # row in specs/06-business-rules.md before it is used here (R-11.1).
-    # - id: BR-R11
+    # - id: BR-R13
     #   when: { num_doc_adq: ["20ZZZZZZZZZ"] }
     #   flow: second_company
   unmatched: ask                # ask (BR-R03) | reject (BR-R07)

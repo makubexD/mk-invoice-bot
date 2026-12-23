@@ -52,6 +52,7 @@ MESSAGES: dict[str, str] = {
         "No pude leer bien el {doc_label} del cliente ({num_doc_adq}?). "
         "Lo registro en {flow.label}. ¿Correcto?"
     ),
+    "BR-R04_buyer": "No pude leer bien el {doc_label} del cliente ({num_doc_adq}?). ¿Correcto?",
     "BR-R05": (
         "No tienes permiso para registrar comprobantes de {flow.label}. "
         "Pídele al administrador que te habilite."
@@ -63,6 +64,11 @@ MESSAGES: dict[str, str] = {
     "BR-R08": "Este comprobante es {tipo_desc}, y {flow.label} solo acepta {accepted_desc}. No lo proceso.",
     "BR-R09": "¿De qué local es esta factura de {razon_social}?",
     "BR-R10": "➡️ {flow.label}",
+    "BR-R11": (
+        "Este comprobante está a nombre {buyer_desc}, que es otra empresa. "
+        "Si leí mal el cliente, corrígelo; si no, cancélalo."
+    ),
+    "BR-R12": "¿Es {tipo_desc}?",
     "BR-E01": (
         "No pude leer este comprobante. Envíame una foto más cerca y con buena luz, "
         "o escríbeme los datos, uno por línea:\n"
@@ -91,6 +97,10 @@ MESSAGES: dict[str, str] = {
         "Envíame eso; si luego me falta el XML, te lo pediré."
     ),
     "BR-E11": "No pude descargar tu archivo. Envíamelo otra vez.",
+    "BR-E12": (
+        "Este comprobante lo emitimos nosotros (RUC {ruc_emisor}): es una venta, no un gasto, "
+        "así que no lo proceso."
+    ),
     "BR-E08": (
         "No pude leer este comprobante. Envíame una foto más cerca y con buena luz, "
         "o escribe los datos así:\n"
@@ -98,6 +108,10 @@ MESSAGES: dict[str, str] = {
     ),
     "BR-E08_admin": ("🤖 Se alcanzó el tope mensual de lectura con IA ({cap}). Se reactiva el {date}."),
     "BR-V01": "⏳ SUNAT aún no lo registra; vuelvo a revisar mañana.",
+    "BR-V01_admin": (
+        "⚠️ SUNAT sigue sin registrar el comprobante #{id} ({serie}-{numero}). "
+        "Sin prueba: {fields_desc}. Revísalo."
+    ),
     "BR-V02": "⚠️ SUNAT dice que este comprobante está ANULADO. ¿Lo registro igual?",
     "BR-V02_admin": "⚠️ SUNAT ahora dice que el comprobante #{id} ({serie}-{numero}) está ANULADO.",
     "BR-V03": "⚠️ El emisor figura {estado}/{condicion} en SUNAT.",
@@ -200,6 +214,9 @@ MESSAGES: dict[str, str] = {
     "BR-F28": "🔄 Vuelvo a usar Perunio. Lo pruebo con #{id}.",
     "BR-F28_none": "🔄 Vuelvo a usar Perunio; la próxima búsqueda lo prueba.",
     "BR-F29": "• Portal {portal}: pedía un captcha y no recibí la respuesta a tiempo",
+    "BR-F30": (
+        "⚠️ El XML está a nombre {buyer_desc}, no del cliente registrado. No archivo nada. ¿Lo registro igual?"
+    ),
     "BR-F07": (
         "❗ No pude obtener {manual_docs_desc} de {serie}-{numero}. Intenté:\n"
         "{fetcher_lines}\n"
