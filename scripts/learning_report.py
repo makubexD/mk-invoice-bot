@@ -102,8 +102,14 @@ def _add_qr(tally: _Tally, record: dict[str, Any] | None) -> None:
     """Count the QR outcome; no record means a crash, a timeout or a PDF."""
     if record is None:
         tally.qr["no record"] += 1
+        return
+    status = record.get("qr")
+    if status == "checksum_failed":
+        tally.qr["located, checksum failed"] += 1
+    elif status == "not_found":
+        tally.qr["not located"] += 1
     elif record.get("decoder") is None:
-        tally.qr["not decoded"] += 1
+        tally.qr["decoded, no fields" if status == "decoded" else "not decoded"] += 1
     else:
         tally.qr[f"{record.get('variant')} {record['decoder']}"] += 1
 

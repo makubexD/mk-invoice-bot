@@ -28,17 +28,20 @@ from invoicebot.channels.base import (
     MediaTransient,
     MediaUnusable,
 )
+from invoicebot.channels.buttons import button_id
 from invoicebot.channels.media_limits import MediaRejected
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MediaLimits, MediaMaxBytes
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.pipeline.handlers import MEGABYTE
-from invoicebot.pipeline.intake import IntakeResult, handle_inbound
+from invoicebot.pipeline.intake import IntakeResult, IntakeRoles, handle_inbound
+from invoicebot.pipeline.intake_config import field_ask_setup
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.steps import ATTACH_STEP
 from invoicebot.pipeline.uploads import make_attach_handler
 from invoicebot.queue.jobs import Job
 from invoicebot.rules.messages_es import MESSAGES, UPLOAD_XML_INVALID, UPLOAD_XML_MISMATCH
+from invoicebot.store.flow_b import merge_flow_data
 from invoicebot.store.invoices import (
     FileKind,
     FileRecord,
@@ -1033,3 +1036,46 @@ async def test_upload_quote_of_an_unknown_message_links_the_only_open_invoice(
     assert linked == invoice_id
     assert outbox == []
     assert attach_jobs == 1
+
+
+async def test_xml_ok_with_no_pdf_waits_for_it_then_delivers(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F30, BR-D09: [Sí] before the PDF is there waits for the file, and its upload then delivers."""
+    profile_id = f"xml-ok-{uuid4().hex}"
+    invoice_id = await _invoice(db_pool, profile_id)
+    await _store_doc(db_pool, tmp_path, invoice_id, "xml")
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_state(conn, invoice_id, "CONFIRMING", rule_id="BR-F30")
+        await merge_flow_data(conn, invoice_id, {"choices": ["20000000002"], "menu": 1})
+    roles = IntakeRoles(reprocess_min_interval_s=0, field_ask=field_ask_setup(_config()))
+    press = InboundMessage(
+        channel="whatsapp",
+        external_id=f"ext-{uuid4().hex}",
+        profile_id=profile_id,
+        sender_role="owner",
+        button_id=button_id(invoice_id, "xml_ok", 0, 1),
+        received_at=datetime.now(UTC),
+    )
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            press,
+            max_queued_per_sender=20,
+            media_max_bytes=_limits().max_bytes,
+            timezone="America/Lima",
+            roles=roles,
+        )
+
+    async with db_pool.connection() as conn:
+        assert await _state(conn, invoice_id) == "MANUAL_REQUIRED"
+        assert await _deliver_jobs(conn, invoice_id) == 0
+        assert [rule for _, rule in await _outbox(conn, profile_id)] == ["BR-D09"]
+    upload = _Upload("pdf", f"ref-{uuid4().hex}", PDF_BYTES, datetime.now(UTC))
+    await _link_upload(db_pool, invoice_id, profile_id, upload)
+    await _run(db_pool, tmp_path, invoice_id, {upload.media_ref: ("application/pdf", PDF_BYTES)})
+
+    async with db_pool.connection() as conn:
+        assert await _state(conn, invoice_id) == "DELIVERING"
+        assert await _deliver_jobs(conn, invoice_id) == 1

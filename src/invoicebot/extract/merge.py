@@ -21,6 +21,8 @@ from invoicebot.extract.fields import (
     BUYER_NAME,
     FULL_CONFIDENCE,
     ISSUER_NAME,
+    QR_DISPUTED,
+    QR_ISSUER,
     REQUIRED,
     UNCHECKED_BUYER_RUC,
     Field,
@@ -35,13 +37,20 @@ def merge(ocr: Reading | None, qr: Reading | None) -> Reading:
     ``document_url`` is the QR's when it carries one, else the OCR's, and ``printed_url``
     and ``url_strip`` are always the OCR's, the only reader that reads the address printed
     on the ticket. Fields are ordered OCR first, then the ones only the QR has. An OCR issuer and
-    buyer that are the QR's two RUCs crossed are swapped before the merge (D227).
+    buyer that are the QR's two RUCs crossed are swapped before the merge (D227). The QR's
+    issuer is also kept as the ``QR_ISSUER`` hint (BR-E12), and ``QR_DISPUTED`` marks a QR the
+    printed total or date disputes (D248).
     """
-    if ocr is None:
-        return Reading(fields={}, document_url=None) if qr is None else qr
     if qr is None:
-        return ocr
+        return Reading(fields={}, document_url=None) if ocr is None else ocr
+    merged = qr if ocr is None else _combined(ocr, qr)
+    if (issuer := qr.fields.get("ruc_emisor")) is None:
+        return merged
+    return replace(merged, fields={**merged.fields, QR_ISSUER: issuer})
 
+
+def _combined(ocr: Reading, qr: Reading) -> Reading:
+    """Return the two readings' fields and addresses joined (D81, D227)."""
     ocr = _with_qr_roles(ocr, qr)
     qr_wins = not _contradicts(ocr, qr)
     fields = {
@@ -53,6 +62,8 @@ def merge(ocr: Reading | None, qr: Reading | None) -> Reading:
     for name, qr_field in qr.fields.items():
         if name not in fields:
             fields[name] = qr_field
+    if _print_disputes(ocr, qr):
+        fields[QR_DISPUTED] = Field(value="true", source="qr", confidence=FULL_CONFIDENCE)
     return Reading(
         fields=fields,
         document_url=qr.document_url if qr.document_url is not None else ocr.document_url,
@@ -106,6 +117,20 @@ def _contradicts(ocr: Reading, qr: Reading) -> bool:
     ]
     deciding = [anchor for anchor in shared if anchor[0] != "ruc_emisor"] or shared
     return bool(deciding) and not any(same_value(*anchor) for anchor in deciding)
+
+
+def _print_disputes(ocr: Reading, qr: Reading) -> bool:
+    """Return whether a total or date both readers give differs and none of the two agrees (D248).
+
+    Unlike ``_contradicts`` this counts an ``inferred`` QR field: it decides only whether the QR's
+    buyer may be trusted, never which value wins.
+    """
+    agreed = [
+        same_value(name, ocr_field.value, qr_field.value)
+        for name in ("total", "fecha_emision")
+        if (ocr_field := ocr.fields.get(name)) is not None and (qr_field := qr.fields.get(name)) is not None
+    ]
+    return bool(agreed) and not any(agreed)
 
 
 def _merged_field(name: str, ocr_field: Field, qr_field: Field, qr_wins: bool) -> Field:

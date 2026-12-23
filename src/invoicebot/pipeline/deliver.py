@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Protocol, cast
 
 from psycopg import AsyncConnection
 
@@ -107,9 +107,16 @@ from invoicebot.pipeline.questions import (
     CAP_TOTAL_KEY,
     DOCS_ACTION,
     RULE_CAP,
+    RULE_XML_BUYER,
+    XML_BUYER_KEY,
+    XML_SEEN_KEY,
     cap_question,
     later_button,
+    next_menu,
+    other_buyer,
+    other_xml_buyer,
     retry_button,
+    xml_buyer_question,
 )
 from invoicebot.pipeline.review import (
     DIGEST_KEY,
@@ -316,6 +323,8 @@ def make_deliver_handler(context: DeliverContext) -> Handler:
                 extra={"step": DELIVER_STEP, "invoice_id": job.invoice_id, "reason": "no_folder_sink"},
             )
             return
+        if await asked_xml_buyer(context.pool, context.cfg, invoice, invoice.xml):
+            return
         prepared = await _prepare_values(context, invoice)
         if await _asked_cap(context, invoice, prepared):
             return
@@ -337,6 +346,51 @@ def make_deliver_handler(context: DeliverContext) -> Handler:
         )
 
     return handle
+
+
+class _XmlChecked(Protocol):
+    """What BR-F30 reads of either delivery handler's invoice."""
+
+    @property
+    def job(self) -> Job: ...
+    @property
+    def head(self) -> InvoiceHead: ...
+    @property
+    def reading(self) -> Reading: ...
+    @property
+    def flow_data(self) -> Mapping[str, Any]: ...
+
+
+async def asked_xml_buyer(pool: Pool, cfg: Config, invoice: _XmlChecked, xml: bytes | None) -> bool:
+    """Ask BR-F30 when the stored XML names another buyer and it is not yet accepted (D246).
+
+    Like BR-D06, the invoice goes back to ``CONFIRMING`` before anything is sent. It is asked
+    even with a claimed sequence number, since an edit after a failed delivery can bring
+    another XML. An XML the fetch had to drop is remembered and asked about too. Both
+    delivery handlers call it.
+    """
+    stored = invoice.flow_data.get("answers")
+    answers: Mapping[str, Any] = stored if isinstance(stored, dict) else {}
+    buyer = None if xml is None else other_xml_buyer(cfg, invoice.reading, xml)
+    if xml is None:
+        buyer = other_buyer(cfg, invoice.reading, str(answers.get(XML_SEEN_KEY, "")))
+    if buyer is None or answers.get(XML_BUYER_KEY) == buyer:
+        return False
+    invoice_id = invoice.job.invoice_id
+    menu = next_menu(invoice.flow_data)
+    text, buttons = xml_buyer_question(invoice_id, invoice.reading.value("tipo") or "", buyer, menu)
+    async with pool.connection() as conn, conn.transaction():
+        await set_state(conn, invoice_id, CONFIRMING, rule_id=RULE_XML_BUYER, expected=DELIVERING)
+        await merge_flow_data(conn, invoice_id, {"choices": [buyer], "menu": menu})
+        await queue_message(
+            conn,
+            Addressee(invoice.head.origin_channel, invoice.head.profile_id),
+            invoice_id=invoice_id,
+            rule_id=RULE_XML_BUYER,
+            text=text,
+            buttons=buttons,
+        )
+    return True
 
 
 async def _asked_cap(context: DeliverContext, invoice: _Invoice, prepared: _Values) -> bool:

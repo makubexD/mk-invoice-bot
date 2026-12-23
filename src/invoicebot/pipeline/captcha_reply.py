@@ -11,10 +11,10 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import InboundMessage
 from invoicebot.fetchers.base import FetchReason
 from invoicebot.fetchers.browser.protocol import CAPTCHA_ANSWER_PATTERN
-from invoicebot.pipeline.actions import RULE_FIELD_ASK
 from invoicebot.pipeline.captcha import RULE_ASK, RULE_ASK_AGAIN
 from invoicebot.pipeline.captcha_timeout import RULE_ID as RULE_TIMED_OUT
 from invoicebot.pipeline.edits import RULE_FIELD_CONFIRMED
+from invoicebot.pipeline.field_ask import RULE_FIELD_ASK
 from invoicebot.pipeline.manual_message import PORTAL_FETCHER
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.steps import FETCH_STEP

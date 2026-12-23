@@ -385,3 +385,37 @@ def test_buyer_document_type(num_doc: str, expected: str | None) -> None:
 def test_buyer_number_fits(tipo: str, num_doc: str, expected: bool) -> None:
     """D226: a CE or passport is 1-12 capitals or digits, never eight or eleven digits (a DNI or RUC)."""
     assert buyer_number_fits(tipo, num_doc) is expected
+
+
+def _ocr_amounts(total: str, source: Source = "ocr", confidence: float = 0.9) -> Reading:
+    """Return 40.90 + 7.36 + 1.64 (service charge) = 49.90 with ``total`` as given."""
+    amounts = {"total": total, "base": "40.90", "igv": "7.36"}
+    fields = {name: _field(value, confidence, source=source) for name, value in amounts.items()}
+    return _reading(_valid_fields(**fields))
+
+
+@pytest.mark.parametrize("total", ["49.91", "49.95"])
+def test_doubtful_fields_ocr_amounts_off_by_cents(total: str) -> None:
+    """R-2.4: a sum off by 0.01 to 0.05 with an OCR member is doubtful, above the threshold too."""
+    assert doubtful_fields(_ocr_amounts(total), THRESHOLD, RATES) == ("total", "igv", "base")
+
+
+def test_doubtful_fields_xml_amounts_off_by_cents() -> None:
+    """R-2.4: the same residual on amounts from the XML is not doubtful."""
+    reading = _ocr_amounts("49.95", source="xml", confidence=1.0)
+
+    assert doubtful_fields(reading, THRESHOLD, RATES) == ()
+
+
+def test_doubtful_fields_qr_total_with_ocr_base_off_by_cents_names_the_base() -> None:
+    """R-2.4: only the member below full confidence is named."""
+    reading = _reading(_valid_fields(base=_field("40.92", 0.9, source="ocr")))
+
+    assert doubtful_fields(reading, THRESHOLD, RATES) == ("base",)
+
+
+def test_doubtful_fields_repaired_serie_is_named_at_full_confidence() -> None:
+    """R-2.4: an inferred serie is doubtful whatever its confidence."""
+    reading = _reading(_valid_fields(serie=_field("F001", flag="inferred", source="ocr")))
+
+    assert doubtful_fields(reading, THRESHOLD, RATES) == ("serie",)

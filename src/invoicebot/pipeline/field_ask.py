@@ -7,6 +7,7 @@ from collections.abc import Collection, Sequence
 from invoicebot.channels.base import Button
 from invoicebot.channels.buttons import button_id
 from invoicebot.config.checks import BUTTON_TITLE_MAX
+from invoicebot.config.models import Config
 from invoicebot.extract.fields import REQUIRED, Reading
 from invoicebot.pipeline.summary import shown_value
 from invoicebot.rules.messages_es import (
@@ -19,6 +20,8 @@ from invoicebot.rules.messages_es import (
 )
 
 ASKABLE_FIELDS: tuple[str, ...] = (*REQUIRED, "num_doc_adq")
+#: BR-E09: the prompt for one field the sender corrects (D215).
+RULE_FIELD_ASK = "BR-E09"
 ASK_ACTION = "ask"
 VALUE_ACTION = "value"
 EDIT_ACTION = "edit"
@@ -93,3 +96,15 @@ def field_prompt(
     ]
     buttons.append(Button(id=button_id(invoice_id, EDIT_ACTION), title=BUTTON_BACK))
     return text, buttons
+
+
+def own_rucs_of(cfg: Config, flows: Collection[str]) -> frozenset[str]:
+    """Return the own RUCs (``owner.ruc``, ``work.ruc``) that the routing rules of ``flows`` name (D220)."""
+    own = {cfg.owner.ruc, cfg.work.ruc}
+    named = (
+        value
+        for rule in cfg.routing.rules
+        if rule.flow in flows
+        for value in rule.when.get("num_doc_adq", [])
+    )
+    return frozenset(value for value in named if value in own)

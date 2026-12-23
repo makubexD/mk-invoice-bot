@@ -207,9 +207,11 @@ Terminal states: `DONE`, `CANCELLED`, `FAILED` (reprocessable).
    - Decode to grayscale with `cv2.imdecode`, so no color copy is kept, then downscale to ≤ 2000 px on the long side.
      The QR cascade (steps 2–3) and OCR (step 4) both run on every photo, and step 5 merges their readings (D81).
 
-2. **QR cascade** (stop at the first data payload that parses as SUNAT; a URL payload is kept only when no variant gives data, R-2.8):
-   1. Image variants in turn (`extract/image.py`): the original, a 2× upscale, the bottom 40% at 3×, a sharpened copy, then three rotations.
-   2. On each variant, zxing-cpp `read_barcodes(formats=QRCode|PDF417)` first (older CPEs used PDF417), then OpenCV's built-in `QRCodeDetector` (`extract/qr.py`).
+2. **QR cascade** (`extract/qr.py`, D247; stop at the first data payload that parses as SUNAT; a URL payload is kept only when no variant gives data, R-2.8). Image variants (`extract/image.py`): the original, a 2× upscale, the bottom 40% at 3×, a sharpened copy, then three rotations.
+   1. zxing-cpp `read_barcodes(formats=QRCode|PDF417)` (older CPEs used PDF417) on every variant, with both the local-average and the global-histogram binarizer and errors returned. Only a valid result is parsed. A QR code located but not valid sets the status `checksum_failed`; its corners are kept from the original variant only. A failure on a symbol also read on the same variant is ignored; one on another variant counts only while no URL was kept. A fieldless URL that fails on the original and reads on a later variant is still reported `checksum_failed`.
+   2. OpenCV's `QRCodeDetector` over the variants, only when step 1 gave neither a SUNAT payload nor a failed code. A URL payload with no fields is not a SUNAT payload.
+   3. **Rescue** of a bent code: straighten it from the failed code's position and decode again, at most 2 s. A rescued payload is judged like any other (D217 unchanged).
+   - The helper reports only closed sets (R-9.16): decoder `zxing`, `opencv`, `rescue`; QR status `decoded`, `checksum_failed`, `not_found`.
 3. **QR parse:**
    - Split on `|`, strip, and map by position. Real payloads have 9 to 11 parts; a payload whose document-type or buyer-type part is wrong or empty is repaired from the serie letter and the buyer number (D79).
    - Validate the RUC check digit, `tipo` in `extraction.supported_tipos`, the serie regex, decimals, and the date (`yyyy-mm-dd` per RS 114-2019 Anexo VI; `dd/mm/yyyy` tolerated).
@@ -472,6 +474,7 @@ def route(reading, profile_flows, rules, flows, unmatched) -> RouteResult:   # (
 - Unmatched → `RouteResult(flow=None, rule="BR-R03")` with `unmatched: ask`, or `RouteResult(flow=None, rule="BR-R07")` with `unmatched: reject`. BR-R03's candidates are the sender's profile flows that accept the `tipo` (`pipeline/questions.py`). A matched flow outside the profile is BR-R05; one that doesn't accept the `tipo` is BR-R08.
 - BR-R03 asks with one button per candidate flow plus Cancelar. WhatsApp allows 3 reply buttons, so above that the channel sends a list message (up to 10 rows).
 - The low-confidence check (BR-R04) runs **after** the match, using `fields["num_doc_adq"].confidence`.
+- The extract stage first stores a buyer D248 trusts at full confidence with no flag, so BR-R04 does not ask: a QR buyer flagged `inferred` that is `owner.ruc` or `work.ruc` (issuer read and not ours), and `owner.dni` on a sure boleta from an `inferred` QR or from OCR tied to a buyer label (on the label's line, or starting one of the next lines with `DNI`, with no loyalty or staff word between or above). Nothing is trusted when the printed total or date disputes the QR and neither agrees; the DNI also needs a read issuer and no misread buyer RUC. A QR buyer of our own RUC is held back by a misread printed buyer RUC more than three digits from it.
 - Adding a flow C (for example, a second company) means a new `flows:` entry plus one routing rule. The code stays the same.
 
 ## 13. Gap service and GitHub alerts (D44, D45)

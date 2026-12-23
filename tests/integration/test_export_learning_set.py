@@ -366,3 +366,17 @@ async def test_printed_line_holds_no_stored_value(
     printed = capsys.readouterr().out
     assert len(printed.splitlines()) == 1
     assert not any(value in printed for value in (RUC, "F014", "15828", "118.00"))
+
+
+@pytest.mark.parametrize("status", ["checksum_failed", "decoded"])
+async def test_qr_status_in_the_record_sets_has_qr(
+    seed: Seed, export: Export, capsys: pytest.CaptureFixture[str], status: str
+) -> None:
+    """D127, D247: a located code is not left to check by eye, decoder or not."""
+    case = await seed(_fields("user"), {**_record(_fields("qr")), "qr": status})
+    capsys.readouterr()
+
+    await export(case.out)
+
+    assert load_expected(case.golden()).has_qr
+    assert "check has_qr: 0" in capsys.readouterr().out

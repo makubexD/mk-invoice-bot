@@ -29,6 +29,7 @@ from invoicebot.channels.media_limits import max_bytes_for
 from invoicebot.config.models import Extraction, MediaLimits, Profile, Routing
 from invoicebot.extract.buyer_match import match_buyer, neighbour_rucs, own_match_distance
 from invoicebot.extract.fields import (
+    QR_ISSUER,
     REQUIRED,
     RUC_LENGTH,
     UNCHECKED_BUYER_RUC,
@@ -36,9 +37,9 @@ from invoicebot.extract.fields import (
     reading_from_json,
     without_hints,
 )
-from invoicebot.extract.names import QrDecoder, QrVariant
+from invoicebot.extract.names import QrDecoder, QrStatus, QrVariant
 from invoicebot.extract.padron import with_padron
-from invoicebot.extract.parties import with_own_buyer
+from invoicebot.extract.parties import confirm_own_buyer, confirm_own_dni, with_own_buyer
 from invoicebot.extract.validate import (
     RULE_BAD_RUC,
     RULE_UNSUPPORTED_TIPO,
@@ -74,7 +75,10 @@ PIXELS_PER_MEGAPIXEL = 1_000_000
 MAX_HELPER_OUTPUT_BYTES = 64 * 1024
 logger = logging.getLogger(__name__)
 
-type RuleId = Literal["BR-E01", "BR-E02", "BR-E05"]
+type RuleId = Literal["BR-E01", "BR-E02", "BR-E05", "BR-E12"]
+
+#: We issued the document: a sale, not an expense (BR-E12, D246).
+RULE_OWN_ISSUE: Final = "BR-E12"
 
 #: Job step that routes a read invoice (S4.1).
 ROUTE_STEP = "route"
@@ -93,6 +97,7 @@ FAILURE_STATE: dict[RuleId, str] = {
     RULE_UNREADABLE: EXTRACT_FAILED,
     RULE_BAD_RUC: EXTRACT_FAILED,
     RULE_UNSUPPORTED_TIPO: CANCELLED,
+    RULE_OWN_ISSUE: CANCELLED,
 }
 
 
@@ -127,6 +132,8 @@ class ExtractInputs:
     flows_by_profile: Mapping[str, frozenset[str]]
     #: Where each photo's read is kept (R-2.16); ``None`` keeps nothing.
     data_dir: Path | None
+    #: The owner's DNI, trusted as the buyer of a boleta (D248).
+    owner_dni: str | None = None
 
 
 def flows_by_profile(profiles: Mapping[str, Profile]) -> dict[str, frozenset[str]]:
@@ -142,6 +149,7 @@ class _HelperResult(BaseModel):
     reading: dict[str, Any] | None
     variant: QrVariant | None
     decoder: QrDecoder | None
+    qr: QrStatus | None = None
     ocr: bool
     error: Literal["unreadable", "too_many_pages"] | None
     passes: list[dict[str, Any]] = []
@@ -179,6 +187,8 @@ def make_extract_handler(
     moves to ``ROUTING`` with a ``route`` job. A reading whose issuer is one of
     ``inputs.own_rucs`` and whose buyer is not has the two swapped before any of this (D199);
     with no buyer read, that RUC becomes the buyer and the issuer is asked for (D222).
+    A QR that is not inferred and names ``inputs.owner_ruc`` as the issuer ends the invoice
+    ``CANCELLED`` with BR-E12 instead: we issued it.
     A helper that exits non-zero for any other
     reason raises, so the queue retries and, after its limit, fails the invoice with BR-S03.
     """
@@ -235,7 +245,14 @@ def make_extract_handler(
             return
 
         rule_id, reading = await _drop_unknown_repair(
-            pool, *_classify(result, inputs.extraction.supported_tipos, inputs.own_rucs)
+            pool,
+            *_classify(
+                result,
+                inputs.extraction.supported_tipos,
+                inputs.own_rucs,
+                inputs.owner_ruc,
+                inputs.owner_dni,
+            ),
         )
         if reading is not None:
             # Before the split, so a BR-E01 reading the user completes also routes on the matched buyer.
@@ -400,12 +417,18 @@ def _parse_result(stdout: bytes) -> _HelperResult:
 
 
 def _classify(
-    result: _HelperResult, supported: Sequence[str], own_rucs: frozenset[str]
+    result: _HelperResult,
+    supported: Sequence[str],
+    own_rucs: frozenset[str],
+    owner_ruc: str,
+    owner_dni: str | None,
 ) -> tuple[RuleId | None, Reading | None]:
-    """Return the rule the reading breaks and the reading itself (R-2.13, BR-E02, BR-E05).
+    """Return the rule the reading breaks and the reading itself (R-2.13, BR-E02, BR-E05, BR-E12).
 
-    An own RUC read as the issuer is swapped with the buyer first, so a partial BR-E01
-    reading names the store too (D199); with no buyer read it becomes the buyer (D222).
+    A document whose QR names ``owner_ruc`` as its issuer is refused first, even with fields
+    missing, and keeps that issuer unswapped (BR-E12). Otherwise an own RUC read as the issuer
+    is swapped with the buyer first, so a partial BR-E01 reading names the store too (D199);
+    with no buyer read it becomes the buyer (D222).
     """
     if result.error is not None or result.reading is None:
         return RULE_UNREADABLE, None
@@ -414,6 +437,10 @@ def _classify(
     except ValueError:
         # The helper's payload quotes values such as a RUC or an amount (R-9.16).
         raise RuntimeError("extract helper printed malformed JSON") from None
+    qr_issuer = reading.fields.get(QR_ISSUER)
+    if qr_issuer is not None and qr_issuer.flag != "inferred" and qr_issuer.value == owner_ruc:
+        return RULE_OWN_ISSUE, replace(reading, fields={**reading.fields, "ruc_emisor": qr_issuer})
+    reading = confirm_own_dni(confirm_own_buyer(reading, own_rucs), owner_dni)
     reading = with_own_buyer(reading, own_rucs)
     if reading.missing_required():
         # Keep the partial reading so BR-E06 can still see an issuer RUC it did read.
@@ -613,6 +640,9 @@ def _message(rule_id: RuleId, reading: Reading | None) -> str:
     if rule_id == RULE_UNSUPPORTED_TIPO:
         tipo = "" if reading is None else reading.value("tipo") or ""
         return MESSAGES[rule_id].format(tipo_desc=tipo_phrase(tipo))
+    if rule_id == RULE_OWN_ISSUE:
+        ruc = "" if reading is None else reading.value("ruc_emisor") or ""
+        return MESSAGES[rule_id].format(ruc_emisor=ruc)
     return MESSAGES[rule_id]
 
 
@@ -622,7 +652,7 @@ def _log_outcome(
     rule_id: str | None,
     started: float,
 ) -> None:
-    """Log ids, the decoder, whether OCR ran and the timing; never an extracted value (R-9.16)."""
+    """Log ids, decoder, QR status, whether OCR ran and timing; never an extracted value (R-9.16)."""
     logger.info(
         "step done",
         extra={
@@ -630,6 +660,7 @@ def _log_outcome(
             "invoice_id": invoice_id,
             "variant": None if result is None else result.variant,
             "decoder": None if result is None else result.decoder,
+            "qr": None if result is None else result.qr,
             "ocr": None if result is None else result.ocr,
             "rule_id": rule_id,
             "duration_ms": int((time.perf_counter() - started) * 1000),

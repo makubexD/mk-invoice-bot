@@ -26,7 +26,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from psycopg import AsyncConnection
 
@@ -44,12 +44,14 @@ from invoicebot.pipeline.field_ask import (
     EDIT_ACTION,
     FIELD_CHOICES_KEY,
     FIELD_MENU_KEY,
+    RULE_FIELD_ASK,
     SUMMARY_ACTION,
     VALUE_ACTION,
     field_prompt,
     likely_values,
     picker,
 )
+from invoicebot.pipeline.flow_docs import FlowResolver, as_configured
 from invoicebot.pipeline.outgoing import (
     RULE_STALE_BUTTON,
     Addressee,
@@ -67,6 +69,7 @@ from invoicebot.pipeline.questions import (
     CONFIRM_ACTION,
     CONTINUE_ACTION,
     DOCS_ACTION,
+    FIX_BUYER_ACTION,
     INVALID_OK_ACTION,
     LATER_ACTION,
     PICK_ACTION,
@@ -74,10 +77,16 @@ from invoicebot.pipeline.questions import (
     RULE_BUYER,
     RULE_CAP,
     RULE_CONFIRM,
+    RULE_MISSING_DOCS,
+    RULE_OTHER_COMPANY,
+    RULE_TIPO,
+    RULE_XML_BUYER,
     SEND_PDF_ACTION,
     STATUS_ACTION,
     TEACH_PORTAL_ACTION,
     WAIT_MAIL_ACTION,
+    XML_BUYER_KEY,
+    XML_OK_ACTION,
     YES_ACTION,
     Action,
     next_menu,
@@ -108,6 +117,7 @@ from invoicebot.rules.messages_es import (
     BUTTON_VIA_LAPTOP,
     CANCELLED_BY_USER,
     MESSAGES,
+    docs_desc,
 )
 from invoicebot.states import (
     ALL_STATES,
@@ -121,6 +131,7 @@ from invoicebot.states import (
     EDITABLE,
     EXTRACT_FAILED,
     FETCHING_DOCS,
+    MANUAL_REQUIRED,
     PENDING_USER,
     ROUTING,
     TERMINAL,
@@ -146,6 +157,7 @@ from invoicebot.store.invoices import (
     load_invoice_head,
     load_reading,
     mark_editing,
+    missing_docs,
     save_reading,
     set_state,
     start_fetch_round,
@@ -175,8 +187,6 @@ RULE_HELD = "BR-D20"
 #: BR-D21: [Enviar] sends the reviewed mail (D194).
 RULE_SENDING = "BR-D21"
 
-#: BR-E09: the prompt for one field the sender corrects (D215).
-RULE_FIELD_ASK = "BR-E09"
 #: R-K46: "Después" leaves the question open for later; its text's message key.
 RULE_LATER = "BR-S11"
 
@@ -185,9 +195,11 @@ VALID_STATES: Mapping[str, frozenset[str]] = {
     PICK_ACTION: frozenset({CONFIRMING}),
     YES_ACTION: frozenset({CONFIRMING}),
     CHANGE_ACTION: frozenset({CONFIRMING}),
+    FIX_BUYER_ACTION: frozenset({CONFIRMING}),
     BRAND_ACTION: frozenset({CONFIRMING}),
     CONTINUE_ACTION: frozenset({CONFIRMING}),
     CONFIRM_ACTION: frozenset({CONFIRMING}),
+    XML_OK_ACTION: frozenset({CONFIRMING}),
     CANCEL_ACTION: CANCELLABLE,
     # A parked invoice resumes to the state it waited in instead of answering here (D94).
     EDIT_ACTION: EDITABLE - frozenset({PENDING_USER}),
@@ -220,10 +232,12 @@ VALID_STATES: Mapping[str, frozenset[str]] = {
 #: The rules each question action answers; a parked invoice resumes only for its own (D94).
 ASKED_RULES: Mapping[str, frozenset[str]] = {
     PICK_ACTION: frozenset({RULE_ASK}),
-    YES_ACTION: frozenset({RULE_BUYER}),
-    CHANGE_ACTION: frozenset({RULE_BUYER}),
+    YES_ACTION: frozenset({RULE_BUYER, RULE_TIPO}),
+    CHANGE_ACTION: frozenset({RULE_BUYER, RULE_TIPO}),
+    FIX_BUYER_ACTION: frozenset({RULE_OTHER_COMPANY}),
     BRAND_ACTION: frozenset({RULE_BRAND}),
     CONTINUE_ACTION: frozenset({RULE_CAP}),
+    XML_OK_ACTION: frozenset({RULE_XML_BUYER}),
     CONFIRM_ACTION: frozenset({RULE_BAD_DATE, RULE_CONFIRM}),
     # The questions whose message carries an [Editar] button: BR-E01's (D188), the
     # BR-E03 date check's and the confirmation's (D126).
@@ -258,6 +272,8 @@ class FieldAskSetup:
     flows: Mapping[str, Flow]
     extraction: Extraction
     timezone: str
+    #: The flow with the documents the owner chose in Ajustes (Q48); the file's own without one.
+    flow_resolver: FlowResolver = as_configured
 
 
 async def handle_press(
@@ -293,6 +309,8 @@ async def handle_press(
         SUMMARY_ACTION: partial(_summary, field_ask=field_ask),
         VALUE_ACTION: partial(_value, answer_field=answer_field),
         INVALID_OK_ACTION: partial(_invalid_ok, progress_after_s=progress_after_s),
+        FIX_BUYER_ACTION: partial(_fix_buyer, field_ask=field_ask),
+        XML_OK_ACTION: partial(_xml_ok, field_ask=field_ask),
     }
     photo_paths = await actions[resolved.action](conn, resolved.invoice_id, msg, resolved, laptop_flows)
     return PressResult(invoice_id=resolved.invoice_id, photo_paths=photo_paths)
@@ -320,20 +338,20 @@ async def _pick(
     return ()
 
 
-async def _buyer_choice(
+async def _asked_choice(
     conn: AsyncConnection[Any], invoice_id: int, msg: InboundMessage, press: ButtonPress
 ) -> str | None:
-    """Return the buyer number the BR-R04 press names, or None after answering BR-S02 (D226).
+    """Return the value the BR-R04 or BR-R12 press names, or None after answering BR-S02 (D226).
 
     The press must carry the menu number of the question now asked; a button sent before it
     existed, or before an edit re-asked the question, is stale: BR-S02, no change.
     """
     if not await _still_asks(conn, invoice_id, msg, ASKED_RULES[press.action]):
         return None
-    buyer: str | None = await choice_at(conn, invoice_id, press.choice, press.menu)
-    if buyer is None:
+    value: str | None = await choice_at(conn, invoice_id, press.choice, press.menu)
+    if value is None:
         await send_stale(conn, msg, invoice_id)
-    return buyer
+    return value
 
 
 async def _yes(
@@ -343,19 +361,36 @@ async def _yes(
     press: ButtonPress,
     _laptop_flows: frozenset[str],
 ) -> tuple[Path, ...]:
-    """Record that the buyer is right, so routing skips BR-R04, and confirm its fields (BR-R04, D215).
+    """Record that the buyer (BR-R04) or the tipo (BR-R12) is right and confirm its fields (D215, D246).
 
-    The press must name the buyer number the reading holds now; an old [Sí] never confirms a
+    The press must name the value the reading holds now; an old [Sí] never confirms a
     newer one (D226).
     """
-    buyer = await _buyer_choice(conn, invoice_id, msg, press)
-    if buyer is None:
+    value = await _asked_choice(conn, invoice_id, msg, press)
+    if value is None:
         return ()
-    if not await _confirm_buyer_fields(conn, invoice_id, buyer):
+    _, rule_id = await _invoice_state(conn, invoice_id)
+    if rule_id == RULE_TIPO:
+        confirmed = await _confirm_tipo_field(conn, invoice_id, value)
+        answer = {"tipo_ok": True}
+    else:
+        confirmed = await _confirm_buyer_fields(conn, invoice_id, value)
+        answer = {"buyer_ok": True}
+    if not confirmed:
         await send_stale(conn, msg, invoice_id)
         return ()
-    await _record_answer(conn, invoice_id, RULE_BUYER, {"buyer_ok": True})
+    await _record_answer(conn, invoice_id, cast(str, rule_id), answer)
     return ()
+
+
+async def _confirm_tipo_field(conn: AsyncConnection[Any], invoice_id: int, tipo: str) -> bool:
+    """Save the tipo BR-R12 showed as ``user``, or return False when the reading holds another (D246)."""
+    reading = await load_reading(conn, invoice_id)
+    if reading is None or reading.value("tipo") != tipo:
+        return False
+    fields = {**reading.fields, "tipo": Field(tipo, "user", FULL_CONFIDENCE)}
+    await save_reading(conn, invoice_id, replace(reading, fields=fields))
+    return True
 
 
 async def _confirm_buyer_fields(conn: AsyncConnection[Any], invoice_id: int, buyer: str) -> bool:
@@ -386,13 +421,15 @@ async def _change(
     press: ButtonPress,
     _laptop_flows: frozenset[str],
 ) -> tuple[Path, ...]:
-    """Record that the buyer is wrong, so routing asks BR-R03 again (BR-R04).
+    """Record that the buyer (BR-R04) or the tipo (BR-R12) is wrong and re-run routing (D246).
 
     A press without the current question's menu number is stale: BR-S02 (D226).
     """
-    if await _buyer_choice(conn, invoice_id, msg, press) is None:
+    if await _asked_choice(conn, invoice_id, msg, press) is None:
         return ()
-    await _record_answer(conn, invoice_id, RULE_BUYER, {"buyer_ok": False})
+    _, rule_id = await _invoice_state(conn, invoice_id)
+    answer = {"tipo_ok": False} if rule_id == RULE_TIPO else {"buyer_ok": False}
+    await _record_answer(conn, invoice_id, cast(str, rule_id), answer)
     return ()
 
 
@@ -445,6 +482,56 @@ async def _continue(
     await merge_flow_data(conn, invoice_id, {"answers": answers})
     await set_state(conn, invoice_id, DELIVERING, rule_id=RULE_CAP, expected=CONFIRMING)
     await enqueue(conn, invoice_id, DELIVER_STEP)
+    return ()
+
+
+async def _xml_ok(
+    conn: AsyncConnection[Any],
+    invoice_id: int,
+    msg: InboundMessage,
+    press: ButtonPress,
+    _laptop_flows: frozenset[str],
+    *,
+    field_ask: FieldAskSetup | None,
+) -> tuple[Path, ...]:
+    """Accept the buyer the XML names and go back to delivery, with no second fetch (BR-F30, D246).
+
+    The buyer itself is stored, so a later XML naming another one is asked about again. An
+    invoice still missing a required document waits for it instead, and is told so (BR-D09).
+    """
+    if not await _still_asks(conn, invoice_id, msg, ASKED_RULES[XML_OK_ACTION]):
+        return ()
+    asked = await choice_at(conn, invoice_id, press.choice, press.menu)
+    if asked is None:
+        await send_stale(conn, msg, invoice_id)
+        return ()
+    stored = (await load_flow_data(conn, invoice_id)).get("answers")
+    answers: dict[str, Any] = dict(stored) if isinstance(stored, dict) else {}
+    flow_name = await load_flow(conn, invoice_id)
+    if flow_name is None or field_ask is None:
+        raise RuntimeError(f"invoice {invoice_id} cannot answer BR-F30: no flow or config")
+    await merge_flow_data(conn, invoice_id, {"answers": {**answers, XML_BUYER_KEY: asked}})
+    flow = await field_ask.flow_resolver(conn, flow_name, field_ask.flows[flow_name])
+    required = flow.required_docs
+    missing = await missing_docs(conn, invoice_id, required)
+    if not missing:
+        await set_state(conn, invoice_id, DELIVERING, rule_id=RULE_XML_BUYER, expected=CONFIRMING)
+        await enqueue(conn, invoice_id, DELIVER_STEP)
+        return ()
+    await set_state(conn, invoice_id, MANUAL_REQUIRED, rule_id=RULE_MISSING_DOCS, expected=CONFIRMING)
+    reading = await load_reading(conn, invoice_id)
+    if reading is None:
+        raise RuntimeError(f"invoice {invoice_id} has no reading")
+    # A stored XML is listed even when the flow does not require it.
+    stored_xml = [] if await missing_docs(conn, invoice_id, ["xml"]) else ["xml"]
+    received = [*stored_xml, *(kind for kind in required if kind not in missing and kind != "xml")]
+    text = MESSAGES[RULE_MISSING_DOCS].format(
+        received_desc=docs_desc(received),
+        missing_desc=docs_desc(missing),
+        serie=reading.value("serie"),
+        numero=reading.value("numero"),
+    )
+    await _reply(conn, msg, invoice_id, RULE_MISSING_DOCS, text)
     return ()
 
 
@@ -638,7 +725,33 @@ async def _ask(
     if not ask_press_is_live(press) or press.choice is None:
         await send_stale(conn, msg, invoice_id)
         return ()
-    name = ASKABLE_FIELDS[press.choice]
+    await _prompt_field(conn, invoice_id, msg, ASKABLE_FIELDS[press.choice], field_ask)
+    return ()
+
+
+async def _fix_buyer(
+    conn: AsyncConnection[Any],
+    invoice_id: int,
+    msg: InboundMessage,
+    _press: ButtonPress,
+    _laptop_flows: frozenset[str],
+    *,
+    field_ask: FieldAskSetup | None,
+) -> tuple[Path, ...]:
+    """Ask for the buyer's document from BR-R11's [Corregir cliente] (BR-R11, BR-E09, D246)."""
+    if await _still_asks(conn, invoice_id, msg, ASKED_RULES[FIX_BUYER_ACTION]):
+        await _prompt_field(conn, invoice_id, msg, "num_doc_adq", field_ask)
+    return ()
+
+
+async def _prompt_field(
+    conn: AsyncConnection[Any],
+    invoice_id: int,
+    msg: InboundMessage,
+    name: str,
+    field_ask: FieldAskSetup | None,
+) -> None:
+    """Send BR-E09 for ``name`` with its likely values and pin the invoice on it (BR-E09, D215)."""
     reading = await load_reading(conn, invoice_id) or Reading(fields={}, document_url=None)
     own_rucs = (
         field_ask.own_rucs_by_profile.get(msg.profile_id, frozenset[str]())
@@ -652,7 +765,6 @@ async def _ask(
     await mark_editing(conn, msg.profile_id, invoice_id, name)
     text, buttons = field_prompt(invoice_id, name, reading, values, menu)
     await _reply(conn, msg, invoice_id, RULE_FIELD_ASK, text, buttons=buttons)
-    return ()
 
 
 async def _value(

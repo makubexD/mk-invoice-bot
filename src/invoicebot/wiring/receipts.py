@@ -27,6 +27,7 @@ from invoicebot.config.models import (
 )
 from invoicebot.extract.fields import ISSUER_NAME
 from invoicebot.extract.ubl import invoice_currency
+from invoicebot.kernel.capture_docs import effective_flow
 from invoicebot.kernel.context import ReceiptIntake, ReceiptTake
 from invoicebot.kernel.menu import RECEIPT_COMMANDS
 from invoicebot.kernel.people import DbSenders
@@ -160,7 +161,7 @@ def intake(cfg: Config, registry: Registry, senders: DbSenders) -> ReceiptIntake
         person = senders.get(msg.profile_id)
         if person is None or not takes(msg):
             return ReceiptTake.REFUSED
-        settings = intake_settings(view(cfg, person))
+        settings = intake_settings(view(cfg, person), effective_flow)
         result = await handle_inbound(
             conn,
             msg,

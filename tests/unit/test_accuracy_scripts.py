@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from types import ModuleType
@@ -349,3 +350,31 @@ def test_as_stored_a_neighbour_named_as_well_as_the_owner_is_not_padron_sourced(
 
     assert stored is not None
     assert stored.fields["num_doc_adq"].source == "ocr"
+
+
+def test_as_stored_confirms_an_own_qr_buyer() -> None:
+    """R-2.9, D248: the report stores an own buyer read from a QR without its flag."""
+    reading = _reading(ruc_emisor=(RUC, SURE))
+    buyer = Field(value=OWN_RUC, source="qr", confidence=LOW, flag="inferred")
+    reading = replace(reading, fields={**reading.fields, "num_doc_adq": buyer})
+
+    stored = accuracy_report.as_stored(reading, None, frozenset({OWN_RUC}))
+
+    assert stored is not None
+    assert stored.fields["num_doc_adq"].flag is None
+    assert stored.fields["num_doc_adq"].confidence == FULL_CONFIDENCE
+
+
+def test_as_stored_confirms_the_owners_anchored_dni_on_a_boleta() -> None:
+    """R-2.9, D248: the report stores the owner's anchored DNI without its flag."""
+    reading = _reading(ruc_emisor=(RUC, SURE), tipo=("03", SURE), num_doc_adq_anchored=("00000001", LOW))
+    buyer = Field(value="00000001", source="ocr", confidence=LOW, flag="inferred")
+    reading = replace(reading, fields={**reading.fields, "num_doc_adq": buyer})
+
+    stored = accuracy_report.as_stored(reading, None, owner_dni="00000001")
+    unconfigured = accuracy_report.as_stored(reading, None)
+
+    assert stored is not None
+    assert stored.fields["num_doc_adq"].flag is None
+    assert unconfigured is not None
+    assert unconfigured.fields["num_doc_adq"] == buyer

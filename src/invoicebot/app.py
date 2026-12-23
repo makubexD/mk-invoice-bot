@@ -1361,6 +1361,7 @@ def _extract_handler(pool: Pool, cfg: Config, settings: Settings, prefixes: Help
             cfg.owner.ruc,
             flows_by_profile(cfg.profiles),
             data_dir=settings.data_dir,
+            owner_dni=cfg.owner.dni,
         ),
         GapContext(profiles=cfg.profiles, gaps_cfg=cfg.gaps),
         helper_prefix=prefixes.image,
@@ -2043,7 +2044,7 @@ def _intake_deps(
 
     ``front_door`` is the ERP front door, or None when no module is enabled (E-D001).
     """
-    intake = intake_settings(cfg)
+    intake = intake_settings(cfg, effective_flow)
     roles = replace(intake.roles, reset=reset, key_downloads=key_downloads, looping=looping)
     return IntakeDeps(pool=pool, intake=replace(intake, roles=roles), front_door=front_door)
 

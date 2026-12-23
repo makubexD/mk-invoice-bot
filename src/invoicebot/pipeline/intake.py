@@ -17,7 +17,7 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import InboundMessage
 from invoicebot.channels.buttons import COMMAND_BUTTON_PREFIX, is_button_command
 from invoicebot.config.models import MediaMaxBytes
-from invoicebot.pipeline.actions import RULE_FIELD_ASK, FieldAskSetup, PressResult, handle_press
+from invoicebot.pipeline.actions import FieldAskSetup, PressResult, handle_press
 from invoicebot.pipeline.captcha_reply import answer as answer_captcha
 from invoicebot.pipeline.captcha_reply import answer_hidden_late
 from invoicebot.pipeline.commands import (
@@ -43,6 +43,7 @@ from invoicebot.pipeline.fetch_key import (
     start_key_fetch,
     take_key_upload,
 )
+from invoicebot.pipeline.field_ask import RULE_FIELD_ASK
 from invoicebot.pipeline.handlers import MEGABYTE, RULE_MEDIA_REJECTED, refusal_text
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.overrides import apply_overrides, edit_target, parse_overrides

@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from invoicebot.extract.confirm import confirmed_by_sunat, confirmed_by_xml, confirmed_names
+import pytest
+
+from invoicebot.extract.confirm import (
+    confirmed_by_sunat,
+    confirmed_by_xml,
+    confirmed_names,
+    without_sunat,
+)
 from invoicebot.extract.fields import FULL_CONFIDENCE, REQUIRED, Field, Flag, Reading
 from invoicebot.extract.validate import doubtful_fields
 
@@ -118,6 +125,8 @@ def test_sunat_confirms_the_six_sent_fields_and_no_other() -> None:
 
     assert result.fields == {
         **{name: Field(f"{name}-value", "sunat", FULL_CONFIDENCE) for name in REQUIRED},
+        "serie": Field("serie-value", "sunat", FULL_CONFIDENCE, "conflict"),
+        "numero": Field("numero-value", "sunat", FULL_CONFIDENCE, "conflict"),
         "igv": _ocr("7.61"),
     }
     assert result.document_url == reading.document_url
@@ -128,3 +137,52 @@ def test_sum_that_does_not_add_up_still_names_the_confirmed_total() -> None:
     reading = confirmed_by_sunat(_reading({"total": _ocr("118.00"), "base": _ocr("90"), "igv": _ocr("18")}))
 
     assert "total" in doubtful_fields(reading, 0.5, [Decimal("0.18")])
+
+
+def _user(value: str) -> Field:
+    return Field(value, "user", FULL_CONFIDENCE)
+
+
+def _found() -> Reading:
+    """Return a reading SUNAT found, with a number conflict left on it."""
+    sent = {name: _ocr(f"{name}-value") for name in REQUIRED}
+    return confirmed_by_sunat(_reading({**sent, "numero": _ocr("numero-value", flag="conflict")}))
+
+
+@pytest.mark.parametrize("name", ["serie", "numero"])
+def test_sunat_keeps_a_conflict_on_the_number(name: str) -> None:
+    """R-4.4, D246: code 1 does not settle a number the readers disagreed on."""
+    result = confirmed_by_sunat(_reading({name: _ocr("1", flag="conflict")}))
+
+    assert result.fields[name] == Field("1", "sunat", FULL_CONFIDENCE, "conflict")
+
+
+def test_without_sunat_drops_the_proof_to_no_confidence_and_keeps_a_conflict() -> None:
+    """R-4.4, D246: a lost proof is low confidence, not a new conflict."""
+    edited = _reading({**_found().fields, "total": _user("1.00")})
+
+    result = without_sunat(edited, {"total"})
+
+    assert result.fields["serie"] == Field("serie-value", "ocr", 0.0)
+    assert result.fields["numero"] == Field("numero-value", "ocr", 0.0, "conflict")
+    assert result.fields["total"] == _user("1.00")
+
+
+def test_without_sunat_then_code_1_adds_no_conflict_to_the_pair() -> None:
+    """R-4.4, D246: after an edit of the total, the pair carries only what it had."""
+    clean = confirmed_by_sunat(_reading({name: _ocr(f"{name}-value") for name in REQUIRED}))
+    edited = _reading({**clean.fields, "total": _user("1.00")})
+
+    result = confirmed_by_sunat(without_sunat(edited, {"total"}))
+
+    assert (result.fields["serie"].flag, result.fields["numero"].flag) == (None, None)
+
+
+def test_without_sunat_after_a_numero_edit_clears_the_pair() -> None:
+    """R-4.4, D246: a new number drops the pair's conflict, so SUNAT can clear it."""
+    found = _found()
+    edited = _reading({**found.fields, "serie": _ocr("F001", flag="conflict"), "numero": _user("124")})
+
+    result = confirmed_by_sunat(without_sunat(edited, {"numero"}))
+
+    assert (result.fields["serie"].flag, result.fields["numero"].flag) == (None, None)

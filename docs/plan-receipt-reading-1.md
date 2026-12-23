@@ -28,7 +28,7 @@ R-9.7 and R-7.2 gain "except the copy R-2.16 keeps". D245 records the owner's de
 questions): keep every photo of every flow and user, the employer's and receipt users' included (amends D58); keep
 the telemetry. It notes the size (one photo per receipt, at most the photo byte cap), that a reset empties the
 folder so the set is exported first, that a question older than the outbox retention (90 days) is lost unless
-exported, and that apiperu was seen to answer code 0 for a wrong total and for a wrong date (2026-12-23).
+exported, and that apiperu was seen to reject a wrong total and a wrong date with code 0, SUNAT's "No existe" (2026-12-23).
 
 Test: none; read the diff.
 

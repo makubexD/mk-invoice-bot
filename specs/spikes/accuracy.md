@@ -82,3 +82,49 @@ On the live host, read-only, the same day:
 - Invoices by state (10, created from 2026-11-30): BATCHED 1, CANCELLED 4, DONE 2, FETCHING_DOCS 1,
   MANUAL_REQUIRED 2.
 - Fetch attempts (ok / failed): `email_inbox` 0 / 19, `portal_registry` 2 / 6, `qr_url` 0 / 8.
+
+## Amount residuals on correct receipts, 2026-12-23
+
+Run for D246, before amounts were confirmed only to the cent (`docs/plan-receipt-reading-2.md`, step 2). Residuals of
+`total - (base + IGV + charges - discounts)` (sum) and of `IGV - base × rate` at the closest configured rate, the
+product rounded to the cent (IGV). Counts only.
+
+| Source                                                | Cases | Sum: 0 | Sum: 0.01-0.05 | Sum: above | IGV: 0 | IGV: 0.01-0.05 | IGV: above |
+| ----------------------------------------------------- | ----: | -----: | -------------: | ---------: | -----: | -------------: | ---------: |
+| Private XMLs at hand (samples and live data)          |    11 |     11 |              0 |          0 |     10 |              1 |          0 |
+| Stored readings with base, IGV and total all from XML |     2 |      2 |              0 |          0 |      2 |              0 |          0 |
+
+The two sources overlap, so they are not added up. 3 duplicate XML files and 8 readings with an amount from another
+source were left out. SUNAT's published sample XMLs and test fixtures were not counted. The sample is small. The IGV
+tolerance stays at 0.05.
+
+## QR rescue, 2026-12-23
+
+Receipt reading phase 3 (D247), in the app image with no network. Counts and times only.
+
+- The failed live receipt, at the helper's size cap: decoded by the rescue, 893 ms for the whole QR search.
+- 30 perturbed copies of it (small turn, scale, brightness, noise, JPEG), with the 2 s rescue cap:
+
+| Direct | Rescued | Failed | Wrong text | Median ms | Worst ms |
+| -----: | ------: | -----: | ---------: | --------: | -------: |
+|      0 |      19 |     11 |          0 |       765 |     2305 |
+
+Every failed copy ended as `checksum_failed`. The receipt's code is version 13. These counts were run again after
+the review fixes and did not change.
+
+Synthetic codes of a plain SUNAT payload (versions 4 and 5), 60 per level, bent by a seeded crease at 5 px per module:
+
+| Level | Direct | Rescued | Failed | Wrong text |
+| ----- | -----: | ------: | -----: | ---------: |
+| M     |     10 |       9 |     41 |          0 |
+| Q     |     10 |      11 |     39 |          0 |
+
+- Accuracy run before and after this phase (the private set, 9 photos, and the golden set, 12 pairs): the same lines.
+  No field rate fell. Private set `wrong_but_sure` stays 1, as at the baseline. Its right-but-doubtful count is 13
+  against the baseline's 12, before this phase as well as after.
+
+## Flow from what is read, 2026-12-23
+
+- The failed live receipt, run with the live config: no question. Its buyer comes from the rescued QR and is exactly
+  the owner's, so BR-R01 decides and it goes to flow A (D248).
+- The `tipo` is still flagged `inferred`; no refusal hangs on it, so it is not asked.

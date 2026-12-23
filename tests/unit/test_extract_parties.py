@@ -3,9 +3,27 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from decimal import Decimal
+from urllib.parse import urlencode
 
-from invoicebot.extract.fields import ISSUER_NAME, Field, Reading
-from invoicebot.extract.parties import with_own_buyer
+import pytest
+
+from invoicebot.extract.corroborate import corroborate
+from invoicebot.extract.fields import (
+    BUYER_DNI_ANCHORED,
+    ISSUER_NAME,
+    QR_DISPUTED,
+    QR_ISSUER,
+    UNCHECKED_BUYER_RUC,
+    Field,
+    Flag,
+    Reading,
+    Source,
+    without_hints,
+)
+from invoicebot.extract.merge import merge
+from invoicebot.extract.parties import confirm_own_buyer, confirm_own_dni, with_own_buyer
+from invoicebot.extract.qr_payload import parse_qr_payload, with_url_trust
 
 #: From tests/synthetic_rucs.txt; no real RUC may appear here.
 OWN = "20000000001"
@@ -157,3 +175,216 @@ def test_own_issuer_with_junk_buyer_is_not_swapped() -> None:
     assert result.value("num_doc_adq") == WORK
     assert result.fields["num_doc_adq"].flag == "inferred"
     assert result.fields["tipo_doc_adq"].value == "6"
+
+
+def _bought(
+    buyer: str | None,
+    source: Source = "qr",
+    flag: Flag | None = "inferred",
+    issuer: str | None = STORE,
+    qr_issuer: str | None = None,
+) -> Reading:
+    """Return a reading with a buyer read by ``source`` and the given issuer."""
+    fields = {"total": Field(value="49.90", source="ocr", confidence=0.8)}
+    if buyer is not None:
+        confidence = 0.9 if source == "qr" else 0.4
+        fields["num_doc_adq"] = Field(value=buyer, source=source, confidence=confidence, flag=flag)
+    if issuer is not None:
+        fields["ruc_emisor"] = Field(value=issuer, source="qr", confidence=0.9)
+    if qr_issuer is not None:
+        fields[QR_ISSUER] = Field(value=qr_issuer, source="qr", confidence=0.9)
+    return Reading(fields=fields, document_url="https://example.test/invoice")
+
+
+@pytest.mark.parametrize("buyer", [OWN, WORK])
+def test_own_qr_buyer_is_confirmed(buyer: str) -> None:
+    """D248: a QR buyer that is exactly our RUC loses its flag; nothing else changes."""
+    reading = _bought(buyer)
+
+    result = confirm_own_buyer(reading, OWN_RUCS)
+
+    assert result.fields["num_doc_adq"] == Field(value=buyer, source="qr", confidence=1.0)
+    assert {**result.fields, "num_doc_adq": reading.fields["num_doc_adq"]} == reading.fields
+    assert result.document_url == reading.document_url
+
+
+@pytest.mark.parametrize(
+    "reading",
+    [
+        _bought(OWN, source="ocr", flag=None),
+        _bought(OWN, source="ocr"),
+        _bought(OWN, source="ocr", flag="conflict"),
+        _bought(STORE, issuer=DNI),
+        _bought(OWN, issuer=WORK),
+        _bought(OWN, issuer=None),
+        _bought(WORK, qr_issuer=OWN),
+        _bought(None),
+    ],
+    ids=["ocr", "ocr-inferred", "conflict", "not-ours", "own-issuer", "no-issuer", "own-qr-issuer", "none"],
+)
+def test_other_buyers_are_left_as_read(reading: Reading) -> None:
+    """D248: anything but our own RUC from a QR, with a foreign issuer, is unchanged."""
+    assert confirm_own_buyer(reading, OWN_RUCS) is reading
+
+
+def _boleta(
+    source: Source = "ocr",
+    flag: Flag | None = "inferred",
+    hint: str | None = DNI,
+    tipo: str = "03",
+    tipo_flag: Flag | None = None,
+) -> Reading:
+    """Return a reading whose buyer is ``DNI``, with the anchored hint ``hint``."""
+    fields = {
+        "tipo": Field(value=tipo, source="ocr", confidence=0.9, flag=tipo_flag),
+        "num_doc_adq": Field(value=DNI, source=source, confidence=0.4, flag=flag),
+        "ruc_emisor": Field(value=STORE, source="ocr", confidence=0.9),
+    }
+    if hint is not None:
+        fields[BUYER_DNI_ANCHORED] = Field(value=hint, source="ocr", confidence=0.4)
+    return Reading(fields=fields, document_url=None)
+
+
+@pytest.mark.parametrize("reading", [_boleta(), _boleta(source="qr", hint=None)], ids=["anchored-ocr", "qr"])
+def test_owner_dni_on_a_boleta_is_confirmed(reading: Reading) -> None:
+    """BR-R10, D248: the owner's DNI on a sure boleta loses its flag."""
+    result = confirm_own_dni(reading, DNI)
+
+    assert result.fields["num_doc_adq"].flag is None
+    assert result.fields["num_doc_adq"].confidence == 1.0
+    assert result.fields["tipo"] == reading.fields["tipo"]
+
+
+@pytest.mark.parametrize(
+    ("reading", "owner_dni"),
+    [
+        (_boleta(hint=None), DNI),
+        (_boleta(hint="00000002"), DNI),
+        (_boleta(tipo="01"), DNI),
+        (_boleta(tipo_flag="inferred"), DNI),
+        (_boleta(flag="conflict"), DNI),
+        (_boleta(source="pdf"), DNI),
+        (_boleta(), "00000002"),
+        (_boleta(), None),
+    ],
+    ids=["no-hint", "other-hint", "factura", "doubted-tipo", "conflict", "pdf", "other-dni", "no-owner-dni"],
+)
+def test_other_dnis_are_left_as_read(reading: Reading, owner_dni: str | None) -> None:
+    """D248: anything but the owner's own DNI, well read, on a sure boleta is unchanged."""
+    assert confirm_own_dni(reading, owner_dni) is reading
+
+
+PRINTED_TOTAL = "49.90"
+PRINTED_DATE = "2026-01-15"
+OTHER_TOTAL = "33.00"
+OTHER_DATE = "2026-01-02"
+
+
+def _scanned(
+    query: dict[str, str],
+    printed: tuple[str, ...] = ("total", "fecha_emision"),
+    source: Source = "ocr",
+    buyer: str = OWN,
+) -> Reading:
+    """Return the merge of a print of the ``printed`` fields with an untrusted link QR of ``query``."""
+    values = {"total": PRINTED_TOTAL, "fecha_emision": PRINTED_DATE}
+    fields = {name: Field(value=values[name], source=source, confidence=0.9) for name in printed}
+    fields["ruc_emisor"] = Field(value=STORE, source=source, confidence=0.9)
+    fields["tipo"] = Field(value="03", source=source, confidence=0.9)
+    link = f"https://example.test/i?{urlencode({'client_number': buyer, **query})}"
+    qr = parse_qr_payload(link)
+    assert qr is not None
+    return merge(Reading(fields=fields, document_url=None), with_url_trust(qr, frozenset()))
+
+
+@pytest.mark.parametrize(
+    "reading",
+    [
+        _scanned({"total": OTHER_TOTAL, "issue_date": OTHER_DATE}),
+        _scanned({"total": OTHER_TOTAL}),
+        _scanned({"issue_date": OTHER_DATE}),
+        _scanned({"total": OTHER_TOTAL}, printed=("total",), source="pdf"),
+    ],
+    ids=["both", "total-only", "date-only", "pdf"],
+)
+def test_a_disputed_qr_confirms_no_buyer(reading: Reading) -> None:
+    """D248: a QR the print disputes, with nothing agreeing, may be another document's."""
+    assert confirm_own_buyer(reading, OWN_RUCS) is reading
+
+
+def test_a_disputed_qr_confirms_no_qr_dni() -> None:
+    """D248: the dispute holds back the QR's own DNI too."""
+    scanned = _scanned({"total": OTHER_TOTAL}, buyer=DNI)
+
+    assert confirm_own_dni(scanned, DNI) is scanned
+
+
+def test_the_dispute_survives_corroboration() -> None:
+    """D248: the corroboration pass keeps the dispute ``merge`` recorded."""
+    reading = corroborate(_scanned({"total": OTHER_TOTAL}), (Decimal("0.18"),))
+
+    assert confirm_own_buyer(reading, OWN_RUCS) is reading
+
+
+def _with_printed_ruc(reading: Reading, ruc: str) -> Reading:
+    """Return ``reading`` with a printed buyer RUC that failed its check digit."""
+    hint = Field(value=ruc, source="ocr", confidence=0.9)
+    return replace(reading, fields={**reading.fields, UNCHECKED_BUYER_RUC: hint})
+
+
+def test_another_printed_buyer_ruc_holds_back_the_qr_buyer() -> None:
+    """D248: the paper is made out to someone else, though that RUC was misread."""
+    reading = _with_printed_ruc(_bought(OWN), "20999999999")
+
+    assert confirm_own_buyer(reading, OWN_RUCS) is reading
+
+
+def test_a_misread_of_our_own_ruc_still_confirms_the_qr_buyer() -> None:
+    """D248: a printed RUC one digit off ours is our own, misread."""
+    result = confirm_own_buyer(_with_printed_ruc(_bought(OWN), "20000000009"), OWN_RUCS)
+
+    assert result.fields["num_doc_adq"].flag is None
+
+
+def test_a_printed_buyer_ruc_holds_back_the_qr_dni() -> None:
+    """D248: a boleta naming a RUC, even misread, is not surely the owner's."""
+    reading = _with_printed_ruc(_boleta(source="qr", hint=None), "20999999999")
+
+    assert confirm_own_dni(reading, DNI) is reading
+
+
+def test_the_dispute_is_never_stored() -> None:
+    """D248: the dispute is a hint the pipeline drops."""
+    assert QR_DISPUTED not in without_hints(_scanned({"total": OTHER_TOTAL})).fields
+
+
+def test_a_disputed_qr_confirms_no_anchored_dni() -> None:
+    """D248: the dispute also holds back the OCR DNI tied to a buyer label."""
+    scanned = _scanned({"total": OTHER_TOTAL})
+    reading = replace(scanned, fields={**scanned.fields, **_boleta().fields})
+
+    assert confirm_own_dni(reading, DNI) is reading
+
+
+@pytest.mark.parametrize(
+    "reading",
+    [
+        _scanned({"total": OTHER_TOTAL, "issue_date": PRINTED_DATE}),
+        _scanned({"total": PRINTED_TOTAL, "issue_date": OTHER_DATE}, source="pdf"),
+        _scanned({"total": OTHER_TOTAL}, printed=("fecha_emision",)),
+    ],
+    ids=["one-agrees", "pdf-one-agrees", "anchor-not-printed"],
+)
+def test_an_undisputed_qr_confirms_the_buyer(reading: Reading) -> None:
+    """D248: one agreeing anchor, or none shared, leaves the QR buyer trusted."""
+    result = confirm_own_buyer(reading, OWN_RUCS)
+
+    assert result.fields["num_doc_adq"].flag is None
+
+
+def test_owner_dni_without_an_issuer_is_left_as_read() -> None:
+    """D248: the DNI is not trusted on a reading with no issuer."""
+    reading = _boleta()
+    reading = replace(reading, fields={n: f for n, f in reading.fields.items() if n != "ruc_emisor"})
+
+    assert confirm_own_dni(reading, DNI) is reading

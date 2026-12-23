@@ -39,6 +39,12 @@ def _digit_diffs(ruc: str, read_ruc: str) -> int | None:
     return sum(a != b for a, b in zip(ruc, read_ruc, strict=True))
 
 
+def is_near_ruc(ruc: str, read_ruc: str) -> bool:
+    """Return whether ``read_ruc`` can be a misread of ``ruc``: at most ``MAX_BUYER_RUC_DIGIT_DIFFS`` off."""
+    diffs = _digit_diffs(ruc, read_ruc)
+    return diffs is not None and diffs <= MAX_BUYER_RUC_DIGIT_DIFFS
+
+
 def _raw_ratio(expected_name: str, read_name: str) -> float | None:
     """Return how close ``read_name`` is to a padrón name, or ``None`` when that name is too short."""
     expected = squash_name(expected_name)

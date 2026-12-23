@@ -170,3 +170,27 @@ def test_report_prints_no_value(tmp_path: Path, capsys: pytest.CaptureFixture[st
     printed = "\n".join(_report(tmp_path, capsys))
 
     assert not any(value in printed for value in (RUC, "F014", "15828", "118.00", "2026-11-20"))
+
+
+@pytest.mark.parametrize(
+    ("qr", "decoder", "line"),
+    [
+        ("checksum_failed", None, "located, checksum failed"),
+        ("checksum_failed", "zxing", "located, checksum failed"),
+        ("not_found", None, "not located"),
+        ("decoded", None, "decoded, no fields"),
+        ("decoded", "zxing", "gray zxing"),
+        (None, None, "not decoded"),
+    ],
+    ids=["failed", "failed-url-hit", "not-located", "no-fields", "decoded", "old-record"],
+)
+def test_report_counts_the_qr_outcome(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], qr: str | None, decoder: str | None, line: str
+) -> None:
+    """R-2.16: the QR status is looked at before the decoder."""
+    record: dict[str, Any] = {"variant": "gray", "decoder": decoder, "passes": []}
+    if qr is not None:
+        record["qr"] = qr
+    _write_cases(tmp_path, _case(record=record))
+
+    assert f"qr: {line}=1" in _report(tmp_path, capsys)

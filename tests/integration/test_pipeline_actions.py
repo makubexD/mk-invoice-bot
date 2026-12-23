@@ -16,7 +16,7 @@ from psycopg_pool import AsyncConnectionPool
 from invoicebot.channels.base import InboundMessage
 from invoicebot.channels.buttons import button_id
 from invoicebot.config.loader import load_config
-from invoicebot.config.models import MediaMaxBytes
+from invoicebot.config.models import Flow, MediaMaxBytes
 from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Reading
 from invoicebot.net.guard import Resolver
 from invoicebot.pipeline.actions import (
@@ -28,6 +28,7 @@ from invoicebot.pipeline.actions import (
     send_not_confirmed,
 )
 from invoicebot.pipeline.done import MAIL_TO_KEY
+from invoicebot.pipeline.edits import apply_fields, parse_field
 from invoicebot.pipeline.fetch_progress import make_fetch_progress_handler
 from invoicebot.pipeline.field_ask import (
     ASK_ACTION,
@@ -41,7 +42,7 @@ from invoicebot.pipeline.field_ask import (
 )
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import IntakeRoles, handle_inbound
-from invoicebot.pipeline.intake_config import field_ask_setup
+from invoicebot.pipeline.intake_config import field_ask_setup, intake_settings
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.questions import CANCEL_ACTION, LATER_ACTION, unreadable_buttons
 from invoicebot.pipeline.summary import review_fields
@@ -87,6 +88,7 @@ from invoicebot.store.invoices import (
     get_file_path,
     load_reading,
     mark_editing,
+    record_upload_rejection,
     save_reading,
     set_flow,
     set_state,
@@ -3245,3 +3247,160 @@ async def test_docs_press_keeps_a_pending_edit(
         flow_data = await load_flow_data(conn, invoice_id)
 
     assert flow_data["editing"] is True
+
+
+XML_BUYER = "20000000002"
+
+
+async def _xml_parked(pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str) -> int:
+    """Create an invoice parked on BR-F30 with its fetched PDF and XML (D246)."""
+    invoice_id = await _confirming_invoice(pool, profile_id, "BR-F30", answers={})
+    async with pool.connection() as conn, conn.transaction():
+        await merge_flow_data(conn, invoice_id, {"choices": [XML_BUYER], "menu": 1})
+        await save_reading(conn, invoice_id, _reading())
+        for kind in ("pdf", "xml"):
+            record = FileRecord(
+                kind=kind, local_path=f"/synthetic/{kind}", remote_ref=None, sha256="0" * 64, size=1
+            )
+            await add_file(conn, invoice_id, record)
+    return invoice_id
+
+
+async def _press_xml_ok(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], invoice_id: int, profile_id: str, menu: int = 1
+) -> None:
+    """Press BR-F30's [Sí] with the config a flow's required documents come from."""
+    roles = IntakeRoles(reprocess_min_interval_s=0, field_ask=field_ask_setup(load_config(EXAMPLE_CONFIG)))
+    async with pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            _press(invoice_id, "xml_ok", profile_id, 0, menu),
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+            roles=roles,
+        )
+
+
+@pytest.mark.parametrize("parked", [False, True])
+async def test_xml_ok_delivers_once_and_stores_the_buyer(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], parked: bool
+) -> None:
+    """BR-F30, D246: [Sí] stores the XML's buyer and delivers once, parked or not; a second tap is stale."""
+    profile_id = _profile()
+    invoice_id = await _xml_parked(db_pool, profile_id)
+    if parked:
+        await _park(db_pool, invoice_id, CONFIRMING, "BR-F30")
+
+    await _press_xml_ok(db_pool, invoice_id, profile_id)
+    await _press_xml_ok(db_pool, invoice_id, profile_id)
+
+    async with db_pool.connection() as conn:
+        assert await _invoice_row(conn, invoice_id) == (DELIVERING, "BR-F30")
+        assert await _jobs(conn, invoice_id) == ["deliver"]
+        answers = (await load_flow_data(conn, invoice_id))["answers"]
+    assert answers == {"xml_buyer": XML_BUYER}
+
+
+async def test_xml_ok_follows_the_documents_the_owner_chose(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-F30, Q48: [Sí] delivers an XML-only invoice when the owner's choice asks only for XML."""
+
+    async def xml_only(_conn: AsyncConnection[Any], _name: str, flow: Flow) -> Flow:
+        return flow.model_copy(update={"required_docs": ["xml"]})
+
+    profile_id = _profile()
+    invoice_id = await _xml_parked(db_pool, profile_id)
+    async with db_pool.connection() as conn, conn.transaction():
+        await conn.execute("DELETE FROM files WHERE invoice_id = %s AND kind = 'pdf'", (invoice_id,))
+    settings = intake_settings(load_config(EXAMPLE_CONFIG), xml_only)
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            _press(invoice_id, "xml_ok", profile_id, 0, 1),
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+            roles=settings.roles,
+        )
+
+    async with db_pool.connection() as conn:
+        assert await _invoice_row(conn, invoice_id) == (DELIVERING, "BR-F30")
+
+
+async def test_xml_ok_from_an_older_question_is_stale(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-F30, BR-S02: [Sí] from an earlier question never accepts the buyer asked about now."""
+    profile_id = _profile()
+    invoice_id = await _xml_parked(db_pool, profile_id)
+
+    await _press_xml_ok(db_pool, invoice_id, profile_id, menu=0)
+
+    async with db_pool.connection() as conn:
+        assert await _invoice_row(conn, invoice_id) == (CONFIRMING, "BR-F30")
+        assert await _jobs(conn, invoice_id) == []
+
+
+async def test_cancel_on_the_xml_question_cancels(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
+    """BR-F30: [Cancelar] cancels the parked invoice."""
+    profile_id = _profile()
+    invoice_id = await _xml_parked(db_pool, profile_id)
+
+    await _press_once(db_pool, invoice_id, CANCEL_ACTION, profile_id)
+
+    async with db_pool.connection() as conn:
+        assert (await _invoice_row(conn, invoice_id))[0] == CANCELLED
+
+
+@pytest.mark.parametrize(("name", "value"), [("numero", "999"), ("num_doc_adq", "20000000003")])
+async def test_an_edit_drops_the_fetched_files_and_the_answer(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], name: str, value: str
+) -> None:
+    """R-3.5, D246: a changed key or buyer drops the fetched documents and BR-F30's answer."""
+    profile_id = _profile()
+    invoice_id = await _xml_parked(db_pool, profile_id)
+    async with db_pool.connection() as conn, conn.transaction():
+        await merge_flow_data(conn, invoice_id, {"answers": {"xml_buyer": XML_BUYER, "xml_seen": XML_BUYER}})
+
+    async with db_pool.connection() as conn, conn.transaction():
+        await apply_fields(
+            conn, _press(invoice_id, CANCEL_ACTION, profile_id), invoice_id, parse_field(name, value)
+        )
+
+    async with db_pool.connection() as conn:
+        assert (await _invoice_row(conn, invoice_id))[0] == ROUTING
+        assert await get_file_path(conn, invoice_id, "pdf") is None
+        assert await get_file_path(conn, invoice_id, "xml") is None
+        kept = {} if name == "numero" else {"xml_seen": XML_BUYER}
+        assert (await load_flow_data(conn, invoice_id))["answers"] == kept
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "kept"), [("numero", "999", False), ("num_doc_adq", "20000000003", True)]
+)
+async def test_an_edit_drops_later_uploads_only_when_the_key_changes(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], name: str, value: str, kept: bool
+) -> None:
+    """R-3.5, D246: the file the invoice arrived as stays; an old key's upload goes and is not taken again."""
+    profile_id = _profile()
+    invoice_id = await _confirming_invoice(db_pool, profile_id, "BR-F30")
+    async with db_pool.connection() as conn, conn.transaction():
+        await save_reading(conn, invoice_id, _reading())
+        for kind, ref in (("pdf", "original"), ("xml", "upload")):
+            record = FileRecord(
+                kind=kind, local_path=f"/synthetic/{ref}", remote_ref=ref, sha256="0" * 64, size=1
+            )
+            await add_file(conn, invoice_id, record)
+
+    async with db_pool.connection() as conn, conn.transaction():
+        await apply_fields(
+            conn, _press(invoice_id, CANCEL_ACTION, profile_id), invoice_id, parse_field(name, value)
+        )
+
+    async with db_pool.connection() as conn:
+        assert await get_file_path(conn, invoice_id, "pdf") == "/synthetic/original"
+        assert (await get_file_path(conn, invoice_id, "xml") is not None) is kept
+        rejected = await record_upload_rejection(conn, invoice_id, "upload", "BR-F30")
+    assert rejected is kept
