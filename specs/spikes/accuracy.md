@@ -122,3 +122,9 @@ Synthetic codes of a plain SUNAT payload (versions 4 and 5), 60 per level, bent 
 - Accuracy run before and after this phase (the private set, 9 photos, and the golden set, 12 pairs): the same lines.
   No field rate fell. Private set `wrong_but_sure` stays 1, as at the baseline. Its right-but-doubtful count is 13
   against the baseline's 12, before this phase as well as after.
+
+## Flow from what is read, 2026-12-23
+
+- The failed live receipt, run with the live config: no question. Its buyer comes from the rescued QR and is exactly
+  the owner's, so BR-R01 decides and it goes to flow A (D248).
+- The `tipo` is still flagged `inferred`; no refusal hangs on it, so it is not asked.
