@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import itertools
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -17,6 +19,7 @@ from invoicebot.channels.base import InboundMessage
 from invoicebot.channels.buttons import button_id
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, ValidezApi
+from invoicebot.extract.confirm import confirmed_by_sunat
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.pipeline.intake import handle_inbound
 from invoicebot.pipeline.questions import INVALID_OK_ACTION
@@ -27,7 +30,14 @@ from invoicebot.rules.messages_es import MESSAGES
 from invoicebot.secrets import Secrets, SecretStore
 from invoicebot.store.fetch_attempts import list_attempts, record_attempt
 from invoicebot.store.flow_b import load_flow_data
-from invoicebot.store.invoices import create_invoice, save_reading, set_flow, set_state
+from invoicebot.store.invoices import (
+    CpStatus,
+    create_invoice,
+    load_reading,
+    save_reading,
+    set_flow,
+    set_state,
+)
 from invoicebot.sunat.token import ADAPTER, SECRETS
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -35,9 +45,12 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 EXAMPLE = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
 #: The owner timezone, from the example config (S11.4).
 TIMEZONE = "America/Lima"
-# Both values come from tests/synthetic_rucs.txt; no real RUC appears in this file.
+# These values come from tests/synthetic_rucs.txt; no real RUC appears in this file.
 OWNER_RUC = "20000000001"
 ISSUER_RUC = "51900000000"
+WORK_RUC = "20999999990"
+#: The issuer whose padrón row a test adds and removes.
+PADRON_RUC = "20000000044"
 WORK_FLOW = "work_microsoft"
 FULL_PROFILE = "yo"
 FACTURA = "01"
@@ -58,6 +71,7 @@ def _config(profile_id: str, template: str) -> Config:
         update={
             "profiles": {profile_id: cfg.profiles[template]},
             "owner": cfg.owner.model_copy(update={"ruc": OWNER_RUC}),
+            "work": cfg.work.model_copy(update={"ruc": WORK_RUC}),
             "sunat": cfg.sunat.model_copy(
                 update={
                     "validez_api": ValidezApi(
@@ -616,3 +630,263 @@ async def test_yes_on_an_annulled_comprobante_still_gets_its_summary(
 
     assert "El emisor figura BAJA DEFINITIVA/HABIDO en SUNAT." in text
     assert "ANULADO" not in text
+
+
+# R-4.4: the apiperu check, with the validez API off (``secrets=None``).
+
+
+class _Apiperu:
+    """A ``Validator`` that answers ``estado_cp``, or nothing, after running ``meanwhile``."""
+
+    def __init__(self, estado_cp: int | None, meanwhile: Callable[[], Awaitable[None]] | None = None) -> None:
+        self.asked: list[Reading] = []
+        self._estado_cp = estado_cp
+        self._meanwhile = meanwhile
+
+    async def check(self, reading: Reading) -> CpStatus | None:
+        self.asked.append(reading)
+        if self._meanwhile is not None:
+            await self._meanwhile()
+        return None if self._estado_cp is None else CpStatus(self._estado_cp, None, None)
+
+
+def _received(cfg: Config, fecha: date, **overrides: Field) -> Reading:
+    """A reading made out to the company, with ``overrides`` replacing fields."""
+    reading = _reading(fecha)
+    fields = {**reading.fields, "num_doc_adq": _field(cfg.work.ruc), **overrides}
+    return Reading(fields=fields, document_url=None)
+
+
+def _read_total(confidence: float) -> Field:
+    """Return the total as read from the printed text."""
+    return Field(value=TOTAL, source="ocr", confidence=confidence)
+
+
+@dataclass(frozen=True)
+class _Checked:
+    """One invoice ready to be validated, with its config and profile."""
+
+    profile_id: str
+    cfg: Config
+    invoice_id: int
+    reading: Reading
+
+
+async def _to_check(pool: AsyncConnectionPool[AsyncConnection[Any]], **overrides: Field) -> _Checked:
+    """Leave a received receipt in VALIDATING, on a config with the validez API off."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    reading = _received(cfg, await _today(pool), **overrides)
+    invoice_id = await _validating_invoice(pool, profile_id, reading)
+    return _Checked(profile_id, cfg, invoice_id, reading)
+
+
+async def _check(
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    checked: _Checked,
+    validator: _Apiperu,
+    secrets: Secrets | None = None,
+    transport: httpx.MockTransport | None = None,
+) -> None:
+    """Run the validate handler with ``validator``."""
+    async with httpx.AsyncClient(transport=transport or httpx.MockTransport(_unreachable)) as http:
+        handler = make_validate_handler(pool, http, secrets, checked.cfg, validator)
+        await handler(_job(1, checked.invoice_id))
+
+
+async def _stored(pool: AsyncConnectionPool[AsyncConnection[Any]], invoice_id: int) -> Reading:
+    """Return the invoice's stored reading."""
+    async with pool.connection() as conn:
+        reading = await load_reading(conn, invoice_id)
+    assert reading is not None
+    return reading
+
+
+async def _summary_buttons_of(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], checked: _Checked
+) -> list[str]:
+    """Post the invoice's summary and return its buttons' ids."""
+    async with pool.connection() as conn, conn.transaction():
+        assert await post_summary(conn, checked.cfg, checked.invoice_id)
+        buttons = (await _outbox(conn, checked.profile_id))[-1][2]
+    return [button["id"] for button in buttons or []]
+
+
+async def test_apiperu_code_1_confirms_with_one_call_and_no_line(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-4.4: a found receipt is asked once, adds no line and takes source sunat."""
+    checked = await _to_check(db_pool)
+    validator = _Apiperu(1)
+
+    await _check(db_pool, checked, validator)
+
+    async with db_pool.connection() as conn:
+        row = await _invoice(conn, checked.invoice_id)
+        status = await _sunat_json(conn, checked.invoice_id)
+        jobs = await _jobs(conn, checked.invoice_id)
+        saved = await _saved(conn, checked.invoice_id)
+    assert validator.asked == [checked.reading]
+    assert row == ("FETCHING_DOCS", "BR-R02", WORK_FLOW)
+    assert status["estado_cp"] == 1
+    assert jobs == ["fetch", "fetch_progress"]
+    assert saved["extra_lines"] == []
+    assert await _stored(db_pool, checked.invoice_id) == confirmed_by_sunat(checked.reading)
+
+
+@pytest.mark.parametrize("estado_cp", [None, 1])
+async def test_apiperu_code_1_takes_the_summary_buttons_away(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], estado_cp: int | None
+) -> None:
+    """D244, R-3.4: a doubtful total keeps its buttons until SUNAT confirms it."""
+    checked = await _to_check(db_pool, total=_read_total(0.43))
+
+    await _check(db_pool, checked, _Apiperu(estado_cp))
+
+    buttons = await _summary_buttons_of(db_pool, checked)
+    assert (buttons == []) is (estado_cp == 1)
+
+
+async def test_apiperu_code_3_adds_br_v05_and_confirms(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-4.4, BR-V05: an authorized receipt is confirmed, with its line."""
+    checked = await _to_check(db_pool)
+
+    await _check(db_pool, checked, _Apiperu(3))
+
+    async with db_pool.connection() as conn:
+        saved = await _saved(conn, checked.invoice_id)
+    assert saved["extra_lines"] == [MESSAGES["BR-V05"]]
+    assert await _stored(db_pool, checked.invoice_id) == confirmed_by_sunat(checked.reading)
+
+
+async def test_apiperu_code_0_adds_br_v01_keeps_the_buttons_and_rechecks(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-4.4, BR-V01: a missing receipt keeps its reading and is asked again in 24 hours."""
+    checked = await _to_check(db_pool, total=_read_total(0.43))
+
+    await _check(db_pool, checked, _Apiperu(0))
+
+    async with db_pool.connection() as conn:
+        saved = await _saved(conn, checked.invoice_id)
+        minutes = await _run_after_minutes(conn, checked.invoice_id, "sunat_recheck")
+    assert saved["extra_lines"] == [MESSAGES["BR-V01"]]
+    assert minutes is not None
+    assert 1439 <= minutes <= 1441
+    assert await _stored(db_pool, checked.invoice_id) == checked.reading
+    assert await _summary_buttons_of(db_pool, checked) != []
+
+
+@pytest.mark.parametrize(("estado_cp", "rule_id"), [(2, "BR-V02"), (4, "BR-V06")])
+async def test_apiperu_codes_2_and_4_ask_and_confirm_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], estado_cp: int, rule_id: str
+) -> None:
+    """R-4.4, BR-V02, BR-V06: an annulled or unauthorized receipt waits for the sender."""
+    checked = await _to_check(db_pool)
+
+    await _check(db_pool, checked, _Apiperu(estado_cp))
+
+    async with db_pool.connection() as conn:
+        row = await _invoice(conn, checked.invoice_id)
+    assert row == ("CONFIRM_INVALID", rule_id, WORK_FLOW)
+    assert await _stored(db_pool, checked.invoice_id) == checked.reading
+
+
+async def test_apiperu_no_answer_moves_on_with_no_line_and_no_recheck(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-4.4, D244: no answer is not BR-V04: null status, no line, no re-check."""
+    checked = await _to_check(db_pool)
+
+    await _check(db_pool, checked, _Apiperu(None))
+
+    async with db_pool.connection() as conn:
+        row = await _invoice(conn, checked.invoice_id)
+        status = await _sunat_json(conn, checked.invoice_id)
+        jobs = await _jobs(conn, checked.invoice_id)
+        saved = await _saved(conn, checked.invoice_id)
+    assert row == ("FETCHING_DOCS", "BR-R02", WORK_FLOW)
+    assert status["estado_cp"] is None
+    assert jobs == ["fetch", "fetch_progress"]
+    assert saved["extra_lines"] == []
+
+
+async def test_apiperu_answer_takes_br_v03_from_the_padron(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-4.4, BR-V03: apiperu gives no issuer state, so the padrón's is used."""
+    checked = await _to_check(db_pool, ruc_emisor=_field(PADRON_RUC))
+    async with db_pool.connection() as conn, conn.transaction():
+        await conn.execute(
+            "INSERT INTO padron (ruc, razon_social, estado, condicion) VALUES (%s, %s, %s, %s)",
+            (int(PADRON_RUC), "EMPRESA DE PRUEBA", "ACTIVO", "NO HABIDO"),
+        )
+    try:
+        await _check(db_pool, checked, _Apiperu(1))
+    finally:
+        async with db_pool.connection() as conn, conn.transaction():
+            await conn.execute("DELETE FROM padron WHERE ruc = %s", (int(PADRON_RUC),))
+
+    async with db_pool.connection() as conn:
+        saved = await _saved(conn, checked.invoice_id)
+    assert saved["extra_lines"] == [MESSAGES["BR-V03"].format(estado="ACTIVO", condicion="NO HABIDO")]
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("ruc_emisor", "owner"), ("ruc_emisor", "work"), ("num_doc_adq", "dni")],
+)
+async def test_apiperu_is_not_asked_about_other_receipts(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], name: str, value: str
+) -> None:
+    """D243: a receipt the company issued, or a DNI boleta, is not asked about."""
+    cfg = _config(f"{FULL_PROFILE}-{uuid4().hex}", FULL_PROFILE)
+    values = {"owner": cfg.owner.ruc, "work": cfg.work.ruc, "dni": "00000001"}
+    checked = await _to_check(db_pool, **{name: _field(values[value])})
+    validator = _Apiperu(1)
+
+    await _check(db_pool, checked, validator)
+
+    async with db_pool.connection() as conn:
+        row = await _invoice(conn, checked.invoice_id)
+    assert validator.asked == []
+    assert row == ("FETCHING_DOCS", "BR-R02", WORK_FLOW)
+
+
+@pytest.mark.parametrize("change", ["cancel", "edit"])
+async def test_apiperu_saves_nothing_when_the_invoice_changed_during_the_call(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], change: str
+) -> None:
+    """D95: a cancel or an edit during the call wins over the answer."""
+    checked = await _to_check(db_pool)
+    edited = _received(checked.cfg, await _today(db_pool))
+
+    async def meanwhile() -> None:
+        async with db_pool.connection() as conn, conn.transaction():
+            if change == "cancel":
+                await set_state(conn, checked.invoice_id, "CANCELLED", rule_id="BR-S05")
+            else:
+                await save_reading(conn, checked.invoice_id, edited)
+
+    await _check(db_pool, checked, _Apiperu(1, meanwhile))
+
+    async with db_pool.connection() as conn:
+        status = await _sunat_json(conn, checked.invoice_id)
+        jobs = await _jobs(conn, checked.invoice_id)
+    assert status is None
+    assert jobs == []
+    assert await _stored(db_pool, checked.invoice_id) == (edited if change == "edit" else checked.reading)
+
+
+async def test_apiperu_is_not_asked_while_the_validez_api_is_on(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-4.4: with validez secrets, that check covers the receipt."""
+    checked = await _to_check(db_pool)
+    validator = _Apiperu(1)
+
+    await _check(db_pool, checked, validator, secrets=_secrets(), transport=_sunat_handler(1))
+
+    assert validator.asked == []
