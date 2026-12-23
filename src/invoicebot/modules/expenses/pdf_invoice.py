@@ -17,6 +17,14 @@ _RUC: Final = re.compile(r"(?<!\d)(?:10|15|17|20)\d{9}(?!\d)")
 _SPLIT_RUC: Final = re.compile(r"(?<![\d.])(?=(\d(?:[ .\-]?\d){10}(?!\d)(?!\.\d)))")
 #: A guía's series and number: ``EG01-0000123`` reads as ``EG01-123``.
 _GUIA_NUMBER: Final = re.compile(r"\b(E[GV]\d{2}|[TV]\d{3})\s*-\s*(\d{1,8})\b")
+#: A series line alone followed directly by a digits-only line: joined into ``SERIES-NUMBER`` (R-9.16).
+_SPLIT_NUMBER: Final = re.compile(
+    r"^[ \t]*(?!E[GV])([FBE](?=[A-Z0-9]{0,2}[0-9])[A-Z0-9]{3})[ \t]*\n"
+    r"[ \t]*(?:[-‐‑–—−][ \t]*|N[°º]\.?[ \t]*)?(\d{1,8})[ \t]*$",
+    re.MULTILINE,
+)
+#: A title line that is only a series-number's digits, with an optional dash or ``N°`` prefix (R-9.16).
+_DIGITS_LINE: Final = re.compile(r"^[ \t]*(?:[-‐‑–—−][ \t]*|N[°º]\.?[ \t]*)?\d{1,8}[ \t]*$")
 #: How many non-blank lines make a PDF's title.
 _TITLE_LINES: Final = 8
 #: The folded phrases that mark a text as a credit or debit note, as whole words.
@@ -35,6 +43,8 @@ _SPELLED_NUMBER: Final = re.compile(r"\bserie\b")
 _FACTURA_WORD: Final = re.compile(r"\bfactura\b")
 #: The folded word that names a boleta, as a whole word.
 _BOLETA_WORD: Final = re.compile(r"\bboleta\b")
+#: The folded English word that names an invoice, as a whole word (R-9.16).
+_INVOICE_ENGLISH: Final = re.compile(r"\binvoice\b")
 #: A title line naming its document as another document: never the invoice's number.
 _RELATED_DOC: Final = re.compile(r"\b(?:anticipo|relacionad|referencia|modifica)\w*")
 #: A money shape inside a split RUC group: the group is not a RUC-like group then.
@@ -122,6 +132,29 @@ class PdfUnreadable:
     field: str
 
 
+def _title_split(text: str) -> tuple[str, str]:
+    """Split ``text`` after the end of its eighth non-blank line (R-9.16)."""
+    lines = text.splitlines(keepends=True)
+    non_blank = 0
+    for index, line in enumerate(lines):
+        if not line.strip():
+            continue
+        non_blank += 1
+        if non_blank == _TITLE_LINES:
+            return "".join(lines[: index + 1]), "".join(lines[index + 1 :])
+    return text, ""
+
+
+def _join_split_number(text: str) -> str:
+    """Join a title's lone series line and next-line number into ``SERIES-NUMBER`` (R-9.16)."""
+    head, tail = _title_split(text)
+    if any(reading.DOC.search(line.upper()) is not None for line in head.splitlines()):
+        return text
+    if sum(1 for line in head.splitlines() if _DIGITS_LINE.fullmatch(line)) != 1:
+        return text
+    return _SPLIT_NUMBER.sub(r"\1-\2", head, count=1) + tail
+
+
 def _title_lines(text: str) -> list[str]:
     """Return a PDF's first ``_TITLE_LINES`` non-blank lines."""
     return [line for line in text.splitlines() if line.strip()][:_TITLE_LINES]
@@ -196,6 +229,8 @@ def _competing_money(
 
 def _competing(collapsed: str) -> bool:
     """Return True when a folded line names a total under another label (R-9.16)."""
+    if "importe en letras" in collapsed and _MONEY.search(collapsed) is None:
+        return False
     if _TOTAL_WORD.search(collapsed) is None or _NOT_COMPETING.search(collapsed):
         return False
     if _PLAIN_TAX_LINE.fullmatch(collapsed) is not None:
@@ -264,6 +299,15 @@ def _is_credit_note(text: str) -> bool:
     if _CREDIT_NOTE_PHRASE.search(_collapse(text)):
         return True
     return any(found.group(1).startswith(_CREDIT_NOTE_SERIES) for found in reading.DOC.finditer(text.upper()))
+
+
+def _is_foreign_invoice(text: str) -> bool:
+    """Return True when the text names an English invoice with no series-number and no RUC at all (R-9.16)."""
+    if _INVOICE_ENGLISH.search(_collapse(text)) is None:
+        return False
+    if reading.DOC.search(text.upper()) is not None:
+        return False
+    return not any(_ruc_matches(line) for line in text.splitlines())
 
 
 def _read_doc(text: str) -> tuple[Literal["factura", "boleta"], str] | None:
@@ -384,8 +428,11 @@ def _read_issuer(text: str, buyer_ruc: str) -> str | PdfUnreadable:
 
 def read_invoice(text: str, buyer_ruc: str, today: date) -> PdfInvoice | PdfUnreadable:
     """Read an invoice from its PDF text (R-9.16): number, total, issuer, buyer, first missing wins."""
+    text = _join_split_number(text)
     if _is_credit_note(text):
         return PdfUnreadable("credit note")
+    if _is_foreign_invoice(text):
+        return PdfUnreadable("foreign invoice")
     found = _read_doc(text)
     if found is None:
         return PdfUnreadable("number")

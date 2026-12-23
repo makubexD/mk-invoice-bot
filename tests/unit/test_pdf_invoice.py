@@ -995,3 +995,186 @@ def test_total_label_sharing_a_line_with_cuotas_still_refuses_the_read() -> None
     )
 
     assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("total")
+
+
+def test_importe_en_letras_line_does_not_compete_with_the_total() -> None:
+    """R-9.16: an ``IMPORTE EN LETRAS`` words line is no rival total, so the Importe Total line is read."""
+    text = (
+        f"FACTURA F001-9\nRUC {ISSUER}\nRUC {BUYER}\n"
+        "IMPORTE EN LETRAS: SON CIENTO VEINTE CON 00/100 SOLES\nImporte Total: S/ 120.00"
+    )
+
+    assert read_invoice(text, BUYER, TODAY) == PdfInvoice(
+        doc="F001-9", kind="Factura", issuer=ISSUER, total=Decimal("120.00"), currency="PEN"
+    )
+
+
+def test_importe_en_letras_header_alone_does_not_compete_with_the_total() -> None:
+    """R-9.16: an ``IMPORTE EN LETRAS`` header with its words on the next line is no rival total."""
+    text = (
+        f"FACTURA F001-9\nRUC {ISSUER}\nRUC {BUYER}\n"
+        "IMPORTE EN LETRAS\nSON CIENTO VEINTE CON 00/100 SOLES\nImporte Total: S/ 120.00"
+    )
+
+    assert read_invoice(text, BUYER, TODAY) == PdfInvoice(
+        doc="F001-9", kind="Factura", issuer=ISSUER, total=Decimal("120.00"), currency="PEN"
+    )
+
+
+def test_importe_en_letras_header_without_labelled_total_is_unreadable_total() -> None:
+    """R-9.16: an ``IMPORTE EN LETRAS`` header without a labelled total does not make the read succeed."""
+    text = (
+        f"FACTURA F001-9\nRUC {ISSUER}\nRUC {BUYER}\n"
+        "IMPORTE EN LETRAS\nSON CIENTO VEINTE CON 00/100 SOLES\nS/ 20.00\nS/ 5.00"
+    )
+
+    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("total")
+
+
+def test_importe_en_letras_line_holding_a_money_competes_with_the_total() -> None:
+    """R-9.16: an ``IMPORTE EN LETRAS`` line that also holds a money competes with Importe Total."""
+    text = (
+        f"FACTURA F001-9\nRUC {ISSUER}\nRUC {BUYER}\n"
+        "IMPORTE EN LETRAS: SON CIENTO VEINTE CON 00/100 SOLES   TOTAL S/ 999.00\n"
+        "Importe Total: S/ 120.00"
+    )
+
+    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("total")
+
+
+def test_split_series_and_number_lines_read_the_doc() -> None:
+    """R-9.16: a series line directly followed by its number line joins into the document number."""
+    text = f"FACTURA ELECTRÓNICA\nF001\n00001234\nRUC {ISSUER}\nRUC {BUYER}\nImporte Total: S/ 50.00"
+
+    assert read_invoice(text, BUYER, TODAY) == PdfInvoice(
+        doc="F001-1234", kind="Factura", issuer=ISSUER, total=Decimal("50.00"), currency="PEN"
+    )
+
+
+def test_split_series_and_number_with_dash_reads_the_doc() -> None:
+    """R-9.16: a split number line written with a leading dash joins into the document number."""
+    text = f"FACTURA ELECTRÓNICA\nF001\n- 00001234\nRUC {ISSUER}\nRUC {BUYER}\nImporte Total: S/ 50.00"
+
+    assert read_invoice(text, BUYER, TODAY) == PdfInvoice(
+        doc="F001-1234", kind="Factura", issuer=ISSUER, total=Decimal("50.00"), currency="PEN"
+    )
+
+
+def test_split_series_and_number_with_n_degree_reads_the_doc() -> None:
+    """R-9.16: a split number line written with an N° prefix joins into the document number."""
+    text = f"FACTURA ELECTRÓNICA\nF001\nN° 00001234\nRUC {ISSUER}\nRUC {BUYER}\nImporte Total: S/ 50.00"
+
+    assert read_invoice(text, BUYER, TODAY) == PdfInvoice(
+        doc="F001-1234", kind="Factura", issuer=ISSUER, total=Decimal("50.00"), currency="PEN"
+    )
+
+
+def test_split_series_without_number_line_is_unreadable_number() -> None:
+    """R-9.16: a series line with no digits line below it is not guessed."""
+    text = f"FACTURA\nF001\nRUC {ISSUER}\nRUC {BUYER}\nImporte Total: S/ 50.00"
+
+    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("number")
+
+
+def test_split_series_with_number_not_directly_below_is_unreadable_number() -> None:
+    """R-9.16: a digits line below another non-blank line is not joined to the series above it."""
+    text = f"FACTURA\nF001\nCliente\n00001234\nRUC {ISSUER}\nRUC {BUYER}\nImporte Total: S/ 50.00"
+
+    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("number")
+
+
+def test_two_different_split_series_and_number_pairs_are_unreadable_number() -> None:
+    """R-9.16: two different split series-number pairs in the text are not guessed."""
+    text = (
+        "FACTURA ELECTRÓNICA\nF001\n00001234\n"
+        f"RUC {ISSUER}\nRUC {BUYER}\nImporte Total: S/ 50.00\n"
+        "B001\n00009999"
+    )
+
+    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("number")
+
+
+def test_split_boleta_series_and_single_digit_number_reads_boleta() -> None:
+    """R-9.16: a split boleta series and number line reads as a boleta."""
+    text = f"BOLETA\nB001\n7\nRUC {ISSUER}\nRUC {BUYER}\nImporte Total: S/ 30.00"
+
+    assert read_invoice(text, BUYER, TODAY) == PdfInvoice(
+        doc="B001-7", kind="Boleta", issuer=ISSUER, total=Decimal("30.00"), currency="PEN"
+    )
+
+
+def test_read_pdf_joins_split_series_and_number() -> None:
+    """R-9.16: read_pdf also reads an invoice whose series and number are split over two lines."""
+    text = f"FACTURA ELECTRÓNICA\nF001\n00001234\nRUC {ISSUER}\nRUC {BUYER}\nImporte Total: S/ 50.00"
+
+    assert read_pdf(text, BUYER, TODAY) == PdfInvoice(
+        doc="F001-1234", kind="Factura", issuer=ISSUER, total=Decimal("50.00"), currency="PEN"
+    )
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "FACTURA ELECTRONICA\nF001\n12\nN° 00001234",
+        "FACTURA ELECTRONICA\nF001\n\n\n\n1",
+        "FACTURA ELECTRONICA\nF001\n-\n\n7",
+    ],
+    ids=["two-digits-lines", "blank-lines-between", "lone-dash-line"],
+)
+def test_too_loose_split_series_join_is_unreadable_number(title: str) -> None:
+    """R-9.16: a second digits line, blank lines or a lone dash line stop the series-number join."""
+    text = f"{title}\nRUC {ISSUER}\nRUC {BUYER}\nImporte Total: S/ 50.00"
+
+    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("number")
+
+
+def test_guia_split_series_line_is_not_joined_and_unreadable_guia_number() -> None:
+    """R-9.16: a guía series line is never joined with the digits line below it."""
+    text = "GUIA DE REMISION ELECTRONICA\nEG01\n123"
+
+    assert read_pdf(text, BUYER, TODAY) == PdfUnreadable("guia number")
+
+
+def test_title_with_its_doc_does_not_join_a_table_item_code_and_quantity() -> None:
+    """R-9.16: an item code alone above a quantity is not joined when the title already has its doc."""
+    text = f"FACTURA F001-9\nRUC {ISSUER}\nRUC {BUYER}\nCodigo\nE100\n2\nImporte Total: S/ 50.00"
+
+    assert read_invoice(text, BUYER, TODAY) == PdfInvoice(
+        doc="F001-9", kind="Factura", issuer=ISSUER, total=Decimal("50.00"), currency="PEN"
+    )
+
+
+def test_foreign_invoice_without_series_or_ruc_is_unreadable_foreign() -> None:
+    """R-9.16: read_invoice refuses an English invoice with no series-number and no RUC as foreign."""
+    text = "INVOICE INV-2026-0042\nAcme Ltd, 12 High Street, London\nTotal due: USD 300.00"
+
+    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("foreign invoice")
+
+
+def test_foreign_invoice_read_pdf_is_unreadable_foreign() -> None:
+    """R-9.16: read_pdf routes a foreign invoice to the foreign unreadable reason."""
+    text = "INVOICE INV-2026-0042\nAcme Ltd, 12 High Street, London\nTotal due: USD 300.00"
+
+    assert read_pdf(text, BUYER, TODAY) == PdfUnreadable("foreign invoice")
+
+
+def test_english_invoice_with_ruc_is_unreadable_number_not_foreign() -> None:
+    """R-9.16: a Peruvian-looking copy with a RUC but no series-number fails on number, not foreign."""
+    text = f"INVOICE INV-2026-0042\nAcme Ltd, 12 High Street, London\nRUC {ISSUER}\nTotal due: USD 300.00"
+
+    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("number")
+    assert read_pdf(text, BUYER, TODAY) == PdfUnreadable("number")
+
+
+def test_peruvian_copy_without_series_number_is_unreadable_number() -> None:
+    """R-9.16: a Peruvian copy with RUCs but no series-number is refused on number."""
+    text = f"COPIA\nFACTURA ELECTRONICA\nRUC {ISSUER}\nRUC {BUYER}\nImporte Total: S/ 30.00"
+
+    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("number")
+
+
+def test_english_invoice_with_series_and_rucs_is_not_foreign() -> None:
+    """R-9.16: an English invoice that carries a series-number and RUCs is never the foreign refusal."""
+    text = f"INVOICE F001-5\nRUC {ISSUER}\nRUC {BUYER}\nTotal a pagar: S/ 30.00"
+
+    assert read_invoice(text, BUYER, TODAY) != PdfUnreadable("foreign invoice")
