@@ -7,6 +7,7 @@ outcome is recorded, in one transaction, so the state change and the outbox
 message (or the file row and its ``extract`` job) commit together.
 """
 
+import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +18,7 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import Attachment, AttachmentKind, InboundMessage, MediaSource
 from invoicebot.channels.media_limits import MediaRejected, RejectionReason
 from invoicebot.config.models import MediaLimits, MediaMaxBytes
+from invoicebot.pipeline.learning import keep_photo
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.steps import EXTRACT_STEP as EXTRACT_STEP
 from invoicebot.queue.jobs import Job, enqueue
@@ -65,7 +67,8 @@ def make_download_handler(
     retried job neither downloads nor enqueues it twice. ``MediaRejected``
     cancels the invoice with BR-E07 and replies to the sender; the handler
     returns normally, so the job completes rather than retrying. Any other
-    exception propagates for the queue to retry.
+    exception propagates for the queue to retry. A photo is also copied into the
+    invoice's learning folder; a failed copy does not fail the download (R-2.16).
     """
 
     async def handle(job: Job) -> None:
@@ -96,6 +99,8 @@ def make_download_handler(
                 ),
             )
             return
+        if attachment.kind == "photo":
+            await asyncio.to_thread(keep_photo, data_dir, job.invoice_id, media.path)
         record = FileRecord(
             kind=attachment.kind,
             local_path=str(media.path),

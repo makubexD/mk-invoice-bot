@@ -539,3 +539,78 @@ async def test_malformed_foreign_and_unknown_buttons_resolve_to_none(
     assert unknown is None
     assert sender_outbox == []
     assert own_outbox == []
+
+
+async def test_a_downloaded_photo_is_kept(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-2.16: a photo download keeps a copy, and the file row still points under tmp/."""
+    body = _png_header(10, 10)
+    invoice_id = await _queue_photo(db_pool, _profile(), f"ref-{uuid4().hex}")
+
+    await _run_download(db_pool, tmp_path, invoice_id, body)
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT local_path FROM files WHERE invoice_id = %s", (invoice_id,))
+        rows = await cur.fetchall()
+    assert (tmp_path / "learning" / str(invoice_id) / "photo.png").read_bytes() == body
+    assert len(rows) == 1
+    assert Path(rows[0][0]).is_relative_to(tmp_path / "tmp")
+
+
+async def test_a_downloaded_pdf_is_not_kept(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-2.16: only photos are kept; a PDF leaves no learning folder."""
+    body = b"%PDF-1.4 synthetic"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == GRAPH_HOST:
+            return httpx.Response(200, json={"url": MEDIA_URL, "mime_type": PDF_MIME, "file_size": len(body)})
+        return httpx.Response(200, content=body)
+
+    pdf = Attachment(kind="pdf", media_ref=f"ref-{uuid4().hex}", mime=PDF_MIME, size=len(body))
+    msg = _message(_profile(), external_id=_external_id(), attachments=[pdf])
+    async with db_pool.connection() as conn:
+        result = await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+    assert result.invoice_id is not None
+    async with _make_client(handler) as client:
+        await make_download_handler(db_pool, _sources(client), tmp_path, _limits())(_job(result.invoice_id))
+
+    async with db_pool.connection() as conn:
+        assert len(await _files(conn, result.invoice_id)) == 1
+    assert not (tmp_path / "learning").exists()
+
+
+async def test_a_refused_photo_is_not_kept(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-2.16: a photo over the pixel cap is rejected and nothing is kept."""
+    invoice_id = await _queue_photo(db_pool, _profile(), f"ref-{uuid4().hex}")
+
+    await _run_download(db_pool, tmp_path, invoice_id, _png_header(20000, 20000))
+
+    async with db_pool.connection() as conn:
+        assert await _files(conn, invoice_id) == []
+    assert not (tmp_path / "learning").exists()
+
+
+async def test_a_photo_that_cannot_be_kept_still_downloads(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-2.16: a failed copy still stores the file row and queues the extract job."""
+    (tmp_path / "learning").write_bytes(b"not a folder")
+    invoice_id = await _queue_photo(db_pool, _profile(), f"ref-{uuid4().hex}")
+
+    await _run_download(db_pool, tmp_path, invoice_id, _png_header(10, 10))
+
+    async with db_pool.connection() as conn:
+        files = await _files(conn, invoice_id)
+        cur = await conn.execute(
+            "SELECT count(*) FROM jobs WHERE invoice_id = %s AND step = %s", (invoice_id, EXTRACT_STEP)
+        )
+        jobs = await cur.fetchone()
+    assert len(files) == 1
+    assert jobs == (1,)
