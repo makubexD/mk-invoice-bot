@@ -35,7 +35,7 @@ Test: none; read the diff.
 ## Step 2: Record today's baseline `[inline: private data]`
 
 Needs no code and no deploy. On this machine, outside the repo, in `~/receipt-learning-set/` (mode 0700, not under
-a synced folder; delete it after the run):
+a synced folder; keep it for the later runs):
 
 1. Put in the failed live receipt and the owner's private samples that are photos, each as `<name>.jpg` or `.png`
    with `<name>.json`. Where the official XML exists, write it with `uv run python scripts/expected_from_xml.py
@@ -47,11 +47,9 @@ a synced folder; delete it after the run):
 4. Run the report in the app image with no network and only the set mounted, so a hostile photo reaches nothing:
    `time podman run --rm --network none --user 0 -v ~/receipt-learning-set:/set:ro <app image> python
 scripts/accuracy_report.py --set /set --own-ruc <owner> --own-ruc <work> --padron /set/padron.yaml`. Exit code 1
-   is expected (the set is under the R-2.9 targets). The pair count must equal the number of cases. "The extract
-   helper failed for one pair": move that case aside, count it as unread, note it.
+   is expected (the set is under the R-2.9 targets). The pair count must equal the number of cases. "The extract helper failed for one pair": find it by running the set in halves, move it aside, count it as unread and note it.
 5. On the host, read-only: the `duration_ms` of `step done` log lines with `step=extract` (median, largest), and
-   `SELECT payload_json->>'rule_id', count(*) FROM outbox WHERE payload_json->>'rule_id' IN ('BR-E01', 'BR-R03',
-'BR-R04', 'BR-V01') GROUP BY 1`, `SELECT state, count(*) FROM invoices GROUP BY 1` and `SELECT fetcher, ok,
+   `SELECT payload_json->>'rule_id', count(*) FROM outbox WHERE payload_json->>'rule_id' IN (<the question rules of step 8, and 'BR-V01' counted apart>) GROUP BY 1`, `SELECT state, count(*) FROM invoices GROUP BY 1` and `SELECT fetcher, ok,
 count(*) FROM fetch_attempts GROUP BY 1, 2`.
 6. Add a section "Private set, baseline 2026-12" to `specs/spikes/accuracy.md` by hand: set size, both rates, the
    per-field rates, `wrong_but_sure`, the Revisa line, seconds per case, the host's extract times and the counts of
@@ -86,6 +84,8 @@ In `make_download_handler`'s `handle`, after `source.download(...)` returns and 
 `if attachment.kind == "photo": await asyncio.to_thread(keep_photo, data_dir, job.invoice_id, media.path)`. Name
 R-2.16 in the handler's docstring. No signature change; do not touch `pipeline/extract.py` or `app.py`.
 
+For the PDF case, build the message and handler as `test_oversized_pdf_cancels_the_invoice_and_replies_br_e07` does, with a small body (`_queue_photo` and `_run_download` are photo only).
+
 Test cases (`uv run pytest -q tests/integration/test_pipeline_handlers.py -k kept`), docstrings starting `R-2.16:`,
 using the file's `_queue_photo`, `_run_download` and `_png_header`:
 
@@ -104,15 +104,15 @@ Files: `src/invoicebot/extract/__main__.py`, `src/invoicebot/pipeline/extract.py
 For a photo the helper's result gains `"passes"` and `"ms"` (whole read, integer). One entry per OCR read, the first
 included, in order: `{"psm": int | null, "size": [width, height], "ms": int, "fields": <reading_to_json(
 without_hints(reading))["fields"], or {} when the read gave none>}`. Record the retries by wrapping the
-`_CandidateReader` passed to `_retries`; add no argument to `_retries` or `_read_photo`, and no `noqa`.
+`_CandidateReader` passed to `_retries`; add no argument to `_retries` or `_read_photo`, and no `noqa`. Time the passes and the whole read with `time.perf_counter()`; add no `time.monotonic()` call, since a test feeds it exactly two ticks. Add the two keys in `_read_photo`, not in `_payload` or `_unreadable` (PDFs share them). A photo that ends `unreadable` after OCR keeps its passes; one that cannot be decoded reports `passes: []`.
 `_HelperResult` gains `passes: list[dict[str, Any]] = []` and `ms: int | None = None`. PDFs report neither. The
 reading the pipeline uses does not change. The values go to stdout only, never to a log.
 
 Test cases (`uv run pytest -q tests/unit/test_helper.py -k passes` and `tests/integration/test_pipeline_extract.py`),
-docstrings starting `R-2.16:`, with the file's `_fake_ocr`:
+docstrings starting `R-2.16:`, with `test_helper.py`'s `_fake_ocr` for a single read and `_Spy` for retries:
 
 - a complete first read: one pass, its `fields` equal the fields read, `ms` is an integer;
-- a first read missing a field: one entry more than the retries run, in order, with their `psm`;
+- five empty readings then a full one: six entries with `psm` `[None, None, None, 6, None, None]`;
 - a reading with `nombre_emisor` and `nombre_adq` hints: neither name appears anywhere in `passes`;
 - a PDF: no `passes`;
 - every existing test of both files still passes.
@@ -131,6 +131,8 @@ module-level coroutine and give the handler one unconditional call to it, after 
 failure rules, passing `result.model_dump()`. A helper crash or timeout leaves the photo with no record, which is
 how the report counts it.
 
+`_run_handler` in that test file already has 6 arguments (the lint cap): do not add one. Add a helper `_run_keeping(pool, invoice_id, data_dir)` that calls `make_extract_handler` with `ExtractInputs(..., data_dir=data_dir)`; for the hints case monkeypatch `extract_module.run_extract_helper` as `_run_handler_with_reading` does, with `_reading_with_buyer_hints`.
+
 Test cases (`uv run pytest -q tests/integration/test_pipeline_extract.py -k learning`), docstrings starting
 `R-2.16:`:
 
@@ -138,7 +140,7 @@ Test cases (`uv run pytest -q tests/integration/test_pipeline_extract.py -k lear
 - a photo that ends in BR-E01 leaves it too;
 - hint names in the helper's reading are not in the file;
 - a PDF leaves nothing;
-- `ruff check src` still passes with no new `noqa`.
+- `ruff check src tests` still passes with no new `noqa`.
 
 ## Step 7: Forget and reset remove the cases `[worker]`
 
@@ -167,20 +169,20 @@ symlinks are skipped. A case whose photo's SHA-256 matches no `files.sha256` of 
 and skipped (ids repeat after a restore).
 
 For every case write `DIR/telemetry/<id>.json`: `record` (`record.json`, or `null`), `fields` (from `load_reading`:
-value, source, confidence, flag per name, so the source says who confirmed it), `state`, `flow_id`, `rule_id`,
-`created_at`, `updated_at`, and `questions`: `[rule_id, created_at]` of the invoice's `outbox` rows that have a
-`payload_json->>'rule_id'`, in id order. It is overwritten on each run.
+value, source, confidence, flag per name), `typed`, `proven`, `state`, `flow_id`, `rule_id`, `answers` (`flow_data_json->'answers'`, or `{}`), `created_at`, `updated_at`, and `questions`: `[rule_id, created_at]` of the invoice's `outbox` rows whose `payload_json->>'rule_id'` is a question rule, in id order. It is overwritten on each run.
+
+Question rules are the ids in `RULES` (`invoicebot.rules.catalog`) whose `state` is `CONFIRMING`, `CONFIRM_INVALID` or `EXTRACT_FAILED`, plus `BR-E09`. A field's source says who confirmed it last, and SUNAT's confirmation overwrites `user`, so `typed` lists the names in `REQUIRED` whose source is `user`, or whose source is `sunat` and whose value is missing from `record.reading.fields` or differs from it by `same_value` (`invoicebot.extract.merge`); `typed` is `null` when there is no record. (An issuer/buyer swap, D199, shows `ruc_emisor` as typed: a known limit.) `proven` lists the proven names.
 
 A field is proven when its source is not in `PRINTED_SOURCES` (`invoicebot.pipeline.questions`) and it has no flag.
 When every name in `REQUIRED` is proven and `fecha_emision` parses with `date.fromisoformat`, also write the golden
-case `DIR/<id>.jpg|png` and `DIR/<id>.json`: `{"has_qr": <any field has source "qr">, "fields": {proven names in
-EXPECTED_FIELDS: value as string}}`. An existing `<id>.json` is never overwritten, so a hand-set `has_qr` survives.
+case `DIR/<id>.jpg|png` and `DIR/<id>.json`: `{"has_qr": <`record.decoder` is not null, or any field has source "qr">, "fields": {proven names in
+EXPECTED_FIELDS: value as string}}`. When `<id>.json` exists, write neither it nor the photo, so a hand-set `has_qr` survives and a reused id never pairs a new photo with old values.
 
 Print one line of counts only: exported, already there, unproven, mismatch, `has_qr` to check by eye (false).
 
 Test cases (`uv run pytest -q tests/integration/test_export_learning_set.py`), script loaded as
 `tests/unit/test_accuracy_scripts.py` loads one, RUCs from `tests/synthetic_rucs.txt`, docstrings starting
-`R-2.16:` or `D127:`:
+`R-2.16:` or `D127:`. Set `DATABASE_URL` to `db_pool.conninfo` and `DATA_DIR` to `tmp_path` with `monkeypatch`, and call `await asyncio.to_thread(script.main, [...])`, as `tests/integration/test_check_erp_config_stored.py` does (`main` runs its own loop):
 
 - six required from `sunat`, `igv` and `tipo_doc_adq` from `qr`, `base` from `ocr`: exported; `load_expected` reads
   it; `has_qr` true; `fields` holds the six and `igv`, not `base` or `tipo_doc_adq`; photo bytes equal;
@@ -191,7 +193,9 @@ Test cases (`uv run pytest -q tests/integration/test_export_learning_set.py`), s
 - a folder with no invoice and a folder named `abc`: nothing written;
 - a photo whose hash is not in `files`: counted mismatch, nothing written;
 - an existing `<id>.json` keeps its bytes;
-- telemetry holds `record`, `flow_id`, the field sources and one question seeded in `outbox`;
+- telemetry holds `record`, `flow_id`, `answers`, the field sources and a seeded BR-R03 `outbox` row, and not a seeded BR-V01 row;
+- `serie` absent from the record and `sunat` in the final reading: `typed` is `["serie"]`;
+- every field from `xml` and a decoder in the record: `has_qr` true;
 - `--out` inside the repo returns 1 and creates nothing;
 - the printed line holds none of the stored values.
 
@@ -202,22 +206,24 @@ Files: `scripts/learning_report.py` (new), `tests/unit/test_learning_report.py` 
 `learning_report.py --set DIR` reads `DIR/telemetry/*.json` and prints, with counts, field names, rule ids and times
 only, never a value:
 
-- cases, and filed with no question (state `DONE`, no BR-E01, BR-R03 or BR-R04 question, no field from `user`);
-- questions by rule id; flow by `flow_id`;
+- cases, and filed with no question (state `DONE`, `questions` empty, `typed` empty; a `null` `typed` is counted apart);
+- questions by rule id; flow by `flow_id` and by how it was chosen: picked by the sender (`answers.flow`), buyer confirmed (`answers.buyer_ok` is true), else by rule;
 - per required field: how often each source gave the final value;
 - QR: decoded by variant and decoder, not decoded, no record (crash, timeout or PDF);
-- passes: how often each pass position was the first to give each required field, and median and largest `ms`;
-- "Look at": the three fields most often from `user`, the most asked rule, and every pass position that never gave a
+- passes, over the `proven` fields only: how often each pass position was the first whose value equals the final one (`same_value`), how often it gave a different value, and median and largest `ms`;
+- "Look at": the three fields most often in `typed`, the most asked rule, and every pass position that never gave a
   required field first.
 
 A file that is not valid JSON is counted `unreadable` and skipped.
 
 Test cases (`uv run pytest -q tests/unit/test_learning_report.py`), docstrings starting `R-2.16:`: two synthetic
-cases (one silent, one asked with `serie` typed) give the counts above; a `null` record is counted; a broken file is
+cases (one silent, one asked with `serie` typed) give the counts above, and one case each for a picked flow, a confirmed buyer and a flow by rule; a `null` record is counted; a broken file is
 counted; an empty folder prints zero cases and exits 0; no value from the input appears in the output.
 
 ## After phase 1
 
-Deploy, then at any later date, and at least every 80 days: in the app container run the export into `/tmp`, copy it
-into `~/receipt-learning-set/`, set `has_qr` by eye on the cases counted to check, and run both reports (the accuracy
-one as in step 2). That run is each later phase's gate.
+Deploy, then at any later date, and at least every 80 days: in the app container run the export into a new `/tmp`
+folder, copy its `telemetry/` over `~/receipt-learning-set/` and each golden file only where it is not there yet
+(`cp -n`), then delete the `/tmp` folder. Set `has_qr` by eye on the cases counted to check and run both reports
+(the accuracy one as in step 2). That run is each later phase's gate. After an `invoice forget --purge`, delete
+`<id>.*` and `telemetry/<id>.json` from the set.
