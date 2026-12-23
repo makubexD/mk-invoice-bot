@@ -961,3 +961,37 @@ def test_split_ruc_inside_a_discarded_twelve_digit_group_is_unreadable_buyer() -
     body = "Ref: 1-20-55555555-1\nImporte Total: S/ 118.00"
 
     assert read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY) == PdfUnreadable("buyer")
+
+
+def test_total_de_cuotas_count_line_does_not_compete_with_the_total() -> None:
+    """R-9.16: a ``Total de Cuotas : 1`` count line is no rival total, so the Importe Total line is read."""
+    text = (
+        f"FACTURA ELECTRONICA F001-9\nRUC {ISSUER}\nRUC {BUYER}\nSub Total Ventas : S/ 100.00\n"
+        "Importe Total : S/ 118.00\nTotal de Cuotas : 1\nEsta es una representación impresa"
+    )
+
+    assert read_invoice(text, BUYER, TODAY) == PdfInvoice(
+        doc="F001-9", kind="Factura", issuer=ISSUER, total=Decimal("118.00"), currency="PEN"
+    )
+
+
+def test_total_de_cuotas_with_two_digit_count_does_not_compete() -> None:
+    """R-9.16: a two-digit installment count is no rival total either."""
+    text = (
+        f"FACTURA ELECTRONICA F001-9\nRUC {ISSUER}\nRUC {BUYER}\nImporte Total : S/ 118.00\n"
+        "Total de Cuotas : 12\nEsta es una representación impresa"
+    )
+
+    assert read_invoice(text, BUYER, TODAY) == PdfInvoice(
+        doc="F001-9", kind="Factura", issuer=ISSUER, total=Decimal("118.00"), currency="PEN"
+    )
+
+
+def test_total_label_sharing_a_line_with_cuotas_still_refuses_the_read() -> None:
+    """R-9.16: a total label line that also names cuotas is not skipped; the read stays refused."""
+    text = (
+        f"FACTURA F001-9\nRUC {ISSUER}\nRUC {BUYER}\nImporte Total : S/ 118.00   Cuotas: 1\n"
+        "Total a pagar : S/ 100.00"
+    )
+
+    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("total")
