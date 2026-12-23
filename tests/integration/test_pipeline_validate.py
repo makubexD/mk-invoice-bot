@@ -736,6 +736,20 @@ async def test_apiperu_code_1_confirms_with_one_call_and_no_line(
     assert await _stored(db_pool, checked.invoice_id) == confirmed_by_sunat(checked.reading)
 
 
+async def test_apiperu_is_not_asked_again_while_a_number_conflict_stays(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-4.4, D246: the kept conflict does not end the reuse of the stored answer."""
+    checked = await _to_check(db_pool, numero=Field("4242", "ocr", 0.9, "conflict"))
+    validator = _Apiperu(1)
+
+    await _check(db_pool, checked, validator)
+    await _revalidate(db_pool, checked, validator)
+
+    assert len(validator.asked) == 1
+    assert (await _stored(db_pool, checked.invoice_id)).fields["numero"].flag == "conflict"
+
+
 @pytest.mark.parametrize("estado_cp", [None, 1])
 async def test_apiperu_code_1_takes_the_summary_buttons_away(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], estado_cp: int | None
@@ -929,7 +943,7 @@ async def test_apiperu_confirmation_is_dropped_when_an_edit_changes_an_asked_val
 
     stored = await _stored(db_pool, checked.invoice_id)
     assert "SUNAT" not in sources_desc(stored)
-    assert stored.fields["serie"].flag == "conflict"
+    assert (stored.fields["serie"].confidence, stored.fields["serie"].flag) == (0.0, None)
     async with db_pool.connection() as conn:
         assert (await _sunat_json(conn, checked.invoice_id))["estado_cp"] == later
 

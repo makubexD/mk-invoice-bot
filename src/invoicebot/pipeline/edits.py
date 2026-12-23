@@ -311,7 +311,7 @@ async def apply_fields(
     stored = await load_reading(conn, invoice_id)
     reading = _edited_reading(stored, fields)
     if _changes_asked(stored, fields):
-        reading = without_sunat(reading)
+        reading = without_sunat(reading, fields)
         await clear_sunat_status(conn, invoice_id)
     await save_reading(conn, invoice_id, reading)
     if state != EXTRACT_FAILED and _unchanged(stored, fields):
