@@ -26,18 +26,18 @@ The docs call them by name (RK EXPORT, CIGNIUM); the config uses the flow key. O
 **XML (D242, owner 2026-12-22).** Only flow B (the employer's reimbursements) needs an XML. Elsewhere it is never
 needed or asked for. What each way in does with one today:
 
-| Way in                    | You give it                       | XML                                             | Result                  |
-| ------------------------- | --------------------------------- | ----------------------------------------------- | ----------------------- |
-| Flow A capture            | photo, PDF                        | not asked; kept and used when a fetch brings it | Drive folder, Sheet row |
-| Flow B capture            | photo, PDF                        | required: fetched, else asked for               | OneDrive, Excel, mail   |
-| Flow C, people's receipts | photo, PDF                        | never                                           | Sheet row or expense    |
-| Expenses: new or proof    | photo, PDF                        | refused                                         | Drive folder, book row  |
-| Expenses: attach invoice  | PDF, photo, XML                   | optional                                        | filed on the expense    |
-| Expenses: mailbox filing  | mail attachments                  | optional: a PDF with no XML is read and filed   | Drive, book             |
-| Bank statements, tax      | PDF (tax also image)              | never                                           | Drive                   |
-| Purchases, sales attach   | PDF, XML (image too in purchases) | optional                                        | request or sale folder  |
-| Exports                   | PDF, image, XML                   | issuing creates it                              | filed on the operation  |
-| Catalog first load        | Drive, mail                       | the source it reads                             | catalog rows            |
+| Way in                      | You give it                       | XML                                                       | Result                  |
+| --------------------------- | --------------------------------- | --------------------------------------------------------- | ----------------------- |
+| Flow A capture              | photo, PDF                        | not asked; kept when it comes with the PDF or is uploaded | Drive folder, Sheet row |
+| Flow B capture              | photo, PDF                        | required: fetched, else asked for                         | OneDrive, Excel, mail   |
+| Flow C, people's receipts   | photo, PDF                        | never                                                     | Sheet row or expense    |
+| Expenses: new or proof      | photo, PDF                        | refused                                                   | Drive folder, book row  |
+| Expenses: attach invoice    | PDF, photo, XML                   | optional                                                  | filed on the expense    |
+| Expenses: batch mail filing | mail attachments                  | optional: a PDF with no XML is read and filed             | Drive, book             |
+| Bank statements, tax        | PDF, zip (tax image)              | never                                                     | Drive                   |
+| Purchases, sales attach     | PDF, XML (image too in purchases) | optional                                                  | request or sale folder  |
+| Exports                     | PDF, image, XML                   | issuing creates it                                        | filed on the operation  |
+| Catalog first load          | Drive, mail                       | a source, as spreadsheets are                             | catalog rows            |
 
 **Switches.** There is no per-flow enable flag. A flow is live when it is under `flows:` in `config/example.yaml`
 (shape in `src/invoicebot/config/models.py`, `flows.<name>`), a rule in `routing.rules` points at it, and the
@@ -156,9 +156,12 @@ only canonical messages (`channels/base.py`); wiring is in `src/invoicebot/wirin
 
 ## 5. Gaps: where the code does not match the picture
 
-- **Downloads still need an XML (D242).** `fetchers/portal.py` and `fetchers/email_inbox.py` accept a result only
-  when it carries a matching XML, so a PDF-only invoice in flow A waits on retries and then asks for the PDF. The
-  `/admin` docs screen can also set any flow with fetchers to require XML.
+- **Places that still need an XML (D242).** `fetchers/portal.py` and `fetchers/email_inbox.py` accept a result only
+  when it carries a matching one, so a PDF-only invoice in flow A waits on retries and then asks for the PDF. In
+  expenses, `candidates.first_pdf` returns nothing without one, so an inbox mail linked as the invoice is filed as
+  "other" and the mailbox search for a missing invoice (R-G20) never files a PDF by itself. Purchases' SUNAT download
+  (`purchases/screens_invoice.py` `_pair`) asks for PDF and XML. The `/admin` docs screen can also set any flow with
+  fetchers to require XML.
 - **RK XML requirement.** It is a setting: `flows.personal_google.required_docs` (and the owner's /admin docs
   choice). The /admin choice is stored as a `k_settings` row `capture/docs/<flow>` and at runtime replaces the
   file's `required_docs` (`kernel/capture_docs.py` `effective_flow`); when a choice is stored, editing
