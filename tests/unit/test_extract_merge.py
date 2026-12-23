@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import pytest
+
 from invoicebot.extract.fields import (
     FULL_CONFIDENCE,
     ISSUER_NAME,
+    QR_ISSUER,
     Field,
     Flag,
     Reading,
@@ -131,6 +134,14 @@ def test_merge_with_a_url_only_qr_keeps_the_ocr_reading() -> None:
     merged = merge(_reading(ocr), _reading({}, document_url=DOCUMENT_URL))
 
     assert merged.fields == ocr
+
+
+@pytest.mark.parametrize("ocr", [None, _reading({"ruc_emisor": _ocr_field("20000000001")})])
+def test_merge_keeps_the_qr_issuer_beside_the_merged_one(ocr: Reading | None) -> None:
+    """BR-E12: the QR's own issuer survives the merge as a hint, even when OCR agrees or is absent."""
+    issuer = _qr_field("20000000001")
+
+    assert merge(ocr, _reading({"ruc_emisor": issuer})).fields[QR_ISSUER] == issuer
 
 
 def test_merge_keeps_qr_only_field() -> None:

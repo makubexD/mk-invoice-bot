@@ -31,8 +31,10 @@ UNCHECKED_BUYER_RUC = "num_doc_adq_unchecked"
 BUYER_NAME = "nombre_adq"
 #: The issuer hint: the lines above the issuer's RUC, read as its name and never stored (D216).
 ISSUER_NAME = "nombre_emisor"
-#: The OCR hints the pipeline reads and then drops, so no name read by OCR is stored (D213, D216).
-HINTS = (UNCHECKED_BUYER_RUC, BUYER_NAME, ISSUER_NAME)
+#: The QR's own issuer field, kept beside the merged one, which may carry OCR's value or source (BR-E12).
+QR_ISSUER = "ruc_emisor_qr"
+#: The hints the pipeline reads and then drops, so no name read by OCR is stored (D213, D216).
+HINTS = (UNCHECKED_BUYER_RUC, BUYER_NAME, ISSUER_NAME, QR_ISSUER)
 
 REQUIRED = ("ruc_emisor", "tipo", "serie", "numero", "fecha_emision", "total")
 

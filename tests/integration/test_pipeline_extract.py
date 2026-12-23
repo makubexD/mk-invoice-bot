@@ -41,6 +41,7 @@ from invoicebot.extract.fields import (
     BUYER_NAME,
     FULL_CONFIDENCE,
     ISSUER_NAME,
+    QR_ISSUER,
     REQUIRED,
     UNCHECKED_BUYER_RUC,
     Field,
@@ -49,6 +50,7 @@ from invoicebot.extract.fields import (
     Source,
     reading_to_json,
 )
+from invoicebot.extract.merge import merge
 from invoicebot.extract.qr_payload import parse_qr_payload
 from invoicebot.gaps.kinds import fingerprint
 from invoicebot.pipeline import extract as extract_module
@@ -367,7 +369,7 @@ async def _run_handler(
             _config(helper_timeout_s=helper_timeout_s),
             media,
             RULES_PATH,
-            frozenset({WORK_RUC}),
+            frozenset({OWNER_RUC, WORK_RUC}),
             routing,
             OWNER_RUC,
             flows_by_profile,
@@ -829,6 +831,88 @@ async def test_own_ruc_read_as_issuer_is_saved_as_the_buyer(
     assert (state, rule_id) == ("ROUTING", None)
     assert row is not None
     assert (str(row[0]), row[1]) == (SYNTHETIC_RUC, WORK_RUC)
+
+
+def _issuer_reading(source: Source, issuer: str, buyer: str | None, flag: Flag | None = None) -> Reading:
+    """Return the fake reading as ``source`` read it, with the given issuer and buyer."""
+    read = _ocr_reading()
+    fields = {name: replace(field, source=source) for name, field in read.fields.items()}
+    fields["ruc_emisor"] = Field(issuer, source, FULL_CONFIDENCE, flag)
+    if buyer is None:
+        del fields["num_doc_adq"], fields["tipo_doc_adq"]
+    else:
+        fields["num_doc_adq"] = Field(buyer, source, FULL_CONFIDENCE)
+    return replace(read, fields=fields)
+
+
+async def _stored_parties(
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    reading: Reading,
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[str, str | None, str, str | None, Reading]:
+    """Run the handler on ``reading`` and return state, rule, both stored RUCs and the reading."""
+    invoice_id, _ = await _invoice_with_photo(pool, _write_blank_photo(tmp_path / f"issue{PNG}"))
+    await _run_handler_with_reading(pool, invoice_id, reading, monkeypatch)
+    async with pool.connection() as conn:
+        state, rule_id = await _invoice_row(conn, invoice_id)
+        cur = await conn.execute("SELECT ruc_emisor, ruc_adq FROM invoices WHERE id = %s", (invoice_id,))
+        row = await cur.fetchone()
+        stored = await load_reading(conn, invoice_id)
+    assert row is not None
+    assert stored is not None
+    return state, rule_id, str(row[0]), row[1], stored
+
+
+@pytest.mark.parametrize(
+    ("ocr", "qr"),
+    [
+        (None, _issuer_reading("qr", OWNER_RUC, SYNTHETIC_RUC)),
+        (_issuer_reading("ocr", OWNER_RUC, SYNTHETIC_RUC), _issuer_reading("qr", OWNER_RUC, SYNTHETIC_RUC)),
+        (None, _issuer_reading("qr", OWNER_RUC, None)),
+    ],
+    ids=["qr_another_buyer", "qr_and_ocr_agree", "qr_no_buyer"],
+)
+async def test_qr_naming_the_owner_as_issuer_is_cancelled_unswapped(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    ocr: Reading | None,
+    qr: Reading,
+) -> None:
+    """BR-E12: a QR naming the owner as issuer ends CANCELLED, unswapped, and stores no hint."""
+    state, rule_id, issuer, _, stored = await _stored_parties(db_pool, tmp_path, merge(ocr, qr), monkeypatch)
+
+    assert (state, rule_id, issuer) == ("CANCELLED", "BR-E12", OWNER_RUC)
+    assert stored.value("num_doc_adq") == qr.value("num_doc_adq")
+    assert QR_ISSUER not in stored.fields
+
+
+@pytest.mark.parametrize(
+    ("ocr", "qr", "parties"),
+    [
+        (None, _issuer_reading("qr", OWNER_RUC, SYNTHETIC_RUC, "inferred"), (SYNTHETIC_RUC, OWNER_RUC)),
+        (_issuer_reading("ocr", OWNER_RUC, SYNTHETIC_RUC), None, (SYNTHETIC_RUC, OWNER_RUC)),
+        (None, _issuer_reading("qr", SYNTHETIC_RUC, OWNER_RUC), (SYNTHETIC_RUC, OWNER_RUC)),
+        (None, _issuer_reading("qr", WORK_RUC, SYNTHETIC_RUC), (SYNTHETIC_RUC, WORK_RUC)),
+    ],
+    ids=["inferred_qr", "ocr_only", "store_issuer_our_buyer", "work_ruc_issuer"],
+)
+async def test_issuer_not_named_as_ours_by_a_trusted_qr_is_not_refused(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    ocr: Reading | None,
+    qr: Reading | None,
+    parties: tuple[str, str],
+) -> None:
+    """BR-E12, D199: an inferred QR, OCR alone, or a ``work.ruc`` issuer is handled as before."""
+    state, rule_id, issuer, buyer, stored = await _stored_parties(
+        db_pool, tmp_path, merge(ocr, qr), monkeypatch
+    )
+
+    assert (state, rule_id, issuer, buyer) == ("ROUTING", None, *parties)
+    assert QR_ISSUER not in stored.fields
 
 
 async def test_own_ruc_read_as_issuer_on_a_partial_reading_counts_the_store(
