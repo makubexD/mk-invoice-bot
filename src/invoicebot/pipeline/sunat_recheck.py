@@ -7,8 +7,9 @@ incremented ``rechecks`` count, schedules another recheck while the count is bel
 :data:`MAX_RECHECKS`, and — when a later answer turns into BR-V02 or BR-V06 — tells the
 admins without moving the invoice: the sender already accepted or answered it (D125).
 A cancelled invoice, one with no reading, an incomplete reading or one another check
-superseded meanwhile writes nothing and makes the job end quietly. With validation off,
-:func:`skip_recheck` serves the step so a queued recheck never fails its invoice.
+superseded meanwhile writes nothing and makes the job end quietly. With the validez API
+off, :func:`make_apiperu_recheck_handler` asks apiperu about its own BR-V01 answers (R-4.4);
+with both off, :func:`skip_recheck` serves the step so a queued recheck never fails its invoice.
 """
 
 from __future__ import annotations
@@ -24,11 +25,11 @@ import httpx
 from psycopg import AsyncConnection
 
 from invoicebot.config.models import Config
-from invoicebot.extract.fields import Reading
+from invoicebot.extract.fields import REQUIRED, Reading
 from invoicebot.pipeline.outgoing import queue_admin_alert
 from invoicebot.pipeline.steps import SUNAT_RECHECK_STEP
-from invoicebot.pipeline.validate import ask_sunat, recheck_run_after
-from invoicebot.queue.jobs import Job, enqueue
+from invoicebot.pipeline.validate import ask_sunat, qualifies, recheck_run_after
+from invoicebot.queue.jobs import Job, enqueue, is_superseded
 from invoicebot.queue.worker import Handler
 from invoicebot.rules.messages_es import MESSAGES
 from invoicebot.secrets import Secrets
@@ -41,14 +42,19 @@ from invoicebot.store.invoices import (
     load_reading,
     lock_sunat_rechecks,
     set_sunat_status,
+    sunat_answer,
     sunat_rechecks,
 )
+from invoicebot.sunat.validator import Validator
 from invoicebot.sunat.verdict import RULE_ANNULLED, RULE_NOT_AUTHORIZED, Verdict, decide
 
 logger = logging.getLogger(__name__)
 
 #: How many times SUNAT is asked again before the recheck stops (BR-V01, D125).
 MAX_RECHECKS = 3
+
+#: What judges an apiperu recheck that got no answer: the receipt is still missing (D244).
+_STILL_MISSING = CpStatus(estado_cp=0, estado_ruc=None, cond_domi_ruc=None)
 
 #: The admin rule that reports a question verdict a recheck can flip to (BR-V02, BR-V06).
 _ADMIN_RULES: Mapping[str, str] = MappingProxyType(
@@ -86,7 +92,8 @@ def make_sunat_recheck_handler(pool: Pool, http: httpx.AsyncClient, secrets: Sec
 
     async def handle(job: Job) -> None:
         started = time.perf_counter()
-        recheck = await _read(pool, job.invoice_id)
+        async with pool.connection() as conn:
+            recheck = await _read(conn, job.invoice_id)
         if recheck is None:
             return
         try:
@@ -100,35 +107,86 @@ def make_sunat_recheck_handler(pool: Pool, http: httpx.AsyncClient, secrets: Sec
         verdict = decide(status, None)
         async with pool.connection() as conn, conn.transaction():
             await _record(conn, recheck, cfg, status, verdict)
-        logger.info(
-            "step done",
-            extra={
-                "step": SUNAT_RECHECK_STEP,
-                "invoice_id": job.invoice_id,
-                "duration_ms": int((time.perf_counter() - started) * 1000),
-            },
-        )
+        _log_done(job, started)
 
     return handle
 
 
-async def _read(pool: Pool, invoice_id: int) -> _Recheck | None:
+def make_apiperu_recheck_handler(pool: Pool, cfg: Config, validator: Validator) -> Handler:
+    """Build the handler that asks apiperu again about a receipt SUNAT did not have (R-4.4).
+
+    It calls only while the stored code is 0, fewer than :data:`MAX_RECHECKS` checks were
+    made, the receipt still qualifies and no newer recheck is queued, so an edit never
+    leaves a second chain of paid calls. No answer counts as a check and leaves the code
+    at 0. Nothing is written when a value SUNAT was asked about changed during the call.
+    """
+
+    async def handle(job: Job) -> None:
+        started = time.perf_counter()
+        recheck = await _due(pool, cfg, job)
+        if recheck is None:
+            return
+        status = await validator.check(recheck.reading)
+        verdict = decide(status or _STILL_MISSING, None)
+        async with pool.connection() as conn, conn.transaction():
+            # Both locks come before the comparison, so no edit can land after it.
+            if await is_superseded(conn, job) or await lock_sunat_rechecks(conn, job.invoice_id) is None:
+                return
+            reading = await load_reading(conn, job.invoice_id)
+            if reading is None or _asked(reading) != _asked(recheck.reading):
+                return
+            await _record(conn, recheck, cfg, status, verdict)
+        _log_done(job, started)
+
+    return handle
+
+
+def _log_done(job: Job, started: float) -> None:
+    """Log that the recheck ran, with its duration."""
+    logger.info(
+        "step done",
+        extra={
+            "step": SUNAT_RECHECK_STEP,
+            "invoice_id": job.invoice_id,
+            "duration_ms": int((time.perf_counter() - started) * 1000),
+        },
+    )
+
+
+def _asked(reading: Reading) -> tuple[str | None, ...]:
+    """Return the values apiperu is asked about."""
+    return tuple(reading.value(name) for name in REQUIRED)
+
+
+async def _due(pool: Pool, cfg: Config, job: Job) -> _Recheck | None:
+    """Load what an apiperu recheck asks about, or None when no call is due."""
+    async with pool.connection() as conn, conn.transaction():
+        if await is_superseded(conn, job):
+            return None
+        recheck = await _read(conn, job.invoice_id)
+        if recheck is None or recheck.rechecks >= MAX_RECHECKS:
+            return None
+        if await sunat_answer(conn, job.invoice_id) != (0,) or not qualifies(recheck.reading, cfg):
+            return None
+        return recheck
+
+
+async def _read(conn: AsyncConnection[Any], invoice_id: int) -> _Recheck | None:
     """Load the invoice's reading and recheck count, or None when there is nothing to do.
 
     A missing invoice, a cancelled one or one without a reading ends the job quietly.
     """
-    async with pool.connection() as conn:
-        invoice = await load_invoice_head(conn, invoice_id)
-        if invoice is None or invoice.state == CANCELLED:
-            return None
-        reading = await load_reading(conn, invoice_id)
-        if reading is None:
-            return None
-        return _Recheck(
-            invoice_id=invoice_id,
-            reading=reading,
-            rechecks=await sunat_rechecks(conn, invoice_id),
-        )
+    invoice = await load_invoice_head(conn, invoice_id)
+    if invoice is None or invoice.state == CANCELLED:
+        return None
+    reading = await load_reading(conn, invoice_id)
+    if reading is None:
+        return None
+    return _Recheck(
+        invoice_id=invoice_id,
+        reading=reading,
+        rechecks=await sunat_rechecks(conn, invoice_id),
+    )
 
 
 async def _record(
