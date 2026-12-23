@@ -9,18 +9,18 @@ numbers come with the live check (`docs/archive/plan-mvp-read-more.md` § "Defer
 - OCR-only required-field rate: 100.0%
 - Pass: yes
 
-| field | right | total | rate |
-|---|---:|---:|---:|
-| base | 10 | 12 | 83.3% |
-| fecha_emision | 12 | 12 | 100.0% |
-| igv | 12 | 12 | 100.0% |
-| num_doc_adq | 12 | 12 | 100.0% |
-| numero | 12 | 12 | 100.0% |
-| ruc_emisor | 12 | 12 | 100.0% |
-| serie | 12 | 12 | 100.0% |
-| service_charge | 4 | 4 | 100.0% |
-| tipo | 12 | 12 | 100.0% |
-| total | 12 | 12 | 100.0% |
+| field          | right | total |   rate |
+| -------------- | ----: | ----: | -----: |
+| base           |    10 |    12 |  83.3% |
+| fecha_emision  |    12 |    12 | 100.0% |
+| igv            |    12 |    12 | 100.0% |
+| num_doc_adq    |    12 |    12 | 100.0% |
+| numero         |    12 |    12 | 100.0% |
+| ruc_emisor     |    12 |    12 | 100.0% |
+| serie          |    12 |    12 | 100.0% |
+| service_charge |     4 |     4 | 100.0% |
+| tipo           |    12 |    12 | 100.0% |
+| total          |    12 |    12 | 100.0% |
 
 ## Padrón import (S3.4, live host)
 
@@ -43,3 +43,42 @@ database, with `/usr/bin/time -v uv run python scripts/import_padron.py`:
 - Peak RSS: **64 MB**, flat for the whole run. The same script's imports and `load_config` alone peak at 53 MB (bare
   `python` 28 MB), so the import itself adds about 11 MB. The < 50 MB target is below what the process needs before
   it reads a row; the import's own memory meets it.
+
+## Private set, baseline 2026-12
+
+`scripts/accuracy_report.py` on the private set (D54: kept outside the repo), with its padrón file and both own RUCs,
+run on 2026-12-23 in the live app image with no network. Keep the set for later runs.
+
+- Set size: 9 photos, all read (no helper failure)
+- QR rate: 87.5% (8 with a QR)
+- OCR-only required-field rate: 83.3% (1 without a QR, so one field is the whole gap)
+- Revisa: right-but-doubtful 12, `wrong_but_sure` 1, largest 4
+- Pass: no
+- Time: 74 s for the set, container start included, about 8 s per case
+
+| field          | right | total | rate   |
+| -------------- | ----- | ----- | ------ |
+| base           | 8     | 9     | 88.9%  |
+| discounts      | 2     | 2     | 100.0% |
+| fecha_emision  | 8     | 9     | 88.9%  |
+| icbper         | 1     | 1     | 100.0% |
+| igv            | 9     | 9     | 100.0% |
+| num_doc_adq    | 9     | 9     | 100.0% |
+| numero         | 8     | 9     | 88.9%  |
+| razon_social   | 9     | 9     | 100.0% |
+| ruc_emisor     | 9     | 9     | 100.0% |
+| serie          | 8     | 9     | 88.9%  |
+| service_charge | 4     | 5     | 80.0%  |
+| tipo           | 9     | 9     | 100.0% |
+| total          | 9     | 9     | 100.0% |
+
+The `wrong_but_sure` field is a `service_charge`.
+
+On the live host, read-only, the same day:
+
+- Extract step, from the journal (2026-11-20 to 2026-12-23, every attempt): 105 runs, median 4.4 s, largest 18.1 s;
+  the 97 that ran OCR, median 4.6 s.
+- Replies counted in the outbox (kept rows only): BR-E01 5, BR-R03 4, BR-R04 1; none of the other rules asked for.
+- Invoices by state (10, created from 2026-11-30): BATCHED 1, CANCELLED 4, DONE 2, FETCHING_DOCS 1,
+  MANUAL_REQUIRED 2.
+- Fetch attempts (ok / failed): `email_inbox` 0 / 19, `portal_registry` 2 / 6, `qr_url` 0 / 8.
