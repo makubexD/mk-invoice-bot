@@ -26,7 +26,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from psycopg import AsyncConnection
 
@@ -44,6 +44,7 @@ from invoicebot.pipeline.field_ask import (
     EDIT_ACTION,
     FIELD_CHOICES_KEY,
     FIELD_MENU_KEY,
+    RULE_FIELD_ASK,
     SUMMARY_ACTION,
     VALUE_ACTION,
     field_prompt,
@@ -74,6 +75,7 @@ from invoicebot.pipeline.questions import (
     RULE_BUYER,
     RULE_CAP,
     RULE_CONFIRM,
+    RULE_TIPO,
     SEND_PDF_ACTION,
     STATUS_ACTION,
     TEACH_PORTAL_ACTION,
@@ -175,8 +177,6 @@ RULE_HELD = "BR-D20"
 #: BR-D21: [Enviar] sends the reviewed mail (D194).
 RULE_SENDING = "BR-D21"
 
-#: BR-E09: the prompt for one field the sender corrects (D215).
-RULE_FIELD_ASK = "BR-E09"
 #: R-K46: "Después" leaves the question open for later; its text's message key.
 RULE_LATER = "BR-S11"
 
@@ -220,8 +220,8 @@ VALID_STATES: Mapping[str, frozenset[str]] = {
 #: The rules each question action answers; a parked invoice resumes only for its own (D94).
 ASKED_RULES: Mapping[str, frozenset[str]] = {
     PICK_ACTION: frozenset({RULE_ASK}),
-    YES_ACTION: frozenset({RULE_BUYER}),
-    CHANGE_ACTION: frozenset({RULE_BUYER}),
+    YES_ACTION: frozenset({RULE_BUYER, RULE_TIPO}),
+    CHANGE_ACTION: frozenset({RULE_BUYER, RULE_TIPO}),
     BRAND_ACTION: frozenset({RULE_BRAND}),
     CONTINUE_ACTION: frozenset({RULE_CAP}),
     CONFIRM_ACTION: frozenset({RULE_BAD_DATE, RULE_CONFIRM}),
@@ -320,20 +320,20 @@ async def _pick(
     return ()
 
 
-async def _buyer_choice(
+async def _asked_choice(
     conn: AsyncConnection[Any], invoice_id: int, msg: InboundMessage, press: ButtonPress
 ) -> str | None:
-    """Return the buyer number the BR-R04 press names, or None after answering BR-S02 (D226).
+    """Return the value the BR-R04 or BR-R12 press names, or None after answering BR-S02 (D226).
 
     The press must carry the menu number of the question now asked; a button sent before it
     existed, or before an edit re-asked the question, is stale: BR-S02, no change.
     """
     if not await _still_asks(conn, invoice_id, msg, ASKED_RULES[press.action]):
         return None
-    buyer: str | None = await choice_at(conn, invoice_id, press.choice, press.menu)
-    if buyer is None:
+    value: str | None = await choice_at(conn, invoice_id, press.choice, press.menu)
+    if value is None:
         await send_stale(conn, msg, invoice_id)
-    return buyer
+    return value
 
 
 async def _yes(
@@ -343,19 +343,36 @@ async def _yes(
     press: ButtonPress,
     _laptop_flows: frozenset[str],
 ) -> tuple[Path, ...]:
-    """Record that the buyer is right, so routing skips BR-R04, and confirm its fields (BR-R04, D215).
+    """Record that the buyer (BR-R04) or the tipo (BR-R12) is right and confirm its fields (D215, D246).
 
-    The press must name the buyer number the reading holds now; an old [Sí] never confirms a
+    The press must name the value the reading holds now; an old [Sí] never confirms a
     newer one (D226).
     """
-    buyer = await _buyer_choice(conn, invoice_id, msg, press)
-    if buyer is None:
+    value = await _asked_choice(conn, invoice_id, msg, press)
+    if value is None:
         return ()
-    if not await _confirm_buyer_fields(conn, invoice_id, buyer):
+    _, rule_id = await _invoice_state(conn, invoice_id)
+    if rule_id == RULE_TIPO:
+        confirmed = await _confirm_tipo_field(conn, invoice_id, value)
+        answer = {"tipo_ok": True}
+    else:
+        confirmed = await _confirm_buyer_fields(conn, invoice_id, value)
+        answer = {"buyer_ok": True}
+    if not confirmed:
         await send_stale(conn, msg, invoice_id)
         return ()
-    await _record_answer(conn, invoice_id, RULE_BUYER, {"buyer_ok": True})
+    await _record_answer(conn, invoice_id, cast(str, rule_id), answer)
     return ()
+
+
+async def _confirm_tipo_field(conn: AsyncConnection[Any], invoice_id: int, tipo: str) -> bool:
+    """Save the tipo BR-R12 showed as ``user``, or return False when the reading holds another (D246)."""
+    reading = await load_reading(conn, invoice_id)
+    if reading is None or reading.value("tipo") != tipo:
+        return False
+    fields = {**reading.fields, "tipo": Field(tipo, "user", FULL_CONFIDENCE)}
+    await save_reading(conn, invoice_id, replace(reading, fields=fields))
+    return True
 
 
 async def _confirm_buyer_fields(conn: AsyncConnection[Any], invoice_id: int, buyer: str) -> bool:
@@ -386,13 +403,15 @@ async def _change(
     press: ButtonPress,
     _laptop_flows: frozenset[str],
 ) -> tuple[Path, ...]:
-    """Record that the buyer is wrong, so routing asks BR-R03 again (BR-R04).
+    """Record that the buyer (BR-R04) or the tipo (BR-R12) is wrong and re-run routing (D246).
 
     A press without the current question's menu number is stale: BR-S02 (D226).
     """
-    if await _buyer_choice(conn, invoice_id, msg, press) is None:
+    if await _asked_choice(conn, invoice_id, msg, press) is None:
         return ()
-    await _record_answer(conn, invoice_id, RULE_BUYER, {"buyer_ok": False})
+    _, rule_id = await _invoice_state(conn, invoice_id)
+    answer = {"tipo_ok": False} if rule_id == RULE_TIPO else {"buyer_ok": False}
+    await _record_answer(conn, invoice_id, cast(str, rule_id), answer)
     return ()
 
 

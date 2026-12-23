@@ -34,6 +34,14 @@ from invoicebot.gaps.kinds import fingerprint
 from invoicebot.gaps.privacy import PERSON_MARKER, has_person_ruc
 from invoicebot.github.issue_text import IssueFields
 from invoicebot.pipeline.extract import ROUTE_STEP
+from invoicebot.pipeline.field_ask import (
+    FIELD_CHOICES_KEY,
+    FIELD_MENU_KEY,
+    RULE_FIELD_ASK,
+    field_prompt,
+    likely_values,
+    own_rucs_of,
+)
 from invoicebot.pipeline.gaps import GapContext, GapSighting, raise_gap
 from invoicebot.pipeline.key_data import awaiting_key, has_official_pdf
 from invoicebot.pipeline.outgoing import Addressee, queue_message
@@ -42,6 +50,7 @@ from invoicebot.pipeline.questions import (
     RULE_BUYER,
     RULE_CAP,
     RULE_CONFIRM,
+    RULE_TIPO,
     STATUS_ACTION,
     brand_question,
     buyer_question,
@@ -50,6 +59,7 @@ from invoicebot.pipeline.questions import (
     confirm_buttons,
     flow_question,
     next_menu,
+    tipo_question,
 )
 from invoicebot.pipeline.summary import flow_line, issuer_desc, summary_text
 from invoicebot.pipeline.validate import VALIDATE_STEP
@@ -91,6 +101,7 @@ from invoicebot.store.invoices import (
     load_invoice_head,
     load_reading,
     lock_invoice,
+    mark_editing,
     set_flow,
     set_state,
 )
@@ -131,6 +142,10 @@ class _Step:
     menu: int | None = None
     #: The buyer document number BR-R03 could not route, raised as a gap (BR-R06).
     unrouted_buyer: str | None = None
+    #: The field a BR-E09 prompt pins, with the values its buttons offer (D215, D246).
+    pin: str | None = None
+    #: The outbox rule of a message that is not the state's own question (BR-E09).
+    reply_rule: str | None = None
 
 
 @dataclass(frozen=True)
@@ -147,6 +162,10 @@ class _Decision:
     today: date
     menu: int
     official_pdf: bool
+    #: What a BR-E09 prompt offers and numbers its buttons with (D215).
+    field_menu: int
+    own_rucs: frozenset[str]
+    tipos: tuple[str, ...]
     #: The padrón's razón social for a buyer RUC read with confidence, shown beside it (BR-R03, BR-R07).
     buyer_name: str | None = None
 
@@ -204,6 +223,9 @@ def make_route_handler(
                         today=today,
                         menu=menu,
                         official_pdf=official_pdf,
+                        field_menu=next_menu(flow_data, FIELD_MENU_KEY),
+                        own_rucs=own_rucs_of(cfg, profile.flows),
+                        tipos=tuple(cfg.extraction.supported_tipos),
                         buyer_name=buyer_name,
                     )
                 )
@@ -303,12 +325,13 @@ def _resolve_flow(decision: _Decision) -> _Resolved | _Step:
         decision.cfg.routing.unmatched,
     )
     if result.rule in REFUSALS:
-        refused_flow = None if result.flow is None else decision.cfg.flows[result.flow]
-        return _Step("cancel", result.rule, _refusal(result.rule, reading, refused_flow, decision.buyer_name))
+        return _refuse(decision, result.rule, result.flow)
     if result.rule == RULE_ASK:
+        if (asked := _ask_buyer_first(decision)) is not None:
+            return asked
         candidates = candidate_flows(decision.profile.flows, decision.cfg.flows, reading.value("tipo") or "")
         if not candidates:
-            return _Step(
+            return _ask_tipo_first(decision) or _Step(
                 "cancel", RULE_UNMATCHED, _refusal(RULE_UNMATCHED, reading, None, decision.buyer_name)
             )
         text, buttons = flow_question(
@@ -327,6 +350,64 @@ def _resolve_flow(decision: _Decision) -> _Resolved | _Step:
         flow_id=cast(str, result.flow),
         flow=decision.cfg.flows[cast(str, result.flow)],
         rule_id=result.rule,
+    )
+
+
+def _refuse(decision: _Decision, rule_id: str, flow_id: str | None) -> _Step:
+    """Refuse the invoice, asking first about a doubtful buyer or a deciding inferred ``tipo`` (D246)."""
+    asked = _ask_buyer_first(decision)
+    if asked is None and rule_id == RULE_WRONG_TIPO:
+        asked = _ask_tipo_first(decision)
+    if asked is not None:
+        return asked
+    flow = None if flow_id is None else decision.cfg.flows[flow_id]
+    return _Step("cancel", rule_id, _refusal(rule_id, decision.reading, flow, decision.buyer_name))
+
+
+def _ask_buyer_first(decision: _Decision) -> _Step | None:
+    """Ask about a doubtful buyer before a flow menu or a refusal; no flow is offered (BR-R04, D246).
+
+    After [Cambiar] it asks for the buyer's document instead, so the question never loops.
+    """
+    if not _doubtful_buyer(decision.reading, decision.cfg.extraction.review_threshold):
+        return None
+    if decision.answers.get("buyer_ok") is False:
+        return _field_step(decision, "num_doc_adq", RULE_BUYER)
+    text, buttons = buyer_question(decision.invoice_id, decision.reading, None, decision.menu)
+    return _Step(
+        "ask",
+        RULE_BUYER,
+        text,
+        buttons,
+        choices=(decision.reading.value("num_doc_adq") or "",),
+        menu=decision.menu,
+    )
+
+
+def _ask_tipo_first(decision: _Decision) -> _Step | None:
+    """Ask about an inferred ``tipo`` before it refuses the invoice (BR-R12, D246)."""
+    field = decision.reading.fields.get("tipo")
+    if field is None or field.flag != "inferred":
+        return None
+    if decision.answers.get("tipo_ok") is False:
+        return _field_step(decision, "tipo", RULE_TIPO)
+    text, buttons = tipo_question(decision.invoice_id, field.value, decision.menu)
+    return _Step("ask", RULE_TIPO, text, buttons, choices=(field.value,), menu=decision.menu)
+
+
+def _field_step(decision: _Decision, name: str, rule_id: str) -> _Step:
+    """Ask for ``name`` with BR-E09 while the invoice waits on ``rule_id``'s question (D215, D246)."""
+    values = likely_values(name, decision.reading, decision.own_rucs, decision.tipos)
+    text, buttons = field_prompt(decision.invoice_id, name, decision.reading, values, decision.field_menu)
+    return _Step(
+        "ask",
+        rule_id,
+        text,
+        buttons,
+        choices=tuple(values),
+        menu=decision.field_menu,
+        pin=name,
+        reply_rule=RULE_FIELD_ASK,
     )
 
 
@@ -493,10 +574,21 @@ async def _write(
     elif step.kind == "route":
         await _routed(conn, invoice_id, step.rule_id)
     else:
-        if step.choices:
-            await merge_flow_data(conn, invoice_id, {"choices": list(step.choices), "menu": step.menu})
+        await _store_choices(conn, invoice, invoice_id, step)
         await set_state(conn, invoice_id, CONFIRMING, rule_id=step.rule_id, expected=ROUTING)
-        await _reply(conn, invoice, invoice_id, step.rule_id, step.text, step.buttons)
+        await _reply(conn, invoice, invoice_id, step.reply_rule or step.rule_id, step.text, step.buttons)
+
+
+async def _store_choices(
+    conn: AsyncConnection[Any], invoice: InvoiceHead, invoice_id: int, step: _Step
+) -> None:
+    """Store what the question's buttons offer: a field prompt's values apart from a menu's (D215)."""
+    if step.pin is not None:
+        values = {FIELD_CHOICES_KEY: list(step.choices), FIELD_MENU_KEY: step.menu}
+        await merge_flow_data(conn, invoice_id, values)
+        await mark_editing(conn, invoice.profile_id, invoice_id, step.pin)
+    elif step.choices:
+        await merge_flow_data(conn, invoice_id, {"choices": list(step.choices), "menu": step.menu})
 
 
 async def _raise_unrouted(

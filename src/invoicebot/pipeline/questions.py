@@ -40,6 +40,7 @@ from invoicebot.rules.messages_es import (
     DEFAULT_BUYER_DOC_LABEL,
     MESSAGES,
     buyer_desc,
+    tipo_phrase,
 )
 
 #: The button actions routing asks with (R-3.5); the actions that answer them import these.
@@ -71,6 +72,7 @@ RULE_REPROCESS = "REPROCESS_STARTED"
 #: The rule ids of the questions only routing asks.
 RULE_BUYER = "BR-R04"
 RULE_BRAND = "BR-R09"
+RULE_TIPO = "BR-R12"
 RULE_CAP = "BR-D06"
 #: The stored answers of BR-D06: the total the sender accepted, and the total asked about
 #: at delivery, whose [Continuar] goes back to delivery (R-7.13).
@@ -136,22 +138,36 @@ def flow_question(
     return MESSAGES[RULE_ASK].format(buyer_desc=buyer), buttons
 
 
-def buyer_question(invoice_id: int, reading: Reading, flow: Flow, menu: int) -> tuple[str, list[Button]]:
+def buyer_question(
+    invoice_id: int, reading: Reading, flow: Flow | None, menu: int
+) -> tuple[str, list[Button]]:
     """Return BR-R04's question and its [Sí] / [Cambiar] / [Cancelar] buttons.
+
+    With no ``flow`` it names none, so no tap can pick a flow past a refusal (D246).
 
     [Sí] and [Cambiar] carry menu number ``menu``, so a press on an older ask is told apart
     and never confirms a buyer number this question did not show (D220, D226).
     """
     doc_label = BUYER_DOC_LABEL.get(reading.value("tipo_doc_adq") or "", DEFAULT_BUYER_DOC_LABEL)
-    text = MESSAGES[RULE_BUYER].format(
+    key = RULE_BUYER if flow is not None else f"{RULE_BUYER}_buyer"
+    text = MESSAGES[key].format(
         doc_label=doc_label, num_doc_adq=reading.value("num_doc_adq") or "", flow=flow
     )
-    buttons = [
+    return text, _yes_change_buttons(invoice_id, menu)
+
+
+def tipo_question(invoice_id: int, tipo: str, menu: int) -> tuple[str, list[Button]]:
+    """Return BR-R12's question about an inferred ``tipo`` and its [Sí] / [Cambiar] / [Cancelar] (D246)."""
+    return MESSAGES[RULE_TIPO].format(tipo_desc=tipo_phrase(tipo)), _yes_change_buttons(invoice_id, menu)
+
+
+def _yes_change_buttons(invoice_id: int, menu: int) -> list[Button]:
+    """Return [Sí] and [Cambiar] of menu ``menu``, then [Cancelar]."""
+    return [
         Button(id=button_id(invoice_id, YES_ACTION, 0, menu), title=BUTTON_YES),
         Button(id=button_id(invoice_id, CHANGE_ACTION, 0, menu), title=BUTTON_CHANGE),
         Button(id=button_id(invoice_id, CANCEL_ACTION), title=BUTTON_CANCEL),
     ]
-    return text, buttons
 
 
 def brand_question(invoice_id: int, store: Store, menu: int) -> tuple[str, list[Button]]:

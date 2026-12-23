@@ -40,6 +40,7 @@ from invoicebot.store.invoices import (
     FileRecord,
     add_file,
     create_invoice,
+    editing_field,
     load_reading,
     save_reading,
     set_state,
@@ -488,7 +489,9 @@ async def test_the_flow_question_names_a_buyer_the_padron_knows(
     _, texts = await _route_one(db_pool, readings[kind])
 
     assert ("(COMERCIAL EJEMPLO S.A.C.)" in texts[0]) is named
-    assert f"del RUC {UNKNOWN_BUYER_RUC}" in texts[0]
+    # A doubtful buyer is asked about first (BR-R04), which shows the number and no company.
+    assert (f"del RUC {UNKNOWN_BUYER_RUC}" in texts[0]) is named
+    assert UNKNOWN_BUYER_RUC in texts[0]
 
 
 async def test_the_refusal_names_a_buyer_the_padron_knows(
@@ -1686,7 +1689,7 @@ async def test_one_llm_field_asks_even_with_auto(
 async def test_inferred_unrouted_buyer_asks_but_counts_no_gap(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D213: an inferred buyer no rule names asks BR-R03 but is no UNROUTED_BUYER sighting (BR-R06)."""
+    """D213, D246: an inferred buyer no rule names asks BR-R04 and is no UNROUTED_BUYER sighting."""
     profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
     cfg = _config(profile_id, FULL_PROFILE)
     buyer = "20000000079"
@@ -1700,7 +1703,7 @@ async def test_inferred_unrouted_buyer_asks_but_counts_no_gap(
     async with db_pool.connection() as conn:
         row = await _invoice(conn, invoice_id)
         gap = await _gap(conn, buyer)
-    assert row[:2] == ("CONFIRMING", "BR-R03")
+    assert row[:2] == ("CONFIRMING", "BR-R04")
     assert gap is None
 
 
@@ -1889,3 +1892,163 @@ async def test_the_same_total_typed_with_fewer_decimals_confirms_it(
         stored = await load_reading(conn, invoice_id)
         assert stored is not None
         assert stored.value("total") == "45.50"
+
+
+# D246: ask before refusing on a value that was not read as printed.
+
+
+async def _asked(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], reading: Reading, unmatched: str = "ask"
+) -> tuple[Config, str, int]:
+    """Route one invoice of a fresh profile under ``unmatched`` and return its config, profile and id."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    cfg = cfg.model_copy(update={"routing": cfg.routing.model_copy(update={"unmatched": unmatched})})
+    invoice_id = await _routing_invoice(pool, profile_id, reading)
+    await _run(pool, cfg, invoice_id)
+    return cfg, profile_id, invoice_id
+
+
+async def _answer(
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    cfg: Config,
+    profile_id: str,
+    invoice_id: int,
+    action: str,
+    *,
+    other: bool = False,
+) -> None:
+    """Press ``action`` on the current question and route again, or press it with ``other``'s menu."""
+    async with pool.connection() as conn:
+        menu = (await load_flow_data(conn, invoice_id))["menu"] + int(other)
+        press = _press(invoice_id, action, profile_id)
+        await handle_inbound(
+            conn,
+            press.model_copy(update={"button_id": button_id(invoice_id, action, 0, menu)}),
+            max_queued_per_sender=5,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+        )
+    if other:  # a stale press queues no route job
+        return
+    job_id = await _latest_job_id(pool, invoice_id)
+    await _run(pool, cfg, invoice_id, job=_job(job_id, invoice_id))
+
+
+async def _sent(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str, invoice_id: int
+) -> tuple[tuple[str, str | None], list[tuple[str, str | None, Any]]]:
+    """Return the invoice's state and rule, and everything sent to the sender."""
+    async with pool.connection() as conn:
+        state, rule_id, _ = await _invoice(conn, invoice_id)
+        return (state, rule_id), await _outbox(conn, profile_id)
+
+
+def _titles(buttons: list[dict[str, str]]) -> list[str]:
+    return [button["title"] for button in buttons]
+
+
+@pytest.mark.parametrize(
+    ("buyer", "tipo", "unmatched", "refusal"),
+    [
+        (WORK_RUC, BOLETA, "ask", "BR-R08"),
+        (UNKNOWN_BUYER_RUC, FACTURA, "reject", "BR-R07"),
+    ],
+    ids=["refused_tipo", "reject"],
+)
+async def test_a_doubtful_buyer_is_asked_before_a_refusal(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], buyer: str, tipo: str, unmatched: str, refusal: str
+) -> None:
+    """BR-R04, D246: a doubtful buyer gets a question naming no flow, and [Sí] then applies the refusal."""
+    reading = _ocr_buyer_reading(await _today(db_pool), buyer=buyer)
+    reading = Reading(fields={**reading.fields, "tipo": _field(tipo)}, document_url=None)
+    cfg, profile_id, invoice_id = await _asked(db_pool, reading, unmatched)
+
+    row, sent = await _sent(db_pool, profile_id, invoice_id)
+    assert row == ("CONFIRMING", "BR-R04")
+    assert "Lo registro" not in sent[-1][0]
+    assert _titles(sent[-1][2]) == ["Sí", "Cambiar", "Cancelar"]
+
+    await _answer(db_pool, cfg, profile_id, invoice_id, "yes")
+
+    row, _ = await _sent(db_pool, profile_id, invoice_id)
+    assert row == ("CANCELLED", refusal)
+
+
+async def test_change_on_the_buyer_only_question_asks_for_the_document_once(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-R04, BR-E09: [Cambiar] asks for the buyer's document and never BR-R04 again."""
+    reading = _ocr_buyer_reading(await _today(db_pool), buyer=UNKNOWN_BUYER_RUC)
+    cfg, profile_id, invoice_id = await _asked(db_pool, reading)
+
+    await _answer(db_pool, cfg, profile_id, invoice_id, "change")
+
+    row, sent = await _sent(db_pool, profile_id, invoice_id)
+    assert row == ("CONFIRMING", "BR-R04")
+    assert [rule_id for _, rule_id, _ in sent] == ["BR-R04", "BR-E09"]
+    async with db_pool.connection() as conn:
+        assert await editing_field(conn, invoice_id) == "num_doc_adq"
+
+
+@pytest.mark.parametrize(
+    ("buyer", "buyer_type", "tipo", "refusal"),
+    [(WORK_RUC, "6", BOLETA, "BR-R08"), (DNI_BUYER, "1", "07", "BR-R07")],
+    ids=["wrong_tipo_for_flow", "no_flow_takes_tipo"],
+)
+async def test_an_inferred_tipo_is_asked_before_it_refuses(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    buyer: str,
+    buyer_type: str,
+    tipo: str,
+    refusal: str,
+) -> None:
+    """BR-R12: an inferred tipo is asked; [Sí] stores it as the sender's and the refusal applies."""
+    reading = _reading(
+        await _today(db_pool), buyer=buyer, buyer_type=buyer_type, tipo=tipo, tipo_flag="inferred"
+    )
+    cfg, profile_id, invoice_id = await _asked(db_pool, reading)
+
+    row, sent = await _sent(db_pool, profile_id, invoice_id)
+    assert row == ("CONFIRMING", "BR-R12")
+    assert sent[-1][0].startswith("¿Es ")
+    assert _titles(sent[-1][2]) == ["Sí", "Cambiar", "Cancelar"]
+
+    await _answer(db_pool, cfg, profile_id, invoice_id, "yes")
+
+    row, _ = await _sent(db_pool, profile_id, invoice_id)
+    async with db_pool.connection() as conn:
+        stored = await load_reading(conn, invoice_id)
+    assert row == ("CANCELLED", refusal)
+    assert stored is not None
+    assert stored.fields["tipo"].source == "user"
+
+
+async def test_change_on_an_inferred_tipo_asks_for_the_tipo(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-R12, BR-E09: [Cambiar] asks for the tipo."""
+    reading = _reading(await _today(db_pool), tipo=BOLETA, tipo_flag="inferred")
+    cfg, profile_id, invoice_id = await _asked(db_pool, reading)
+
+    await _answer(db_pool, cfg, profile_id, invoice_id, "change")
+
+    row, sent = await _sent(db_pool, profile_id, invoice_id)
+    assert row == ("CONFIRMING", "BR-R12")
+    assert [rule_id for _, rule_id, _ in sent] == ["BR-R12", "BR-E09"]
+    async with db_pool.connection() as conn:
+        assert await editing_field(conn, invoice_id) == "tipo"
+
+
+async def test_a_press_from_another_menu_of_the_tipo_question_is_stale(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-R12, BR-S02: [Sí] carrying another menu number changes nothing."""
+    reading = _reading(await _today(db_pool), tipo=BOLETA, tipo_flag="inferred")
+    cfg, profile_id, invoice_id = await _asked(db_pool, reading)
+
+    await _answer(db_pool, cfg, profile_id, invoice_id, "yes", other=True)
+
+    row, sent = await _sent(db_pool, profile_id, invoice_id)
+    assert row == ("CONFIRMING", "BR-R12")
+    assert sent[-1][1] == "BR-S02"
