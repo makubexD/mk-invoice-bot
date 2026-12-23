@@ -688,7 +688,8 @@ def _reconcile_month_done(
 ) -> int:
     """Run ``reconcile-month-done``: print four pass/fail counts, exit 0 only when all pass (R-9.16).
 
-    Exits 2 when ``--month`` is not ``YYYY-MM``, ``DATABASE_URL`` is not set or ``erp.yaml`` cannot be read.
+    Exits 2 when ``--month`` is not ``YYYY-MM``, ``DATABASE_URL`` is not set, ``erp.yaml`` cannot be
+    read or the database cannot be read; exit 1 means only that a check failed.
     """
     _month(parser, "--month", args.month)
     if settings.database_url is None:
@@ -698,9 +699,14 @@ def _reconcile_month_done(
     except (ValueError, OSError, yaml.YAMLError) as error:
         parser.error(f"erp.yaml cannot be read for the month check ({type(error).__name__})")
     account_firsts = {account.code: account.first for account in bank.active_accounts}
-    return asyncio.run(
-        _run_reconcile_month_done(settings.database_url, args.month, account_firsts=account_firsts, show=show)
-    )
+    try:
+        return asyncio.run(
+            _run_reconcile_month_done(
+                settings.database_url, args.month, account_firsts=account_firsts, show=show
+            )
+        )
+    except (psycopg.Error, psycopg_pool.PoolTimeout) as error:
+        parser.error(f"the month check could not read the database ({type(error).__name__})")
 
 
 async def _run_reconcile_month_done(

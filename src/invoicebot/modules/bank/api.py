@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import timedelta
 from decimal import Decimal
 from functools import partial
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -63,7 +63,7 @@ from invoicebot.modules.bank.texts_es import (
     STATEMENTS,
 )
 
-OPEN_ANSWERS = store.OPEN_ANSWERS
+OPEN_ANSWERS: Final = store.OPEN_ANSWERS
 
 __all__ = [
     "ACCOUNT_KEYS",

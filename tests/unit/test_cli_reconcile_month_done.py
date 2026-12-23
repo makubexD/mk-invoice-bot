@@ -1,4 +1,4 @@
-"""H-1222: the ``reconcile-month-done`` CLI: month and URL checks, output and exit code (R-9.16)."""
+"""R-9.16: the `reconcile-month-done` CLI: month and URL checks, output and exit code (brief H-1222)."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import psycopg
 import pytest
 
 import invoicebot.cli as cli
@@ -201,3 +202,22 @@ def test_reconcile_month_done_one_fail_returns_1(
         "totals: pass (0)",
         "compare_findings: pass (0)",
     ]
+
+
+def test_reconcile_month_done_database_error_exits_2(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """R-9.16: an unreadable database exits 2, not 1, so it is not read as 'month not done'."""
+    pool = _use(monkeypatch, ALL_PASS)
+
+    async def failing_open(wait: bool) -> None:
+        raise psycopg.OperationalError("synthetic")
+
+    monkeypatch.setattr(pool, "open", failing_open)
+    settings = Settings(database_url="postgresql://synthetic/db", config_path=EXAMPLE_CONFIG)
+
+    with pytest.raises(SystemExit) as exited:
+        cli.main(["reconcile-month-done", "--month", MONTH], settings=settings)
+
+    assert exited.value.code == 2
+    assert "could not read the database (OperationalError)" in capsys.readouterr().err

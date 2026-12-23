@@ -32,7 +32,7 @@ Month is `YYYY-MM`. Each line prints `<name>: pass|fail (<count>)`.
    A month with no filed statement fails once per expected active account (not count 1).
 4. `compare_findings`: rows of `reconcile_compare` with `month = <month>`. Pass at 0.
 
-Exit code: 0 when all four pass, 1 when any fails, 2 for a bad `--month` or no `DATABASE_URL`.
+Exit code: 0 when all four pass, 1 when any fails, 2 for a bad `--month`, no `DATABASE_URL`, an unreadable `erp.yaml` or `modules.bank`, or a database that cannot be read.
 
 ## Step 1: counting function `[worker]`
 

@@ -1,4 +1,4 @@
-"""Unit tests for ``render`` of the reconciliation month done check (R-9.16)."""
+"""R-9.16: `render` of the reconciliation month done check."""
 
 from invoicebot.ops.reconcile_month_done import Check, MonthDone, render
 

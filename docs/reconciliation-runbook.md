@@ -97,9 +97,9 @@ armado desde la base de datos) se escriben en paralelo.
 1. Un mes (`YYYY-MM`) está terminado cuando las cuatro líneas de abajo pasan. El comando es de solo lectura y
    necesita `DATABASE_URL`: `invoicebot reconcile-month-done --month 2026-10`.
 2. Imprime `nombre: pass (0)` o `nombre: fail (N)`, solo conteos (ni nombres, ni montos, ni ids). Código de salida 0
-   si las cuatro pasan, 1 si alguna falla, 2 si el mes está mal escrito o falta `DATABASE_URL`.
-3. `open_lines`: líneas del estado de cuenta sin fila del libro sobre las que el bot todavía pregunta (`later`, `gone`,
-   `expense` o `sale` sin fila); cuentan como abiertas. Una línea aparcada (`skip`) no falla.
+   si las cuatro pasan, 1 si alguna falla, 2 si el mes está mal escrito, falta `DATABASE_URL`, no se puede leer `erp.yaml` (o falta `modules.bank`) o la base de datos no responde.
+3. `open_lines`: líneas del estado de cuenta sin fila del libro y sin respuesta, o con respuesta `later`, `gone`,
+   `expense` o `sale` sin fila, aunque el estado aún no esté conciliado; cuentan como abiertas. Una línea aparcada (`skip`) no falla.
 4. `without_document`: líneas enlazadas a un gasto cuyo documento sigue en `missing`.
 5. `totals`: estados de cuenta del mes sin totales, cuyas líneas nunca se leyeron o fallaron al leerse, o cuyos totales
    no coinciden con la suma de sus líneas; suma además una falla por cada cuenta activa sin estado de cuenta archivado
