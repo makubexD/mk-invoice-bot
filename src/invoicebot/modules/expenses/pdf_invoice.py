@@ -70,7 +70,7 @@ _NOT_COMPETING: Final = re.compile(
 #: Folded words that mark a line as something else than the total, matched whole.
 _NOT_TOTAL: Final = re.compile(
     r"\b(?:op\.|gravad\w*|inafect\w*|exonerad\w*|gratuit\w*|igv\b|isc\b|detrac\w*|anticipo\w*"
-    r"|descuento\w*|percep\w*|retenc\w*|cuotas?\b|pendiente\b"
+    r"|descuento\w*|percep\w*|retenc\w*|cuota\b|pendiente\b"
     r"|retenid\w*|percibid\w*|detraid\w*|saldo\b|neto\b)"
 )
 #: The folded word ``igv``: a line with it competes when it holds a total word and a money.

@@ -973,3 +973,25 @@ def test_total_de_cuotas_count_line_does_not_compete_with_the_total() -> None:
     assert read_invoice(text, BUYER, TODAY) == PdfInvoice(
         doc="F001-9", kind="Factura", issuer=ISSUER, total=Decimal("118.00"), currency="PEN"
     )
+
+
+def test_total_de_cuotas_with_two_digit_count_does_not_compete() -> None:
+    """R-9.16: a two-digit installment count is no rival total either."""
+    text = (
+        f"FACTURA ELECTRONICA F001-9\nRUC {ISSUER}\nRUC {BUYER}\nImporte Total : S/ 118.00\n"
+        "Total de Cuotas : 12\nEsta es una representación impresa"
+    )
+
+    assert read_invoice(text, BUYER, TODAY) == PdfInvoice(
+        doc="F001-9", kind="Factura", issuer=ISSUER, total=Decimal("118.00"), currency="PEN"
+    )
+
+
+def test_total_label_sharing_a_line_with_cuotas_still_refuses_the_read() -> None:
+    """R-9.16: a total label line that also names cuotas is not skipped; the read stays refused."""
+    text = (
+        f"FACTURA F001-9\nRUC {ISSUER}\nRUC {BUYER}\nImporte Total : S/ 118.00   Cuotas: 1\n"
+        "Total a pagar : S/ 100.00"
+    )
+
+    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("total")
