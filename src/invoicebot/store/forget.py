@@ -59,6 +59,7 @@ _LOCK_INVOICE = """
     FOR UPDATE OF invoices
 """
 _LOCAL_PATHS = "SELECT local_path FROM files WHERE invoice_id = %s AND local_path IS NOT NULL ORDER BY id"
+_LOCK_JOBS = "SELECT COALESCE(lease_until > now(), false) FROM jobs WHERE invoice_id = %s FOR UPDATE"
 _RELEASE_KEY = "UPDATE invoices SET natural_key = NULL, updated_at = now() WHERE id = %s"
 
 
@@ -75,6 +76,15 @@ class ForgetTarget:
     paid: bool
     held: bool
     local_paths: tuple[str, ...]
+
+
+async def has_leased_job(conn: AsyncConnection[Any], invoice_id: int) -> bool:
+    """Lock the invoice's job rows and return whether a worker is running one of them.
+
+    While the caller's transaction lasts, no worker can claim the locked jobs.
+    """
+    cur = await conn.execute(_LOCK_JOBS, (invoice_id,))
+    return any(leased for (leased,) in await cur.fetchall())
 
 
 async def lock_target(conn: AsyncConnection[Any], invoice_id: int) -> ForgetTarget | None:

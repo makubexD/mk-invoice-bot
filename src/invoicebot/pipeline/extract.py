@@ -56,6 +56,7 @@ from invoicebot.pipeline.handlers import (
     MediaRejection,
     reject_media,
 )
+from invoicebot.pipeline.learning import keep_reading
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.questions import PRINTED_SOURCES, unreadable_buttons
 from invoicebot.pipeline.unreadable import RULE_UNREADABLE, unreadable_text
@@ -124,6 +125,8 @@ class ExtractInputs:
     owner_ruc: str
     #: Per profile id, the flows it may route to; a buyer match uses only their rules' RUCs (D225).
     flows_by_profile: Mapping[str, frozenset[str]]
+    #: Where each photo's read is kept (R-2.16); ``None`` keeps nothing.
+    data_dir: Path | None
 
 
 def flows_by_profile(profiles: Mapping[str, Profile]) -> dict[str, frozenset[str]]:
@@ -141,6 +144,17 @@ class _HelperResult(BaseModel):
     decoder: QrDecoder | None
     ocr: bool
     error: Literal["unreadable", "too_many_pages"] | None
+    passes: list[dict[str, Any]] = []
+    ms: int | None = None
+
+
+async def _keep_case(
+    data_dir: Path | None, invoice_id: int, kind: AttachmentKind, result: _HelperResult
+) -> None:
+    """Keep what the helper read from a photo; a PDF, or no ``data_dir``, keeps nothing (R-2.16)."""
+    if data_dir is None or kind != "photo":
+        return
+    await asyncio.to_thread(keep_reading, data_dir, invoice_id, result.model_dump())
 
 
 def make_extract_handler(
@@ -202,6 +216,8 @@ def make_extract_handler(
             )
             _log_outcome(job.invoice_id, None, RULE_UNREADABLE, started)
             return
+
+        await _keep_case(inputs.data_dir, job.invoice_id, kind, result)
 
         if result.error == TOO_MANY_PAGES:
             await reject_media(

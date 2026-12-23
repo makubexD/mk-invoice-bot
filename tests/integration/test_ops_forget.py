@@ -410,3 +410,57 @@ async def test_enviar_after_forgetting_a_held_invoice_is_stale(
             "SELECT payload_json->>'rule_id' FROM outbox WHERE invoice_id = %s", (invoice_id,)
         )
         assert await cur.fetchall() == [("BR-S02",)]
+
+
+def _keep_case_photo(data_dir: Path, invoice_id: int) -> Path:
+    """Write the invoice's kept photo, as the bot keeps it (R-2.16)."""
+    photo = data_dir / "learning" / str(invoice_id) / "photo.jpg"
+    photo.parent.mkdir(parents=True)
+    photo.write_bytes(b"x")
+    return photo
+
+
+async def test_purge_removes_only_the_invoices_learning_case(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-2.16: purge removes the invoice's kept case and leaves another invoice's photo."""
+    first, _, _ = await _seed(db_pool, tmp_path)
+    second, _, _ = await _seed(db_pool, tmp_path)
+    removed, kept = _keep_case_photo(tmp_path, first), _keep_case_photo(tmp_path, second)
+
+    lines = await forget(db_pool, tmp_path, FakeDrive(), ForgetRequest(first, False, True, True))
+
+    assert "files: removed 6" in lines
+    assert not removed.parent.exists()
+    assert kept.exists()
+
+
+async def test_apply_without_purge_keeps_the_learning_photo(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-2.16: apply without purge leaves the kept photo."""
+    invoice_id, _, _ = await _seed(db_pool, tmp_path)
+    photo = _keep_case_photo(tmp_path, invoice_id)
+
+    await forget(db_pool, tmp_path, FakeDrive(), ForgetRequest(invoice_id, False, False, True))
+
+    assert photo.exists()
+
+
+async def test_purge_is_refused_while_a_job_runs(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-2.16: a running job would write the kept files again, so --purge waits for it."""
+    invoice_id, _, _ = await _seed(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO jobs (invoice_id, step, lease_until) "
+            "VALUES (%s, 'extract', now() + interval '1 minute')",
+            (invoice_id,),
+        )
+
+    with pytest.raises(ForgetRefused, match="job running"):
+        await forget(db_pool, tmp_path, None, ForgetRequest(invoice_id, False, True, True))
+
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM jobs WHERE invoice_id = %s", (invoice_id,))

@@ -16,7 +16,9 @@ A text-layer PDF is parsed directly and its fields carry the
 ``pdf`` source; a PDF without enough text is rendered on page 1 and read as a photo (R-2.15).
 It writes exactly one JSON object to stdout: ``{"reading": {...} | null, "variant": ...,
 "decoder": ..., "ocr": bool, "error": null | "unreadable" | "too_many_pages"}``, where ``ocr``
-says whether Tesseract returned text. OpenCV, Tesseract, zxing and pypdfium2 live here and are
+says whether Tesseract returned text. A photo's result also holds ``"ms"``, the time of the whole
+read, and ``"passes"``, one entry per OCR read in order: ``{"psm", "size", "ms", "fields"}``, with no
+name the OCR read (R-2.16). OpenCV, Tesseract, zxing and pypdfium2 live here and are
 released when the process exits (D78). Nothing else is printed: stderr is discarded by the
 handler because it could carry decoded text (R-9.16). A rules file that cannot be read exits
 non-zero, so the caller raises and the queue retries. The process caps its own address space,
@@ -46,7 +48,7 @@ from pypdfium2 import PdfDocument
 
 from invoicebot.config.models import Ocr
 from invoicebot.extract.corroborate import corroborate
-from invoicebot.extract.fields import FULL_CONFIDENCE, REQUIRED, Reading, reading_to_json
+from invoicebot.extract.fields import FULL_CONFIDENCE, REQUIRED, Reading, reading_to_json, without_hints
 from invoicebot.extract.image import ImageUnreadable, crop_receipt, load_gray
 from invoicebot.extract.merge import best_of_reads, merge, qr_corroborated
 from invoicebot.extract.ocr import OcrText, binarize, deskew, preprocess, read_text
@@ -214,25 +216,32 @@ def _read_photo(
     review_threshold: float,
     igv_rates: Sequence[Decimal],
 ) -> dict[str, Any]:
-    """Read one photo from its bytes and return the helper result (R-2.1, R-2.13, D198)."""
+    """Read one photo from its bytes and return the helper result (R-2.1, R-2.13, D198).
+
+    The result also holds the passes and the time of the read (R-2.16).
+    """
     started = time.monotonic()
+    read_started = time.perf_counter()
+    passes: list[dict[str, Any]] = []
     try:
         gray = load_gray(data, max_px)
         hit = read_invoice_qr(gray)
         straight = deskew(gray)
         processed = binarize(straight)
     except (ImageUnreadable, cv2.error, MemoryError):
-        return _unreadable(ocr=False)
+        return {**_unreadable(ocr=False), "passes": passes, "ms": _elapsed_ms(read_started)}
+    first_started = time.perf_counter()
     try:
         text = read_text(processed, ocr_cfg)
         ocr_reading = None if text is None else parse_ocr(text, rules).reading
     except MemoryError:
         # OCR ran out of memory: keep any QR reading, as when OCR does not run (BR-E01).
         text, ocr_reading = None, None
+    passes.append(_pass_record(processed, None, first_started, ocr_reading))
     qr_reading = None if hit is None else with_url_trust(hit.reading, rules.qr_url_hosts)
     text, ocr_reading, source = _retries(
         _candidates(gray, straight),
-        partial(_read_candidate, ocr_cfg=ocr_cfg, rules=rules),
+        _recording(partial(_read_candidate, ocr_cfg=ocr_cfg, rules=rules), passes),
         started + ocr_cfg.timeout_s - STRIP_TIMEOUT_S,
         (text, ocr_reading, straight),
         qr_reading,
@@ -241,7 +250,22 @@ def _read_photo(
     if text is not None and ocr_reading is not None and ocr_reading.printed_url is None:
         ocr_reading = _with_url_strip(source, text, ocr_cfg, rules, ocr_reading)
     reading = corroborate(merge(ocr_reading, qr_reading), igv_rates)
-    return _payload(reading, hit, ocr_ran=text is not None)
+    payload = _payload(reading, hit, ocr_ran=text is not None)
+    return {**payload, "passes": passes, "ms": _elapsed_ms(read_started)}
+
+
+def _elapsed_ms(started: float) -> int:
+    """Return the milliseconds since the ``time.perf_counter`` value ``started``."""
+    return int((time.perf_counter() - started) * 1000)
+
+
+def _pass_record(
+    image: np.ndarray, psm: int | None, started: float, reading: Reading | None
+) -> dict[str, Any]:
+    """Return the record of one OCR read of ``image``, with no name the OCR read (R-2.16)."""
+    height, width = image.shape[:2]
+    fields = {} if reading is None else reading_to_json(without_hints(reading))["fields"]
+    return {"psm": psm, "size": [width, height], "ms": _elapsed_ms(started), "fields": fields}
 
 
 def _missing_count(ocr: Reading | None, qr: Reading | None) -> int:
@@ -355,6 +379,18 @@ def _read_candidate(
 
 #: Reads an image within the given seconds and PSM: ``_read_candidate`` bound to its config.
 _CandidateReader = Callable[[np.ndarray, float, int | None], tuple[OcrText | None, Reading | None] | None]
+
+
+def _recording(read_image: _CandidateReader, passes: list[dict[str, Any]]) -> _CandidateReader:
+    """Return ``read_image`` adding the record of each read to ``passes`` (R-2.16)."""
+
+    def read(image: np.ndarray, left: float, psm: int | None) -> tuple[OcrText | None, Reading | None] | None:
+        started = time.perf_counter()
+        result = read_image(image, left, psm)
+        passes.append(_pass_record(image, psm, started, None if result is None else result[1]))
+        return result
+
+    return read
 
 
 def _left(deadline: float) -> float:

@@ -201,7 +201,10 @@ def test_helper_load_gray_memory_error_reports_unreadable_and_exits_zero(
     exit_code = helper.main(_argv())
 
     assert exit_code == 0
-    assert json.loads(capsys.readouterr().out) == helper._unreadable(ocr=False)
+    payload = json.loads(capsys.readouterr().out)
+    assert payload.pop("passes") == []
+    assert payload.pop("ms") >= 0
+    assert payload == helper._unreadable(ocr=False)
 
 
 def test_helper_read_text_memory_error_reports_unreadable_and_exits_zero(
@@ -220,7 +223,10 @@ def test_helper_read_text_memory_error_reports_unreadable_and_exits_zero(
     exit_code = helper.main(_argv())
 
     assert exit_code == 0
-    assert json.loads(capsys.readouterr().out) == helper._unreadable(ocr=False)
+    payload = json.loads(capsys.readouterr().out)
+    assert payload.pop("passes")
+    assert payload.pop("ms") >= 0
+    assert payload == helper._unreadable(ocr=False)
 
 
 def test_helper_read_text_memory_error_keeps_the_qr_reading(

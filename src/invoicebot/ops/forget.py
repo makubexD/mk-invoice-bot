@@ -5,15 +5,26 @@ import os
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
+
+from psycopg import AsyncConnection
 
 from invoicebot.pipeline.captcha import CAPTCHA_DIRECTORY
 from invoicebot.pipeline.chat_docs import DOCS_DIRECTORY
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
+from invoicebot.pipeline.learning import LEARNING_DIRECTORY
 from invoicebot.sinks.base import Drive
 from invoicebot.sinks.mailer import MAIL_DIRECTORY
 from invoicebot.states import BATCHED, TERMINAL
 from invoicebot.store.db import Pool
-from invoicebot.store.forget import ForgetTarget, cancel_held, lock_target, purge, release_key
+from invoicebot.store.forget import (
+    ForgetTarget,
+    cancel_held,
+    has_leased_job,
+    lock_target,
+    purge,
+    release_key,
+)
 from invoicebot.store.resends import drop_resend
 
 #: The dry-run line for an invoice whose mail waits for [Enviar] (D204).
@@ -68,8 +79,9 @@ class _Scan:
 async def _read_and_check(pool: Pool, request: ForgetRequest) -> ForgetTarget:
     """Read the invoice (locking it only for this transaction) and check it may be forgotten."""
     async with pool.connection() as conn, conn.transaction():
-        target = await lock_target(conn, request.invoice_id)
-    return _require_forgettable(target, request)
+        target = _require_forgettable(await lock_target(conn, request.invoice_id), request)
+        await _require_no_running_job(conn, request)
+    return target
 
 
 def _require_forgettable(target: ForgetTarget | None, request: ForgetRequest) -> ForgetTarget:
@@ -91,6 +103,12 @@ def _require_forgettable(target: ForgetTarget | None, request: ForgetRequest) ->
             "(release the key without --purge)"
         )
     return target
+
+
+async def _require_no_running_job(conn: AsyncConnection[Any], request: ForgetRequest) -> None:
+    """Refuse a purge while a job runs: a download or extract would write the files again."""
+    if request.purge and await has_leased_job(conn, request.invoice_id):
+        raise ForgetRefused(f"invoice {request.invoice_id} has a job running; try again in a few minutes")
 
 
 def _check_drive(target: ForgetTarget, drive: Drive | None, request: ForgetRequest) -> None:
@@ -128,6 +146,7 @@ def _plan_files(data_dir: Path, target: ForgetTarget) -> _Files:
         data_dir / MAIL_DIRECTORY / str(target.invoice_id),
         data_dir / MAIL_DIRECTORY / f"{target.invoice_id}.eml",
         data_dir / DOCS_DIRECTORY / str(target.invoice_id),
+        data_dir / LEARNING_DIRECTORY / str(target.invoice_id),
     )
     candidates = [data_dir / p for p in target.local_paths]
     derived = tuple(p for p in derived_candidates if _is_inside(data_dir, p))
@@ -221,6 +240,7 @@ async def _finish(pool: Pool, data_dir: Path, request: ForgetRequest, drive_line
     async with pool.connection() as conn, conn.transaction():
         try:
             target = _require_forgettable(await lock_target(conn, request.invoice_id), request)
+            await _require_no_running_job(conn, request)
         except ForgetRefused as error:
             raise ForgetRefused(str(error), done=done) from error
         lines = [drive_line]

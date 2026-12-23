@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import time
 from collections.abc import Callable
@@ -868,3 +869,54 @@ def test_pdf_qr_url_host_decides_whether_the_qr_beats_the_text_layer(
 
     serie = payload["reading"]["fields"]["serie"]
     assert (serie["value"], serie["flag"]) == (value, flag)
+
+
+def test_passes_hold_the_one_read_of_a_complete_first_read(
+    monkeypatch: pytest.MonkeyPatch, rules: ParsingRules
+) -> None:
+    """R-2.16: a complete first read reports one pass with the fields read and its time."""
+    _fake_ocr(monkeypatch, _reading_with(FULL_FIELDS))
+
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
+
+    [only] = payload["passes"]
+    assert only["fields"] == payload["reading"]["fields"]
+    assert isinstance(only["ms"], int)
+    assert isinstance(payload["ms"], int)
+
+
+def test_passes_hold_every_retry_with_its_psm(monkeypatch: pytest.MonkeyPatch, rules: ParsingRules) -> None:
+    """R-2.16: five empty reads then a full one report six passes in order."""
+    _Spy(monkeypatch, [*[_reading_with({})] * 5, _reading_with(FULL_FIELDS)], crop_shape=SMALL)
+
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
+
+    assert [entry["psm"] for entry in payload["passes"]] == [None, None, None, 6, None, None]
+    assert payload["passes"][2]["size"] == [UPSCALED[1], UPSCALED[0]]
+
+
+def test_passes_hold_no_name_the_ocr_read(monkeypatch: pytest.MonkeyPatch, rules: ParsingRules) -> None:
+    """R-2.16: the issuer and buyer names OCR read are not in the passes."""
+    hints = {
+        name: Field(value=f"synthetic {name}", source="ocr", confidence=0.9)
+        for name in ("nombre_emisor", "nombre_adq")
+    }
+    _fake_ocr(monkeypatch, _reading_with({**FULL_FIELDS, **hints}))
+
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
+
+    assert "synthetic nombre" not in json.dumps(payload["passes"])
+
+
+def test_passes_are_not_reported_for_a_pdf(monkeypatch: pytest.MonkeyPatch, rules: ParsingRules) -> None:
+    """R-2.16: a PDF result has no passes."""
+    _fake_qr(monkeypatch)
+
+    def unreadable(_data: bytes, _max_pages: int) -> Any:
+        raise ValueError("synthetic")
+
+    monkeypatch.setattr(helper, "open_pdf", unreadable)
+    options = helper._parse_arguments([*_tuning_argv("0.8", "0.18"), "pdf", "5", "40"])
+    assert options is not None
+
+    assert "passes" not in helper._read_invoice(b"%PDF-", options)

@@ -68,6 +68,10 @@ sends the issuer's RUC, type, series, number, issue date and total, nothing else
 used-up quota or a refused token alerts the admins (BR-O12). Mailbox filing, purchases and ERP receipt users do not
 check yet.
 
+**Kept cases (R-2.16, D245).** Every downloaded photo of every flow and user is copied to
+`<data_dir>/learning/<invoice id>/`, and the extract step adds a record of the reading. Delivery and housekeeping
+leave them; `invoice forget --purge` and a data reset remove them. They never leave the host.
+
 **Switches.** There is no per-flow enable flag. A flow is live when it is under `flows:` in `config/example.yaml`
 (shape in `src/invoicebot/config/models.py`, `flows.<name>`), a rule in `routing.rules` points at it, and the
 sender's `profiles.<p>.flows` lists it. Which files a flow needs is the per-flow key `required_docs`. The owner's
