@@ -22,9 +22,11 @@ from typing import Any, Final
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.extract.confirm import without_sunat
 from invoicebot.extract.fields import (
     DNI_DOCUMENT_TYPE,
     FULL_CONFIDENCE,
+    REQUIRED,
     RUC_DOCUMENT_TYPE,
     Field,
     Reading,
@@ -73,6 +75,7 @@ from invoicebot.store import captchas
 from invoicebot.store.flow_b import load_flow_data, merge_flow_data
 from invoicebot.store.invoices import (
     clear_editing,
+    clear_sunat_status,
     get_state_rule,
     get_waiting,
     load_reading,
@@ -307,6 +310,9 @@ async def apply_fields(
         return invoice_id
     stored = await load_reading(conn, invoice_id)
     reading = _edited_reading(stored, fields)
+    if _changes_asked(stored, fields):
+        reading = without_sunat(reading)
+        await clear_sunat_status(conn, invoice_id)
     await save_reading(conn, invoice_id, reading)
     if state != EXTRACT_FAILED and _unchanged(stored, fields):
         await clear_editing(conn, invoice_id)
@@ -404,6 +410,11 @@ async def _state_of(conn: AsyncConnection[Any], invoice_id: int) -> str:
     if current is None:
         raise RuntimeError(f"invoice {invoice_id} does not exist")
     return current[0]
+
+
+def _changes_asked(reading: Reading | None, fields: Mapping[str, str]) -> bool:
+    """Return whether an edit gives a value SUNAT is asked about a different one (D244)."""
+    return not _unchanged(reading, {name: value for name, value in fields.items() if name in REQUIRED})
 
 
 def _unchanged(reading: Reading | None, fields: Mapping[str, str]) -> bool:

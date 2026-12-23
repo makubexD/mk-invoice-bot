@@ -17,9 +17,11 @@ from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.app import _validation_handlers
+from invoicebot.channels.base import InboundMessage
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, ValidezApi
 from invoicebot.extract.fields import Field, Reading
+from invoicebot.pipeline.edits import Edits, apply_fields
 from invoicebot.pipeline.steps import SUNAT_RECHECK_STEP
 from invoicebot.pipeline.sunat_recheck import _read, _record, make_sunat_recheck_handler
 from invoicebot.pipeline.validate import VALIDATE_STEP
@@ -741,6 +743,27 @@ async def test_apiperu_recheck_of_a_receipt_that_no_longer_qualifies_makes_no_ca
     """D243: an edit to a DNI buyer ends the recheck."""
     received = await _received(db_pool, 0)
     await received.save(num_doc_adq="00000001")
+
+    await received.drain()
+
+    assert received.validator.calls == 1
+
+
+async def test_apiperu_old_recheck_makes_no_call_while_an_edit_waits_for_an_answer(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-4.4: an edited receipt not yet validated is not asked by the old job."""
+    received = await _received(db_pool, 0)
+    msg = InboundMessage(
+        channel="whatsapp",
+        external_id=uuid4().hex,
+        profile_id=received.profile_id,
+        sender_role="owner",
+        received_at=datetime.now(UTC),
+    )
+    async with db_pool.connection() as conn, conn.transaction():
+        await apply_fields(conn, msg, received.invoice_id, Edits({"serie": "F002"}, ()), key_downloads=False)
+        await set_state(conn, received.invoice_id, "CONFIRMING", rule_id="BR-E03")
 
     await received.drain()
 

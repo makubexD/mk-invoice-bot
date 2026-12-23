@@ -21,8 +21,10 @@ from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, ValidezApi
 from invoicebot.extract.confirm import confirmed_by_sunat
 from invoicebot.extract.fields import Field, Reading
+from invoicebot.pipeline.edits import Edits, apply_fields
 from invoicebot.pipeline.intake import handle_inbound
 from invoicebot.pipeline.questions import INVALID_OK_ACTION
+from invoicebot.pipeline.summary import sources_desc
 from invoicebot.pipeline.summary_post import SUMMARY_KEY, post_summary, save_summary_inputs
 from invoicebot.pipeline.validate import VALIDATE_STEP, make_validate_handler
 from invoicebot.queue.jobs import Job
@@ -890,3 +892,59 @@ async def test_apiperu_is_not_asked_while_the_validez_api_is_on(
     await _check(db_pool, checked, validator, secrets=_secrets(), transport=_sunat_handler(1))
 
     assert validator.asked == []
+
+
+async def _edit(pool: AsyncConnectionPool[AsyncConnection[Any]], checked: _Checked, **fields: str) -> None:
+    """Apply the sender's edit of ``fields``, as a typed correction does."""
+    msg = InboundMessage(
+        channel="whatsapp",
+        external_id=uuid4().hex,
+        profile_id=checked.profile_id,
+        sender_role="owner",
+        received_at=datetime.now(UTC),
+    )
+    async with pool.connection() as conn, conn.transaction():
+        await apply_fields(conn, msg, checked.invoice_id, Edits(fields, ()), key_downloads=False)
+
+
+async def _revalidate(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], checked: _Checked, validator: _Apiperu
+) -> None:
+    """Run the validate step again, as after the edit is routed."""
+    async with pool.connection() as conn, conn.transaction():
+        await set_state(conn, checked.invoice_id, "VALIDATING", rule_id="BR-R02")
+    await _check(pool, checked, validator)
+
+
+@pytest.mark.parametrize("later", [0, None])
+async def test_apiperu_confirmation_is_dropped_when_an_edit_changes_an_asked_value(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], later: int | None
+) -> None:
+    """R-4.4, D244: nothing stays credited to SUNAT that it did not confirm."""
+    checked = await _to_check(db_pool)
+    await _check(db_pool, checked, _Apiperu(1))
+    await _edit(db_pool, checked, total="59.90")
+
+    await _revalidate(db_pool, checked, _Apiperu(later))
+
+    stored = await _stored(db_pool, checked.invoice_id)
+    assert "SUNAT" not in sources_desc(stored)
+    assert stored.fields["serie"].flag == "conflict"
+    async with db_pool.connection() as conn:
+        assert (await _sunat_json(conn, checked.invoice_id))["estado_cp"] == later
+
+
+async def test_apiperu_is_not_asked_again_after_an_edit_to_another_value(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-4.4: the confirmed answer is reused while the six values stay."""
+    checked = await _to_check(db_pool)
+    await _check(db_pool, checked, _Apiperu(1))
+    await _edit(db_pool, checked, num_doc_adq=checked.cfg.owner.ruc)
+    validator = _Apiperu(0)
+
+    await _revalidate(db_pool, checked, validator)
+
+    assert validator.asked == []
+    async with db_pool.connection() as conn:
+        assert (await _sunat_json(conn, checked.invoice_id))["estado_cp"] == 1

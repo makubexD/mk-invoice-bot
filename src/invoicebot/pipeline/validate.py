@@ -30,7 +30,7 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import Button
 from invoicebot.config.models import Config
 from invoicebot.extract.confirm import confirmed_by_sunat
-from invoicebot.extract.fields import Reading
+from invoicebot.extract.fields import REQUIRED, Reading
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.questions import invalid_question
 from invoicebot.pipeline.steps import FETCH_PROGRESS_STEP, FETCH_STEP, SUNAT_RECHECK_STEP
@@ -53,6 +53,7 @@ from invoicebot.store.invoices import (
     set_state,
     set_sunat_status,
     start_fetch_round,
+    stored_sunat_status,
 )
 from invoicebot.store.padron import PadronRow, lookup
 from invoicebot.sunat.token import SunatUnavailable, forget, token
@@ -213,10 +214,12 @@ def qualifies(reading: Reading, cfg: Config) -> bool:
 async def _check(pool: Pool, validator: Validator, cfg: Config, inputs: _Inputs) -> None:
     """Ask ``validator`` with no connection held, then store its answer and move on (R-4.4).
 
-    No answer stores a null status, adds no SUNAT line and schedules nothing. Nothing is
-    written when the reading changed during the call: the edit's own job owns it.
+    A receipt whose six values are still the confirmed ones reuses the stored answer, so
+    an edit to anything else costs no call. No answer stores a null status, adds no SUNAT
+    line and schedules nothing. Nothing is written when the reading changed during the
+    call, which no edit can do while the invoice is ``VALIDATING``.
     """
-    status = await validator.check(inputs.reading)
+    status = await _confirmed_before(pool, inputs) or await validator.check(inputs.reading)
     async with pool.connection() as conn, conn.transaction():
         # The first write locks the invoice's row, so no edit can land after the comparison.
         await set_sunat_status(conn, inputs.invoice_id, status, rechecks=0)
@@ -228,6 +231,16 @@ async def _check(pool: Pool, validator: Validator, cfg: Config, inputs: _Inputs)
         if confirms(status.estado_cp):
             await save_reading(conn, inputs.invoice_id, confirmed_by_sunat(inputs.reading))
         await _apply(conn, inputs, cfg, decide(status, inputs.padron))
+
+
+async def _confirmed_before(pool: Pool, inputs: _Inputs) -> CpStatus | None:
+    """Return the stored answer when it still confirms this reading, else None (R-4.4)."""
+    reading = inputs.reading
+    if any(reading.value(name) is None or reading.fields[name].source != "sunat" for name in REQUIRED):
+        return None
+    async with pool.connection() as conn:
+        status = await stored_sunat_status(conn, inputs.invoice_id)
+    return status if status is not None and confirms(status.estado_cp) else None
 
 
 async def _routed_off(conn: AsyncConnection[Any], inputs: _Inputs, cfg: Config) -> None:

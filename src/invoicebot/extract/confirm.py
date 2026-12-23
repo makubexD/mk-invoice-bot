@@ -40,6 +40,20 @@ def confirmed_by_sunat(reading: Reading) -> Reading:
     return replace(reading, fields=fields)
 
 
+def without_sunat(reading: Reading) -> Reading:
+    """Return ``reading`` with no field still credited to SUNAT (R-4.4, D244).
+
+    For an edit that changes a value SUNAT was asked about: the document it found is no
+    longer this one. The reader that first gave each value is gone, so each reads as
+    printed text flagged ``conflict``, which the review line names.
+    """
+    fields = {
+        name: replace(field, source="ocr", flag=CONFLICT) if field.source == "sunat" else field
+        for name, field in reading.fields.items()
+    }
+    return replace(reading, fields=fields)
+
+
 def confirmed_names(before: Reading, after: Reading) -> tuple[str, ...]:
     """Return the names the XML confirmed or filled, in ``after`` order (D202, BR-F16).
 
