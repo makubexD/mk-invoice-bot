@@ -102,6 +102,7 @@ from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, LearnedPortals, P
 from invoicebot.fetchers.portal_probe import DEFAULT_PROBE_COMMAND, PortalProber
 from invoicebot.fetchers.qr_url import QR_URL_FETCHER, QrUrlFetcher, allowed_hosts
 from invoicebot.fetchers.sunat_sol import SECRETS, SOL_HELPER_COMMAND, SunatSolFetcher
+from invoicebot.filetext import HelperReader
 from invoicebot.github.app_token import GitHubApp, GitHubTokenError
 from invoicebot.github.transport import GitHubHooks, TokenSource, make_github_transport
 from invoicebot.google_scopes import erp_google_scopes
@@ -2140,6 +2141,7 @@ def _fetcher_builders(
         cfg.retrieval.portal_timeout_s,
         learned=shared.learned,
         helper_command=browser_command(shared.prefixes, DEFAULT_HELPER_COMMAND),
+        reader=HelperReader(cfg.extraction, cfg.limits.media, shared.prefixes.image, HEAVY),
     )
     qr_url = QrUrlFetcher(
         guarded_http,

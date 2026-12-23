@@ -17,6 +17,7 @@ from invoicebot.config.models import Brand, MediaMaxBytes, Portal, PortalCaptcha
 from invoicebot.fetchers.base import FetchInvoice, FetchReason
 from invoicebot.fetchers.browser.protocol import CaptchaForm
 from invoicebot.fetchers.portal import LearnedPortals, NoLearnedPortals, PortalFetcher, _starts_as_png
+from invoicebot.kernel.files import FileReader, FileText, MediaFile
 
 # From tests/synthetic_rucs.txt; the other two have a deliberately wrong check digit.
 SYNTHETIC_RUC = "20000000001"
@@ -252,7 +253,7 @@ def _directory() -> StoreDirectory:
     )
 
 
-def _invoice(ruc: str = SYNTHETIC_RUC) -> FetchInvoice:
+def _invoice(ruc: str = SYNTHETIC_RUC, *, xml_required: bool = True) -> FetchInvoice:
     """Return the invoice the fake helper's XML matches."""
     return FetchInvoice(
         ruc_emisor=ruc,
@@ -261,7 +262,21 @@ def _invoice(ruc: str = SYNTHETIC_RUC) -> FetchInvoice:
         numero=NUMERO,
         fecha=FECHA,
         total=TOTAL,
+        xml_required=xml_required,
     )
+
+
+class _FakeReader:
+    """A ``FileReader`` at the port: returns one fixed text for every file it reads."""
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+        self.files: list[MediaFile] = []
+
+    async def read(self, file: MediaFile) -> FileText:
+        """Return the fixed text, recording the file read."""
+        self.files.append(file)
+        return FileText(self._text)
 
 
 class _FakeLearned:
@@ -280,6 +295,13 @@ def _learned_portal(url: str = "https://learned.example/", captcha: str | Portal
     return Portal(key="learned", adapter="generic_form", url=url, status="active", captcha=captcha)
 
 
+def _script(tmp_path: Path) -> Path:
+    """Write the fake helper script under ``tmp_path`` and return its path."""
+    script = tmp_path / "helper.py"
+    script.write_text(HELPER_SCRIPT, encoding="utf-8")
+    return script
+
+
 def _fetcher(
     tmp_path: Path,
     mode: str,
@@ -290,14 +312,24 @@ def _fetcher(
     learned: LearnedPortals | None = None,
 ) -> PortalFetcher:
     """Return a fetcher whose helper is the fake script in its ``mode``."""
-    script = tmp_path / "helper.py"
-    script.write_text(HELPER_SCRIPT, encoding="utf-8")
     return PortalFetcher(
         _directory(),
         max_bytes,
         helper_timeout_s,
         learned=learned or NoLearnedPortals(),
-        helper_command=(sys.executable, str(script), mode, *extra_args),
+        helper_command=(sys.executable, str(_script(tmp_path)), mode, *extra_args),
+    )
+
+
+def _pdf_fetcher(tmp_path: Path, mode: str, reader: FileReader) -> PortalFetcher:
+    """Return a fetcher with the fake helper in ``mode`` and a file ``reader``."""
+    return PortalFetcher(
+        _directory(),
+        MEDIA_MAX_BYTES,
+        HELPER_TIMEOUT_S,
+        learned=NoLearnedPortals(),
+        helper_command=(sys.executable, str(_script(tmp_path)), mode),
+        reader=reader,
     )
 
 
@@ -327,6 +359,60 @@ async def test_fetch_pdf_only_is_missing_docs_and_removes_the_pdf(tmp_path: Path
     out_dir = tmp_path / OUT_DIR_NAME
 
     result = await _fetcher(tmp_path, "pdf_only").fetch(_invoice(), out_dir)
+
+    assert result.reason is FetchReason.MISSING_DOCS
+    assert result.files == ()
+    assert list(out_dir.iterdir()) == []
+
+
+async def test_fetch_pdf_only_naming_invoice_without_xml_required_is_ok(tmp_path: Path) -> None:
+    """R-5.6: with XML not required, a PDF whose text names the invoice is ok with one pdf file."""
+    out_dir = tmp_path / OUT_DIR_NAME
+    reader = _FakeReader(f"{SERIE}-{NUMERO}")
+
+    result = await _pdf_fetcher(tmp_path, "pdf_only", reader).fetch(_invoice(xml_required=False), out_dir)
+
+    assert result.reason is FetchReason.OK
+    assert result.portal_key == "synthetic"
+    assert [file.kind for file in result.files] == ["pdf"]
+    pdf = result.files[0]
+    content = (out_dir / PDF_NAME).read_bytes()
+    assert pdf.path == out_dir / PDF_NAME
+    assert pdf.size == len(content)
+    assert pdf.sha256 == hashlib.sha256(content).hexdigest()
+    assert [file.data for file in reader.files] == [content]
+
+
+async def test_fetch_pdf_only_naming_another_invoice_is_missing_docs(tmp_path: Path) -> None:
+    """R-5.6: with XML not required, a PDF naming another invoice is missing_docs and removed."""
+    out_dir = tmp_path / OUT_DIR_NAME
+    reader = _FakeReader(f"{SERIE}-{OTHER_NUMERO}")
+
+    result = await _pdf_fetcher(tmp_path, "pdf_only", reader).fetch(_invoice(xml_required=False), out_dir)
+
+    assert result.reason is FetchReason.MISSING_DOCS
+    assert result.files == ()
+    assert list(out_dir.iterdir()) == []
+
+
+async def test_fetch_xml_mismatch_without_xml_required_is_still_xml_mismatch(tmp_path: Path) -> None:
+    """R-5.6: with XML not required, an XML present and mismatching is still xml_mismatch."""
+    out_dir = tmp_path / OUT_DIR_NAME
+    reader = _FakeReader(f"{SERIE}-{NUMERO}")
+
+    result = await _pdf_fetcher(tmp_path, "other", reader).fetch(_invoice(xml_required=False), out_dir)
+
+    assert result.reason is FetchReason.XML_MISMATCH
+    assert result.files == ()
+    assert list(out_dir.iterdir()) == []
+
+
+async def test_fetch_pdf_only_with_xml_required_is_still_missing_docs(tmp_path: Path) -> None:
+    """R-5.6: with XML required, a PDF alone naming the invoice is still missing_docs."""
+    out_dir = tmp_path / OUT_DIR_NAME
+    reader = _FakeReader(f"{SERIE}-{NUMERO}")
+
+    result = await _pdf_fetcher(tmp_path, "pdf_only", reader).fetch(_invoice(), out_dir)
 
     assert result.reason is FetchReason.MISSING_DOCS
     assert result.files == ()
