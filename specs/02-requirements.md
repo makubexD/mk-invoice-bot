@@ -111,7 +111,7 @@ Priority: **M** = must, in the MVP; **S** = should, in v1; **C** = could (later)
   - `3` (authorized, only for some CPE types) → continue with a note (BR-V05);
   - `4` (not authorized) → ask whether to continue (BR-V06).
 - **R-4.3 (M)** THE SYSTEM SHALL cache the OAuth token until 60 s before it expires.
-- **R-4.4 (S)** WHEN the apiperu check is on and the validez API is off, THE SYSTEM SHALL ask SUNAT through apiperu, at validation, about every receipt issued to the company and not by it (D243, D244). A found receipt (codes 1 and 3) confirms its issuer, type, series, number, date and total (`source=sunat`); codes 0, 2, 3 and 4 act as R-4.2 says. No answer at validation changes nothing and is not BR-V04; no answer on a BR-V01 re-check counts as one of the three and the next waits 24 hours. An edit that changes one of the six values drops the answer and the "SUNAT" mark; while the six stay confirmed, the stored answer is reused without a call.
+- **R-4.4 (S)** WHEN the apiperu check is on and the validez API is off, THE SYSTEM SHALL ask SUNAT through apiperu, at validation, about every receipt issued to the company and not by it (D243, D244). A found receipt (codes 1 and 3) confirms its issuer, type, series, number, date and total (`source=sunat`); codes 0, 2, 3 and 4 act as R-4.2 says. No answer at validation changes nothing and is not BR-V04; no answer on a BR-V01 re-check counts as one of the three and the next waits 24 hours. An edit that changes one of the six values drops the answer and the "SUNAT" mark; while the six stay confirmed, the stored answer is reused without a call (an XML that confirms them, or the same value typed again, ends the reuse and the next validation calls again).
 
 ## R-5 · Document retrieval (PDF/XML)
 
