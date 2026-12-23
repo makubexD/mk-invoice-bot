@@ -95,9 +95,9 @@ class Company:
     today: date
 
 
-def company_today(ruc: str, tz: ZoneInfo) -> Company | None:
-    """Return the company as of today in ``tz``, or None when its RUC is not known."""
-    return Company(ruc, datetime.now(tz).date()) if ruc else None
+def company_on(ruc: str, now: datetime, tz: ZoneInfo) -> Company | None:
+    """Return the company as of ``now``'s day in ``tz``, or None when its RUC is not known."""
+    return Company(ruc, now.astimezone(tz).date()) if ruc else None
 
 
 @dataclass(frozen=True)

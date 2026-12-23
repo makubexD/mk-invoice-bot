@@ -454,7 +454,7 @@ async def file_mail(  # noqa: PLR0913  # the same shape as file_document (R-G24)
     await expenses.lock_for_naming(conn, expense_id)
     expense = await _require_change(conn, areas, person, expense_id)
     taken, skipped = mail_filing.accepted(files)
-    company = candidates.company_today(env.company_ruc, env.tz)
+    company = candidates.company_on(env.company_ruc, now, env.tz)
     invoice = await mail_filing.invoice_in(conn, expense, taken, env.reader, company) if as_invoice else None
     if invoice is not None:
         taken.sort(key=lambda file: file.data != invoice.pdf)  # first, so its folder is not a pending one

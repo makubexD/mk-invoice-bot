@@ -102,7 +102,7 @@ async def run(env: ExpensesEnv, task: TaskContext) -> bool:
         by_ruc.setdefault(expense.ruc, []).append(expense)
     for ruc, group in by_ruc.items():
         async with env.search_lock:
-            mail = await _from_mail(env, ruc, min(expense.since(env) for expense in group))
+            mail = await _from_mail(env, ruc, min(expense.since(env) for expense in group), task.now())
             complete = complete and mail is not None
             for expense in group:
                 try:
@@ -128,7 +128,7 @@ async def _waiting(task: TaskContext, only: int | None = None) -> list[_Waiting]
         return await cur.fetchall()
 
 
-async def _from_mail(env: ExpensesEnv, ruc: str, since: date) -> list[Mailed] | None:
+async def _from_mail(env: ExpensesEnv, ruc: str, since: date, now: datetime) -> list[Mailed] | None:
     """Return what the mailbox holds for ``ruc``, or None when it could not be read."""
     if env.mail is None:
         return []
@@ -142,7 +142,7 @@ async def _from_mail(env: ExpensesEnv, ruc: str, since: date) -> list[Mailed] | 
         )
         return None
     return await candidates.mailed(
-        messages, env.reader, ruc, candidates.company_today(env.company_ruc, env.tz)
+        messages, env.reader, ruc, candidates.company_on(env.company_ruc, now, env.tz)
     )
 
 
@@ -176,7 +176,7 @@ async def _again(
     The last value tells that the mailbox could not be read, so what is missing may still be there.
     """
     for expense in await _waiting(task, expense_id):
-        mail = await _from_mail(env, expense.ruc, expense.since(env))
+        mail = await _from_mail(env, expense.ruc, expense.since(env), task.now())
         return expense, await _found(env, task, expense, mail or []), mail is None
     return None, [], False
 
