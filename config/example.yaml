@@ -146,7 +146,7 @@ flows:
       provider: gmail                   # gmail | graph; prefer a dedicated invoice mailbox (R-6.5)
       account: invoices_a               # the mailbox the fetcher searches (D98)
       retry_schedule: ["5m", "1h", "6h", "24h"]   # scheduled jobs; after the last one, next fetcher
-    required_docs: [pdf]                # D142: xml is kept when it comes
+    required_docs: [pdf]                # D142, D242: a fetched xml is not kept
     manual_uploads: [pdf, xml]          # what a sender may upload by hand, in preference order (R-1.5, D66)
     chat_documents: [pdf]               # D206: kept files [📎 Ver documentos] posts in chat
     deliver_without_docs: false         # true => deliver now, attach docs later (R-5.9)
