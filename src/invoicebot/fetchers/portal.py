@@ -10,6 +10,7 @@ downloaded files.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import os
@@ -38,7 +39,9 @@ from invoicebot.fetchers.browser.protocol import (
     HelperOutput,
     HelperRequest,
 )
+from invoicebot.fetchers.pdf_match import names_invoice
 from invoicebot.helper import run_helper
+from invoicebot.kernel.files import FileReader
 from invoicebot.net.site import is_approved_host
 from invoicebot.sandbox import check_no_parent_dir
 
@@ -85,12 +88,14 @@ class PortalFetcher:
         *,
         learned: LearnedPortals,
         helper_command: Sequence[str] = DEFAULT_HELPER_COMMAND,
+        reader: FileReader | None = None,
     ) -> None:
         self._directory = directory
         self._learned = learned
         self._max_bytes = max_bytes
         self._helper_timeout_s = helper_timeout_s
         self._helper_command = helper_command
+        self._reader = reader
 
     async def fetch(self, invoice: FetchInvoice, out_dir: Path) -> FetchResult:
         """Fetch ``invoice`` from its store's portal and report why (R-5.6, S10.2)."""
@@ -114,6 +119,12 @@ class PortalFetcher:
             return output
         if output.captcha is not None:
             return _asked_result(output.captcha, out_dir, self._max_bytes, portal)
+        if self._reader is not None and not invoice.xml_required:
+            accepted = await _pdf_only_result(
+                output, out_dir, invoice, self._max_bytes, portal.key, self._reader
+            )
+            if accepted is not None:
+                return accepted
         return result_from(output, out_dir, invoice, self._max_bytes, portal.key)
 
     async def _portal_for(self, ruc: str) -> Portal | FetchResult:
@@ -307,11 +318,54 @@ def result_from(
     if reason is not FetchReason.OK:
         delete_inside(output.files, root)
         return FetchResult(reason, (), key)
-    files = tuple(
-        FetchedFile(file.kind, file.path, file.path.stat().st_size, digests[file.path])
-        for file in output.files
+    return _ok_result(output.files, digests, key)
+
+
+async def _pdf_only_result(
+    output: HelperOutput,
+    out_dir: Path,
+    invoice: FetchInvoice,
+    max_bytes: MediaMaxBytes,
+    key: str,
+    reader: FileReader,
+) -> FetchResult | None:
+    """Return ``OK`` when the helper's PDF alone names ``invoice``, or ``None`` to fall through (R-5.6)."""
+    if output.reason is not FetchReason.OK or not _has_pdf_without_xml(output.files):
+        return None
+    digests = _check_pdf_files(output.files, out_dir, max_bytes)
+    if digests is None:
+        return None
+    pdf = next(file for file in output.files if file.kind == "pdf")
+    try:
+        data = await asyncio.to_thread(pdf.path.read_bytes)
+    except OSError:
+        return None
+    if not await names_invoice(reader, data, invoice, need_issuer=False):
+        return None
+    return _ok_result(output.files, digests, key)
+
+
+def _check_pdf_files(
+    files: Sequence[HelperFile], out_dir: Path, max_bytes: MediaMaxBytes
+) -> dict[Path, str] | None:
+    """Return the files' digests when they all pass ``check_files``, or ``None`` (R-5.6)."""
+    digests: dict[Path, str] = {}
+    if check_files(files, out_dir.resolve(), max_bytes, digests) is not FetchReason.OK:
+        return None
+    return digests
+
+
+def _has_pdf_without_xml(files: Sequence[HelperFile]) -> bool:
+    """Return whether ``files`` has a PDF and no XML."""
+    return any(file.kind == "pdf" for file in files) and not any(file.kind == "xml" for file in files)
+
+
+def _ok_result(files: Sequence[HelperFile], digests: dict[Path, str], key: str) -> FetchResult:
+    """Return the ``OK`` result with each file's own size and bot-computed digest (R-5.6)."""
+    fetched = tuple(
+        FetchedFile(file.kind, file.path, file.path.stat().st_size, digests[file.path]) for file in files
     )
-    return FetchResult(FetchReason.OK, files, key)
+    return FetchResult(FetchReason.OK, fetched, key)
 
 
 def _validate_files(

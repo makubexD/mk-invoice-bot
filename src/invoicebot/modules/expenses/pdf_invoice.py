@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -207,7 +208,7 @@ def _rival_money(money: str, today: date) -> tuple[Decimal, Literal["PEN", "USD"
 
 
 def _competing_money(
-    collapsed: str, later: list[str], today: date
+    collapsed: str, later: Iterable[str], today: date
 ) -> set[tuple[Decimal, Literal["PEN", "USD"]]] | None:
     """Return a competing line's money, or None when it refuses the whole read (R-9.16)."""
     rivals = [match.group(0) for match in _MONEY.finditer(collapsed)]
@@ -287,7 +288,7 @@ def _read_total(text: str, today: date) -> tuple[Decimal, Literal["PEN", "USD"]]
                 return None
             found.add(money)
         elif _competing(collapsed):
-            rivals = _competing_money(collapsed, lines[index + 1 :], today)
+            rivals = _competing_money(collapsed, (lines[i] for i in range(index + 1, len(lines))), today)
             if rivals is None:
                 return None
             found.update(rivals)

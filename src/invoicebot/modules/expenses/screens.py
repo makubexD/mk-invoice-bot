@@ -48,6 +48,8 @@ class Seams:
     goods: Callable[[AsyncConnection[Any]], Awaitable[Collection[int]]] | None = None
     #: Capture's door for an invoice found in the mail (R-W19).
     registrar: InvoiceRegistrar | None = None
+    #: The company's own RUC (D242).
+    company_ruc: str = ""
 
     @property
     def settings(self) -> ExpenseSettings:
@@ -66,6 +68,7 @@ class Seams:
             self.search_lock,
             self.reader,
             self.mail,
+            self.company_ruc,
         )
 
 

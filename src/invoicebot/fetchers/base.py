@@ -116,6 +116,8 @@ class FetchInvoice:
     tipo_doc_adq: str | None = None
     num_doc_adq: str | None = None
     document_url: str | None = None
+    #: False only when the flow does not require an XML (D242).
+    xml_required: bool = True
 
 
 class Fetcher(Protocol):

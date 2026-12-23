@@ -1,22 +1,25 @@
 """The invoices that may be the one an expense lacks, from capture and from the mailbox (R-G20).
 
-Only a candidate with a total can be filed without a person: capture's, or a mailbox PDF paired with its XML.
+Only a candidate with a total can be filed without a person: capture's, or a mailbox PDF paired with its XML
+or, from a known vendor, read whole (D242).
 """
 
 from __future__ import annotations
 
+import asyncio
 import re
 import unicodedata
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path, PurePath
+from zoneinfo import ZoneInfo
 
 from invoicebot.kernel.capture_lookup import CapturedInvoice
 from invoicebot.kernel.files import FileReader, FileText, MediaFile
 from invoicebot.kernel.mail import MailMessage
-from invoicebot.modules.expenses import reading
+from invoicebot.modules.expenses import pdf_invoice, reading
 
 _CURRENCIES = frozenset({"PEN", "USD"})
 #: Without an XML, only a number starting with these says what the document is.
@@ -87,6 +90,19 @@ class Candidate:
 
 
 @dataclass(frozen=True)
+class Company:
+    """The buyer a PDF read without its XML must name, and the day its dates are judged by (D242)."""
+
+    ruc: str
+    today: date
+
+
+def company_on(ruc: str, now: datetime, tz: ZoneInfo) -> Company | None:
+    """Return the company as of ``now``'s day in ``tz``, or None when its RUC is not known."""
+    return Company(ruc, now.astimezone(tz).date()) if ruc else None
+
+
+@dataclass(frozen=True)
 class Mailed:
     """A candidate found in the mailbox and the day its message arrived."""
 
@@ -116,13 +132,18 @@ def captured(invoices: Iterable[CapturedInvoice]) -> list[Candidate]:
     ]
 
 
-async def mailed(messages: Sequence[MailMessage], reader: FileReader | None, ruc: str) -> list[Mailed]:
-    """Return the candidates of the messages that belong to ``ruc``: an attachment's name or text holds it."""
+async def mailed(
+    messages: Sequence[MailMessage], reader: FileReader | None, ruc: str, company: Company | None = None
+) -> list[Mailed]:
+    """Return the candidates of the messages that belong to ``ruc``: an attachment's name or text holds it.
+
+    With ``company``, a PDF with no XML gets its total from its own text when that names the company.
+    """
     found: list[Mailed] = []
     for message in messages:
         found += [
             Mailed(message.received, replace(c, mailed=True, sender=message.sender, subject=message.subject))
-            for c in await _of_message(message.files, reader, ruc)
+            for c in await _of_message(message.files, reader, ruc, company)
         ]
     return found
 
@@ -135,7 +156,9 @@ def _is_pdf(file: MediaFile) -> bool:
     return file.mime == "application/pdf" or PurePath(file.name).suffix.lower() == ".pdf"
 
 
-async def _of_message(files: Sequence[MediaFile], reader: FileReader | None, ruc: str) -> list[Candidate]:
+async def _of_message(
+    files: Sequence[MediaFile], reader: FileReader | None, ruc: str, company: Company | None = None
+) -> list[Candidate]:
     # A mailed file is anyone's: only real PDF bytes are saved as an invoice.
     pdfs = [
         (file, await _read(reader, file))
@@ -159,27 +182,42 @@ async def _of_message(files: Sequence[MediaFile], reader: FileReader | None, ruc
         note_xml = len(pdfs) == 1 and any(x.kind == "nota_credito" for x in xmls)
         if xml is None and (note_xml or is_note):
             continue
-        candidate = _from_pdf(file, number) if xml is None else _from_xml(file, xml, ruc)
+        if xml is None:
+            candidate = _from_text(file, read.text, company, ruc) or _from_pdf(file, number)
+        else:
+            candidate = _from_xml(file, xml, ruc)
         if candidate is not None:
             found.append(candidate)
     return found
 
 
 async def first_pdf(
-    files: Sequence[MediaFile], reader: FileReader | None, *, ruc: str | None
+    files: Sequence[MediaFile], reader: FileReader | None, *, ruc: str | None, company: Company | None = None
 ) -> Candidate | None:
-    """Return the first real PDF of ``files`` as an XML beside it describes it, or None.
+    """Return the first real PDF of ``files`` as an XML beside it or its own text describes it, or None.
 
-    With ``ruc``, an XML of another issuer is no description of it.
+    With ``ruc``, an XML or a PDF of another issuer is no description of it. A PDF with no XML counts
+    only with ``company``, when its text gives number, total, currency and both parties (D242).
     """
     pdfs = [file for file in files if _is_pdf(file) and file.data.startswith(_PDF_MAGIC)]
     if not pdfs:
         return None
     xmls = [await _read(reader, file) for file in files if file.mime == "application/xml"]
-    own = reading.doc_from_name(pdfs[0].name) or reading.doc_from_text((await _read(reader, pdfs[0])).text)
-    xml = _xml_of(None if own is None else own[1], xmls, only_pair=len(pdfs) == 1 and len(xmls) == 1)
-    issuer = ruc or (None if xml is None else xml.issuer)
-    return None if xml is None or issuer is None else _from_xml(pdfs[0], xml, issuer)
+    text = None
+    named = reading.doc_from_name(pdfs[0].name)
+    if named is None:
+        text = (await _read(reader, pdfs[0])).text
+        named = reading.doc_from_text(text)
+    xml = _xml_of(None if named is None else named[1], xmls, only_pair=len(pdfs) == 1 and len(xmls) == 1)
+    if xml is None:
+        # An XML that disagrees, or no vendor RUC to compare, leaves the PDF to a person.
+        if company is None or ruc is None or xmls:
+            return None
+        text = (await _read(reader, pdfs[0])).text if text is None else text
+        # A crafted text can make the reading slow, so it runs off the event loop.
+        return await asyncio.to_thread(_from_text, pdfs[0], text, company, ruc)
+    issuer = ruc or xml.issuer
+    return None if issuer is None else _from_xml(pdfs[0], xml, issuer)
 
 
 def _xml_of(number: str | None, xmls: Sequence[FileText], *, only_pair: bool) -> FileText | None:
@@ -197,6 +235,19 @@ def _from_xml(file: MediaFile, xml: FileText, ruc: str) -> Candidate | None:
     if number is None or xml.issuer != ruc or xml.kind is None:
         return None
     return _candidate(number, xml.kind, xml.total, xml.currency, file.data)
+
+
+def _from_text(file: MediaFile, text: str, company: Company | None, ruc: str | None) -> Candidate | None:
+    """Return the invoice the PDF's own text describes, only when every value of it is read (D242)."""
+    if company is None:
+        return None
+    found = pdf_invoice.read_pdf(text, company.ruc, company.today)
+    if not isinstance(found, pdf_invoice.PdfInvoice) or (ruc is not None and found.issuer != ruc):
+        return None
+    number = _number(found.doc)
+    if number is None:
+        return None
+    return _candidate(number, found.kind.lower(), found.total, found.currency, file.data)
 
 
 def _from_pdf(file: MediaFile, number: str | None) -> Candidate | None:

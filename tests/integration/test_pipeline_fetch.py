@@ -1701,6 +1701,76 @@ async def test_reading_document_url_reaches_the_fetcher(
     assert fetcher.invoices[0].document_url == "https://example.test/comprobante"
 
 
+async def test_pdf_only_flow_tells_the_fetcher_no_xml_is_required(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-5.1, D242: a flow requiring only the PDF gives the fetcher xml_required False."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id)
+    fetcher = FakeFetcher(FetchReason.OK, kinds=("pdf",))
+
+    await _run(db_pool, fetcher, invoice_id, tmp_path, cfg=_config(required_docs=("pdf",)))
+
+    assert fetcher.invoices[0].xml_required is False
+
+
+async def test_pdf_only_flow_neither_stores_nor_reports_a_fetched_xml(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D242: a flow not requiring the XML keeps only the PDF of a fetch that brought both."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id)
+    fetcher = FakeFetcher(FetchReason.OK)
+
+    await _run(db_pool, fetcher, invoice_id, tmp_path, cfg=_config(required_docs=("pdf",)))
+
+    async with db_pool.connection() as conn:
+        files = await _files(conn, invoice_id)
+        outbox = await _outbox(conn, profile_id)
+    assert [row[0] for row in files] == ["pdf"]
+    assert not await asyncio.to_thread(lambda: list(tmp_path.rglob("*.xml")))
+    assert not any("XML" in text for _, text in outbox if text is not None)
+
+
+async def test_flow_requiring_pdf_and_xml_tells_the_fetcher_xml_is_required(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-5.1: a flow requiring the XML and the PDF gives the fetcher xml_required True."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id)
+    fetcher = FakeFetcher(FetchReason.OK)
+
+    await _run(db_pool, fetcher, invoice_id, tmp_path, cfg=_config(required_docs=("xml", "pdf")))
+
+    assert fetcher.invoices[0].xml_required is True
+
+
+async def test_resolved_flow_adding_xml_tells_the_fetcher_xml_is_required(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-5.1, D242: a flow resolver that adds the XML to a PDF-only config gives xml_required True."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id)
+    fetcher = FakeFetcher(FetchReason.OK)
+    directory = _directory()
+
+    async def add_xml(_conn: Any, _name: str, flow: Any) -> Any:
+        return flow.model_copy(update={"required_docs": ["xml", "pdf"]})
+
+    handler = make_fetch_handler(
+        db_pool,
+        _config(required_docs=("pdf",)),
+        directory,
+        {FLOW: {"portal_registry": fetcher}},
+        tmp_path,
+        FetchOptions(schedules={PORTAL_FETCHER: _portal_schedule(directory)}, flow_resolver=add_xml),
+    )
+
+    await handler(_job(invoice_id))
+
+    assert fetcher.invoices[0].xml_required is True
+
+
 async def test_teach_first_no_portal_exhaustion_queues_f07_then_f02(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
