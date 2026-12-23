@@ -296,6 +296,27 @@ The dev stack (project `invoicebot`, port `5432`, dev password) stays for its
 Postgres and the tests. The live Postgres publishes no port. Never point
 `TEST_DATABASE_URL` at the live project.
 
+### 7. SUNAT check through apiperu (R-4.4)
+
+Capture can ask SUNAT, through apiperu, whether each receipt issued to the company exists. It is off by default and
+does nothing while the validez API is on. The plan has 100 calls a month, and asking again about a receipt that was
+not found uses one too.
+
+The token is already in the live secret store as `apiperu_token`. Turn the check on only after the new image has been
+running well, because an older image refuses the `sunat.apiperu` key:
+
+1. Copy the live `config.yaml` and add this under `sunat:`:
+
+   ```yaml
+   apiperu: { enabled: true }
+   ```
+
+2. Run `./deploy/deploy-live.sh --config <candidate>`. Without the token the candidate is refused.
+
+To turn it off, remove the `apiperu` line and install the config the same way. Remove it **before** going back to an
+older image, including the script's own rollback. See [Rollback](#rollback-r-913) for receipts SUNAT has already
+confirmed.
+
 ## Windows through WSL2 (D141, D163)
 
 There is no native Windows port. On Windows the same Linux stack runs inside a

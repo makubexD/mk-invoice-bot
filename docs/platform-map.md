@@ -58,9 +58,14 @@ Bank:    new statement -> compare with the sheet
 | -------------------------------------------------------------------------------- | ---------------------------------- |
 | Providers send no XML; outside flow B it is never asked for                      | built (D242), except purchases     |
 | Purchases file the PDF alone and compare only the total                          | not built                          |
-| Every receipt issued to the company is validated with SUNAT, never ours          | not built                          |
+| Every receipt issued to the company is validated with SUNAT, never ours          | built for capture (D244), off      |
 | SUNAT validation answers only whether a receipt exists; it returns no PDF or XML | fact: downloads stay as above      |
 | The sheet mirrors the bank statement                                             | check against the code per feature |
+
+**SUNAT existence check (R-4.4, D244).** Off until `sunat.apiperu.enabled` is set, and unused while the validez API is
+on. Capture asks apiperu at validation about each receipt issued to the company, and again when one was not found. It
+sends the issuer's RUC, type, series, number, issue date and total, nothing else. The plan has 100 calls a month.
+Mailbox filing, purchases and ERP receipt users do not check yet.
 
 **Switches.** There is no per-flow enable flag. A flow is live when it is under `flows:` in `config/example.yaml`
 (shape in `src/invoicebot/config/models.py`, `flows.<name>`), a rule in `routing.rules` points at it, and the
