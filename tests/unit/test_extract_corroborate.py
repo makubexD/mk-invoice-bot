@@ -364,3 +364,22 @@ def test_unparseable_charge_or_discount_fills_nothing(name: str) -> None:
     reading = _reading(total=_field("118.00"), igv=_field("18.00"), **{name: _field("2.8O", "ocr", 0.9)})
 
     assert "base" not in corroborate(reading, DERIVE_RATES).fields
+
+
+@pytest.mark.parametrize("total", ["112.81", "112.85"])
+def test_amounts_off_by_cents_confirm_nothing(total: str) -> None:
+    """R-2.4: corroboration needs the sum to the cent."""
+    reading = _amounts(total=total)
+
+    assert corroborate(reading, RATES) is reading
+
+
+def test_card_line_keeps_the_total_confirmed_when_the_sum_is_a_cent_off() -> None:
+    """R-2.4: the card line confirms the total on its own; base and igv stay as read."""
+    reading = _amounts(total="112.81")
+    reading = _reading(**reading.fields, **{CARD_TOTAL: _ocr("112.81")})
+
+    result = corroborate(reading, RATES)
+
+    assert result.fields["total"].confidence == FULL_CONFIDENCE
+    assert result.fields["base"].confidence == OCR_CONFIDENCE
