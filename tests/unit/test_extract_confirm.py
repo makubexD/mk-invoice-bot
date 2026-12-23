@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
-from invoicebot.extract.confirm import confirmed_by_xml, confirmed_names
-from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Flag, Reading
+from decimal import Decimal
+
+from invoicebot.extract.confirm import confirmed_by_sunat, confirmed_by_xml, confirmed_names
+from invoicebot.extract.fields import FULL_CONFIDENCE, REQUIRED, Field, Flag, Reading
+from invoicebot.extract.validate import doubtful_fields
 
 #: From tests/synthetic_rucs.txt; no real RUC may appear here.
 RUC = "20000000003"
@@ -104,3 +107,24 @@ def test_confirmed_names_include_a_field_the_xml_filled() -> None:
     after = confirmed_by_xml(before, _reading({"serie": _xml("F001"), "fecha_emision": _xml("2026-10-27")}))
 
     assert confirmed_names(before, after) == ("serie", "fecha_emision")
+
+
+def test_sunat_confirms_the_six_sent_fields_and_no_other() -> None:
+    """R-4.4, D244: the required fields become SUNAT's; a doubtful igv stays as read."""
+    sent = {name: _ocr(f"{name}-value", flag="conflict") for name in REQUIRED}
+    reading = _reading({**sent, "igv": _ocr("7.61")}, url="https://example.invalid/x")
+
+    result = confirmed_by_sunat(reading)
+
+    assert result.fields == {
+        **{name: Field(f"{name}-value", "sunat", FULL_CONFIDENCE) for name in REQUIRED},
+        "igv": _ocr("7.61"),
+    }
+    assert result.document_url == reading.document_url
+
+
+def test_sum_that_does_not_add_up_still_names_the_confirmed_total() -> None:
+    """D244, R-2.4: SUNAT confirming the total does not hide a failed base plus IGV sum."""
+    reading = confirmed_by_sunat(_reading({"total": _ocr("118.00"), "base": _ocr("90"), "igv": _ocr("18")}))
+
+    assert "total" in doubtful_fields(reading, 0.5, [Decimal("0.18")])

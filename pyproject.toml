@@ -128,4 +128,4 @@ show_missing = true
 skip_covered = true
 
 [tool.uv.sources]
-mk-sunat-api = { git = "https://github.com/makubexD/mk-sunat-api", rev = "v0.3.0" }
+mk-sunat-api = { git = "https://github.com/makubexD/mk-sunat-api", rev = "v0.4.0" }

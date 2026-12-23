@@ -218,7 +218,11 @@ from invoicebot.pipeline.steps import (
     SEND_DOCUMENTS_STEP,
     SUNAT_RECHECK_STEP,
 )
-from invoicebot.pipeline.sunat_recheck import make_sunat_recheck_handler, skip_recheck
+from invoicebot.pipeline.sunat_recheck import (
+    make_apiperu_recheck_handler,
+    make_sunat_recheck_handler,
+    skip_recheck,
+)
 from invoicebot.pipeline.uploads import make_attach_handler
 from invoicebot.pipeline.validate import VALIDATE_STEP, make_validate_handler
 from invoicebot.queue.held import HoldPolicy
@@ -257,8 +261,10 @@ from invoicebot.store.retention import prune
 from invoicebot.sunat import token as sunat
 from invoicebot.sunat.credits import RecordingPort, credits_left
 from invoicebot.sunat.factory import build_port, file_starts, key_downloads
+from invoicebot.sunat.mk_adapter import APIPERU_ADAPTER, APIPERU_SECRETS, ApiperuValidator
 from invoicebot.sunat.perunio_state import PerunioNotices
 from invoicebot.sunat.port import SunatPort
+from invoicebot.sunat.validator import Validator
 from invoicebot.sunat_origins import SUNAT_SOL
 from invoicebot.wiring import receipts as receipt_wiring
 from invoicebot.wiring.channels import (
@@ -565,11 +571,11 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             _fail_closed(app, channel_problem)
             yield
             return
-        sunat_secrets = _validation_secrets(cfg, store)
-        if sunat_secrets is not None and not sunat_secrets.enabled:
-            # Fail closed (D124): an enabled API without its secrets must not start, rather
-            # than answer every invoice BR-V04 for a configuration mistake; /health answers 503.
-            _fail_closed(app, f"sunat validation disabled: missing {sorted(sunat_secrets.missing)}")
+        sunat_secrets, sunat_problem = _validation_secrets(cfg, store), _sunat_secrets_problem(cfg, store)
+        if sunat_problem is not None:
+            # Fail closed (D124): a SUNAT check switched on without its secrets must not start, rather
+            # than answer every invoice as unchecked for a configuration mistake; /health answers 503.
+            _fail_closed(app, sunat_problem)
             yield
             return
         # Fail fast: a host without the namespaces rolls back instead of running bare helpers (D147).
@@ -593,6 +599,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             graph_http=graph_http,
             guarded_http=guarded_http,
             probe_http=probe_http,
+            validator=_apiperu_validator(cfg, store),
         )
         handlers = _job_handlers(started)
         deliver = _deliver_handlers(settings, cfg, runtime.directory, graph_http, pool, store)
@@ -656,6 +663,8 @@ class _Started:
     graph_http: httpx.AsyncClient
     guarded_http: httpx.AsyncClient
     probe_http: httpx.AsyncClient
+    # The apiperu check of received receipts, only for capture's own jobs (R-4.4).
+    validator: Validator | None
 
 
 def _job_handlers(started: _Started) -> dict[str, Handler]:
@@ -715,7 +724,11 @@ def _job_handlers(started: _Started) -> dict[str, Handler]:
         ),
     }
     handlers |= _validation_handlers(
-        started.cfg, started.steps.pool, started.steps.http, started.steps.sunat_secrets
+        started.cfg,
+        started.steps.pool,
+        started.steps.http,
+        started.steps.sunat_secrets,
+        started.validator,
     )
     return handlers
 
@@ -1284,6 +1297,32 @@ def _validation_secrets(cfg: Config, store: SecretStore) -> Secrets | None:
     return store.scoped(sunat.ADAPTER, set(sunat.SECRETS))
 
 
+def _apiperu_secrets(cfg: Config, store: SecretStore) -> Secrets | None:
+    """Return the apiperu token's view, or None when the check is off (R-4.4).
+
+    Like :func:`_validation_secrets`, an enabled check returns its view even without the
+    token, so the runtime can refuse to start.
+    """
+    if not cfg.sunat.apiperu.enabled:
+        return None
+    return store.scoped(APIPERU_ADAPTER, set(APIPERU_SECRETS))
+
+
+def _apiperu_validator(cfg: Config, store: SecretStore) -> Validator | None:
+    """Build the apiperu check, or None when it is off (R-4.4)."""
+    secrets = _apiperu_secrets(cfg, store)
+    return None if secrets is None else ApiperuValidator(secrets, cfg.sunat.timeout_seconds)
+
+
+def _sunat_secrets_problem(cfg: Config, store: SecretStore) -> str | None:
+    """Return why a SUNAT check that is switched on cannot start, or None (D124, R-4.4)."""
+    views = {"validation": _validation_secrets(cfg, store), "apiperu": _apiperu_secrets(cfg, store)}
+    for name, secrets in views.items():
+        if secrets is not None and not secrets.enabled:
+            return f"sunat {name} disabled: missing {sorted(secrets.missing)}"
+    return None
+
+
 def _extract_handler(pool: Pool, cfg: Config, settings: Settings, prefixes: HelperPrefixes) -> Handler:
     """Build the ``extract`` handler for ``cfg`` (S3.11)."""
     return make_extract_handler(
@@ -1313,7 +1352,7 @@ def _view_handlers(steps: _ViewSteps, view: Config) -> dict[str, Handler]:
         ROUTE_STEP: make_route_handler(pool, view, steps.directory, compile_rules(view.routing)),
         FETCH_STEP: make_fetch_handler(pool, view, steps.directory, {}, data_dir),
         ATTACH_STEP: make_attach_handler(pool, view, steps.sources, data_dir, view.limits.media),
-        **_validation_handlers(view, pool, steps.http, steps.sunat_secrets),
+        **_validation_handlers(view, pool, steps.http, steps.sunat_secrets, None),
     }
 
 
@@ -1330,18 +1369,27 @@ def _for_receipt_users(
 
 
 def _validation_handlers(
-    cfg: Config, pool: Pool, http: httpx.AsyncClient, secrets: Secrets | None
+    cfg: Config,
+    pool: Pool,
+    http: httpx.AsyncClient,
+    secrets: Secrets | None,
+    validator: Validator | None,
 ) -> dict[str, Handler]:
-    """Return the validation handlers for both steps, asking SUNAT only with secrets (D124).
+    """Return the validation handlers for both steps: the validez API, else apiperu, else none.
 
-    ``secrets is None`` means validation is off: the validate step only sends the routed
-    summary and moves the invoice on. A recheck needs the API's credentials, so with
-    validation off the step is still registered but ends quietly with
-    :func:`skip_recheck`, rather than a queued recheck dying as an unknown step and
-    failing the invoice (D125).
+    ``secrets is None`` means the validez API is off: the validate step asks ``validator``,
+    if there is one (R-4.4), and otherwise only moves the invoice on (D124). With both off
+    the recheck step is still registered but ends quietly with :func:`skip_recheck`, rather
+    than a queued recheck dying as an unknown step and failing the invoice (D125).
     """
-    recheck = skip_recheck if secrets is None else make_sunat_recheck_handler(pool, http, secrets, cfg)
-    return {VALIDATE_STEP: make_validate_handler(pool, http, secrets, cfg), SUNAT_RECHECK_STEP: recheck}
+    if secrets is not None:
+        recheck = make_sunat_recheck_handler(pool, http, secrets, cfg)
+    elif validator is not None:
+        recheck = make_apiperu_recheck_handler(pool, cfg, validator)
+    else:
+        recheck = skip_recheck
+    validate = make_validate_handler(pool, http, secrets, cfg, validator)
+    return {VALIDATE_STEP: validate, SUNAT_RECHECK_STEP: recheck}
 
 
 def _smtp_send(cfg: Config, provider: TokenProvider) -> MailerSend | None:
@@ -1540,6 +1588,7 @@ def _secret_problem(
     a key or a value.
     """
     validation = _validation_secrets(cfg, store)
+    apiperu = _apiperu_secrets(cfg, store)
     failed: dict[str, bool] = {"channels:none": not any(builder.configured(cfg) for builder in builders)}
     for builder in builders:
         problem = builder.secret_problem(cfg, store)
@@ -1548,6 +1597,7 @@ def _secret_problem(
     failed.update(
         {
             "secrets:sunat_validez": validation is not None and not validation.enabled,
+            "secrets:apiperu": apiperu is not None and not apiperu.enabled,
             "secrets:google": cfg.google is not None
             and not google_secrets(store, web=cfg.google.web_client_id is not None).enabled,
             "secrets:github": cfg.gaps.github.enabled and not _github_secrets(store).enabled,

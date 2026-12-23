@@ -72,6 +72,7 @@ from invoicebot.store.invoices import (
     FileRecord,
     add_file,
     claim_natural_key,
+    clear_sunat_status,
     count_invoices_due,
     create_invoice,
     has_file,
@@ -628,6 +629,7 @@ async def correct_key(
         )
         return
     await save_reading(conn, invoice_id, reading)
+    await clear_sunat_status(conn, invoice_id)
     await _update_key_data(
         conn, invoice_id, ruc=key.ruc, tipo=key.tipo, serie=key.serie, numero=key.numero, fixing=False
     )

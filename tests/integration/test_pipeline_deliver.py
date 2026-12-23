@@ -33,6 +33,7 @@ from invoicebot.config.models import (
     Store,
     StoreDirectory,
 )
+from invoicebot.extract.confirm import confirmed_by_sunat
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.pipeline.deliver import (
     DELIVER_STEP,
@@ -2279,6 +2280,26 @@ async def test_if_doubtful_holds_a_doubtful_mail_with_the_revisa_line(
         f"📧 Revisa el correo de {SERIE}-{NUMERO} antes de enviarlo.",
         "⚠️ Revisa: serie F001",
     ]
+
+
+@pytest.mark.parametrize("igv_confidence", [1.0, 0.43])
+async def test_if_doubtful_judges_a_reading_sunat_confirmed(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, igv_confidence: float
+) -> None:
+    """D244, D203: a confirmed reading is sent unless something SUNAT did not confirm is doubtful."""
+    profile_id = f"deliver-{uuid4().hex}"
+    cfg = _config(tmp_path, profile_id, mail_mode="graph", send="if_doubtful")
+    invoice_id = await _delivering_invoice(db_pool, tmp_path, profile_id)
+    doubtful = _reading_with_serie(0.43)
+    igv = Field(value="7.61", source="ocr", confidence=igv_confidence)
+    reading = confirmed_by_sunat(Reading(fields={**doubtful.fields, "igv": igv}, document_url=None))
+    async with db_pool.connection() as conn, conn.transaction():
+        await save_reading(conn, invoice_id, reading)
+    mode = FakeGraphMode()
+
+    await _handler(db_pool, cfg, FakeDrive(), tmp_path, mode, mode_name="graph")(_job(invoice_id))
+
+    assert len(mode.calls) == (1 if igv_confidence == 1.0 else 0)
 
 
 async def test_if_doubtful_sends_a_held_mail_after_enviar(

@@ -6,9 +6,11 @@ API when the adapter's secrets are present and, in one transaction, stores the a
 applies BR-V01..BR-V06's verdict and either moves the invoice to ``FETCHING_DOCS`` with
 its ``fetch`` and ``fetch_progress`` jobs and the summary's inputs saved (the SUNAT lines
 included; the fetch step posts the summary, D206), or to ``CONFIRM_INVALID`` with
-BR-V02/BR-V06's question. Without secrets (validation off, D124) it saves the inputs with
-no SUNAT line and moves on. The token fetch and the validez call
-run with no connection held, except the short, separate ``kv`` reads, writes and deletes
+BR-V02/BR-V06's question. Without secrets (validation off, D124), a given
+:class:`~invoicebot.sunat.validator.Validator` is asked about the receipts :func:`qualifies`
+names (R-4.4); otherwise, and when it gives no answer, the handler saves the inputs with
+no SUNAT line and moves on. Every SUNAT call
+runs with no connection held, except the short, separate ``kv`` reads, writes and deletes
 the token makes on connections of its own.
 """
 
@@ -22,11 +24,13 @@ from datetime import datetime
 from typing import Any
 
 import httpx
+import psycopg
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
 from invoicebot.config.models import Config
-from invoicebot.extract.fields import Reading
+from invoicebot.extract.confirm import confirmed_by_sunat
+from invoicebot.extract.fields import REQUIRED, Reading
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.questions import invalid_question
 from invoicebot.pipeline.steps import FETCH_PROGRESS_STEP, FETCH_STEP, SUNAT_RECHECK_STEP
@@ -45,15 +49,18 @@ from invoicebot.store.invoices import (
     load_flow,
     load_invoice_head,
     load_reading,
+    save_reading,
     set_state,
     set_sunat_status,
     start_fetch_round,
+    stored_sunat_status,
 )
 from invoicebot.store.padron import PadronRow, lookup
 from invoicebot.sunat.token import SunatUnavailable, forget, token
+from invoicebot.sunat.validator import Validator
 from invoicebot.sunat.validez import SunatUnauthorized
 from invoicebot.sunat.validez import validate as sunat_validate
-from invoicebot.sunat.verdict import RULE_ISSUER_STATE, RULE_MISSING, Verdict, decide
+from invoicebot.sunat.verdict import RULE_ISSUER_STATE, RULE_MISSING, Verdict, confirms, decide
 
 logger = logging.getLogger(__name__)
 
@@ -77,15 +84,22 @@ class _Inputs:
 
 
 def make_validate_handler(
-    pool: Pool, http: httpx.AsyncClient, secrets: Secrets | None, cfg: Config
+    pool: Pool,
+    http: httpx.AsyncClient,
+    secrets: Secrets | None,
+    cfg: Config,
+    validator: Validator | None = None,
 ) -> Handler:
     """Build the handler that validates an invoice in ``VALIDATING`` (R-4.1, D124, D125).
 
     ``secrets is None`` means validation is off: the handler only saves the summary's
-    inputs and moves the invoice on (the fetch step posts the summary, D206). With
-    secrets it stores the SUNAT answer and acts on :func:`invoicebot.sunat.verdict.decide`:
-    a question moves the invoice to ``CONFIRM_INVALID``, a recheck schedules a
-    ``sunat_recheck`` job, and the saved inputs gain the verdict's line and BR-V03's. A
+    inputs and moves the invoice on (the fetch step posts the summary, D206), unless
+    ``validator`` answers about a receipt that :func:`qualifies`. That answer is stored and
+    judged the same way, and a found document also saves the reading with the values SUNAT
+    confirmed (D244). With secrets it stores the SUNAT answer and acts on
+    :func:`invoicebot.sunat.verdict.decide`: a question moves the invoice to ``CONFIRM_INVALID``,
+    a recheck schedules a ``sunat_recheck`` job, and the saved inputs gain the verdict's line
+    and BR-V03's. A
     missing reading, flow or rule is a programming error, so the queue retries. An
     invoice a cancel or edit moved out of ``VALIDATING`` while SUNAT was being asked ends
     the job quietly: the final transaction rolls back, so the answer is not stored (D95).
@@ -97,7 +111,13 @@ def make_validate_handler(
             inputs = await _read(conn, job.invoice_id, cfg)
         if inputs is None:
             return
-        if secrets is None:
+        if secrets is None and validator is not None and qualifies(inputs.reading, cfg):
+            try:
+                await _check(pool, validator, cfg, inputs)
+            except StateMoved:
+                # D95: a cancel or edit during the call wins; the rollback drops the answer.
+                return
+        elif secrets is None:
             try:
                 async with pool.connection() as conn, conn.transaction():
                     await _routed_off(conn, inputs, cfg)
@@ -183,6 +203,44 @@ async def ask_sunat(
         except SunatUnavailable:
             return None
     return None
+
+
+def qualifies(reading: Reading, cfg: Config) -> bool:
+    """Whether the receipt was issued to the company and not by it (D243, D244)."""
+    company = {cfg.owner.ruc, cfg.work.ruc}
+    return reading.value("num_doc_adq") in company and reading.value("ruc_emisor") not in company
+
+
+async def _check(pool: Pool, validator: Validator, cfg: Config, inputs: _Inputs) -> None:
+    """Ask ``validator`` with no connection held, then store its answer and move on (R-4.4).
+
+    A receipt whose six values are still the confirmed ones reuses the stored answer, so
+    an edit to anything else costs no call. No answer stores a null status, adds no SUNAT
+    line and schedules nothing. Nothing is written when the reading changed during the
+    call, which no edit can do while the invoice is ``VALIDATING``.
+    """
+    status = await _confirmed_before(pool, inputs) or await validator.check(inputs.reading)
+    async with pool.connection() as conn, conn.transaction():
+        # The first write locks the invoice's row, so no edit can land after the comparison.
+        await set_sunat_status(conn, inputs.invoice_id, status, rechecks=0)
+        if await load_reading(conn, inputs.invoice_id) != inputs.reading:
+            raise psycopg.Rollback
+        if status is None:
+            await _routed_off(conn, inputs, cfg)
+            return
+        if confirms(status.estado_cp):
+            await save_reading(conn, inputs.invoice_id, confirmed_by_sunat(inputs.reading))
+        await _apply(conn, inputs, cfg, decide(status, inputs.padron))
+
+
+async def _confirmed_before(pool: Pool, inputs: _Inputs) -> CpStatus | None:
+    """Return the stored answer when it still confirms this reading, else None (R-4.4)."""
+    reading = inputs.reading
+    if any(reading.value(name) is None or reading.fields[name].source != "sunat" for name in REQUIRED):
+        return None
+    async with pool.connection() as conn:
+        status = await stored_sunat_status(conn, inputs.invoice_id)
+    return status if status is not None and confirms(status.estado_cp) else None
 
 
 async def _routed_off(conn: AsyncConnection[Any], inputs: _Inputs, cfg: Config) -> None:

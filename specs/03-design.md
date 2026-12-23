@@ -16,7 +16,7 @@
    │ routing/         ordered rules → flow id (no menu unless unmatched, see §12)                 │
    │ rules/           business-rule catalog BR-* → state + es-PE message (spec 06)                │
    │ extract/         qr → ocr → merge → validate (+ padron); no llm_fallback yet (E3b)           │
-   │ sunat/           validez API client (token cache)                                            │
+   │ sunat/           validez API client (token cache), apiperu check                             │
    │ fetchers/        chain (flow A): qr_url → portal_registry → email_inbox → perunio → manual   │
    │ sinks/           google_drive, google_sheets, onedrive, excel_template, mailer               │
    │ net/             outbound request guard shared by httpx and Chromium (R-5.10)                │
@@ -193,6 +193,8 @@ Side states and exits (each row names the rule that causes it):
 | FAILED                                        | `/reprocesar <id>`                                                                                                      | FETCHING_DOCS; RECEIVED (download or extract again) when it never got a flow (D190)                  |
 
 Terminal states: `DONE`, `CANCELLED`, `FAILED` (reprocessable).
+
+**apiperu check (R-4.4, D244).** With `sunat.apiperu.enabled` and the validez API off, `VALIDATING` asks apiperu (`mk_sunat.validate_document`, only from `sunat/mk_adapter.py`) with no database connection held, then saves the status, the confirmed reading and the verdict in the transaction that moves the invoice on. Its code is judged by `sunat/verdict.py` as `estadoCp`. No answer stores a null status. Its BR-V01 re-check asks apiperu again.
 
 - Each transition is a single Postgres transaction (state update + next job insert + outbox message), and it writes the **rule ID** that caused it (`invoices.rule_id`). A rule ID is required only for the states in `NEEDS_RULE` (`states.py`), so `/estado` can explain _why_ an invoice is stopped; other transitions may clear it.
 - **Payment** is not an invoice state. A `DONE` flow B invoice gets `payment_id` from `/pagado` (R-7.12), and the folder rename and move run as jobs (R-7.11).

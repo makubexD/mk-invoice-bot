@@ -11,9 +11,20 @@ import mk_sunat
 import psycopg
 import pytest
 
+from invoicebot.extract.fields import Field, Reading
 from invoicebot.secrets import Secrets, SecretStore
 from invoicebot.store.db import Pool
-from invoicebot.sunat.mk_adapter import ADAPTER, SECRETS, MkSunatPort, PadronTables
+from invoicebot.store.invoices import CpStatus
+from invoicebot.sunat.mk_adapter import (
+    ADAPTER,
+    APIPERU_ADAPTER,
+    APIPERU_KEY,
+    APIPERU_SECRETS,
+    SECRETS,
+    ApiperuValidator,
+    MkSunatPort,
+    PadronTables,
+)
 from invoicebot.sunat.port import (
     DocFile,
     DocKey,
@@ -387,3 +398,144 @@ async def test_an_unexpected_failure_reading_the_rate_is_unavailable_not_a_crash
     async with httpx.AsyncClient(transport=httpx.MockTransport(broken)) as client:
         with pytest.raises(SunatUnavailable):
             await _port(client).exchange_rate(LISTED_DAY)
+
+
+def _validator() -> ApiperuValidator:
+    secrets = SecretStore({APIPERU_KEY: "test-token"}).scoped(APIPERU_ADAPTER, set(APIPERU_SECRETS))
+    return ApiperuValidator(secrets, TIMEOUT)
+
+
+def _reading(**overrides: str | None) -> Reading:
+    values: dict[str, str | None] = {
+        "ruc_emisor": "20000000001",
+        "tipo": "01",
+        "serie": "F001",
+        "numero": "7",
+        "fecha_emision": "2026-12-01",
+        "total": "118.00",
+        **overrides,
+    }
+    return Reading(
+        fields={name: Field(value, "ocr", 1.0) for name, value in values.items() if value is not None},
+        document_url=None,
+    )
+
+
+def _answering(monkeypatch: pytest.MonkeyPatch, result: str | BaseException) -> list[dict[str, Any]]:
+    """Make the library answer the code ``result``, or raise it; return the calls it gets."""
+    calls: list[dict[str, Any]] = []
+
+    async def validate_document(cfg: object, key: mk_sunat.DocKey, **kwargs: Any) -> mk_sunat.Validation:
+        calls.append({"key": key, **kwargs})
+        if isinstance(result, BaseException):
+            raise result
+        return mk_sunat.Validation(estado="unknown", codigo=result)
+
+    monkeypatch.setattr(mk_sunat, "validate_document", validate_document)
+    return calls
+
+
+@pytest.mark.parametrize("code", ["0", "1", "2", "3", "4"])
+async def test_validator_passes_sunat_codes_through(monkeypatch: pytest.MonkeyPatch, code: str) -> None:
+    """R-4.4: codes 0 to 4 become estado_cp with no issuer state."""
+    calls = _answering(monkeypatch, code)
+
+    status = await _validator().check(_reading())
+
+    assert status == CpStatus(estado_cp=int(code), estado_ruc=None, cond_domi_ruc=None)
+    assert calls == [
+        {
+            "key": mk_sunat.DocKey(
+                ruc_emisor="20000000001", tipo="01", serie="F001", numero=7, modo="recibido"
+            ),
+            "issue_date": date(2026, 12, 1),
+            "total": Decimal("118.00"),
+            "client": None,
+        }
+    ]
+
+
+@pytest.mark.parametrize("code", ["5", "01"])
+async def test_validator_unknown_code_is_no_answer(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, code: str
+) -> None:
+    """R-4.4: any other code changes nothing, and is logged."""
+    _answering(monkeypatch, code)
+
+    assert await _validator().check(_reading()) is None
+    assert f"unknown code {code}" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        mk_sunat.AuthFailed("secret text"),
+        mk_sunat.InvalidKey("secret text"),
+        mk_sunat.ProviderUnavailable("secret text"),
+        mk_sunat.QuotaExhausted("secret text"),
+        mk_sunat.SourceChanged("secret text"),
+    ],
+)
+async def test_validator_library_error_is_no_answer(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, error: mk_sunat.SunatError
+) -> None:
+    """R-4.4: each library error gives no answer and only its class name is logged."""
+    _answering(monkeypatch, error)
+
+    assert await _validator().check(_reading()) is None
+    assert type(error).__name__ in caplog.text
+    assert "secret text" not in caplog.text
+
+
+async def test_validator_bad_key_field_is_no_answer(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-4.4: a series the library's DocKey refuses asks nothing."""
+    calls = _answering(monkeypatch, "1")
+
+    assert await _validator().check(_reading(serie="??")) is None
+    assert calls == []
+    assert "InvalidKey" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"ruc_emisor": None},
+        {"tipo": None},
+        {"serie": None},
+        {"numero": None},
+        {"numero": "7a"},
+        {"fecha_emision": None},
+        {"fecha_emision": "01/12/2026"},
+        {"total": None},
+        {"total": "Infinity"},
+    ],
+)
+async def test_validator_incomplete_reading_sends_nothing(
+    monkeypatch: pytest.MonkeyPatch, overrides: dict[str, str | None]
+) -> None:
+    """R-4.4: a reading that cannot make the request is not asked about."""
+    calls = _answering(monkeypatch, "1")
+
+    assert await _validator().check(_reading(**overrides)) is None
+    assert calls == []
+
+
+async def test_validator_other_failure_is_no_answer(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-S2: any other failure gives no answer, so the queue never pays again."""
+    _answering(monkeypatch, RuntimeError("secret text"))
+
+    assert await _validator().check(_reading()) is None
+    assert "RuntimeError at " in caplog.text
+    assert "secret text" not in caplog.text
+
+
+async def test_validator_cancellation_passes_through(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R-4.4: cancellation keeps its type."""
+    _answering(monkeypatch, asyncio.CancelledError())
+
+    with pytest.raises(asyncio.CancelledError):
+        await _validator().check(_reading())

@@ -296,6 +296,32 @@ The dev stack (project `invoicebot`, port `5432`, dev password) stays for its
 Postgres and the tests. The live Postgres publishes no port. Never point
 `TEST_DATABASE_URL` at the live project.
 
+### 7. SUNAT check through apiperu (R-4.4)
+
+Capture can ask SUNAT, through apiperu, whether each receipt issued to the company exists. It is off by default and
+does nothing while the validez API is on. The plan has 100 calls a month, and asking again about a receipt that was
+not found uses one too.
+
+Before turning it on, decide whether to cap the calls. There is no limit of ours: each edit of one of the six values
+asks again, so one sender can use up the month, and a refused token or a used-up quota only writes a warning to the log.
+
+The token is already in the live secret store as `apiperu_token`. Turn the check on only after the new image has been
+running well, because an older image refuses the `sunat.apiperu` key:
+
+1. Copy the live `config.yaml` and add this under `sunat:`:
+
+   ```yaml
+   apiperu: { enabled: true }
+   ```
+
+2. Run `./deploy/deploy-live.sh --config <candidate>`. The script cannot see secrets, so it installs the file even
+   without the token. The app then refuses the reload and says so in the admin chat (BR-O05): put the old config back
+   before any restart, or the app will not start.
+
+To turn it off, remove the `apiperu` line and install the config the same way. The line must be out of the config
+before any deploy whose previous image predates this check, or the script's automatic rollback cannot start that
+image. See [Rollback](#rollback-r-913) for receipts SUNAT has already confirmed.
+
 ## Windows through WSL2 (D141, D163)
 
 There is no native Windows port. On Windows the same Linux stack runs inside a
@@ -409,6 +435,8 @@ What rollback **does**:
 
 What rollback **does not** do:
 
+- let the previous image read an invoice saved with a newer field source: once a receipt has been confirmed by
+  SUNAT (`source` `sunat`, D244), an image from before that cannot read it;
 - run `alembic downgrade`: migrations follow expand/contract, so the previous
   image works on the new schema; there is no down migration;
 - restore the pre-deploy database backup automatically. The dump is at

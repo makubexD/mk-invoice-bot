@@ -521,6 +521,7 @@ SOURCE_DESC: dict[str, str] = {
     "llm": "IA",
     "user": "tú",
     "clave": "la clave",
+    "sunat": "SUNAT",
 }
 #: Summary line naming the fields repaired from the QR payload (D79).
 SUMMARY_INFERRED = "ℹ️ Deducido del comprobante: {fields_desc}"

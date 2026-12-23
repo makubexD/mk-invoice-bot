@@ -197,13 +197,12 @@ def summary_buttons(invoice_id: int, reading: Reading, review: Sequence[str]) ->
     text. Then there is one ``✏️ {field_desc}`` button per field of ``⚠️ Revisa`` (``review``,
     from ``review_fields``), in its order, before the two. A summary whose required fields
     all came from the QR, an XML, the padrón or the sender is not asking the sender for
-    anything, so it carries no buttons; ``/cancelar {id}`` still works.
+    anything, so it carries no buttons; ``/cancelar {id}`` still works. A reading SUNAT
+    confirmed keeps them while ``review`` names anything (D244).
     """
-    printed = any(
-        (field := reading.fields.get(name)) is not None and field.source in PRINTED_SOURCES
-        for name in REQUIRED
-    )
-    if not printed:
+    sources = {field.source for name in REQUIRED if (field := reading.fields.get(name)) is not None}
+    printed = bool(sources & PRINTED_SOURCES)
+    if not printed and not (review and "sunat" in sources):
         return []
     return [*field_buttons(invoice_id, review), *_edit_cancel(invoice_id, BUTTON_FIX, BUTTON_VOID)]
 

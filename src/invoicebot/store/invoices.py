@@ -927,6 +927,22 @@ async def set_sunat_status(
     )
 
 
+async def clear_sunat_status(conn: AsyncConnection[Any], invoice_id: int) -> None:
+    """Forget the SUNAT answer and its count, as if never asked (D244). Does not commit."""
+    await conn.execute("UPDATE invoices SET sunat_status_json = NULL WHERE id = %s", (invoice_id,))
+
+
+async def stored_sunat_status(conn: AsyncConnection[Any], invoice_id: int) -> CpStatus | None:
+    """Return the stored answer, or None when there is none with a code (R-4.4)."""
+    cur = await conn.execute(
+        "SELECT (sunat_status_json->>'estado_cp')::int, sunat_status_json->>'estado_ruc',"
+        " sunat_status_json->>'cond_domi_ruc' FROM invoices WHERE id = %s",
+        (invoice_id,),
+    )
+    row = await cur.fetchone()
+    return None if row is None or row[0] is None else CpStatus(row[0], row[1], row[2])
+
+
 async def sunat_answer(conn: AsyncConnection[Any], invoice_id: int) -> tuple[int | None] | None:
     """Return ``(estado_cp,)`` as last answered, or None when SUNAT was never asked (R-4.1)."""
     cur = await conn.execute(

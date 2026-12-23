@@ -182,6 +182,14 @@ class ValidezApi(BaseModel):
         return self
 
 
+class Apiperu(BaseModel):
+    """Whether apiperu checks every incoming receipt with SUNAT (R-4.4)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+
+
 class Sol(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -255,6 +263,7 @@ class Sunat(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     validez_api: ValidezApi
+    apiperu: Apiperu = Apiperu()
     sol: Sol
     padron: Padron
     # Which SunatPort implementation the ERP uses (R-S4).

@@ -22,6 +22,7 @@ from invoicebot.app import (
     LAPTOP_ADAPTER,
     LAPTOP_AGENT_KEY,
     DailyRuns,
+    _apiperu_validator,
     _channel_builders,
     _check_reload_candidate,
     _daily_tasks,
@@ -44,8 +45,11 @@ from invoicebot.app import (
     _secret_problem,
     _sol_fetcher,
     _sol_secrets,
+    _sunat_secrets_problem,
     _validation_handlers,
     _validation_secrets,
+    _view_handlers,
+    _ViewSteps,
     _with_erp_tasks,
 )
 from invoicebot.auth.google_oauth import GOOGLE_CLIENT_SECRET, GOOGLE_OAUTH_ADAPTER, google_secrets
@@ -105,6 +109,13 @@ def _sunat_config(tmp_path: Path, *, enabled: bool) -> Config:
     path = tmp_path / f"sunat-{enabled}.yaml"
     path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
     return load_config(path)
+
+
+def _apiperu_config(tmp_path: Path, *, validez: bool = False) -> Config:
+    """Load the example config with the apiperu check on (R-4.4)."""
+    cfg = _sunat_config(tmp_path, enabled=validez)
+    apiperu = cfg.sunat.apiperu.model_copy(update={"enabled": True})
+    return cfg.model_copy(update={"sunat": cfg.sunat.model_copy(update={"apiperu": apiperu})})
 
 
 def _loaded(tmp_path: Path, values: dict[str, str]) -> SecretStore:
@@ -350,7 +361,7 @@ def test_sunat_validation_off_registers_the_skipping_recheck_step(tmp_path: Path
     """D125: with validation off the recheck step is registered and only skips, so no recheck job fails."""
     cfg = _sunat_config(tmp_path, enabled=False)
 
-    handlers = _validation_handlers(cfg, cast(Any, None), cast(Any, None), None)
+    handlers = _validation_handlers(cfg, cast(Any, None), cast(Any, None), None, None)
 
     assert set(handlers) == {VALIDATE_STEP, SUNAT_RECHECK_STEP}
     assert handlers[SUNAT_RECHECK_STEP] is skip_recheck
@@ -365,8 +376,55 @@ def test_sunat_validation_on_with_secrets_registers_the_recheck_step(tmp_path: P
 
     assert secrets is not None
     assert secrets.enabled
-    handlers = _validation_handlers(cfg, cast(Any, None), cast(Any, None), secrets)
+    handlers = _validation_handlers(cfg, cast(Any, None), cast(Any, None), secrets, None)
     assert set(handlers) == {VALIDATE_STEP, SUNAT_RECHECK_STEP}
+
+
+def test_apiperu_off_builds_no_validator_and_skips_rechecks(tmp_path: Path) -> None:
+    """R-4.4: with the switch off no adapter is built and a queued recheck only skips."""
+    cfg = _sunat_config(tmp_path, enabled=False)
+    store = SecretStore(_base_secrets())
+
+    assert _apiperu_validator(cfg, store) is None
+    assert _sunat_secrets_problem(cfg, store) is None
+
+
+def test_apiperu_on_serves_the_recheck_with_apiperu(tmp_path: Path) -> None:
+    """R-4.4: with the validez API off, the apiperu check serves the recheck step."""
+    cfg = _apiperu_config(tmp_path)
+    validator = _apiperu_validator(cfg, SecretStore({"apiperu_token": "synthetic-token"}))
+
+    handlers = _validation_handlers(cfg, cast(Any, None), cast(Any, None), None, validator)
+
+    assert validator is not None
+    assert handlers[SUNAT_RECHECK_STEP] is not skip_recheck
+
+
+def test_apiperu_on_without_a_token_refuses_to_start_and_to_reload(tmp_path: Path) -> None:
+    """R-4.4, R-9.6: the check switched on without apiperu_token is a problem at start and on reload."""
+    cfg = _apiperu_config(tmp_path)
+    store = SecretStore(_base_secrets())
+
+    assert _sunat_secrets_problem(cfg, store) == "sunat apiperu disabled: missing ['apiperu_token']"
+    assert (
+        _secret_problem(cfg, _sol_directory("todo"), store, _channel_builders(tmp_path)) == "secrets:apiperu"
+    )
+
+
+def test_receipt_users_jobs_never_ask_apiperu(tmp_path: Path) -> None:
+    """R-4.4: a receipt user's view gets no validator, so its recheck step only skips."""
+    cfg = _apiperu_config(tmp_path)
+    steps = _ViewSteps(
+        cast(Any, None),
+        Settings(data_dir=tmp_path),
+        HelperPrefixes((), ()),
+        cast(Any, None),
+        cast(Any, None),
+        None,
+        {},
+    )
+
+    assert _view_handlers(steps, cfg)[SUNAT_RECHECK_STEP] is skip_recheck
 
 
 def test_no_cookies_jar_keeps_nothing() -> None:

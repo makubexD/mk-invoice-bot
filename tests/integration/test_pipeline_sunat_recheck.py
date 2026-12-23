@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import itertools
 import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -15,17 +17,21 @@ from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.app import _validation_handlers
+from invoicebot.channels.base import InboundMessage
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, ValidezApi
 from invoicebot.extract.fields import Field, Reading
+from invoicebot.pipeline.edits import Edits, apply_fields
 from invoicebot.pipeline.steps import SUNAT_RECHECK_STEP
 from invoicebot.pipeline.sunat_recheck import _read, _record, make_sunat_recheck_handler
+from invoicebot.pipeline.validate import VALIDATE_STEP
 from invoicebot.queue.jobs import Job
 from invoicebot.queue.retry import backoff_minutes
 from invoicebot.secrets import Secrets, SecretStore
 from invoicebot.store.invoices import (
     CpStatus,
     create_invoice,
+    load_reading,
     save_reading,
     set_flow,
     set_state,
@@ -428,7 +434,7 @@ async def test_validation_off_skips_a_queued_recheck(
     profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
     cfg = _config(profile_id)
     invoice_id = await _fetching_invoice(db_pool, profile_id, _reading(await _today(db_pool)), rechecks=0)
-    handler = _validation_handlers(cfg, db_pool, cast(Any, None), None)[SUNAT_RECHECK_STEP]
+    handler = _validation_handlers(cfg, db_pool, cast(Any, None), None, None)[SUNAT_RECHECK_STEP]
 
     await handler(_job(1, invoice_id))
 
@@ -450,7 +456,8 @@ async def test_cancelled_between_read_and_record_writes_nothing(
     profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
     cfg = _config(profile_id)
     invoice_id = await _fetching_invoice(db_pool, profile_id, _reading(await _today(db_pool)), rechecks=1)
-    recheck = await _read(db_pool, invoice_id)
+    async with db_pool.connection() as conn:
+        recheck = await _read(conn, invoice_id)
     assert recheck is not None
     async with db_pool.connection() as conn, conn.transaction():
         await set_state(conn, invoice_id, "CANCELLED", rule_id="BR-D06")
@@ -478,7 +485,8 @@ async def test_a_recheck_superseded_by_a_newer_count_writes_nothing(
     profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
     cfg = _config(profile_id)
     invoice_id = await _fetching_invoice(db_pool, profile_id, _reading(await _today(db_pool)), rechecks=0)
-    recheck = await _read(db_pool, invoice_id)
+    async with db_pool.connection() as conn:
+        recheck = await _read(conn, invoice_id)
     assert recheck is not None
     async with db_pool.connection() as conn, conn.transaction():
         await set_sunat_status(
@@ -524,3 +532,239 @@ async def test_incomplete_reading_ends_the_recheck_quietly(
     assert jobs == []
     assert outbox == []
     assert "sunat recheck skipped: incomplete reading" in caplog.text
+
+
+# R-4.4: the apiperu re-check, with the validez API off.
+
+WORK_RUC = "20999999990"
+
+
+class _Apiperu:
+    """A ``Validator`` that answers ``codes`` in order, then the last one again (``None`` is no answer)."""
+
+    def __init__(self, *codes: int | None) -> None:
+        self.calls = 0
+        self.meanwhile: Callable[[], Awaitable[None]] | None = None
+        self._codes = codes
+
+    async def check(self, reading: Reading) -> CpStatus | None:
+        code = self._codes[min(self.calls, len(self._codes) - 1)]
+        self.calls += 1
+        if self.meanwhile is not None:
+            await self.meanwhile()
+        return None if code is None else CpStatus(code, None, None)
+
+
+@dataclass(frozen=True)
+class _Received:
+    """A receipt made out to the company, with the handlers the app registers for it."""
+
+    pool: AsyncConnectionPool[AsyncConnection[Any]]
+    profile_id: str
+    cfg: Config
+    invoice_id: int
+    reading: Reading
+    validator: _Apiperu
+
+    def handlers(self) -> dict[str, Any]:
+        unused = cast(Any, None)
+        return _validation_handlers(self.cfg, self.pool, unused, None, self.validator)
+
+    async def validate(self) -> None:
+        """Run the validate step on the stored reading, from VALIDATING."""
+        async with self.pool.connection() as conn, conn.transaction():
+            await set_state(conn, self.invoice_id, "VALIDATING", rule_id="BR-R02")
+        await self.handlers()[VALIDATE_STEP](_job(1, self.invoice_id))
+
+    async def queued(self) -> list[int]:
+        """Return the ids of the queued recheck jobs, oldest first."""
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT id FROM jobs WHERE invoice_id = %s AND step = %s ORDER BY id",
+                (self.invoice_id, SUNAT_RECHECK_STEP),
+            )
+            return [int(job_id) for (job_id,) in await cur.fetchall()]
+
+    async def run(self, job_id: int) -> None:
+        """Run one queued recheck and delete its job, as the worker does."""
+        await self.handlers()[SUNAT_RECHECK_STEP](_job(job_id, self.invoice_id))
+        async with self.pool.connection() as conn, conn.transaction():
+            await conn.execute("DELETE FROM jobs WHERE id = %s", (job_id,))
+
+    async def drain(self) -> None:
+        """Run queued rechecks until none is left, at most ten."""
+        for _ in range(10):
+            if not (jobs := await self.queued()):
+                return
+            await self.run(jobs[0])
+        pytest.fail("the recheck never stops")
+
+    async def status(self) -> tuple[int | None, int]:
+        """Return the stored ``(estado_cp, rechecks)``."""
+        async with self.pool.connection() as conn:
+            stored = await _sunat_json(conn, self.invoice_id)
+        return stored["estado_cp"], stored["rechecks"]
+
+    async def save(self, **changes: str) -> Reading:
+        """Store the reading with ``changes``, as an edit does."""
+        fields = {**self.reading.fields, **{name: _field(value) for name, value in changes.items()}}
+        reading = Reading(fields=fields, document_url=None)
+        async with self.pool.connection() as conn, conn.transaction():
+            await save_reading(conn, self.invoice_id, reading)
+        return reading
+
+
+async def _received(pool: AsyncConnectionPool[AsyncConnection[Any]], *codes: int | None) -> _Received:
+    """Save a receipt SUNAT is asked about and run its validate step."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id)
+    cfg = cfg.model_copy(update={"work": cfg.work.model_copy(update={"ruc": WORK_RUC})})
+    reading = _reading(await _today(pool))
+    reading = Reading(fields={**reading.fields, "num_doc_adq": _field(WORK_RUC)}, document_url=None)
+    async with pool.connection() as conn, conn.transaction():
+        invoice_id = await create_invoice(conn, profile_id, "whatsapp")
+        await save_reading(conn, invoice_id, reading)
+        await set_flow(conn, invoice_id, WORK_FLOW)
+    received = _Received(pool, profile_id, cfg, invoice_id, reading, _Apiperu(*codes))
+    await received.validate()
+    return received
+
+
+@pytest.mark.parametrize("later", [0, None])
+async def test_apiperu_missing_receipt_costs_four_calls(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], later: int | None
+) -> None:
+    """R-4.4, BR-V01: the check and three rechecks, then no job, answered or not."""
+    received = await _received(db_pool, 0, later)
+
+    await received.drain()
+
+    assert received.validator.calls == 4
+    assert await received.status() == (0, 3)
+
+
+async def test_apiperu_recheck_with_no_answer_is_counted_and_tried_tomorrow(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-4.4: no answer on a recheck counts and waits 24 hours, never minutes."""
+    received = await _received(db_pool, 0, None)
+    (first,) = await received.queued()
+
+    await received.run(first)
+
+    async with db_pool.connection() as conn:
+        minutes = await _run_after_minutes(conn, received.invoice_id)
+    assert await received.status() == (0, 1)
+    assert 1439 <= minutes <= 1441
+
+
+async def test_apiperu_recheck_that_finds_it_changes_no_reading_or_state(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-4.4, D125: a later code 1 is stored and nothing else changes."""
+    received = await _received(db_pool, 0, 1)
+
+    await received.drain()
+
+    async with db_pool.connection() as conn:
+        stored = await load_reading(conn, received.invoice_id)
+        cur = await conn.execute("SELECT state FROM invoices WHERE id = %s", (received.invoice_id,))
+        row = await cur.fetchone()
+    assert await received.status() == (1, 1)
+    assert stored == received.reading
+    assert row == ("FETCHING_DOCS",)
+
+
+@pytest.mark.parametrize("after_edit", [1, None])
+async def test_apiperu_old_recheck_makes_no_call_after_an_edit_settles_it(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], after_edit: int | None
+) -> None:
+    """R-4.4: once the edited receipt is not missing, the old job calls nothing."""
+    received = await _received(db_pool, 0, after_edit)
+    await received.save(serie="F002")
+    await received.validate()
+
+    await received.drain()
+
+    assert received.validator.calls == 2
+
+
+async def test_apiperu_edit_still_missing_costs_four_calls_for_the_new_reading(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-4.4: the edit's own chain replaces the old one."""
+    received = await _received(db_pool, 0)
+    await received.save(serie="F002")
+    await received.validate()
+
+    await received.drain()
+
+    assert received.validator.calls == 1 + 4
+
+
+async def test_apiperu_recheck_stores_nothing_when_the_reading_changed_during_the_call(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-4.4: an answer about values that are gone is dropped."""
+    received = await _received(db_pool, 0, 1)
+
+    async def meanwhile() -> None:
+        await received.save(numero="999999")
+
+    received.validator.meanwhile = meanwhile
+    (first,) = await received.queued()
+
+    await received.run(first)
+
+    assert await received.status() == (0, 0)
+    assert await received.queued() == []
+
+
+@pytest.mark.parametrize(("code", "admin_rule"), [(2, "BR-V02_admin"), (4, "BR-V06_admin")])
+async def test_apiperu_recheck_that_finds_it_annulled_alerts_the_admins(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], code: int, admin_rule: str
+) -> None:
+    """R-4.4, BR-V02, BR-V06: a later 2 or 4 tells the admins."""
+    received = await _received(db_pool, 0, code)
+
+    await received.drain()
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            """SELECT payload_json->>'rule_id' FROM outbox WHERE "to" = %s""", (received.profile_id,)
+        )
+        rules = [rule for (rule,) in await cur.fetchall()]
+    assert rules == [admin_rule]
+
+
+async def test_apiperu_recheck_of_a_receipt_that_no_longer_qualifies_makes_no_call(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D243: an edit to a DNI buyer ends the recheck."""
+    received = await _received(db_pool, 0)
+    await received.save(num_doc_adq="00000001")
+
+    await received.drain()
+
+    assert received.validator.calls == 1
+
+
+async def test_apiperu_old_recheck_makes_no_call_while_an_edit_waits_for_an_answer(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-4.4: an edited receipt not yet validated is not asked by the old job."""
+    received = await _received(db_pool, 0)
+    msg = InboundMessage(
+        channel="whatsapp",
+        external_id=uuid4().hex,
+        profile_id=received.profile_id,
+        sender_role="owner",
+        received_at=datetime.now(UTC),
+    )
+    async with db_pool.connection() as conn, conn.transaction():
+        await apply_fields(conn, msg, received.invoice_id, Edits({"serie": "F002"}, ()), key_downloads=False)
+        await set_state(conn, received.invoice_id, "CONFIRMING", rule_id="BR-E03")
+
+    await received.drain()
+
+    assert received.validator.calls == 1
