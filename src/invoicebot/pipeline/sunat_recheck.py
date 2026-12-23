@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any
 
@@ -25,13 +25,14 @@ import httpx
 from psycopg import AsyncConnection
 
 from invoicebot.config.models import Config
-from invoicebot.extract.fields import REQUIRED, Reading
+from invoicebot.extract.fields import FULL_CONFIDENCE, REQUIRED, Field, Reading
 from invoicebot.pipeline.outgoing import queue_admin_alert
+from invoicebot.pipeline.questions import PRINTED_SOURCES
 from invoicebot.pipeline.steps import SUNAT_RECHECK_STEP
 from invoicebot.pipeline.validate import ask_sunat, qualifies, recheck_run_after
 from invoicebot.queue.jobs import Job, enqueue, is_superseded
 from invoicebot.queue.worker import Handler
-from invoicebot.rules.messages_es import MESSAGES
+from invoicebot.rules.messages_es import MESSAGES, fields_desc
 from invoicebot.secrets import Secrets
 from invoicebot.states import CANCELLED
 from invoicebot.store.db import Pool
@@ -41,6 +42,7 @@ from invoicebot.store.invoices import (
     load_invoice_head,
     load_reading,
     lock_sunat_rechecks,
+    save_reading,
     set_sunat_status,
     sunat_answer,
     sunat_rechecks,
@@ -217,6 +219,47 @@ async def _record(
     elif verdict.recheck and count < MAX_RECHECKS:
         run_after = await recheck_run_after(conn, verdict, count + 1)
         await enqueue(conn, recheck.invoice_id, SUNAT_RECHECK_STEP, run_after)
+    if count >= MAX_RECHECKS and await _still_unregistered(conn, recheck.invoice_id, status):
+        await _flag_unproven(conn, cfg, recheck)
+
+
+async def _still_unregistered(conn: AsyncConnection[Any], invoice_id: int, status: CpStatus | None) -> bool:
+    """Return whether the latest answer, or with none the stored one, is that SUNAT lacks it (BR-V01)."""
+    if status is not None:
+        return status.estado_cp == 0
+    return await sunat_answer(conn, invoice_id) == (0,)
+
+
+async def _flag_unproven(conn: AsyncConnection[Any], cfg: Config, recheck: _Recheck) -> None:
+    """Flag the required fields nothing proves and tell the admins to review them (BR-V01, D246).
+
+    The caller holds the row lock. Nothing is written or sent when a value SUNAT was asked
+    about changed during the call. The state does not change.
+    """
+    reading = await load_reading(conn, recheck.invoice_id)
+    if reading is None or _asked(reading) != _asked(recheck.reading):
+        return
+    unproven = {
+        name: replace(field, flag="conflict")
+        for name in REQUIRED
+        if (field := reading.fields.get(name)) is not None and _unproven(field)
+    }
+    if unproven:
+        await save_reading(conn, recheck.invoice_id, replace(reading, fields={**reading.fields, **unproven}))
+    text = MESSAGES["BR-V01_admin"].format(
+        id=recheck.invoice_id,
+        serie=reading.value("serie") or "",
+        numero=reading.value("numero") or "",
+        fields_desc=fields_desc(list(unproven)) if unproven else "ninguno",
+    )
+    await queue_admin_alert(conn, cfg.profiles, "BR-V01_admin", text)
+
+
+def _unproven(field: Field) -> bool:
+    """Return whether only the print was read, and doubtfully, or the field is already flagged."""
+    if field.flag is not None:
+        return True
+    return field.source in PRINTED_SOURCES and field.confidence < FULL_CONFIDENCE
 
 
 async def _alert(conn: AsyncConnection[Any], cfg: Config, recheck: _Recheck, rule_id: str | None) -> None:

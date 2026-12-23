@@ -5,7 +5,7 @@ from __future__ import annotations
 import itertools
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -297,7 +297,8 @@ async def test_three_missing_answers_stop_after_the_third(
     assert status["rechecks"] == 3
     # The first two runs schedule the next one; the third is at the cap and stops.
     assert jobs == ["sunat_recheck", "sunat_recheck"]
-    assert outbox == []
+    assert [rule for _, rule, _ in outbox] == ["BR-V01_admin"]
+    assert "Sin prueba: ninguno." in outbox[0][0]
 
 
 async def test_annulled_answer_alerts_the_admin_and_leaves_the_state(
@@ -768,3 +769,98 @@ async def test_apiperu_old_recheck_makes_no_call_while_an_edit_waits_for_an_answ
     await received.drain()
 
     assert received.validator.calls == 1
+
+
+def _with_total(reading: Reading, source: str, confidence: float) -> Reading:
+    """Return ``reading`` with its total read by ``source`` at ``confidence``."""
+    total = Field(value=TOTAL, source=source, confidence=confidence)
+    return replace(reading, fields={**reading.fields, "total": total})
+
+
+@pytest.mark.parametrize(
+    ("source", "confidence", "rechecks", "flag", "alerts"),
+    [
+        ("ocr", 0.6, 2, "conflict", 1),
+        ("llm", 0.6, 2, "conflict", 1),
+        ("ocr", 1.0, 2, None, 1),
+        ("ocr", 0.6, 1, None, 0),
+    ],
+)
+async def test_the_last_missing_answer_flags_what_nothing_proves(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    source: str,
+    confidence: float,
+    rechecks: int,
+    flag: str | None,
+    alerts: int,
+) -> None:
+    """BR-V01, D246: the third code 0 flags the weak printed fields and alerts; the state stays."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    reading = _with_total(_reading(await _today(db_pool)), source, confidence)
+    invoice_id = await _fetching_invoice(db_pool, profile_id, reading, rechecks=rechecks)
+
+    await _run(db_pool, _config(profile_id), invoice_id, transport=_sunat_handler(0))
+
+    async with db_pool.connection() as conn:
+        stored = await load_reading(conn, invoice_id)
+        outbox = await _outbox(conn, profile_id)
+        assert await _invoice(conn, invoice_id) == ("FETCHING_DOCS", None)
+        assert len(await _jobs(conn, invoice_id)) == (1 if rechecks < 2 else 0)
+    assert stored is not None
+    assert stored.fields["total"].flag == flag
+    assert stored.fields["ruc_emisor"].flag is None
+    assert len(outbox) == alerts
+    if flag is not None:
+        assert "Sin prueba: ninguno." not in outbox[0][0]
+
+
+@pytest.mark.parametrize(("stored_code", "alerts"), [(True, 1), (False, 0)])
+async def test_no_answer_at_the_cap_alerts_only_with_a_stored_code_0(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], stored_code: bool, alerts: int
+) -> None:
+    """BR-V01, BR-V04: no answer on the third check counts the stored code 0, and nothing without one."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    reading = _with_total(_reading(await _today(db_pool)), "ocr", 0.6)
+    invoice_id = await _fetching_invoice(db_pool, profile_id, reading, rechecks=2)
+    if not stored_code:
+        async with db_pool.connection() as conn, conn.transaction():
+            await conn.execute(
+                "UPDATE invoices SET sunat_status_json = %s WHERE id = %s",
+                ('{"rechecks": 2}', invoice_id),
+            )
+
+    await _run(db_pool, _config(profile_id), invoice_id, transport=_sunat_handler(validez_status=500))
+
+    async with db_pool.connection() as conn:
+        assert len(await _outbox(conn, profile_id)) == alerts
+
+
+@pytest.mark.parametrize("change", ["edit", "cancel"])
+async def test_a_change_during_the_call_is_not_overwritten(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], change: str
+) -> None:
+    """BR-V01, D246: an edit or a cancel while SUNAT is asked leaves the reading alone and alerts nobody."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    reading = _with_total(_reading(await _today(db_pool)), "ocr", 0.6)
+    invoice_id = await _fetching_invoice(db_pool, profile_id, reading, rechecks=2)
+    edited = replace(reading, fields={**reading.fields, "numero": _field("1")})
+    answer = _sunat_handler(0)
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if "oauth2/token" not in str(request.url):
+            async with db_pool.connection() as conn, conn.transaction():
+                if change == "edit":
+                    await save_reading(conn, invoice_id, edited)
+                else:
+                    await set_state(conn, invoice_id, "CANCELLED", rule_id="BR-D06")
+        return await answer.handle_async_request(request)
+
+    await _run(db_pool, _config(profile_id), invoice_id, transport=httpx.MockTransport(handler))
+
+    async with db_pool.connection() as conn:
+        stored = await load_reading(conn, invoice_id)
+        outbox = await _outbox(conn, profile_id)
+    assert stored is not None
+    assert stored.fields["total"].flag is None
+    assert stored.value("numero") == ("1" if change == "edit" else reading.value("numero"))
+    assert outbox == []
