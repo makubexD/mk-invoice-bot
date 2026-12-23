@@ -24,6 +24,7 @@ from invoicebot.kernel.storage import Folders, SheetValues, StorageUnavailable
 from invoicebot.kernel.wiring import SeamSlot
 from invoicebot.modules.expenses import (
     book,
+    candidates,
     changes,
     container_question,
     containers,
@@ -453,7 +454,8 @@ async def file_mail(  # noqa: PLR0913  # the same shape as file_document (R-G24)
     await expenses.lock_for_naming(conn, expense_id)
     expense = await _require_change(conn, areas, person, expense_id)
     taken, skipped = mail_filing.accepted(files)
-    invoice = await mail_filing.invoice_in(conn, expense, taken, env.reader) if as_invoice else None
+    company = candidates.company_today(env.company_ruc, env.tz)
+    invoice = await mail_filing.invoice_in(conn, expense, taken, env.reader, company) if as_invoice else None
     if invoice is not None:
         taken.sort(key=lambda file: file.data != invoice.pdf)  # first, so its folder is not a pending one
     saved: list[str] = []

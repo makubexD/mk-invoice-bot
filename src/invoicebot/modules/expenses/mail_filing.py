@@ -61,18 +61,24 @@ def label(file: MediaFile) -> str | None:
 
 
 async def invoice_in(
-    conn: AsyncConnection[Any], expense: Expense, files: Sequence[MediaFile], reader: FileReader | None
+    conn: AsyncConnection[Any],
+    expense: Expense,
+    files: Sequence[MediaFile],
+    reader: FileReader | None,
+    company: candidates.Company | None = None,
 ) -> candidates.Candidate | None:
     """Return the first PDF as the expense's invoice, or None when it cannot be filed as one.
 
-    It can when the expense still waits for one, an XML beside it says number, total and currency, the XML's
-    issuer is the vendor (if the vendor's RUC is known) and the number is not on another of their expenses.
+    It can when the expense still waits for one, an XML beside it or its own text says number, total and
+    currency, the issuer is the vendor (if the vendor's RUC is known) and the number is not on another of
+    their expenses.
     """
     if expense.invoice_state != "missing" or expense.state != "open":
         return None
     cur = await conn.execute("SELECT ruc FROM catalog_parties WHERE id = %s", (expense.party_id,))
     row = await cur.fetchone()
-    found = await candidates.first_pdf(files, reader, ruc=None if row is None else row[0])
+    ruc = None if row is None else row[0]
+    found = await candidates.first_pdf(files, reader, ruc=ruc, company=company)
     if found is None or found.total is None:
         return None
     return None if await changes.number_taken(conn, expense.party_id, found.doc) else found

@@ -141,7 +141,9 @@ async def _from_mail(env: ExpensesEnv, ruc: str, since: date) -> list[Mailed] | 
             error_where(err),
         )
         return None
-    return await candidates.mailed(messages, env.reader, ruc)
+    return await candidates.mailed(
+        messages, env.reader, ruc, candidates.company_today(env.company_ruc, env.tz)
+    )
 
 
 async def _search(env: ExpensesEnv, task: TaskContext, expense: _Waiting, mail: Sequence[Mailed]) -> None:
