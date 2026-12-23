@@ -322,6 +322,19 @@ async def test_questions_of_an_earlier_export_survive_their_outbox_rows(
     assert "T" in case.telemetry()["created_at"]
 
 
+async def test_questions_of_another_invoice_with_the_same_id_are_dropped(seed: Seed, export: Export) -> None:
+    """R-2.16: ids repeat after a restore, so an older invoice's questions are not merged."""
+    case = await seed(_fields())
+    telemetry = case.out / "telemetry"
+    telemetry.mkdir(parents=True)
+    old = {"created_at": "2026-01-01T00:00:00+00:00", "questions": [["BR-R03", "2026-01-01T00:00:00+00:00"]]}
+    (telemetry / f"{case.invoice_id}.json").write_text(json.dumps(old))
+
+    await export(case.out)
+
+    assert case.telemetry()["questions"] == []
+
+
 async def test_sunat_value_that_differs_from_the_read_is_typed(seed: Seed, export: Export) -> None:
     """R-2.16: a SUNAT-confirmed value the first read had differently was typed."""
     case = await seed(_fields("sunat"), _record(_fields(total=Field("113.00", "ocr", 0.9))))

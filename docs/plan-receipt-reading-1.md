@@ -225,7 +225,7 @@ counted; an empty folder prints zero cases and exits 0; no value from the input 
 ## After phase 1
 
 Deploy, then at any later date, and at least every 80 days: in the app container run the export into a new `/tmp`
-folder that already holds a copy of the set's `telemetry/` (so questions the outbox has since dropped stay), copy its `telemetry/` back over `~/receipt-learning-set/` and each golden file only where it is not there yet
+folder that already holds a copy of the set's `telemetry/` owned by the container's user (so questions the outbox has since dropped stay), copy its `telemetry/` back over `~/receipt-learning-set/` and each golden file only where it is not there yet
 (`cp -n`), then delete the `/tmp` folder. Set `has_qr` by eye on the cases counted to check and run both reports
 (the accuracy one as in step 2). That run is each later phase's gate. After an `invoice forget --purge`, delete
 `<id>.*` and `telemetry/<id>.json` from the set.

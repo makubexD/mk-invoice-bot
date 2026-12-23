@@ -58,7 +58,8 @@ def main(argv: list[str] | None = None) -> int:
     _make_private(out)
     _make_private(out / "telemetry")
     # Should ``out`` ever end up inside a checkout, git still ignores all of it.
-    _write(out / ".gitignore", b"*\n")
+    if not (out / ".gitignore").exists():
+        _write(out / ".gitignore", b"*\n")
     counts = asyncio.run(_export(settings.database_url, settings.data_dir, out))
     print(
         f"exported: {counts['exported']} already there: {counts['there']} "
@@ -129,7 +130,7 @@ async def _export_case(conn: AsyncConnection[Any], folder: Path, out: Path) -> l
         "proven": proven,
         **row,
         "fetch": await _fetch_attempts(conn, invoice_id),
-        "questions": _with_earlier(target, await _questions(conn, invoice_id)),
+        "questions": _with_earlier(target, row["created_at"], await _questions(conn, invoice_id)),
     }
     _write(target, _json(telemetry))
     return _write_golden(out / str(invoice_id), photo, reading, proven, record)
@@ -222,10 +223,17 @@ async def _fetch_attempts(conn: AsyncConnection[Any], invoice_id: int) -> list[t
     return await cur.fetchall()
 
 
-def _with_earlier(path: Path, rows: list[tuple[str, datetime]]) -> list[tuple[str, str]]:
-    """Return ``rows`` with the questions an earlier export wrote to ``path``, oldest first."""
-    earlier = _record(path)
-    questions = {(rule, at) for rule, at in (earlier or {}).get("questions", [])}
+def _with_earlier(
+    path: Path, created_at: datetime, rows: list[tuple[str, datetime]]
+) -> list[tuple[str, str]]:
+    """Return ``rows`` with the questions an earlier export wrote to ``path``, oldest first.
+
+    Only an export of the same invoice counts: ids repeat after a restore or a reset.
+    """
+    earlier = _record(path) or {}
+    if earlier.get("created_at") != created_at.isoformat():
+        earlier = {}
+    questions = {(rule, at) for rule, at in earlier.get("questions", [])}
     questions.update((rule, at.astimezone(UTC).isoformat()) for rule, at in rows)
     return sorted(questions, key=lambda question: question[1])
 
@@ -254,11 +262,13 @@ def _isoformat(value: date) -> str:
 
 
 def _write(path: Path, content: bytes) -> None:
-    """Write ``content`` to ``path`` readable by the owner only, not through a symlink."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, _FILE_MODE)
+    """Write ``content`` to ``path`` whole, readable by the owner only, replacing any link."""
+    part = path.with_name(f"{path.name}.part")
+    fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, _FILE_MODE)
     with os.fdopen(fd, "wb") as out:
         os.fchmod(out.fileno(), _FILE_MODE)
         out.write(content)
+    part.replace(path)
 
 
 if __name__ == "__main__":
