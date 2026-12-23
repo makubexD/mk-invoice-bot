@@ -14,11 +14,11 @@ today.
 2. **Voided and the other codes:** as documented. Codes 2, 3 and 4 follow BR-V02, BR-V05 and BR-V06, with their
    existing texts. apiperu's docs list only `"1"`, so SUNAT's numbering is assumed; any other code changes nothing.
 
-## Open for the owner (answer before step 1)
+3. **A receipt SUNAT does not have:** as BR-V01: filed, the existing summary line, and checked again after 24 h, at
+   most 3 times. The daily re-check must ask apiperu too, so each missing receipt spends up to 4 calls.
 
-- **A receipt SUNAT does not have:** whether the sender is told, and whether it is checked again (BR-V01).
-
-**Rework the design and steps 2 to 5 after that answer:** they still treat every code but `"1"` as only logged.
+**Not yet reworked:** the design and steps 2 to 5 below still treat every code but `"1"` as only logged. Rework them
+for answers 2 and 3 (`sunat/verdict.py`, the `sunat_recheck` job), then review the plan at high before step 1.
 
 ## Design
 
