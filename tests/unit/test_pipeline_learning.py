@@ -83,7 +83,12 @@ def test_keep_reading_leaves_out_the_url_strip(tmp_path: Path) -> None:
     assert [p.name for p in case.iterdir()] == ["record.json"]
 
 
-def test_keep_reading_survives_a_malformed_reading(tmp_path: Path) -> None:
+def test_keep_reading_survives_a_malformed_reading(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     """R-2.16: a reading without ``fields`` is only logged; it never raises into the extraction."""
-    keep_reading(tmp_path, 8, {"reading": {"url_strip": "x"}})
+    with caplog.at_level(logging.WARNING):
+        keep_reading(tmp_path, 8, {"reading": {"url_strip": "x"}})
+
     assert not list(tmp_path.rglob("record.json"))
+    [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert record.getMessage() == "reading not kept"
+    assert vars(record)["error_type"] == "KeyError"
