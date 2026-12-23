@@ -71,7 +71,8 @@ Test: `uv run pytest -q tests/integration/test_pipeline_fetch.py tests/integrati
 
 ## Step 6: expenses file a PDF with no XML `[inline: decides what is filed without a person]`
 
-Files: `src/invoicebot/modules/expenses/candidates.py`, `src/invoicebot/modules/expenses/mail_filing.py`,
+Files: `src/invoicebot/modules/expenses/candidates.py`, `mail_filing.py`, `api.py`, `invoices.py`, `module.py`,
+`records.py`, `screens.py` (the company RUC and the job's day reach the reading),
 `tests/unit/test_expenses_first_pdf.py` (new).
 
 `first_pdf` with no matching XML reads the PDF with `pdf_invoice.read_pdf`, as the batch filing does; number, total,
@@ -81,19 +82,17 @@ Cases: PDF only, all read, is a candidate; a value unread is none; vendor RUC di
 
 Test: `uv run pytest -q tests/unit/test_expenses_first_pdf.py`
 
-## Step 7: purchases accept the factura without an XML `[inline: paid download, kept pair schema]`
+## Step 7: purchases accept the factura without an XML `[inline: not built, owner question]`
 
-Files: `src/invoicebot/modules/purchases/screens_invoice.py`, `src/invoicebot/modules/purchases/records.py`,
-`tests/integration/test_purchases_invoice.py`.
-
-`_pair` asks SUNAT for the PDF alone and files it. Check first what reads the kept XML (`fetched_pair`), and keep the
-credit already paid when a fetch fails part way.
-
-Test: `uv run pytest -q tests/integration/test_purchases_invoice.py`
+Not built. `purchases_fetched.xml` is `NOT NULL`, and the XML is the only source of the invoice's lines, which the
+difference check against what was bought uses (`purchases/check.py`); asking SUNAT for the PDF alone would lose them.
+Purchases does not hard-depend on the XML: a PDF sent by hand is filed with a typed number and total (E-D297), and
+SUNAT never blocks the filing (E-D661). Owner question in the PR: keep the pair, or take the PDF alone without the
+lines.
 
 ## Step 8: docs `[inline: spec text]`
 
 Files: `specs/02-requirements.md` (R-5.1, R-5.6), `specs/06-business-rules.md` (BR-F16), `docs/platform-map.md`
-(the XML table and remove the gap).
+(the XML table and remove the gap), `config/example.yaml` (the D142 comment on flow A).
 
 Test: `uv run pytest -q tests/unit/test_docs.py`
