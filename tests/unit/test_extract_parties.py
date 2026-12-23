@@ -6,8 +6,8 @@ from dataclasses import replace
 
 import pytest
 
-from invoicebot.extract.fields import ISSUER_NAME, QR_ISSUER, Field, Flag, Reading, Source
-from invoicebot.extract.parties import confirm_own_buyer, with_own_buyer
+from invoicebot.extract.fields import BUYER_DNI_ANCHORED, ISSUER_NAME, QR_ISSUER, Field, Flag, Reading, Source
+from invoicebot.extract.parties import confirm_own_buyer, confirm_own_dni, with_own_buyer
 
 #: From tests/synthetic_rucs.txt; no real RUC may appear here.
 OWN = "20000000001"
@@ -209,3 +209,49 @@ def test_own_qr_buyer_is_confirmed(buyer: str) -> None:
 def test_other_buyers_are_left_as_read(reading: Reading) -> None:
     """D248: anything but our own RUC from a QR, with a foreign issuer, is unchanged."""
     assert confirm_own_buyer(reading, OWN_RUCS) is reading
+
+
+def _boleta(
+    source: Source = "ocr",
+    flag: Flag | None = "inferred",
+    hint: str | None = DNI,
+    tipo: str = "03",
+    tipo_flag: Flag | None = None,
+) -> Reading:
+    """Return a reading whose buyer is ``DNI``, with the anchored hint ``hint``."""
+    fields = {
+        "tipo": Field(value=tipo, source="ocr", confidence=0.9, flag=tipo_flag),
+        "num_doc_adq": Field(value=DNI, source=source, confidence=0.4, flag=flag),
+    }
+    if hint is not None:
+        fields[BUYER_DNI_ANCHORED] = Field(value=hint, source="ocr", confidence=0.4)
+    return Reading(fields=fields, document_url=None)
+
+
+@pytest.mark.parametrize("reading", [_boleta(), _boleta(source="qr", hint=None)], ids=["anchored-ocr", "qr"])
+def test_owner_dni_on_a_boleta_is_confirmed(reading: Reading) -> None:
+    """BR-R10, D248: the owner's DNI on a sure boleta loses its flag."""
+    result = confirm_own_dni(reading, DNI)
+
+    assert result.fields["num_doc_adq"].flag is None
+    assert result.fields["num_doc_adq"].confidence == 1.0
+    assert result.fields["tipo"] == reading.fields["tipo"]
+
+
+@pytest.mark.parametrize(
+    ("reading", "owner_dni"),
+    [
+        (_boleta(hint=None), DNI),
+        (_boleta(hint="00000002"), DNI),
+        (_boleta(tipo="01"), DNI),
+        (_boleta(tipo_flag="inferred"), DNI),
+        (_boleta(flag="conflict"), DNI),
+        (_boleta(source="pdf"), DNI),
+        (_boleta(), "00000002"),
+        (_boleta(), None),
+    ],
+    ids=["no-hint", "other-hint", "factura", "doubted-tipo", "conflict", "pdf", "other-dni", "no-owner-dni"],
+)
+def test_other_dnis_are_left_as_read(reading: Reading, owner_dni: str | None) -> None:
+    """D248: anything but the owner's own DNI, well read, on a sure boleta is unchanged."""
+    assert confirm_own_dni(reading, owner_dni) is reading

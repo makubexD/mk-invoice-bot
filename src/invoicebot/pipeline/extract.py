@@ -39,7 +39,7 @@ from invoicebot.extract.fields import (
 )
 from invoicebot.extract.names import QrDecoder, QrStatus, QrVariant
 from invoicebot.extract.padron import with_padron
-from invoicebot.extract.parties import confirm_own_buyer, with_own_buyer
+from invoicebot.extract.parties import confirm_own_buyer, confirm_own_dni, with_own_buyer
 from invoicebot.extract.validate import (
     RULE_BAD_RUC,
     RULE_UNSUPPORTED_TIPO,
@@ -132,6 +132,8 @@ class ExtractInputs:
     flows_by_profile: Mapping[str, frozenset[str]]
     #: Where each photo's read is kept (R-2.16); ``None`` keeps nothing.
     data_dir: Path | None
+    #: The owner's DNI, trusted as the buyer of a boleta (D248).
+    owner_dni: str | None = None
 
 
 def flows_by_profile(profiles: Mapping[str, Profile]) -> dict[str, frozenset[str]]:
@@ -244,7 +246,13 @@ def make_extract_handler(
 
         rule_id, reading = await _drop_unknown_repair(
             pool,
-            *_classify(result, inputs.extraction.supported_tipos, inputs.own_rucs, inputs.owner_ruc),
+            *_classify(
+                result,
+                inputs.extraction.supported_tipos,
+                inputs.own_rucs,
+                inputs.owner_ruc,
+                inputs.owner_dni,
+            ),
         )
         if reading is not None:
             # Before the split, so a BR-E01 reading the user completes also routes on the matched buyer.
@@ -409,7 +417,11 @@ def _parse_result(stdout: bytes) -> _HelperResult:
 
 
 def _classify(
-    result: _HelperResult, supported: Sequence[str], own_rucs: frozenset[str], owner_ruc: str
+    result: _HelperResult,
+    supported: Sequence[str],
+    own_rucs: frozenset[str],
+    owner_ruc: str,
+    owner_dni: str | None,
 ) -> tuple[RuleId | None, Reading | None]:
     """Return the rule the reading breaks and the reading itself (R-2.13, BR-E02, BR-E05, BR-E12).
 
@@ -428,7 +440,8 @@ def _classify(
     qr_issuer = reading.fields.get(QR_ISSUER)
     if qr_issuer is not None and qr_issuer.flag != "inferred" and qr_issuer.value == owner_ruc:
         return RULE_OWN_ISSUE, replace(reading, fields={**reading.fields, "ruc_emisor": qr_issuer})
-    reading = with_own_buyer(confirm_own_buyer(reading, own_rucs), own_rucs)
+    reading = confirm_own_dni(confirm_own_buyer(reading, own_rucs), owner_dni)
+    reading = with_own_buyer(reading, own_rucs)
     if reading.missing_required():
         # Keep the partial reading so BR-E06 can still see an issuer RUC it did read.
         return RULE_UNREADABLE, reading

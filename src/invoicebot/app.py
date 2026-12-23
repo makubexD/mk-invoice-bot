@@ -1361,6 +1361,7 @@ def _extract_handler(pool: Pool, cfg: Config, settings: Settings, prefixes: Help
             cfg.owner.ruc,
             flows_by_profile(cfg.profiles),
             data_dir=settings.data_dir,
+            owner_dni=cfg.owner.dni,
         ),
         GapContext(profiles=cfg.profiles, gaps_cfg=cfg.gaps),
         helper_prefix=prefixes.image,

@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 from invoicebot.extract.fields import (
+    BUYER_DNI_ANCHORED,
     FULL_CONFIDENCE,
     ISSUER_NAME,
     QR_ISSUER,
@@ -13,6 +14,9 @@ from invoicebot.extract.fields import (
     Field,
     Reading,
 )
+
+#: SUNAT's ``tipo`` for a boleta, the only document the owner's DNI is trusted on (D248).
+_BOLETA = "03"
 
 
 def with_own_buyer(reading: Reading, own_rucs: frozenset[str]) -> Reading:
@@ -50,6 +54,25 @@ def confirm_own_buyer(reading: Reading, own_rucs: frozenset[str]) -> Reading:
         return reading
     issuer = reading.value("ruc_emisor")
     if issuer is None or issuer in own_rucs or reading.value(QR_ISSUER) in own_rucs:
+        return reading
+    confirmed = replace(buyer, confidence=FULL_CONFIDENCE, flag=None)
+    return replace(reading, fields={**reading.fields, "num_doc_adq": confirmed})
+
+
+def confirm_own_dni(reading: Reading, owner_dni: str | None) -> Reading:
+    """Trust the owner's DNI as the buyer of a boleta (D248).
+
+    The DNI comes from a QR, or from OCR when it is tied to a buyer label, and the boleta's
+    ``tipo`` is not doubted. Only the buyer's flag and confidence change.
+    """
+    buyer = reading.fields.get("num_doc_adq")
+    tipo = reading.fields.get("tipo")
+    if owner_dni is None or buyer is None or buyer.value != owner_dni or buyer.flag != "inferred":
+        return reading
+    if tipo is None or tipo.value != _BOLETA or tipo.flag is not None:
+        return reading
+    anchored = buyer.source == "ocr" and reading.value(BUYER_DNI_ANCHORED) == owner_dni
+    if buyer.source != "qr" and not anchored:
         return reading
     confirmed = replace(buyer, confidence=FULL_CONFIDENCE, flag=None)
     return replace(reading, fields={**reading.fields, "num_doc_adq": confirmed})
