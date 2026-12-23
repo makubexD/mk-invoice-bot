@@ -14,6 +14,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, replace
 
 from invoicebot.extract.fields import (
+    BUYER_DNI_ANCHORED,
     BUYER_NAME,
     DNI_DOCUMENT_TYPE,
     ISSUER_NAME,
@@ -50,6 +51,12 @@ ISSUER_NAME_LINES = 3
 MAX_ISSUER_NAME_CHARS = 120
 #: Lines after a buyer label whose RUC still belongs to the buyer (D198).
 BUYER_LINES = 2
+#: How a buyer label ends when it names the buyer: ``CLIENTE FRECUENTE`` does not (D248).
+_LABEL_ENDINGS = tuple(":;.,!|<>-")
+#: A loyalty-programme line, whose DNI names a card holder and not the buyer (D248).
+_LOYALTY = re.compile(r"FRECUENTE|BONUS|PUNTOS|TARJETA|SOCIO", re.IGNORECASE)
+#: A sale to nobody in particular, right after the label (D248).
+_NOBODY = re.compile(r"\W*VARIOS\b", re.IGNORECASE)
 SERIE_FIX_LENGTH = 3
 SERIE_DIGIT_FIXES = {"O": "0", "Q": "0", "D": "0", "I": "1", "L": "1"}
 #: OCR letters and marks read in place of a RUC digit, applied after upper-casing (D212).
@@ -226,24 +233,47 @@ def _add_buyer_dni(
     spans: tuple[_WordSpan, ...],
     rules: ParsingRules,
 ) -> None:
-    """Set the buyer's document to the DNI read after a DNI keyword, flagged ``inferred`` (D232)."""
-    dni = _read_buyer_dni(searched, spans, rules)
-    if dni is not None:
-        fields["num_doc_adq"] = dni
-        fields["tipo_doc_adq"] = _ocr_field(DNI_DOCUMENT_TYPE, dni.confidence, flag="inferred")
+    """Set the buyer's document to the DNI read after a DNI keyword, flagged ``inferred`` (D232).
+
+    The first DNI tied to a buyer label wins over an earlier one that is not, and is also kept
+    as the ``BUYER_DNI_ANCHORED`` hint (D248).
+    """
+    matches = [match for pattern in rules.dni for match in _matches(pattern, searched)]
+    if not matches:
+        return
+    lines = searched.split(LINE_SEPARATOR)
+    anchored = next((match for match in matches if _is_anchored(match, lines, rules)), None)
+    chosen = anchored or matches[0]
+    confidence = _confidence(spans, *chosen.span("value"))
+    dni = _ocr_field(chosen.group("value"), confidence, flag="inferred")
+    fields["num_doc_adq"] = dni
+    fields["tipo_doc_adq"] = _ocr_field(DNI_DOCUMENT_TYPE, confidence, flag="inferred")
+    if anchored is not None:
+        fields[BUYER_DNI_ANCHORED] = dni
 
 
-def _read_buyer_dni(
-    searched: str,
-    spans: tuple[_WordSpan, ...],
-    rules: ParsingRules,
-) -> Field | None:
-    """Return the first DNI the ``dni`` rules match, flagged ``inferred``, or None (D232)."""
-    for pattern in rules.dni:
-        for match in _matches(pattern, searched):
-            confidence = _confidence(spans, *match.span("value"))
-            return _ocr_field(match.group("value"), confidence, flag="inferred")
-    return None
+def _is_anchored(match: re.Match[str], lines: list[str], rules: ParsingRules) -> bool:
+    """Tell whether the DNI ``match`` belongs to a buyer label, with no loyalty line between (D248).
+
+    The label starts its line and ends in punctuation. The DNI is on that line, or starts one of
+    the :data:`BUYER_LINES` lines after it. A sale to ``VARIOS`` names nobody.
+    """
+    before = match.string[: match.start()].split(LINE_SEPARATOR)
+    keyword_line, column = len(before) - 1, len(before[-1])
+    value_line = match.string.count(LINE_SEPARATOR, 0, match.start("value"))
+    for number in range(max(0, keyword_line - BUYER_LINES), keyword_line + 1):
+        label = rules.buyer_label.search(lines[number])
+        if label is None or _WORD_CHAR.search(lines[number], 0, label.start()):
+            continue
+        if not label.group().rstrip().endswith(_LABEL_ENDINGS):
+            continue
+        if number != keyword_line and _WORD_CHAR.search(lines[keyword_line], 0, column):
+            continue
+        block = lines[number : value_line + 1]
+        after = LINE_SEPARATOR.join([block[0][label.end() :], *block[1:]])
+        if not _NOBODY.match(after) and not any(_LOYALTY.search(line) for line in block):
+            return True
+    return False
 
 
 def _read_issuer_name(

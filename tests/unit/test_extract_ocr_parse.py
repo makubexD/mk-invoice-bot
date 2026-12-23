@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from invoicebot.extract.fields import Field
+from invoicebot.extract.fields import Field, without_hints
 from invoicebot.extract.ocr import OcrText, OcrWord
 from invoicebot.extract.ocr_parse import MAX_BUYER_NAME_CHARS, MAX_ISSUER_NAME_CHARS, parse_ocr
 from invoicebot.extract.parsing_rules import ParsingRules, load_rules
@@ -987,3 +987,50 @@ def test_parse_ocr_serie_read_as_printed_is_not_flagged(rules: ParsingRules) -> 
     serie = parse_ocr(_ocr(f"RUC {SYNTHETIC_RUC}", "F001-123"), rules).reading.fields["serie"]
 
     assert (serie.flag, serie.alternative) == (None, None)
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ("CLIENTE: ANA DNI 12345678",),
+        ("CLIENTE:", "ANA PEREZ", "DNI 12345678"),
+        ("DNI 87654321", "GRACIAS", "CLIENTE: ANA DNI 12345678"),
+    ],
+    ids=["same-line", "next-lines", "after-an-unanchored-one"],
+)
+def test_parse_ocr_marks_a_dni_tied_to_a_buyer_label(rules: ParsingRules, lines: tuple[str, ...]) -> None:
+    """D248: a DNI under a buyer label is read and also given as the anchored hint."""
+    fields = _dni_fields(rules, *lines)
+
+    assert fields["num_doc_adq"].value == "12345678"
+    assert fields["num_doc_adq"].flag == "inferred"
+    assert fields["num_doc_adq_anchored"] == fields["num_doc_adq"]
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ("CLIENTE FRECUENTE DNI 12345678",),
+        ("CLIENTE BONUS", "TARJETA 123", "DNI 12345678"),
+        ("CLIENTE: VARIOS", "PUNTOS BONUS DNI 12345678"),
+        ("CLIENTE: VARIOS", "TARJETA BONUS", "DNI 12345678"),
+        ("ATENCION AL CLIENTE:", "DNI 12345678"),
+        ("CLIENTE: VARIOS", "DNI 12345678"),
+        ("CLIENTE:", "VARIOS", "DNI 12345678"),
+        ("CLIENTE: ANA", "CAJERO DNI 12345678"),
+    ],
+)
+def test_parse_ocr_leaves_a_loose_dni_unmarked(rules: ParsingRules, lines: tuple[str, ...]) -> None:
+    """D248: a loyalty, seller or nobody line never ties a DNI to the buyer."""
+    fields = _dni_fields(rules, *lines)
+
+    assert fields["num_doc_adq"].value == "12345678"
+    assert fields["num_doc_adq"].flag == "inferred"
+    assert "num_doc_adq_anchored" not in fields
+
+
+def test_without_hints_drops_the_anchored_dni(rules: ParsingRules) -> None:
+    """D248: the anchored DNI hint is never stored."""
+    reading = parse_ocr(_ocr("CLIENTE: ANA DNI 12345678"), rules).reading
+
+    assert "num_doc_adq_anchored" not in without_hints(reading).fields
