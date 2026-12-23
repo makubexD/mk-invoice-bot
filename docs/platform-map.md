@@ -39,6 +39,29 @@ needed or asked for. What each way in does with one today:
 | Exports                     | PDF, image, XML                   | issuing creates it                                       | filed on the operation  |
 | Catalog first load          | Drive, mail                       | a source, as spreadsheets are                            | catalog rows            |
 
+**Owner rules (D243, 2026-12-23).** What the owner expects, so it is not asked again. "Not built" means the code does
+not do it yet.
+
+```
+Flow B:  photo -> read -> SUNAT: does it exist? -> get PDF + XML -> store -> mail -> summary
+                                                   (portal, mailbox, Perunio)
+         reading or download fails -> the sender sends PDF + XML (flow B only)
+
+Bank:    new statement -> compare with the sheet
+         missing line        -> add
+         already typed       -> skip, never twice
+         doubt or difference -> flag in chat, wait for the owner; never delete or overwrite
+         clean run           -> summary of the changes
+```
+
+| Rule                                                                             | State                              |
+| -------------------------------------------------------------------------------- | ---------------------------------- |
+| Providers send no XML; outside flow B it is never asked for                      | built (D242), except purchases     |
+| Purchases file the PDF alone and compare only the total                          | not built                          |
+| Every receipt issued to the company is validated with SUNAT, never ours          | not built                          |
+| SUNAT validation answers only whether a receipt exists; it returns no PDF or XML | fact: downloads stay as above      |
+| The sheet mirrors the bank statement                                             | check against the code per feature |
+
 **Switches.** There is no per-flow enable flag. A flow is live when it is under `flows:` in `config/example.yaml`
 (shape in `src/invoicebot/config/models.py`, `flows.<name>`), a rule in `routing.rules` points at it, and the
 sender's `profiles.<p>.flows` lists it. Which files a flow needs is the per-flow key `required_docs`. The owner's
