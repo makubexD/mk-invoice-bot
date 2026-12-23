@@ -268,7 +268,7 @@ def make_fetch_handler(
             job=job,
             head=head,
             flow=flow,
-            invoice=fetch_invoice(reading, job.invoice_id),
+            invoice=fetch_invoice(reading, job.invoice_id, xml_required="xml" in flow.required_docs),
             attempts=_attempts(rows),
             directory=directory,
             no_retry=no_retry,
@@ -897,7 +897,7 @@ async def run_after_delay(conn: AsyncConnection[Any], delay: timedelta) -> datet
     return cast(datetime, row[0])
 
 
-def fetch_invoice(reading: Reading, invoice_id: int) -> FetchInvoice:
+def fetch_invoice(reading: Reading, invoice_id: int, *, xml_required: bool = True) -> FetchInvoice:
     """Return the fields a fetcher needs, or raise when the reading lacks one (R-5.1)."""
     ruc_emisor = reading.value("ruc_emisor")
     tipo = reading.value("tipo")
@@ -924,6 +924,7 @@ def fetch_invoice(reading: Reading, invoice_id: int) -> FetchInvoice:
         tipo_doc_adq=reading.value("tipo_doc_adq"),
         num_doc_adq=reading.value("num_doc_adq"),
         document_url=reading.document_url,
+        xml_required=xml_required,
     )
 
 
