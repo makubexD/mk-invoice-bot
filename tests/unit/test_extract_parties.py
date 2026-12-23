@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from urllib.parse import urlencode
 
 import pytest
 
 from invoicebot.extract.fields import BUYER_DNI_ANCHORED, ISSUER_NAME, QR_ISSUER, Field, Flag, Reading, Source
+from invoicebot.extract.merge import merge
 from invoicebot.extract.parties import confirm_own_buyer, confirm_own_dni, with_own_buyer
+from invoicebot.extract.qr_payload import parse_qr_payload, with_url_trust
 
 #: From tests/synthetic_rucs.txt; no real RUC may appear here.
 OWN = "20000000001"
@@ -258,27 +261,64 @@ def test_other_dnis_are_left_as_read(reading: Reading, owner_dni: str | None) ->
     assert confirm_own_dni(reading, owner_dni) is reading
 
 
-def _disputed(reading: Reading, *names: str) -> Reading:
-    """Return ``reading`` with total and date, those in ``names`` flagged ``conflict``."""
-    extra = {
-        name: Field(value="1", source="ocr", confidence=0.9, flag="conflict" if name in names else None)
-        for name in ("total", "fecha_emision")
-    }
-    return replace(reading, fields={**reading.fields, **extra})
+PRINTED_TOTAL = "49.90"
+PRINTED_DATE = "2026-01-15"
+OTHER_TOTAL = "33.00"
+OTHER_DATE = "2026-01-02"
 
 
-def test_a_contradicted_qr_confirms_no_buyer() -> None:
-    """D248: a QR disagreeing on total and date may be another document's."""
-    ruc = _disputed(_bought(OWN), "total", "fecha_emision")
-    dni = _disputed(_boleta(source="qr", hint=None), "total", "fecha_emision")
+def _scanned(
+    query: dict[str, str],
+    printed: tuple[str, ...] = ("total", "fecha_emision"),
+    source: Source = "ocr",
+    buyer: str = OWN,
+) -> Reading:
+    """Return the merge of a print of the ``printed`` fields with an untrusted link QR of ``query``."""
+    values = {"total": PRINTED_TOTAL, "fecha_emision": PRINTED_DATE}
+    fields = {name: Field(value=values[name], source=source, confidence=0.9) for name in printed}
+    fields["ruc_emisor"] = Field(value=STORE, source=source, confidence=0.9)
+    fields["tipo"] = Field(value="03", source=source, confidence=0.9)
+    link = f"https://example.test/i?{urlencode({'client_number': buyer, **query})}"
+    qr = parse_qr_payload(link)
+    assert qr is not None
+    return merge(Reading(fields=fields, document_url=None), with_url_trust(qr, frozenset()))
 
-    assert confirm_own_buyer(ruc, OWN_RUCS) is ruc
-    assert confirm_own_dni(dni, DNI) is dni
+
+@pytest.mark.parametrize(
+    "reading",
+    [
+        _scanned({"total": OTHER_TOTAL, "issue_date": OTHER_DATE}),
+        _scanned({"total": OTHER_TOTAL}),
+        _scanned({"issue_date": OTHER_DATE}),
+        _scanned({"total": OTHER_TOTAL}, printed=("total",), source="pdf"),
+    ],
+    ids=["both", "total-only", "date-only", "pdf"],
+)
+def test_a_disputed_qr_confirms_no_buyer(reading: Reading) -> None:
+    """D248: a QR the print disputes, with nothing agreeing, may be another document's."""
+    assert confirm_own_buyer(reading, OWN_RUCS) is reading
 
 
-def test_one_disputed_field_still_confirms_the_buyer() -> None:
-    """D248: one disputed anchor is a misread, not another document."""
-    result = confirm_own_buyer(_disputed(_bought(OWN), "total"), OWN_RUCS)
+def test_a_disputed_qr_confirms_no_anchored_dni() -> None:
+    """D248: the dispute also holds back the OCR DNI tied to a buyer label."""
+    scanned = _scanned({"total": OTHER_TOTAL})
+    reading = replace(scanned, fields={**scanned.fields, **_boleta().fields})
+
+    assert confirm_own_dni(reading, DNI) is reading
+
+
+@pytest.mark.parametrize(
+    "reading",
+    [
+        _scanned({"total": OTHER_TOTAL, "issue_date": PRINTED_DATE}),
+        _scanned({"total": PRINTED_TOTAL, "issue_date": OTHER_DATE}, source="pdf"),
+        _scanned({"total": OTHER_TOTAL}, printed=("fecha_emision",)),
+    ],
+    ids=["one-agrees", "pdf-one-agrees", "anchor-not-printed"],
+)
+def test_an_undisputed_qr_confirms_the_buyer(reading: Reading) -> None:
+    """D248: one agreeing anchor, or none shared, leaves the QR buyer trusted."""
+    result = confirm_own_buyer(reading, OWN_RUCS)
 
     assert result.fields["num_doc_adq"].flag is None
 

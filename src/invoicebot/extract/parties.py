@@ -8,6 +8,7 @@ from invoicebot.extract.fields import (
     BUYER_DNI_ANCHORED,
     FULL_CONFIDENCE,
     ISSUER_NAME,
+    QR_DISPUTED,
     QR_ISSUER,
     RUC_DOCUMENT_TYPE,
     RUC_LENGTH,
@@ -53,7 +54,7 @@ def confirm_own_buyer(reading: Reading, own_rucs: frozenset[str]) -> Reading:
     buyer = reading.fields.get("num_doc_adq")
     if buyer is None or buyer.source != "qr" or buyer.flag != "inferred" or buyer.value not in own_rucs:
         return reading
-    if _contradicted(reading):
+    if QR_DISPUTED in reading.fields:
         return reading
     issuer = reading.value("ruc_emisor")
     if issuer is None or issuer in own_rucs or reading.value(QR_ISSUER) in own_rucs:
@@ -75,24 +76,13 @@ def confirm_own_dni(reading: Reading, owner_dni: str | None) -> Reading:
         return reading
     if tipo is None or tipo.value != _BOLETA or tipo.flag is not None:
         return reading
-    if reading.value("ruc_emisor") is None or _contradicted(reading):
+    if reading.value("ruc_emisor") is None or QR_DISPUTED in reading.fields:
         return reading
     anchored = buyer.source == "ocr" and reading.value(BUYER_DNI_ANCHORED) == owner_dni
     if buyer.source != "qr" and not anchored:
         return reading
     confirmed = replace(buyer, confidence=FULL_CONFIDENCE, flag=None)
     return replace(reading, fields={**reading.fields, "num_doc_adq": confirmed})
-
-
-def _contradicted(reading: Reading) -> bool:
-    """Tell whether the printed total or date disputes the QR and neither confirms it (D248).
-
-    Then the QR is likely another document's, such as a second receipt in the photo. A field
-    both readers agree on keeps the OCR source with no flag; one only the QR gave proves nothing.
-    """
-    anchors = [reading.fields[name] for name in ("total", "fecha_emision") if name in reading.fields]
-    agreed = any(field.source == "ocr" and field.flag is None for field in anchors)
-    return not agreed and any(field.flag == "conflict" for field in anchors)
 
 
 def _is_ruc_buyer(reading: Reading) -> bool:

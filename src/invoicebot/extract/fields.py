@@ -35,8 +35,10 @@ ISSUER_NAME = "nombre_emisor"
 QR_ISSUER = "ruc_emisor_qr"
 #: The buyer DNI again, when it is tied to a buyer label: it lets the owner's own be trusted (D248).
 BUYER_DNI_ANCHORED = "num_doc_adq_anchored"
+#: ``merge`` adds this when the printed total or date disputes the QR and neither confirms it (D248).
+QR_DISPUTED = "qr_disputed"
 #: The hints the pipeline reads and then drops, so no name read by OCR is stored (D213, D216).
-HINTS = (UNCHECKED_BUYER_RUC, BUYER_NAME, ISSUER_NAME, QR_ISSUER, BUYER_DNI_ANCHORED)
+HINTS = (UNCHECKED_BUYER_RUC, BUYER_NAME, ISSUER_NAME, QR_ISSUER, BUYER_DNI_ANCHORED, QR_DISPUTED)
 
 REQUIRED = ("ruc_emisor", "tipo", "serie", "numero", "fecha_emision", "total")
 
