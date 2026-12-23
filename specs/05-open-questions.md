@@ -277,3 +277,7 @@ Until they are answered, work proceeds with the default in the last column. Q5 w
 - [Cambiar] on BR-R04, when the doubtful buyer had matched a flow, offers the BR-R03 flow menu (D92). Picking a flow
   files the receipt with the doubtful buyer unchanged. Should it ask for the buyer's document instead, as the
   question without a flow already does?
+- D247 skips OpenCV once a code fails its checksum. On 500 synthetic bent codes, two that OpenCV had read are now
+  lost (and ten are gained). Should OpenCV run last, after a rescue that finds nothing?
+- The QR search has no overall deadline; only the rescue does. A crafted photo can use the whole
+  `helper_timeout_s` (already so before D247). Should the search get one deadline?

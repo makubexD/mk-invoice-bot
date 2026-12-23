@@ -3,7 +3,9 @@
 zxing (QR and PDF417) tries every image variant from :func:`invoicebot.extract.image.variants`
 with both binarizers first; OpenCV's built-in detector, which adds no dependency, runs over them
 only when zxing gave neither a SUNAT payload nor a code that failed its checksum (D247). The text
-of a failed code is never read; its bent image is rescued within ``RESCUE_S``.
+of a failed code is never read; its bent image is rescued within ``RESCUE_S``. A failure on a code
+also read on the same variant is ignored, and one on another variant counts only while nothing
+decoded.
 A code that decodes but is not a SUNAT payload is skipped; a URL is
 kept only when no variant yields a data payload (R-2.8).
 ``cv2`` and ``zxingcpp`` are imported at module top because lint forbids imports inside
@@ -64,7 +66,8 @@ class _Search:
     """What a search has seen so far without finding a data payload."""
 
     url_hit: QrHit | None = None
-    failed: bool = False
+    failed_original: bool = False
+    failed_elsewhere: bool = False
     corners: np.ndarray | None = None
 
     def keep_url(self, hit: QrHit) -> None:
@@ -78,19 +81,20 @@ class _Search:
 
     def keep_failure(self, variant: QrVariant, position: zxingcpp.Position) -> None:
         """Note a QR code that failed its checksum, and where it is on the original photo."""
-        self.failed = True
-        if self.corners is None and variant == ORIGINAL_VARIANT:
-            points = (
-                position.top_left,
-                position.top_right,
-                position.bottom_right,
-                position.bottom_left,
-            )
-            self.corners = np.array([(point.x, point.y) for point in points], dtype=np.float32)
+        if variant != ORIGINAL_VARIANT:
+            self.failed_elsewhere = True
+            return
+        self.failed_original = True
+        if self.corners is None:
+            self.corners = _quad(position)
+
+    def has_failure(self) -> bool:
+        """Say whether a code was located that no read accounts for."""
+        return self.failed_original or (self.failed_elsewhere and self.url_hit is None)
 
     def result(self) -> QrRead:
         """Return the read for a search that found no data payload."""
-        if self.failed and not self.has_payload():
+        if self.has_failure() and not self.has_payload():
             return QrRead(self.url_hit, "checksum_failed", self.corners)
         return QrRead(self.url_hit, "not_found" if self.url_hit is None else "decoded", None)
 
@@ -102,7 +106,7 @@ def read_invoice_qr(gray: np.ndarray) -> QrRead:
     """
     search = _Search()
     data_hit = _search_zxing(gray, search)
-    if data_hit is None and not search.failed and not search.has_payload():
+    if data_hit is None and not search.has_failure() and not search.has_payload():
         data_hit = _search_opencv(gray, search)
     if data_hit is not None:
         return QrRead(data_hit, "decoded", None)
@@ -127,14 +131,32 @@ def _search_zxing(gray: np.ndarray, search: _Search) -> QrHit | None:
     """Return zxing's first data payload, noting URLs and failed codes in ``search``."""
     for variant_name, image in variants(gray):
         variant = cast(QrVariant, variant_name)
+        failed: list[zxingcpp.Position] = []
+        read: list[zxingcpp.Position] = []
         for result in _zxing_results(image):
             if not result.valid:
                 if result.format == zxingcpp.BarcodeFormat.QRCode:
-                    search.keep_failure(variant, result.position)
+                    failed.append(result.position)
                 continue
+            read.append(result.position)
             if (hit := _data_hit(result.text, variant, ZXING_DECODER, search)) is not None:
                 return hit
+        for position in failed:
+            if not any(_covers(other, position) for other in read):
+                search.keep_failure(variant, position)
     return None
+
+
+def _quad(position: zxingcpp.Position) -> np.ndarray:
+    """Return the four corners of ``position``: top left, then clockwise."""
+    points = (position.top_left, position.top_right, position.bottom_right, position.bottom_left)
+    return np.array([(point.x, point.y) for point in points], dtype=np.float32)
+
+
+def _covers(read: zxingcpp.Position, failed: zxingcpp.Position) -> bool:
+    """Say whether the centre of ``failed`` lies on the code at ``read``: the same symbol."""
+    x, y = _quad(failed).mean(axis=0)
+    return cv2.pointPolygonTest(_quad(read), (float(x), float(y)), False) >= 0
 
 
 def _search_opencv(gray: np.ndarray, search: _Search) -> QrHit | None:

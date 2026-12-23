@@ -22,4 +22,5 @@ QrVariant = Literal[
 QrDecoder = Literal["zxing", "opencv", "rescue"]
 
 #: How the search for a QR ended: a payload read, a code that failed its checksum, or nothing (D247).
+#: ``checksum_failed`` covers any code zxing located but could not read, a format error included.
 QrStatus = Literal["decoded", "checksum_failed", "not_found"]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from itertools import count
 from types import SimpleNamespace
 
 import cv2
@@ -9,30 +10,35 @@ import numpy as np
 import pytest
 import zxingcpp
 
-from invoicebot.extract.qr_rescue import rescue_qr
+from invoicebot.extract import qr_rescue
+from invoicebot.extract.qr import read_invoice_qr
+from invoicebot.extract.qr_rescue import BIASES, rescue_qr
 
 # Synthetic RUC from tests/synthetic_rucs.txt. No real RUC may appear here.
 SYNTHETIC_RUC = "20000000001"
 PAYLOAD = (f"{SYNTHETIC_RUC}|01|F001|00001234|18.00|118.00|2026-11-13|6|{SYNTHETIC_RUC}|" * 5)[:250]
 VERSION = "11"
+# A plain SUNAT payload, and a crease seed that zxing fails and the rescue reads.
+SMALL_PAYLOAD = f"{SYNTHETIC_RUC}|01|F001|00001234|18.00|118.00|2026-11-13|6|{SYNTHETIC_RUC}|"
+SMALL_SEED = 2
 SCALE = 5
 BORDER = 60
 # A crease this seed makes is one zxing fails and the rescue reads.
 CREASE_SEED = 6
 
 
-def _clean() -> np.ndarray:
-    """Return a clean version 11 symbol of ``PAYLOAD`` with a white border."""
-    code = zxingcpp.create_barcode(PAYLOAD, zxingcpp.BarcodeFormat.QRCode, ec_level="M")
+def _clean(payload: str = PAYLOAD, ec_level: str = "M") -> np.ndarray:
+    """Return a clean symbol of ``payload`` with a white border; version 11 by default."""
+    code = zxingcpp.create_barcode(payload, zxingcpp.BarcodeFormat.QRCode, ec_level=ec_level)
     image = np.array(code.to_image(scale=SCALE))
     return cv2.copyMakeBorder(image, BORDER, BORDER, BORDER, BORDER, cv2.BORDER_CONSTANT, value=255)
 
 
-def _creased() -> np.ndarray:
+def _creased(payload: str = PAYLOAD, ec_level: str = "M", seed: int = CREASE_SEED) -> np.ndarray:
     """Return the symbol bent by a seeded crease, blurred and noisy."""
-    base = _clean()
+    base = _clean(payload, ec_level)
     height, width = base.shape
-    random = np.random.default_rng(CREASE_SEED)
+    random = np.random.default_rng(seed)
     amplitude = random.uniform(4, 14)
     middle = random.uniform(0.3, 0.7) * height
     spread = random.uniform(0.08, 0.25) * height
@@ -122,3 +128,42 @@ def test_rescue_qr_past_the_deadline_decodes_nothing(monkeypatch: pytest.MonkeyP
 def test_rescue_qr_module_under_three_pixels_returns_none() -> None:
     """R-2.1: a code too small to sample is left alone."""
     assert _rescue(_clean(), _square(60)) is None
+
+
+def test_rescue_qr_bent_small_code_returns_the_payload() -> None:
+    """R-2.1: a plain SUNAT payload gives a small version, with only four patterns to fit."""
+    image = _creased(SMALL_PAYLOAD, "Q", SMALL_SEED)
+
+    assert _rescue(image, _failed_corners(image)) == SMALL_PAYLOAD
+
+
+def test_read_invoice_qr_bent_small_code_is_rescued() -> None:
+    """R-2.1: the search hands a code zxing cannot check to the rescue, with time to run."""
+    read = read_invoice_qr(_creased(SMALL_PAYLOAD, "Q", SMALL_SEED))
+
+    assert read.status == "decoded"
+    assert read.hit is not None
+    assert read.hit.decoder == "rescue"
+
+
+@pytest.mark.parametrize(
+    ("deadline", "decodes"), [(0.5, 0), (1.5, len(BIASES))], ids=["after_setup", "after_one_shift"]
+)
+def test_rescue_qr_deadline_stops_inside_a_version(
+    monkeypatch: pytest.MonkeyPatch, deadline: float, decodes: int
+) -> None:
+    """R-2.1: the time budget is checked between the steps of one version."""
+    image = _creased()
+    corners = _failed_corners(image)
+    calls: list[object] = []
+
+    def read(picture: object, **_options: object) -> list[object]:
+        calls.append(picture)
+        return []
+
+    monkeypatch.setattr(zxingcpp, "read_barcodes", read)
+    monkeypatch.setattr(qr_rescue, "TYPICAL_VERSION", int(VERSION))
+    ticks = count()
+
+    assert rescue_qr(image, corners, deadline=deadline, clock=lambda: next(ticks)) is None
+    assert len(calls) == decodes

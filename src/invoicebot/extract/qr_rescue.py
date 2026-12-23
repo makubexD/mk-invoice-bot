@@ -28,7 +28,8 @@ MIN_MODULE_PX: Final = 3.0
 MAX_MODULE_PX: Final = 12.0
 #: The version most SUNAT codes are near; versions are tried nearest first.
 TYPICAL_VERSION: Final = 12
-#: A pattern counts when the template scores at least this, and the spline needs this many.
+#: A pattern counts when the template scores at least this. The spline needs this many, or every
+#: pattern of a version that has fewer (versions 2 to 6 have four).
 MIN_PATTERN_SCORE: Final = 0.35
 MIN_POINTS: Final = 6
 #: Tile sizes, in modules, of the phase lock, and the whole-module offsets tried with each.
@@ -74,7 +75,8 @@ def rescue_qr(
         gray: The grayscale photo the corners were found on.
         corners: 4 x 2 float32: top left, top right, bottom right, bottom left.
         deadline: The ``clock`` value after which the search gives up. It is checked between
-            steps, so the search overruns by one version's setup at most.
+            steps (a version's setup, a phase lock, the decodes of one shift), so the search
+            overruns by one such step at most.
         clock: The time source.
     """
 
@@ -126,7 +128,7 @@ def _canonical(gray: np.ndarray, corners: np.ndarray, version: int) -> _Canon | 
     matrix = cv2.getPerspectiveTransform(corners, square * MODULE_PX)
     flat = cv2.warpPerspective(gray, matrix, (side, side), flags=cv2.INTER_CUBIC, borderValue=255)
     ideal, found = _control_points(cv2.GaussianBlur(flat, (0, 0), MODULE_PX / 5), version)
-    if len(ideal) < MIN_POINTS:
+    if len(ideal) < min(MIN_POINTS, len(_alignment_positions(version)) ** 2):
         return None
     image = _unbend(flat, _spline(np.array(ideal, np.float64), np.array(found, np.float64)), modules)
     return _Canon(

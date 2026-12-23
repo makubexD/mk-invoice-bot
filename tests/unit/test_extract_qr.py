@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import sys
+import time
 from collections.abc import Callable
 from types import SimpleNamespace
 from typing import get_args
@@ -174,6 +175,8 @@ def test_read_invoice_qr_blank_image_returns_none() -> None:
 
 
 CORNERS = ((10.0, 20.0), (110.0, 20.0), (110.0, 120.0), (10.0, 120.0))
+#: A second code, clear of the one at ``CORNERS``.
+OTHER_CORNERS = ((200.0, 20.0), (300.0, 20.0), (300.0, 120.0), (200.0, 120.0))
 
 
 def _result(
@@ -181,11 +184,12 @@ def _result(
     *,
     valid: bool = True,
     fmt: zxingcpp.BarcodeFormat = zxingcpp.BarcodeFormat.QRCode,
+    corners: tuple[tuple[float, float], ...] = CORNERS,
 ) -> SimpleNamespace:
-    """Return a stand-in for one zxing result located at ``CORNERS``."""
+    """Return a stand-in for one zxing result located at ``corners``."""
     names = ("top_left", "top_right", "bottom_right", "bottom_left")
     position = SimpleNamespace(
-        **{name: SimpleNamespace(x=x, y=y) for name, (x, y) in zip(names, CORNERS, strict=True)}
+        **{name: SimpleNamespace(x=x, y=y) for name, (x, y) in zip(names, corners, strict=True)}
     )
     return SimpleNamespace(text=text, valid=valid, format=fmt, position=position)
 
@@ -325,7 +329,10 @@ def test_read_invoice_qr_bare_url_beside_a_failed_code(monkeypatch: pytest.Monke
     """R-2.1, R-2.8: a URL with no fields is kept, and the failure is still reported."""
     _fake_zxing(
         monkeypatch,
-        lambda _image, _binarizer: [_result(URL), _result(PAYLOAD, valid=False)],
+        lambda _image, _binarizer: [
+            _result(URL),
+            _result(PAYLOAD, valid=False, corners=OTHER_CORNERS),
+        ],
     )
     calls = _opencv_calls(monkeypatch)
 
@@ -336,6 +343,28 @@ def test_read_invoice_qr_bare_url_beside_a_failed_code(monkeypatch: pytest.Monke
     assert read.status == "checksum_failed"
     assert read.corners is not None
     assert calls == []
+
+
+@pytest.mark.parametrize("fails_on_original", [True, False], ids=["same_variant", "later_variant"])
+def test_read_invoice_qr_code_already_read_is_not_failed(
+    monkeypatch: pytest.MonkeyPatch, fails_on_original: bool
+) -> None:
+    """R-2.1: one code that reads once and fails once is decoded, with no rescue."""
+
+    def answer(image: np.ndarray, binarizer: zxingcpp.Binarizer) -> list[SimpleNamespace]:
+        if not _is_original(image):
+            return [] if fails_on_original else [_result(URL, valid=False)]
+        if fails_on_original and binarizer == zxingcpp.Binarizer.LocalAverage:
+            return [_result(URL, valid=False)]
+        return [_result(URL)]
+
+    _fake_zxing(monkeypatch, answer)
+    rescues = _fake_rescue(monkeypatch, PAYLOAD)
+
+    read = read_invoice_qr(_canvas(*CANVAS))
+
+    assert (read.status, read.corners) == ("decoded", None)
+    assert rescues == []
 
 
 def test_helper_opencv_error_reports_unreadable_and_exits_zero(
@@ -602,12 +631,16 @@ FIELDS_URL = (
 )
 
 
-def _fake_rescue(monkeypatch: pytest.MonkeyPatch, text: str | None) -> list[np.ndarray]:
-    """Make the rescue answer ``text``; record the corners it was called with."""
+def _fake_rescue(
+    monkeypatch: pytest.MonkeyPatch, text: str | None, deadlines: list[float] | None = None
+) -> list[np.ndarray]:
+    """Make the rescue answer ``text``; record the corners (and deadline) it was called with."""
     calls: list[np.ndarray] = []
 
-    def rescue(_gray: np.ndarray, corners: np.ndarray, **_options: object) -> str | None:
+    def rescue(_gray: np.ndarray, corners: np.ndarray, *, deadline: float) -> str | None:
         calls.append(corners)
+        if deadlines is not None:
+            deadlines.append(deadline)
         return text
 
     monkeypatch.setattr(qr, "rescue_qr", rescue)
@@ -616,7 +649,8 @@ def _fake_rescue(monkeypatch: pytest.MonkeyPatch, text: str | None) -> list[np.n
 
 def _fail_checksum(monkeypatch: pytest.MonkeyPatch, *texts: str) -> None:
     """Make zxing read ``texts`` and also locate a code that fails its checksum."""
-    results = [*(_result(text) for text in texts), _result(PAYLOAD, valid=False)]
+    failed = _result(PAYLOAD, valid=False, corners=OTHER_CORNERS)
+    results = [*(_result(text) for text in texts), failed]
     _fake_zxing(monkeypatch, lambda _image, _binarizer: results)
 
 
@@ -631,6 +665,18 @@ def test_read_invoice_qr_rescued_text_is_the_hit(monkeypatch: pytest.MonkeyPatch
     assert read.hit is not None
     assert (read.hit.reading, read.hit.decoder, read.hit.variant) == (EXPECTED, "rescue", "original")
     assert len(calls) == 1
+
+
+def test_read_invoice_qr_rescue_gets_its_time_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R-2.1: the rescue has ``RESCUE_S`` from now."""
+    _fail_checksum(monkeypatch)
+    deadlines: list[float] = []
+    _fake_rescue(monkeypatch, PAYLOAD, deadlines)
+    before = time.monotonic()
+
+    read_invoice_qr(_canvas(*CANVAS))
+
+    assert before + qr.RESCUE_S <= deadlines[0] <= time.monotonic() + qr.RESCUE_S
 
 
 def test_read_invoice_qr_rescued_unlisted_url_stays_inferred(

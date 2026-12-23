@@ -109,7 +109,15 @@ Receipt reading phase 3 (D247), in the app image with no network. Counts and tim
 | -----: | ------: | -----: | ---------: | --------: | -------: |
 |      0 |      19 |     11 |          0 |       765 |     2305 |
 
-Every failed copy ended as `checksum_failed`.
+Every failed copy ended as `checksum_failed`. The receipt's code is version 13. These counts were run again after
+the review fixes and did not change.
+
+Synthetic codes of a plain SUNAT payload (versions 4 and 5), 60 per level, bent by a seeded crease at 5 px per module:
+
+| Level | Direct | Rescued | Failed | Wrong text |
+| ----- | -----: | ------: | -----: | ---------: |
+| M     |     10 |       9 |     41 |          0 |
+| Q     |     10 |      11 |     39 |          0 |
 
 - Accuracy run before and after this phase (the private set, 9 photos, and the golden set, 12 pairs): the same lines.
   No field rate fell. Private set `wrong_but_sure` stays 1, as at the baseline. Its right-but-doubtful count is 13
