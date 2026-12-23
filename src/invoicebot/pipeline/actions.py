@@ -68,6 +68,7 @@ from invoicebot.pipeline.questions import (
     CONFIRM_ACTION,
     CONTINUE_ACTION,
     DOCS_ACTION,
+    FIX_BUYER_ACTION,
     INVALID_OK_ACTION,
     LATER_ACTION,
     PICK_ACTION,
@@ -75,6 +76,7 @@ from invoicebot.pipeline.questions import (
     RULE_BUYER,
     RULE_CAP,
     RULE_CONFIRM,
+    RULE_OTHER_COMPANY,
     RULE_TIPO,
     SEND_PDF_ACTION,
     STATUS_ACTION,
@@ -185,6 +187,7 @@ VALID_STATES: Mapping[str, frozenset[str]] = {
     PICK_ACTION: frozenset({CONFIRMING}),
     YES_ACTION: frozenset({CONFIRMING}),
     CHANGE_ACTION: frozenset({CONFIRMING}),
+    FIX_BUYER_ACTION: frozenset({CONFIRMING}),
     BRAND_ACTION: frozenset({CONFIRMING}),
     CONTINUE_ACTION: frozenset({CONFIRMING}),
     CONFIRM_ACTION: frozenset({CONFIRMING}),
@@ -222,6 +225,7 @@ ASKED_RULES: Mapping[str, frozenset[str]] = {
     PICK_ACTION: frozenset({RULE_ASK}),
     YES_ACTION: frozenset({RULE_BUYER, RULE_TIPO}),
     CHANGE_ACTION: frozenset({RULE_BUYER, RULE_TIPO}),
+    FIX_BUYER_ACTION: frozenset({RULE_OTHER_COMPANY}),
     BRAND_ACTION: frozenset({RULE_BRAND}),
     CONTINUE_ACTION: frozenset({RULE_CAP}),
     CONFIRM_ACTION: frozenset({RULE_BAD_DATE, RULE_CONFIRM}),
@@ -293,6 +297,7 @@ async def handle_press(
         SUMMARY_ACTION: partial(_summary, field_ask=field_ask),
         VALUE_ACTION: partial(_value, answer_field=answer_field),
         INVALID_OK_ACTION: partial(_invalid_ok, progress_after_s=progress_after_s),
+        FIX_BUYER_ACTION: partial(_fix_buyer, field_ask=field_ask),
     }
     photo_paths = await actions[resolved.action](conn, resolved.invoice_id, msg, resolved, laptop_flows)
     return PressResult(invoice_id=resolved.invoice_id, photo_paths=photo_paths)
@@ -657,7 +662,33 @@ async def _ask(
     if not ask_press_is_live(press) or press.choice is None:
         await send_stale(conn, msg, invoice_id)
         return ()
-    name = ASKABLE_FIELDS[press.choice]
+    await _prompt_field(conn, invoice_id, msg, ASKABLE_FIELDS[press.choice], field_ask)
+    return ()
+
+
+async def _fix_buyer(
+    conn: AsyncConnection[Any],
+    invoice_id: int,
+    msg: InboundMessage,
+    _press: ButtonPress,
+    _laptop_flows: frozenset[str],
+    *,
+    field_ask: FieldAskSetup | None,
+) -> tuple[Path, ...]:
+    """Ask for the buyer's document from BR-R11's [Corregir cliente] (BR-R11, BR-E09, D246)."""
+    if await _still_asks(conn, invoice_id, msg, ASKED_RULES[FIX_BUYER_ACTION]):
+        await _prompt_field(conn, invoice_id, msg, "num_doc_adq", field_ask)
+    return ()
+
+
+async def _prompt_field(
+    conn: AsyncConnection[Any],
+    invoice_id: int,
+    msg: InboundMessage,
+    name: str,
+    field_ask: FieldAskSetup | None,
+) -> None:
+    """Send BR-E09 for ``name`` with its likely values and pin the invoice on it (BR-E09, D215)."""
     reading = await load_reading(conn, invoice_id) or Reading(fields={}, document_url=None)
     own_rucs = (
         field_ask.own_rucs_by_profile.get(msg.profile_id, frozenset[str]())
@@ -671,7 +702,6 @@ async def _ask(
     await mark_editing(conn, msg.profile_id, invoice_id, name)
     text, buttons = field_prompt(invoice_id, name, reading, values, menu)
     await _reply(conn, msg, invoice_id, RULE_FIELD_ASK, text, buttons=buttons)
-    return ()
 
 
 async def _value(

@@ -296,9 +296,9 @@ async def _read_blank(pool: Pool, cfg: Config, profile: str, tmp_path: Path) -> 
     return invoice_id
 
 
-@pytest.mark.parametrize(("known", "rule"), [(True, "BR-R04"), (False, "BR-R03")])
+@pytest.mark.parametrize(("known", "rule"), [(True, "BR-R04"), (False, "BR-R11")])
 async def test_an_unclear_buyer_is_asked_about(db_pool: Pool, known: bool, rule: str) -> None:
-    """live-run #3, #6: BR-R04 with "Sí" and "Cambiar", or BR-R03 with the flows and "Cancelar"."""
+    """live-run #3, #6: BR-R04 with "Sí" and "Cambiar", or BR-R11 with "Corregir cliente" and "Cancelar"."""
     cfg, profile = _config()
     today = date.fromisoformat(_today(cfg))
     reading = (
@@ -316,7 +316,7 @@ async def test_an_unclear_buyer_is_asked_about(db_pool: Pool, known: bool, rule:
     assert asked[0] == rule
     titles = [title for title, _ in asked[2]]
     assert titles[-1] == "Cancelar"
-    assert titles[:2] == ["Sí", "Cambiar"] if known else len(titles) > 1
+    assert titles[:-1] == (["Sí", "Cambiar"] if known else ["Corregir cliente"])
     [(_, waiting, _)] = await _send(db_pool, cfg, profile, "/pendientes")
     assert f"#{invoice_id} · " in waiting
 

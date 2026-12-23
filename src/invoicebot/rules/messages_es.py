@@ -778,6 +778,7 @@ BUTTON_EDIT = "Editar"
 #: The summary's correction buttons while the invoice goes on: same actions as [Editar]
 #: and [Cancelar], worded so nothing reads as pending (D188).
 BUTTON_FIX = "✏️ Corregir"
+BUTTON_FIX_BUYER = "Corregir cliente"
 #: A summary or picker button that asks one field alone (BR-E09, D215); ``{field}`` is its FIELD_DESC.
 #: Not a spec 06 row, so it stays outside MESSAGES; the copy is pending the owner's review.
 BUTTON_ASK = "✏️ {field}"

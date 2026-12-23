@@ -28,6 +28,7 @@ from invoicebot.rules.messages_es import (
     BUTTON_DONT_KNOW,
     BUTTON_EDIT,
     BUTTON_FIX,
+    BUTTON_FIX_BUYER,
     BUTTON_LATER,
     BUTTON_RETRY,
     BUTTON_SEND_PDF,
@@ -47,6 +48,8 @@ from invoicebot.rules.messages_es import (
 PICK_ACTION = "pick"
 YES_ACTION = "yes"
 CHANGE_ACTION = "change"
+#: BR-R11's [Corregir cliente]: it asks for the buyer's document (D246).
+FIX_BUYER_ACTION = "fix_buyer"
 BRAND_ACTION = "brand"
 CONTINUE_ACTION = "continue"
 CANCEL_ACTION = "cancel"
@@ -72,6 +75,7 @@ RULE_REPROCESS = "REPROCESS_STARTED"
 #: The rule ids of the questions only routing asks.
 RULE_BUYER = "BR-R04"
 RULE_BRAND = "BR-R09"
+RULE_OTHER_COMPANY = "BR-R11"
 RULE_TIPO = "BR-R12"
 RULE_CAP = "BR-D06"
 #: The stored answers of BR-D06: the total the sender accepted, and the total asked about
@@ -136,6 +140,26 @@ def flow_question(
     ]
     buttons.append(Button(id=button_id(invoice_id, CANCEL_ACTION), title=BUTTON_CANCEL))
     return MESSAGES[RULE_ASK].format(buyer_desc=buyer), buttons
+
+
+def other_company_question(
+    invoice_id: int, reading: Reading, buyer_name: str | None = None
+) -> tuple[str, list[Button]]:
+    """Return BR-R11's question and its [Corregir cliente] / [Cancelar] buttons; no flow is offered (D246).
+
+    ``buyer_name`` is the padrón's razón social for the buyer's RUC, when it is known.
+    """
+    buyer = buyer_desc(
+        reading.value("tipo") or "",
+        reading.value("tipo_doc_adq") or "",
+        reading.value("num_doc_adq") or "",
+        buyer_name,
+    )
+    buttons = [
+        Button(id=button_id(invoice_id, FIX_BUYER_ACTION), title=BUTTON_FIX_BUYER),
+        Button(id=button_id(invoice_id, CANCEL_ACTION), title=BUTTON_CANCEL),
+    ]
+    return MESSAGES[RULE_OTHER_COMPANY].format(buyer_desc=buyer), buttons
 
 
 def buyer_question(

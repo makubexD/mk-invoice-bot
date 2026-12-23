@@ -28,7 +28,7 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import Button
 from invoicebot.channels.buttons import button_id
 from invoicebot.config.models import Config, Flow, Profile, StoreDirectory
-from invoicebot.extract.fields import Reading
+from invoicebot.extract.fields import RUC_DOCUMENT_TYPE, Reading
 from invoicebot.extract.validate import RULE_BAD_DATE, check_date
 from invoicebot.gaps.kinds import fingerprint
 from invoicebot.gaps.privacy import PERSON_MARKER, has_person_ruc
@@ -50,6 +50,7 @@ from invoicebot.pipeline.questions import (
     RULE_BUYER,
     RULE_CAP,
     RULE_CONFIRM,
+    RULE_OTHER_COMPANY,
     RULE_TIPO,
     STATUS_ACTION,
     brand_question,
@@ -59,6 +60,7 @@ from invoicebot.pipeline.questions import (
     confirm_buttons,
     flow_question,
     next_menu,
+    other_company_question,
     tipo_question,
 )
 from invoicebot.pipeline.summary import flow_line, issuer_desc, summary_text
@@ -327,29 +329,40 @@ def _resolve_flow(decision: _Decision) -> _Resolved | _Step:
     if result.rule in REFUSALS:
         return _refuse(decision, result.rule, result.flow)
     if result.rule == RULE_ASK:
-        if (asked := _ask_buyer_first(decision)) is not None:
-            return asked
-        candidates = candidate_flows(decision.profile.flows, decision.cfg.flows, reading.value("tipo") or "")
-        if not candidates:
-            return _ask_tipo_first(decision) or _Step(
-                "cancel", RULE_UNMATCHED, _refusal(RULE_UNMATCHED, reading, None, decision.buyer_name)
-            )
-        text, buttons = flow_question(
-            decision.invoice_id, reading, candidates, decision.menu, decision.buyer_name
-        )
-        return _Step(
-            "ask",
-            RULE_ASK,
-            text,
-            buttons,
-            choices=tuple(flow_id for flow_id, _ in candidates),
-            menu=decision.menu,
-            unrouted_buyer=_sighted_buyer(reading),
-        )
+        return _unmatched(decision)
     return _Resolved(
         flow_id=cast(str, result.flow),
         flow=decision.cfg.flows[cast(str, result.flow)],
         rule_id=result.rule,
+    )
+
+
+def _unmatched(decision: _Decision) -> _Step:
+    """Ask what to do when no rule matched: the buyer first, then another company's receipt, then flows.
+
+    With no flow that takes the ``tipo`` there is no menu, so the invoice is refused (BR-R03, BR-R11).
+    """
+    reading = decision.reading
+    if (asked := _ask_buyer_first(decision)) is not None:
+        return asked
+    if _other_company(reading, decision.cfg):
+        return _other_company_step(decision)
+    candidates = candidate_flows(decision.profile.flows, decision.cfg.flows, reading.value("tipo") or "")
+    if not candidates:
+        return _ask_tipo_first(decision) or _Step(
+            "cancel", RULE_UNMATCHED, _refusal(RULE_UNMATCHED, reading, None, decision.buyer_name)
+        )
+    text, buttons = flow_question(
+        decision.invoice_id, reading, candidates, decision.menu, decision.buyer_name
+    )
+    return _Step(
+        "ask",
+        RULE_ASK,
+        text,
+        buttons,
+        choices=tuple(flow_id for flow_id, _ in candidates),
+        menu=decision.menu,
+        unrouted_buyer=_sighted_buyer(reading),
     )
 
 
@@ -362,6 +375,21 @@ def _refuse(decision: _Decision, rule_id: str, flow_id: str | None) -> _Step:
         return asked
     flow = None if flow_id is None else decision.cfg.flows[flow_id]
     return _Step("cancel", rule_id, _refusal(rule_id, decision.reading, flow, decision.buyer_name))
+
+
+def _other_company(reading: Reading, cfg: Config) -> bool:
+    """Return whether the buyer is a RUC that is neither the owner's nor the employer's (BR-R11)."""
+    return reading.value("tipo_doc_adq") == RUC_DOCUMENT_TYPE and reading.value("num_doc_adq") not in (
+        cfg.owner.ruc,
+        cfg.work.ruc,
+    )
+
+
+def _other_company_step(decision: _Decision) -> _Step:
+    """Park another company's receipt with no flow menu; the buyer is still sighted (BR-R11, BR-R06)."""
+    text, buttons = other_company_question(decision.invoice_id, decision.reading, decision.buyer_name)
+    sighted = _sighted_buyer(decision.reading)
+    return _Step("ask", RULE_OTHER_COMPANY, text, buttons, unrouted_buyer=sighted)
 
 
 def _ask_buyer_first(decision: _Decision) -> _Step | None:

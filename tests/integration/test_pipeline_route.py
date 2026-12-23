@@ -28,6 +28,7 @@ from invoicebot.github.issue_text import IssueFields, issue_marker, render_issue
 from invoicebot.pipeline.extract import ROUTE_STEP
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import handle_inbound
+from invoicebot.pipeline.park import park_stale_questions
 from invoicebot.pipeline.route import make_route_handler
 from invoicebot.pipeline.steps import FETCH_PROGRESS_STEP
 from invoicebot.pipeline.summary_post import post_summary
@@ -435,16 +436,85 @@ async def test_boleta_to_work_ruc_is_cancelled(db_pool: AsyncConnectionPool[Asyn
     ]
 
 
-async def test_unknown_buyer_is_asked_which_flow(
+async def test_another_companys_receipt_gets_no_flow_menu(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """BR-R03: an unknown RUC buyer now gets the flow question instead of the BR-R07 shortcut."""
-    row, texts = await _route_one(db_pool, _reading(await _today(db_pool), buyer=UNKNOWN_BUYER_RUC))
+    """BR-R11, D246: a RUC that is not ours is named, with [Corregir cliente] and [Cancelar] only."""
+    reading = _reading(await _today(db_pool), buyer=UNKNOWN_BUYER_RUC)
+    _, profile_id, invoice_id = await _asked(db_pool, reading)
 
-    assert row == ("CONFIRMING", "BR-R03", None)
-    assert texts == [
-        f"Este comprobante está a nombre del RUC {UNKNOWN_BUYER_RUC}. ¿En qué flujo lo registro?"
+    row, sent = await _sent(db_pool, profile_id, invoice_id)
+
+    assert row == ("CONFIRMING", "BR-R11")
+    [(text, _, buttons)] = sent
+    assert text == (
+        f"Este comprobante está a nombre del RUC {UNKNOWN_BUYER_RUC}, que es otra empresa. "
+        "Si leí mal el cliente, corrígelo; si no, cancélalo."
+    )
+    assert buttons == [
+        {"id": button_id(invoice_id, "fix_buyer"), "title": "Corregir cliente"},
+        {"id": button_id(invoice_id, "cancel"), "title": "Cancelar"},
     ]
+
+
+async def _park(pool: AsyncConnectionPool[AsyncConnection[Any]], invoice_id: int) -> None:
+    """Age the question past the parking limit and park it (R-3.7)."""
+    async with pool.connection() as conn:
+        await conn.execute(
+            "UPDATE invoices SET updated_at = now() - interval '25 hours' WHERE id = %s", (invoice_id,)
+        )
+    await park_stale_questions(pool, 24)
+
+
+async def _press_fix_buyer(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str, invoice_id: int
+) -> None:
+    async with pool.connection() as conn:
+        press = _press(invoice_id, "fix_buyer", profile_id)
+        await handle_inbound(
+            conn, press, max_queued_per_sender=5, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+
+
+async def test_corregir_cliente_on_a_parked_invoice_asks_and_routes_our_ruc(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-R11, BR-E09, D94: the press unparks it and asks for the buyer; our RUC then routes."""
+    reading = _reading(await _today(db_pool), buyer=UNKNOWN_BUYER_RUC)
+    cfg, profile_id, invoice_id = await _asked(db_pool, reading)
+    await _park(db_pool, invoice_id)
+
+    await _press_fix_buyer(db_pool, profile_id, invoice_id)
+
+    row, sent = await _sent(db_pool, profile_id, invoice_id)
+    assert row == ("CONFIRMING", "BR-R11")
+    assert sent[-1][1] == "BR-E09"
+    async with db_pool.connection() as conn:
+        assert await editing_field(conn, invoice_id) == "num_doc_adq"
+        await handle_inbound(
+            conn,
+            _text_message(profile_id, OWNER_RUC),
+            max_queued_per_sender=5,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+        )
+    await _run(db_pool, cfg, invoice_id, job=_job(await _latest_job_id(db_pool, invoice_id), invoice_id))
+    async with db_pool.connection() as conn:
+        assert await _invoice(conn, invoice_id) == ("VALIDATING", "BR-R01", OWNER_FLOW)
+
+
+async def test_yes_on_a_parked_tipo_question_answers_it(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-R12, D94: a press on a parked invoice's tipo question still answers it."""
+    reading = _reading(await _today(db_pool), tipo=BOLETA, tipo_flag="inferred")
+    cfg, profile_id, invoice_id = await _asked(db_pool, reading)
+    await _park(db_pool, invoice_id)
+
+    await _answer(db_pool, cfg, profile_id, invoice_id, "yes")
+
+    row, _ = await _sent(db_pool, profile_id, invoice_id)
+    assert row == ("CANCELLED", "BR-R08")
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -497,15 +567,15 @@ async def test_the_flow_question_names_a_buyer_the_padron_knows(
 async def test_the_refusal_names_a_buyer_the_padron_knows(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """BR-R07: the refusal also shows the razón social, as the question does."""
+    """BR-R07: under ``unmatched: reject`` the refusal also shows the razón social."""
     await _named_in_padron(db_pool, "COMERCIAL EJEMPLO S.A.C.")
+    reading = _reading(await _today(db_pool), buyer=UNKNOWN_BUYER_RUC)
 
-    row, texts = await _route_one(
-        db_pool, _reading(await _today(db_pool), buyer=UNKNOWN_BUYER_RUC, tipo="07")
-    )
+    _, profile_id, invoice_id = await _asked(db_pool, reading, "reject")
 
-    assert row == ("CANCELLED", "BR-R07", None)
-    assert texts == [
+    row, sent = await _sent(db_pool, profile_id, invoice_id)
+    assert row == ("CANCELLED", "BR-R07")
+    assert [text for text, _, _ in sent] == [
         f"Este comprobante está a nombre del RUC {UNKNOWN_BUYER_RUC} (COMERCIAL EJEMPLO S.A.C.), "
         "que no corresponde a ninguno de tus flujos, así que no lo proceso."
     ]
@@ -526,7 +596,7 @@ async def test_three_unrouted_invoices_raise_one_unrouted_buyer_gap(
 
     async with db_pool.connection() as conn:
         gap = await _gap(conn, THRICE_BUYER_RUC)
-        questions = await _texts(conn, profile_id, "BR-R03")
+        questions = await _texts(conn, profile_id, "BR-R11")
         admins = await _texts(conn, profile_id, "GAP_admin")
 
     assert len(set(invoice_ids)) == 3
@@ -555,7 +625,7 @@ async def test_an_invoice_routed_again_is_counted_once_toward_the_gap(
 
     async with db_pool.connection() as conn:
         gap = await _gap(conn, EDITED_BUYER_RUC)
-        questions = await _texts(conn, profile_id, "BR-R03")
+        questions = await _texts(conn, profile_id, "BR-R11")
 
     assert gap == ("UNROUTED_BUYER", 1, None)
     assert len(questions) == 3
@@ -651,7 +721,7 @@ async def test_two_unrouted_invoices_do_not_raise_the_gap(
 
     async with db_pool.connection() as conn:
         gap = await _gap(conn, TWICE_BUYER_RUC)
-        questions = await _texts(conn, profile_id, "BR-R03")
+        questions = await _texts(conn, profile_id, "BR-R11")
         admins = await _texts(conn, profile_id, "GAP_admin")
 
     assert gap is not None
