@@ -114,7 +114,7 @@ Priority: **M** = must, in the MVP; **S** = should, in v1; **C** = could (later)
 
 ## R-5 · Document retrieval (PDF/XML)
 
-- **R-5.1 (M)** THE SYSTEM SHALL try fetchers in the **order configured per flow**, stopping when every document in the flow's `required_docs` has been found (flow B: PDF and XML; flow A: XML, with the PDF desired). WHEN a fetcher fails for good (including the last of its scheduled retries), THE SYSTEM SHALL pass to the **next fetcher** in the order, never straight to `MANUAL_REQUIRED`. Retries are scheduled jobs, so a waiting fetcher never holds the worker. WHEN a portal answers that the invoice doesn't exist yet, THE SYSTEM SHALL retry it on the portal's `retry_schedule` (default +1 h, +6 h, +24 h, +72 h; stores often publish hours or days later) and show the invoice as "esperando al portal"; only after the last retry does the chain move on (D65).
+- **R-5.1 (M)** THE SYSTEM SHALL try fetchers in the **order configured per flow**, stopping when every document in the flow's `required_docs` has been found (flow B: PDF and XML; flow A: the PDF only, D142). Outside flow B an XML is never needed or asked for (D242). WHEN a fetcher fails for good (including the last of its scheduled retries), THE SYSTEM SHALL pass to the **next fetcher** in the order, never straight to `MANUAL_REQUIRED`. Retries are scheduled jobs, so a waiting fetcher never holds the worker. WHEN a portal answers that the invoice doesn't exist yet, THE SYSTEM SHALL retry it on the portal's `retry_schedule` (default +1 h, +6 h, +24 h, +72 h; stores often publish hours or days later) and show the invoice as "esperando al portal"; only after the last retry does the chain move on (D65).
 - **R-5.2 (M)** Fetchers available:
   1. **`qr_url`:** follow the URL printed in the QR or on the receipt.
   2. **`portal_registry`:** look up the issuer RUC → portal definition (generic YAML form adapter or custom adapter).
@@ -142,7 +142,7 @@ Priority: **M** = must, in the MVP; **S** = should, in v1; **C** = could (later)
 
 ## R-6 · Flow A: Google Drive + Sheets
 
-- **R-6.1 (M)** THE SYSTEM SHALL upload the photo, PDF and XML to the Drive folder `{root}/{YYYY}/{MM}/` with names `{fecha}_{ruc}_{serie}-{numero}.{ext}`. The path template is configurable.
+- **R-6.1 (M)** THE SYSTEM SHALL upload the photo and the documents it has (the PDF; an XML only where there is one) to the Drive folder `{root}/{YYYY}/{MM}/` with names `{fecha}_{ruc}_{serie}-{numero}.{ext}`. The path template is configurable.
 - **R-6.2 (M)** THE SYSTEM SHALL append one row to the configured Sheet and tab. The column mapping is configurable and includes Drive links.
 - **R-6.3 (M)** IF the row for the natural key already exists, THE SYSTEM SHALL update it, not duplicate it.
 - **R-6.4 (S)** THE SYSTEM SHALL use OAuth with a refresh token, with the consent screen in production mode.
