@@ -1099,3 +1099,39 @@ def test_read_pdf_joins_split_series_and_number() -> None:
     assert read_pdf(text, BUYER, TODAY) == PdfInvoice(
         doc="F001-1234", kind="Factura", issuer=ISSUER, total=Decimal("50.00"), currency="PEN"
     )
+
+
+def test_foreign_invoice_without_series_or_ruc_is_unreadable_foreign() -> None:
+    """R-9.16: read_invoice refuses an English invoice with no series-number and no RUC as foreign."""
+    text = "INVOICE INV-2026-0042\nAcme Ltd, 12 High Street, London\nTotal due: USD 300.00"
+
+    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("foreign invoice")
+
+
+def test_foreign_invoice_read_pdf_is_unreadable_foreign() -> None:
+    """R-9.16: read_pdf routes a foreign invoice to the foreign unreadable reason."""
+    text = "INVOICE INV-2026-0042\nAcme Ltd, 12 High Street, London\nTotal due: USD 300.00"
+
+    assert read_pdf(text, BUYER, TODAY) == PdfUnreadable("foreign invoice")
+
+
+def test_english_invoice_with_ruc_is_unreadable_number_not_foreign() -> None:
+    """R-9.16: a Peruvian-looking copy with a RUC but no series-number fails on number, not foreign."""
+    text = f"INVOICE INV-2026-0042\nAcme Ltd, 12 High Street, London\nRUC {ISSUER}\nTotal due: USD 300.00"
+
+    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("number")
+    assert read_pdf(text, BUYER, TODAY) == PdfUnreadable("number")
+
+
+def test_peruvian_copy_without_series_number_is_unreadable_number() -> None:
+    """R-9.16: a Peruvian copy with RUCs but no series-number is refused on number."""
+    text = f"COPIA\nFACTURA ELECTRONICA\nRUC {ISSUER}\nRUC {BUYER}\nImporte Total: S/ 30.00"
+
+    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("number")
+
+
+def test_english_invoice_with_series_and_rucs_is_not_foreign() -> None:
+    """R-9.16: an English invoice that carries a series-number and RUCs is never the foreign refusal."""
+    text = f"INVOICE F001-5\nRUC {ISSUER}\nRUC {BUYER}\nTotal a pagar: S/ 30.00"
+
+    assert read_invoice(text, BUYER, TODAY) != PdfUnreadable("foreign invoice")

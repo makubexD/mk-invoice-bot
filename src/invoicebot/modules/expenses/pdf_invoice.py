@@ -42,6 +42,8 @@ _SPELLED_NUMBER: Final = re.compile(r"\bserie\b")
 _FACTURA_WORD: Final = re.compile(r"\bfactura\b")
 #: The folded word that names a boleta, as a whole word.
 _BOLETA_WORD: Final = re.compile(r"\bboleta\b")
+#: The folded English word that names an invoice, as a whole word (R-9.16).
+_INVOICE_ENGLISH: Final = re.compile(r"\binvoice\b")
 #: A title line naming its document as another document: never the invoice's number.
 _RELATED_DOC: Final = re.compile(r"\b(?:anticipo|relacionad|referencia|modifica)\w*")
 #: A money shape inside a split RUC group: the group is not a RUC-like group then.
@@ -279,6 +281,15 @@ def _is_credit_note(text: str) -> bool:
     return any(found.group(1).startswith(_CREDIT_NOTE_SERIES) for found in reading.DOC.finditer(text.upper()))
 
 
+def _is_foreign_invoice(text: str) -> bool:
+    """Return True when the text names an English invoice with no series-number and no RUC at all (R-9.16)."""
+    if _INVOICE_ENGLISH.search(_collapse(text)) is None:
+        return False
+    if reading.DOC.search(text.upper()) is not None:
+        return False
+    return not any(_ruc_matches(line) for line in text.splitlines())
+
+
 def _read_doc(text: str) -> tuple[Literal["factura", "boleta"], str] | None:
     """Return the one document number in the title that its word agrees with, else None (R-9.16)."""
     title = _title_text(text)
@@ -400,6 +411,8 @@ def read_invoice(text: str, buyer_ruc: str, today: date) -> PdfInvoice | PdfUnre
     text = _join_split_number(text)
     if _is_credit_note(text):
         return PdfUnreadable("credit note")
+    if _is_foreign_invoice(text):
+        return PdfUnreadable("foreign invoice")
     found = _read_doc(text)
     if found is None:
         return PdfUnreadable("number")
