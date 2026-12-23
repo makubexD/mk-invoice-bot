@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shutil
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 from invoicebot.channels.media_limits import DIRECTORY_MODE, PNG_SIGNATURE
+from invoicebot.extract.fields import HINTS
 from invoicebot.logging import error_where
 
 LEARNING_DIRECTORY = "learning"
@@ -29,6 +33,30 @@ def keep_photo(data_dir: Path, invoice_id: int, photo: Path) -> None:
     except OSError as err:
         _log.warning(
             "photo not kept",
+            extra={"invoice_id": invoice_id, "error_type": type(err).__name__, "where": error_where(err)},
+        )
+
+
+def keep_reading(data_dir: Path, invoice_id: int, result: Mapping[str, Any]) -> None:
+    """Write the helper's ``result`` as the case's ``record.json``, without the OCR hints (R-2.16).
+
+    The first read is kept: an existing file is left as it is. A failure is only logged.
+    """
+    record = dict(result)
+    reading = record.get("reading")
+    if reading is not None:
+        fields = {name: field for name, field in reading["fields"].items() if name not in HINTS}
+        record["reading"] = {**reading, "fields": fields}
+    try:
+        target = _case_dir(data_dir, invoice_id) / "record.json"
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, _FILE_MODE)
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            json.dump(record, out)
+    except FileExistsError:
+        return
+    except OSError as err:
+        _log.warning(
+            "reading not kept",
             extra={"invoice_id": invoice_id, "error_type": type(err).__name__, "where": error_where(err)},
         )
 

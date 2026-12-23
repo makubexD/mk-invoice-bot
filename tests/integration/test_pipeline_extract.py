@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import ctypes
 import hashlib
+import json
 import logging
 import os
 import shlex
@@ -1691,3 +1692,132 @@ async def test_extract_helper_env_keeps_import_address_space_independent_of_core
 
     assert process.returncode == 0
     assert int(stdout) < HELPER_IMPORT_MAX_KIB
+
+
+async def _run_keeping(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], invoice_id: int, data_dir: Path
+) -> None:
+    """Run the extract handler once, keeping the read's record under ``data_dir`` (R-2.16)."""
+    await make_extract_handler(
+        pool,
+        ExtractInputs(
+            _config(helper_timeout_s=HELPER_TIMEOUT_S),
+            MEDIA,
+            RULES_PATH,
+            frozenset({WORK_RUC}),
+            _no_routing(),
+            OWNER_RUC,
+            {},
+            data_dir=data_dir,
+        ),
+        _gap_context(),
+        helper_prefix=(),
+    )(_job(invoice_id))
+
+
+def _record_path(data_dir: Path, invoice_id: int) -> Path:
+    return data_dir / "learning" / str(invoice_id) / "record.json"
+
+
+async def test_learning_record_is_kept_for_a_photo_that_reads_well(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-2.16: a photo that reads well leaves record.json with passes, variant, decoder and ms."""
+    photo = _write_qr_photo(VALID_PAYLOAD, tmp_path / f"good{PNG}")
+    invoice_id, _ = await _invoice_with_photo(db_pool, photo)
+
+    await _run_keeping(db_pool, invoice_id, tmp_path)
+
+    path = _record_path(tmp_path, invoice_id)
+    record = json.loads(path.read_text())
+    assert {"passes", "variant", "decoder", "ms"} <= record.keys()
+    assert record["decoder"] is not None
+    assert path.stat().st_mode & 0o777 == 0o600
+    async with db_pool.connection() as conn:
+        assert await _invoice_row(conn, invoice_id) == ("ROUTING", None)
+
+
+async def test_learning_record_is_kept_for_a_photo_that_ends_in_br_e01(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-2.16: a photo that ends in BR-E01 leaves record.json too."""
+    invoice_id, _ = await _invoice_with_photo(db_pool, _write_blank_photo(tmp_path / f"blank{PNG}"))
+
+    await _run_keeping(db_pool, invoice_id, tmp_path)
+
+    async with db_pool.connection() as conn:
+        assert await _invoice_row(conn, invoice_id) == ("EXTRACT_FAILED", "BR-E01")
+    assert "passes" in json.loads(_record_path(tmp_path, invoice_id).read_text())
+
+
+async def test_learning_record_of_an_unreadable_result_has_its_passes(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-2.16: a result with no reading is kept as it is, and the invoice fails as before."""
+    result = _HelperResult(
+        reading=None, variant=None, decoder=None, ocr=True, error="unreadable", passes=[{"pass": "raw"}]
+    )
+
+    async def _fake_run_extract_helper(*_args: Any, **_kwargs: Any) -> _HelperResult:
+        return result
+
+    monkeypatch.setattr(extract_module, "run_extract_helper", _fake_run_extract_helper)
+    invoice_id, _ = await _invoice_with_photo(db_pool, _write_blank_photo(tmp_path / f"null{PNG}"))
+
+    await _run_keeping(db_pool, invoice_id, tmp_path)
+
+    record = json.loads(_record_path(tmp_path, invoice_id).read_text())
+    assert record["reading"] is None
+    assert record["passes"] == [{"pass": "raw"}]
+    async with db_pool.connection() as conn:
+        assert (await _invoice_row(conn, invoice_id))[0] == "EXTRACT_FAILED"
+
+
+async def test_learning_record_of_the_first_read_is_kept(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-2.16: a second run for the same invoice leaves the first file's bytes."""
+    invoice_id, _ = await _invoice_with_photo(db_pool, _write_blank_photo(tmp_path / f"twice{PNG}"))
+    path = _record_path(tmp_path, invoice_id)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"first read")
+
+    await _run_keeping(db_pool, invoice_id, tmp_path)
+
+    assert path.read_bytes() == b"first read"
+
+
+async def test_learning_record_holds_no_hint_fields(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-2.16: the hint names in the helper's reading are not in the file (D213, D216)."""
+    result = _HelperResult(
+        reading=reading_to_json(_reading_with_buyer_hints("ACME IMPORTADORA SAC")),
+        variant=None,
+        decoder=None,
+        ocr=True,
+        error=None,
+    )
+
+    async def _fake_run_extract_helper(*_args: Any, **_kwargs: Any) -> _HelperResult:
+        return result
+
+    monkeypatch.setattr(extract_module, "run_extract_helper", _fake_run_extract_helper)
+    invoice_id, _ = await _invoice_with_photo(db_pool, _write_blank_photo(tmp_path / f"hints{PNG}"))
+
+    await _run_keeping(db_pool, invoice_id, tmp_path)
+
+    text = _record_path(tmp_path, invoice_id).read_text()
+    assert not any(name in text for name in (UNCHECKED_BUYER_RUC, BUYER_NAME, ISSUER_NAME))
+    assert "ruc_emisor" in json.loads(text)["reading"]["fields"]
+
+
+async def test_learning_record_is_not_kept_for_a_pdf(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-2.16: a PDF leaves nothing."""
+    invoice_id, _ = await _invoice_with_file(db_pool, _write_text_pdf(tmp_path / "kept.pdf"), "pdf")
+
+    await _run_keeping(db_pool, invoice_id, tmp_path)
+
+    assert not (tmp_path / "learning").exists()
