@@ -13,6 +13,11 @@ result and what it tells the sender. Routing is pure: `src/invoicebot/routing/ro
 BR-R07 (reject), per `routing.unmatched`. A flow the sender's profile does not list is BR-R05; a document type the
 flow does not accept is BR-R08.
 
+**Wrong document or buyer (D246).** A document we issued ourselves is refused (BR-E12). A receipt made out to another
+company is not filed and offers no flow, only [Corregir cliente] and [Cancelar] (BR-R11). A buyer or a tipo that was
+only inferred is asked about before anything is refused on it (BR-R04, BR-R12). If the stored XML names another buyer,
+delivery asks first (BR-F30).
+
 ## 2. Flows
 
 The docs call them by name (RK EXPORT, CIGNIUM); the config uses the flow key. Only the key exists in code.
@@ -67,6 +72,8 @@ on. Capture asks apiperu at validation about each receipt issued to the company,
 sends the issuer's RUC, type, series, number, issue date and total, nothing else. The plan has 100 calls a month; a
 used-up quota or a refused token alerts the admins (BR-O12). Mailbox filing, purchases and ERP receipt users do not
 check yet.
+When the last re-check still finds no receipt, the fields read only doubtfully from the print are flagged and the
+admins are told to review it (BR-V01, D246).
 
 **Kept cases (R-2.16, D245).** Every downloaded photo of every flow and user is copied to
 `<data_dir>/learning/<invoice id>/`, and the extract step adds a record of the reading. Delivery and housekeeping
