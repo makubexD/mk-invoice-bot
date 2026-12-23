@@ -995,3 +995,37 @@ def test_total_label_sharing_a_line_with_cuotas_still_refuses_the_read() -> None
     )
 
     assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("total")
+
+
+def test_importe_en_letras_line_does_not_compete_with_the_total() -> None:
+    """R-9.16: an ``IMPORTE EN LETRAS`` words line is no rival total, so the Importe Total line is read."""
+    text = (
+        f"FACTURA F001-9\nRUC {ISSUER}\nRUC {BUYER}\n"
+        "IMPORTE EN LETRAS: SON CIENTO VEINTE CON 00/100 SOLES\nImporte Total: S/ 120.00"
+    )
+
+    assert read_invoice(text, BUYER, TODAY) == PdfInvoice(
+        doc="F001-9", kind="Factura", issuer=ISSUER, total=Decimal("120.00"), currency="PEN"
+    )
+
+
+def test_importe_en_letras_header_alone_does_not_compete_with_the_total() -> None:
+    """R-9.16: an ``IMPORTE EN LETRAS`` header with its words on the next line is no rival total."""
+    text = (
+        f"FACTURA F001-9\nRUC {ISSUER}\nRUC {BUYER}\n"
+        "IMPORTE EN LETRAS\nSON CIENTO VEINTE CON 00/100 SOLES\nImporte Total: S/ 120.00"
+    )
+
+    assert read_invoice(text, BUYER, TODAY) == PdfInvoice(
+        doc="F001-9", kind="Factura", issuer=ISSUER, total=Decimal("120.00"), currency="PEN"
+    )
+
+
+def test_importe_en_letras_header_without_labelled_total_is_unreadable_total() -> None:
+    """R-9.16: an ``IMPORTE EN LETRAS`` header without a labelled total does not make the read succeed."""
+    text = (
+        f"FACTURA F001-9\nRUC {ISSUER}\nRUC {BUYER}\n"
+        "IMPORTE EN LETRAS\nSON CIENTO VEINTE CON 00/100 SOLES\nS/ 20.00\nS/ 5.00"
+    )
+
+    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("total")

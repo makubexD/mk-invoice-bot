@@ -65,7 +65,8 @@ _TOTAL_WORD: Final = re.compile(r"(?<!sub)(?<!sub )(?<!sub-)\b(?:total|importe|m
 #: Words that keep a line from competing even when it names a total: a deduction, a part or a tax line.
 _NOT_COMPETING: Final = re.compile(
     r"\b(?:op\.|gravad\w*|inafect\w*|exonerad\w*|gratuit\w*|isc\b|detrac\w*|detraid\w*|anticipo\w*"
-    r"|descuento\w*|percep\w*|percibid\w*|retenc\w*|retenid\w*|cuotas?\b|pendiente\b|saldo\b)"
+    r"|descuento\w*|percep\w*|percibid\w*|retenc\w*|retenid\w*|cuotas?\b|pendiente\b|saldo\b"
+    r"|importe en letras\b)"
 )
 #: Folded words that mark a line as something else than the total, matched whole.
 _NOT_TOTAL: Final = re.compile(
