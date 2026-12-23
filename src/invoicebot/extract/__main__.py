@@ -18,9 +18,9 @@ It writes exactly one JSON object to stdout: ``{"reading": {...} | null, "varian
 "decoder": ..., "qr": null | "decoded" | "checksum_failed" | "not_found", "ocr": bool,
 "error": null | "unreadable" | "too_many_pages"}``, where ``ocr``
 says whether Tesseract returned text and ``qr`` is how the search for a QR ended (D247), ``null``
-when no page was searched or
-the search itself failed. A photo's result also holds ``"ms"``, the time of the whole read, and 
-``"passes"``, one entry per OCR read in order: ``{"psm", "size", "ms", "fields"}``, with no
+when no page was searched or the search itself failed. A photo's result also holds ``"ms"``, the time
+of the whole read, and ``"passes"``, one entry per OCR read in order:
+``{"psm", "size", "ms", "fields"}``, with no
 name the OCR read (R-2.16). OpenCV, Tesseract, zxing and pypdfium2 live here and are
 released when the process exits (D78). Nothing else is printed: stderr is discarded by the
 handler because it could carry decoded text (R-9.16). A rules file that cannot be read exits
