@@ -288,6 +288,7 @@ async def _read_blank(pool: Pool, cfg: Config, profile: str, tmp_path: Path) -> 
             cfg.routing,
             cfg.owner.ruc,
             flows_by_profile(cfg.profiles),
+            data_dir=None,
         ),
         GapContext(profiles=cfg.profiles, gaps_cfg=cfg.gaps),
         helper_prefix=(),

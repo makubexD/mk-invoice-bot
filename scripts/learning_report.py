@@ -36,6 +36,7 @@ class _Tally:
     qr: Counter[str] = field(default_factory=Counter)
     typed: Counter[str] = field(default_factory=Counter)
     first: Counter[int] = field(default_factory=Counter)
+    first_required: Counter[int] = field(default_factory=Counter)
     different: Counter[int] = field(default_factory=Counter)
     pass_ms: defaultdict[int, list[int]] = field(default_factory=lambda: defaultdict(list))
 
@@ -123,6 +124,7 @@ def _add_passes(tally: _Tally, case: dict[str, Any], passes: list[dict[str, Any]
             elif not found:
                 found = True
                 tally.first[position] += 1
+                tally.first_required[position] += name in REQUIRED
 
 
 def _lines(tally: _Tally) -> list[str]:
@@ -144,7 +146,7 @@ def _lines(tally: _Tally) -> list[str]:
         f"median ms={statistics.median(times):g} max ms={max(times)}"
         for position, times in sorted(tally.pass_ms.items())
     ]
-    never_first = [str(position) for position in sorted(tally.pass_ms) if not tally.first[position]]
+    never_first = [str(position) for position in sorted(tally.pass_ms) if not tally.first_required[position]]
     lines += [
         f"look at typed: {_counts(dict(tally.typed.most_common(3)))}",
         f"look at question: {_counts(dict(tally.questions.most_common(1)))}",

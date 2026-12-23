@@ -114,6 +114,18 @@ def test_report_names_a_pass_that_never_gave_a_field_first(
     assert "look at passes never first: 2" in _report(tmp_path, capsys)
 
 
+def test_report_lists_a_pass_that_first_gave_only_an_optional_field(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """R-2.16: a pass that only added igv never gave a required field first."""
+    fields = {name: {"value": value, "source": "qr"} for name, value in VALUES.items()}
+    fields["igv"] = {"value": "18.00", "source": "qr"}
+    record = {"variant": None, "decoder": None, "passes": [_pass(1, serie="F014"), _pass(1, igv="18")]}
+    _write_cases(tmp_path, _case(fields=fields, proven=list(fields), record=record))
+
+    assert "look at passes never first: 2" in _report(tmp_path, capsys)
+
+
 @pytest.mark.parametrize(
     ("answers", "chosen"),
     [({"flow": "work_microsoft"}, "picked"), ({"buyer_ok": True}, "buyer confirmed"), ({}, "by rule")],

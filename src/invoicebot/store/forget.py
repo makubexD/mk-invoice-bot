@@ -59,6 +59,7 @@ _LOCK_INVOICE = """
     FOR UPDATE OF invoices
 """
 _LOCAL_PATHS = "SELECT local_path FROM files WHERE invoice_id = %s AND local_path IS NOT NULL ORDER BY id"
+_LEASED_JOB = "SELECT 1 FROM jobs WHERE invoice_id = %s AND lease_until > now() LIMIT 1"
 _RELEASE_KEY = "UPDATE invoices SET natural_key = NULL, updated_at = now() WHERE id = %s"
 
 
@@ -75,6 +76,12 @@ class ForgetTarget:
     paid: bool
     held: bool
     local_paths: tuple[str, ...]
+
+
+async def has_leased_job(conn: AsyncConnection[Any], invoice_id: int) -> bool:
+    """Return whether a worker is running one of the invoice's jobs."""
+    cur = await conn.execute(_LEASED_JOB, (invoice_id,))
+    return await cur.fetchone() is not None
 
 
 async def lock_target(conn: AsyncConnection[Any], invoice_id: int) -> ForgetTarget | None:

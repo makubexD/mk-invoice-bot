@@ -198,7 +198,7 @@ async def test_photo_of_another_invoice_is_a_mismatch(
 
     await export(case.out)
 
-    assert [p for p in case.out.rglob("*") if p.is_file()] == []
+    assert [p.name for p in case.out.rglob("*") if p.is_file()] == [".gitignore"]
     assert "mismatch: 1" in capsys.readouterr().out
 
 
@@ -275,6 +275,60 @@ async def test_decoder_in_the_record_sets_has_qr(seed: Seed, export: Export) -> 
     await export(case.out)
 
     assert load_expected(case.golden()).has_qr
+
+
+async def test_out_inside_another_checkout_is_refused(export: Export, tmp_path: Path) -> None:
+    """D127: a sibling checkout or worktree is refused too."""
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other" / ".git").write_text("gitdir: elsewhere")
+
+    assert await export(tmp_path / "other" / "set") == 1
+
+    assert not (tmp_path / "other" / "set").exists()
+
+
+async def test_existing_out_folder_keeps_its_mode_and_is_ignored_by_git(
+    export: Export, tmp_path: Path
+) -> None:
+    """R-2.16: the export does not change a folder it did not create."""
+    out = tmp_path / "out"
+    out.mkdir()
+    out.chmod(0o750)
+
+    await export(out)
+
+    assert out.stat().st_mode & 0o777 == 0o750
+    assert (out / ".gitignore").read_text() == "*\n"
+
+
+async def test_questions_of_an_earlier_export_survive_their_outbox_rows(
+    seed: Seed, export: Export, db_pool: Pool
+) -> None:
+    """R-2.16: a pruned question stays in the telemetry, with its full time."""
+    case = await seed(_fields())
+    async with db_pool.connection() as conn, conn.transaction():
+        await conn.execute(
+            'INSERT INTO outbox (channel, "to", payload_json, state, invoice_id, created_at) '
+            "VALUES ('whatsapp', 'profile-export', %s, 'sent', %s, '2026-11-20T10:05:00+00:00')",
+            (Jsonb({"rule_id": "BR-R03"}), case.invoice_id),
+        )
+    await export(case.out)
+    async with db_pool.connection() as conn, conn.transaction():
+        await conn.execute("DELETE FROM outbox WHERE invoice_id = %s", (case.invoice_id,))
+
+    await export(case.out)
+
+    assert case.telemetry()["questions"] == [["BR-R03", "2026-11-20T10:05:00+00:00"]]
+    assert "T" in case.telemetry()["created_at"]
+
+
+async def test_sunat_value_that_differs_from_the_read_is_typed(seed: Seed, export: Export) -> None:
+    """R-2.16: a SUNAT-confirmed value the first read had differently was typed."""
+    case = await seed(_fields("sunat"), _record(_fields(total=Field("113.00", "ocr", 0.9))))
+
+    await export(case.out)
+
+    assert case.telemetry()["typed"] == ["total"]
 
 
 async def test_out_inside_the_repo_is_refused(export: Export, capsys: pytest.CaptureFixture[str]) -> None:

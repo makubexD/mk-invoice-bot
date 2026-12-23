@@ -16,17 +16,24 @@ from invoicebot.logging import error_where
 
 LEARNING_DIRECTORY = "learning"
 _FILE_MODE = 0o600
+_RECORD = "record.json"
 
 _log = logging.getLogger(__name__)
 
 
 def keep_photo(data_dir: Path, invoice_id: int, photo: Path) -> None:
-    """Copy ``photo`` into the invoice's learning folder; a failure is only logged (R-2.16)."""
+    """Copy ``photo`` into the invoice's learning folder; a failure is only logged (R-2.16).
+
+    An earlier photo and record there are removed first: ids repeat after a restore.
+    """
     try:
         with photo.open("rb") as source:
             suffix = "png" if source.read(len(PNG_SIGNATURE)) == PNG_SIGNATURE else "jpg"
             source.seek(0)
-            target = _case_dir(data_dir, invoice_id) / f"photo.{suffix}"
+            case = _case_dir(data_dir, invoice_id)
+            for stale in ("photo.jpg", "photo.png", _RECORD):
+                (case / stale).unlink(missing_ok=True)
+            target = case / f"photo.{suffix}"
             fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, _FILE_MODE)
             with os.fdopen(fd, "wb") as copy:
                 shutil.copyfileobj(source, copy)
@@ -46,12 +53,11 @@ def keep_reading(data_dir: Path, invoice_id: int, result: Mapping[str, Any]) -> 
     reading = record.get("reading")
     if reading is not None:
         fields = {name: field for name, field in reading["fields"].items() if name not in HINTS}
-        record["reading"] = {**reading, "fields": fields}
+        # ``url_strip`` is raw OCR text, which could hold a name.
+        kept = {name: value for name, value in reading.items() if name != "url_strip"}
+        record["reading"] = {**kept, "fields": fields}
     try:
-        target = _case_dir(data_dir, invoice_id) / "record.json"
-        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, _FILE_MODE)
-        with os.fdopen(fd, "w", encoding="utf-8") as out:
-            json.dump(record, out)
+        _write_once(_case_dir(data_dir, invoice_id) / _RECORD, json.dumps(record))
     except FileExistsError:
         return
     except OSError as err:
@@ -59,6 +65,18 @@ def keep_reading(data_dir: Path, invoice_id: int, result: Mapping[str, Any]) -> 
             "reading not kept",
             extra={"invoice_id": invoice_id, "error_type": type(err).__name__, "where": error_where(err)},
         )
+
+
+def _write_once(target: Path, text: str) -> None:
+    """Write ``target`` whole or not at all; raise ``FileExistsError`` when it exists."""
+    part = target.with_name(f"{target.name}.part")
+    fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, _FILE_MODE)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            out.write(text)
+        os.link(part, target)
+    finally:
+        part.unlink(missing_ok=True)
 
 
 def _case_dir(data_dir: Path, invoice_id: int) -> Path:

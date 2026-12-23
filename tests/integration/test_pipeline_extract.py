@@ -371,6 +371,7 @@ async def _run_handler(
             routing,
             OWNER_RUC,
             flows_by_profile,
+            data_dir=None,
         ),
         _gap_context(),
         helper_prefix=helper_prefix,

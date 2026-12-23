@@ -209,6 +209,7 @@ class Bot:
                 cfg.routing,
                 cfg.owner.ruc,
                 flows_by_profile(cfg.profiles),
+                data_dir=None,
             )
             gaps = GapContext(profiles=cfg.profiles, gaps_cfg=cfg.gaps)
             return make_extract_handler(self.pool, inputs, gaps, helper_prefix=())

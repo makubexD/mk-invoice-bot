@@ -14,7 +14,14 @@ from invoicebot.sinks.base import Drive
 from invoicebot.sinks.mailer import MAIL_DIRECTORY
 from invoicebot.states import BATCHED, TERMINAL
 from invoicebot.store.db import Pool
-from invoicebot.store.forget import ForgetTarget, cancel_held, lock_target, purge, release_key
+from invoicebot.store.forget import (
+    ForgetTarget,
+    cancel_held,
+    has_leased_job,
+    lock_target,
+    purge,
+    release_key,
+)
 from invoicebot.store.resends import drop_resend
 
 #: The dry-run line for an invoice whose mail waits for [Enviar] (D204).
@@ -70,7 +77,12 @@ async def _read_and_check(pool: Pool, request: ForgetRequest) -> ForgetTarget:
     """Read the invoice (locking it only for this transaction) and check it may be forgotten."""
     async with pool.connection() as conn, conn.transaction():
         target = await lock_target(conn, request.invoice_id)
-    return _require_forgettable(target, request)
+        busy = request.purge and await has_leased_job(conn, request.invoice_id)
+    checked = _require_forgettable(target, request)
+    if busy:
+        # A running download or extract would write the invoice's files again after the purge.
+        raise ForgetRefused(f"invoice {request.invoice_id} has a job running; try again in a minute")
+    return checked
 
 
 def _require_forgettable(target: ForgetTarget | None, request: ForgetRequest) -> ForgetTarget:

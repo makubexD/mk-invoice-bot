@@ -224,6 +224,7 @@ async def _read_photo(
             cfg.routing,
             cfg.owner.ruc,
             flows_by_profile(cfg.profiles),
+            data_dir=None,
         ),
         GapContext(profiles=cfg.profiles, gaps_cfg=cfg.gaps),
         helper_prefix=(),

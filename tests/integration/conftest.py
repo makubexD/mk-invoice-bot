@@ -311,6 +311,7 @@ def read_conversation(db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_pa
                 cfg.routing,
                 cfg.owner.ruc,
                 flows_by_profile(cfg.profiles),
+                data_dir=None,
             ),
             GapContext(profiles=cfg.profiles, gaps_cfg=cfg.gaps),
             helper_prefix=(),

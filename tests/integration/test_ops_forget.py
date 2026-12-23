@@ -445,3 +445,22 @@ async def test_apply_without_purge_keeps_the_learning_photo(
     await forget(db_pool, tmp_path, FakeDrive(), ForgetRequest(invoice_id, False, False, True))
 
     assert photo.exists()
+
+
+async def test_purge_is_refused_while_a_job_runs(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-2.16: a running job would write the kept files again, so --purge waits for it."""
+    invoice_id, _, _ = await _seed(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO jobs (invoice_id, step, lease_until) "
+            "VALUES (%s, 'extract', now() + interval '1 minute')",
+            (invoice_id,),
+        )
+
+    with pytest.raises(ForgetRefused, match="job running"):
+        await forget(db_pool, tmp_path, None, ForgetRequest(invoice_id, False, True, True))
+
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM jobs WHERE invoice_id = %s", (invoice_id,))

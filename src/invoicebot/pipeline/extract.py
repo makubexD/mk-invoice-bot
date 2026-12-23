@@ -126,7 +126,7 @@ class ExtractInputs:
     #: Per profile id, the flows it may route to; a buyer match uses only their rules' RUCs (D225).
     flows_by_profile: Mapping[str, frozenset[str]]
     #: Where each photo's read is kept (R-2.16); ``None`` keeps nothing.
-    data_dir: Path | None = None
+    data_dir: Path | None
 
 
 def flows_by_profile(profiles: Mapping[str, Profile]) -> dict[str, frozenset[str]]:

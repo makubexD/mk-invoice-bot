@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from invoicebot.channels.media_limits import PNG_SIGNATURE
-from invoicebot.pipeline.learning import keep_photo
+from invoicebot.pipeline.learning import keep_photo, keep_reading
 
 _JPEG = b"\xff\xd8\xff\xe0synthetic"
 
@@ -58,3 +58,26 @@ def test_a_missing_source_only_warns(tmp_path: Path, caplog: pytest.LogCaptureFi
     [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert record.getMessage() == "photo not kept"
     assert str(tmp_path) not in str(vars(record))
+
+
+def test_keep_photo_removes_an_earlier_case(tmp_path: Path) -> None:
+    """R-2.16: a reused invoice id does not keep the old record or photo."""
+    case = tmp_path / "learning" / "7"
+    case.mkdir(parents=True)
+    (case / "photo.png").write_bytes(b"old")
+    (case / "record.json").write_text("{}")
+    photo = tmp_path / "new"
+    photo.write_bytes(b"new photo")
+
+    keep_photo(tmp_path, 7, photo)
+
+    assert sorted(p.name for p in case.iterdir()) == ["photo.jpg"]
+
+
+def test_keep_reading_leaves_out_the_url_strip(tmp_path: Path) -> None:
+    """R-2.16: the raw text under the consult anchor is not kept."""
+    keep_reading(tmp_path, 7, {"reading": {"fields": {}, "url_strip": "JUAN PEREZ"}})
+
+    case = tmp_path / "learning" / "7"
+    assert "JUAN" not in (case / "record.json").read_text()
+    assert [p.name for p in case.iterdir()] == ["record.json"]

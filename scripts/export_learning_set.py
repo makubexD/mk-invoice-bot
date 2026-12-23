@@ -2,9 +2,10 @@
 """Export the kept receipt cases as a private golden set with their telemetry (R-2.16, D127).
 
 Usage: ``export_learning_set.py --out DIR``. ``DIR`` holds real photos and values, so it must be
-outside the repo. Every case gets ``telemetry/<id>.json``; a case whose six required fields are
-proven also gets the golden pair ``<id>.jpg|png`` and ``<id>.json``, which is never rewritten.
-Prints one line of counts, never a value.
+outside every git checkout. Every case gets ``telemetry/<id>.json``; a case whose six required
+fields are proven also gets the golden pair ``<id>.jpg|png`` and ``<id>.json``, which is never
+rewritten. Questions already in ``DIR``'s telemetry are kept, because the outbox drops old rows.
+A purge does not reach ``DIR``. Prints one line of counts, never a value.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import json
 import os
 import sys
 from collections import Counter
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -47,16 +48,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Export the kept receipt cases.")
     parser.add_argument("--out", type=Path, required=True, help="a private folder outside the repo")
     out = parser.parse_args(argv).out.resolve()
-    if out.is_relative_to(REPO):
-        print("error: --out must be outside the repo", file=sys.stderr)
+    if out.is_relative_to(REPO) or any((path / ".git").exists() for path in (out, *out.parents)):
+        print("error: --out must be outside every git checkout", file=sys.stderr)
         return 1
     settings = Settings()
     if settings.database_url is None:
         print("error: DATABASE_URL must be set", file=sys.stderr)
         return 1
-    for directory in (out, out / "telemetry"):
-        directory.mkdir(mode=_DIRECTORY_MODE, parents=True, exist_ok=True)
-        directory.chmod(_DIRECTORY_MODE)
+    _make_private(out)
+    _make_private(out / "telemetry")
+    # Should ``out`` ever end up inside a checkout, git still ignores all of it.
+    _write(out / ".gitignore", b"*\n")
     counts = asyncio.run(_export(settings.database_url, settings.data_dir, out))
     print(
         f"exported: {counts['exported']} already there: {counts['there']} "
@@ -64,6 +66,13 @@ def main(argv: list[str] | None = None) -> int:
         f"check has_qr: {counts['check']}"
     )
     return 0
+
+
+def _make_private(directory: Path) -> None:
+    """Create ``directory`` owner-only; an existing one keeps its mode."""
+    if not directory.is_dir():
+        directory.mkdir(mode=_DIRECTORY_MODE, parents=True)
+        directory.chmod(_DIRECTORY_MODE)  # mkdir's mode is cut by the umask
 
 
 async def _export(database_url: str, data_dir: Path, out: Path) -> Counter[str]:
@@ -109,6 +118,7 @@ async def _export_case(conn: AsyncConnection[Any], folder: Path, out: Path) -> l
         for name, field in reading.fields.items()
         if field.source not in PRINTED_SOURCES and field.flag is None and reading.value(name) is not None
     ]
+    target = out / "telemetry" / f"{invoice_id}.json"
     telemetry = {
         "record": record,
         "fields": {
@@ -119,9 +129,9 @@ async def _export_case(conn: AsyncConnection[Any], folder: Path, out: Path) -> l
         "proven": proven,
         **row,
         "fetch": await _fetch_attempts(conn, invoice_id),
-        "questions": await _questions(conn, invoice_id),
+        "questions": _with_earlier(target, await _questions(conn, invoice_id)),
     }
-    _write(out / "telemetry" / f"{invoice_id}.json", _json(telemetry))
+    _write(target, _json(telemetry))
     return _write_golden(out / str(invoice_id), photo, reading, proven, record)
 
 
@@ -169,7 +179,7 @@ def _typed(reading: Reading, record: dict[str, Any] | None) -> list[str] | None:
 
 
 def _record(path: Path) -> dict[str, Any] | None:
-    """Return the case's ``record.json``, or ``None`` when it is missing or cut short."""
+    """Return the JSON object in ``path``, or ``None`` when it is missing or cut short."""
     if not path.is_file() or path.is_symlink():
         return None
     try:
@@ -212,7 +222,15 @@ async def _fetch_attempts(conn: AsyncConnection[Any], invoice_id: int) -> list[t
     return await cur.fetchall()
 
 
-async def _questions(conn: AsyncConnection[Any], invoice_id: int) -> list[tuple[Any, ...]]:
+def _with_earlier(path: Path, rows: list[tuple[str, datetime]]) -> list[tuple[str, str]]:
+    """Return ``rows`` with the questions an earlier export wrote to ``path``, oldest first."""
+    earlier = _record(path)
+    questions = {(rule, at) for rule, at in (earlier or {}).get("questions", [])}
+    questions.update((rule, at.astimezone(UTC).isoformat()) for rule, at in rows)
+    return sorted(questions, key=lambda question: question[1])
+
+
+async def _questions(conn: AsyncConnection[Any], invoice_id: int) -> list[tuple[str, datetime]]:
     """Return ``(rule_id, created_at)`` of the questions asked about the invoice, oldest first."""
     cur = await conn.execute(
         """
@@ -227,7 +245,12 @@ async def _questions(conn: AsyncConnection[Any], invoice_id: int) -> list[tuple[
 
 def _json(value: object) -> bytes:
     """Return ``value`` as JSON bytes, with timestamps in ISO form."""
-    return json.dumps(value, default=date.isoformat, ensure_ascii=False, indent=2).encode()
+    return json.dumps(value, default=_isoformat, ensure_ascii=False, indent=2).encode()
+
+
+def _isoformat(value: date) -> str:
+    """Return a date or timestamp in ISO form."""
+    return value.isoformat()
 
 
 def _write(path: Path, content: bytes) -> None:
