@@ -14,6 +14,9 @@ today.
    SUNAT" line and leave the buttons as they are.
 2. **A receipt SUNAT does not have** is only logged. Telling the sender in the summary is new chat text: built only if
    the owner asks.
+3. **A voided receipt.** SUNAT's own codes are 0 not found, 1 accepted, 2 voided, 3 authorized, 4 not authorized;
+   apiperu's docs list only `"1"`. The library returns `unknown` with the code for 2 to 4, so as planned a voided
+   receipt changes nothing. Telling the sender is new chat text: built only if the owner asks.
 
 ## Design
 
@@ -24,8 +27,8 @@ today.
   A failure of any kind changes nothing and is logged by its class name.
 - **When:** at `VALIDATING`, after the routing questions (buyer, date, duplicate), which are asked as today. It changes
   only the summary's doubt line and buttons and the mail hold.
-- **Quota:** apiperu's own limit (`QuotaExhausted`, which changes nothing). No counter of ours. An edited receipt is
-  checked again. Several candidates per receipt need a reader that offers alternatives; that belongs to the
+- **Quota:** apiperu's own limit (`QuotaExhausted`, which changes nothing). No counter of ours: apiperu documents an
+  HTTP 429 past the plan's limit (docs.apiperu.dev/errores). An edited receipt is checked again. Several candidates per receipt need a reader that offers alternatives; that belongs to the
   receipt-reading plan.
 - **Capture only,** with the official `validez` check off (with it on, that check covers capture). ERP receipt users
   go through the same handler and are not checked. Mailbox filing and purchases are not checked either.
