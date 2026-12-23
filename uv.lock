@@ -1398,7 +1398,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "lxml", specifier = "==6.2.1" },
-    { name = "mk-sunat-api", git = "https://github.com/makubexD/mk-sunat-api?rev=v0.3.0" },
+    { name = "mk-sunat-api", git = "https://github.com/makubexD/mk-sunat-api?rev=v0.4.0" },
     { name = "msal", specifier = "==1.40.0" },
     { name = "opencv-python-headless", specifier = "==5.1.0.95" },
     { name = "pillow", specifier = "==13.0.0" },
@@ -1439,7 +1439,7 @@ dev = [
 [[package]]
 name = "mk-sunat-api"
 version = "0.4.0"
-source = { git = "https://github.com/makubexD/mk-sunat-api?rev=v0.3.0#e545ffd78ec65f077354c6719051083a0b84ccaa" }
+source = { git = "https://github.com/makubexD/mk-sunat-api?rev=v0.4.0#a22f2f8f9be9059b884bfb23ace153ff17eff1a4" }
 dependencies = [
     { name = "httpx" },
     { name = "pydantic" },

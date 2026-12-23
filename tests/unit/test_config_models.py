@@ -484,6 +484,25 @@ def test_sunat_port_unknown_fails(tmp_path: Path) -> None:
         load_config(path)
 
 
+def test_sunat_apiperu_block_absent_is_off(tmp_path: Path) -> None:
+    """R-4.4: a config without the apiperu block leaves the check off."""
+    document = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    del document["sunat"]["apiperu"]
+    path = _write_yaml(tmp_path / "example.yaml", document)
+
+    assert load_config(path).sunat.apiperu.enabled is False
+
+
+def test_sunat_apiperu_unknown_key_fails(tmp_path: Path) -> None:
+    """R-4.4: an unknown key under sunat.apiperu fails at load."""
+    document = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    document["sunat"]["apiperu"]["quota"] = 100
+    path = _write_yaml(tmp_path / "example.yaml", document)
+
+    with pytest.raises(ValidationError, match=r"sunat\.apiperu\.quota"):
+        load_config(path)
+
+
 @pytest.mark.parametrize("bad", [0, 121])
 def test_sunat_timeout_seconds_out_of_range_fails(tmp_path: Path, bad: int) -> None:
     """R-S4: sunat.timeout_seconds is 1 to 120, so 0 and 121 fail at load."""

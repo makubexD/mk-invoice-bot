@@ -194,6 +194,8 @@ Side states and exits (each row names the rule that causes it):
 
 Terminal states: `DONE`, `CANCELLED`, `FAILED` (reprocessable).
 
+**apiperu check (R-4.4, D244).** With `sunat.apiperu.enabled` and the validez API off, `VALIDATING` asks apiperu (`mk_sunat.validate_document`, only from `sunat/mk_adapter.py`) with no database connection held, then saves the status, the confirmed reading and the verdict in the transaction that moves the invoice on. Its code is judged by `sunat/verdict.py` as `estadoCp`. No answer stores a null status. Its BR-V01 re-check asks apiperu again.
+
 - Each transition is a single Postgres transaction (state update + next job insert + outbox message), and it writes the **rule ID** that caused it (`invoices.rule_id`). A rule ID is required only for the states in `NEEDS_RULE` (`states.py`), so `/estado` can explain _why_ an invoice is stopped; other transitions may clear it.
 - **Payment** is not an invoice state. A `DONE` flow B invoice gets `payment_id` from `/pagado` (R-7.12), and the folder rename and move run as jobs (R-7.11).
 - With `confirm_mode: auto`, the "Editar" and "Cancelar" buttons from the summary are accepted in any state before `DELIVERING`. An edit re-enters `ROUTING`. A button pressed later gets BR-S02.

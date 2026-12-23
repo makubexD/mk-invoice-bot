@@ -55,6 +55,7 @@ sunat:
     token_url: "https://api-seguridad.sunat.gob.pe/v1/clientesextranet/{client_id}/oauth2/token/"
     api_url: "https://api.sunat.gob.pe/v1/contribuyente/contribuyentes/{ruc}/validarcomprobante"
     timeout_s: 10
+  apiperu: { enabled: false }           # secret: apiperu_token; checks every incoming receipt, 100 calls a month (R-4.4)
   sol: { enabled: true }                # secrets: SOL_RUC / SOL_USER / SOL_PASSWORD (secondary user; sunat_sol only)
   padron:                               # weekly Sunday 04:00 (ZIP ~395 MB, updated daily by SUNAT)
     refresh_cron: "0 4 * * 0"
