@@ -270,3 +270,9 @@ Until they are answered, work proceeds with the default in the last column. Q5 w
 | Q3  | Email for flow B: which provider sends it (Outlook personal through Graph, or Gmail), and who receives it (to and cc)?                                                                                                                                                                                  | D49                                               |
 | Q4  | Can you share the **Excel template** (cells to fill, sheet name, .xlsx or .xlsm, formulas, and whether a batch means one file per invoice or one file with many)?                                                                                                                                       | D50                                               |
 | Q7  | Required docs per flow: should flow B still deliver if only the PDF _or_ only the XML is found?                                                                                                                                                                                                         | D50                                               |
+
+## Open (2026-12-23)
+
+- [Cambiar] on BR-R04, when the doubtful buyer had matched a flow, offers the BR-R03 flow menu (D92). Picking a flow
+  files the receipt with the doubtful buyer unchanged. Should it ask for the buyer's document instead, as the
+  question without a flow already does?

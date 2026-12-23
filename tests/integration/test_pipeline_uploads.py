@@ -1047,14 +1047,14 @@ async def test_xml_ok_with_no_pdf_waits_for_it_then_delivers(
     await _store_doc(db_pool, tmp_path, invoice_id, "xml")
     async with db_pool.connection() as conn, conn.transaction():
         await set_state(conn, invoice_id, "CONFIRMING", rule_id="BR-F30")
-        await merge_flow_data(conn, invoice_id, {"answers": {"xml_asked": "20000000002"}})
+        await merge_flow_data(conn, invoice_id, {"choices": ["20000000002"], "menu": 1})
     roles = IntakeRoles(reprocess_min_interval_s=0, field_ask=field_ask_setup(_config()))
     press = InboundMessage(
         channel="whatsapp",
         external_id=f"ext-{uuid4().hex}",
         profile_id=profile_id,
         sender_role="owner",
-        button_id=button_id(invoice_id, "xml_ok"),
+        button_id=button_id(invoice_id, "xml_ok", 0, 1),
         received_at=datetime.now(UTC),
     )
 

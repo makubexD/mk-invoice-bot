@@ -33,7 +33,8 @@ Phase 2 fixes, from the reviews of 2026-12-23:
   cents off passes at full confidence (checked by running `corroborate`). This amends R-2.4: count first how many
   correct receipts are a few cents off.
 - A SUNAT code 1 does not clear a `conflict` on the number.
-- A QR or XML that names one of our RUCs as issuer is a document we issued: refused, never swapped into a purchase.
+- A QR that names one of our RUCs as issuer is a document we issued: refused, never swapped into a purchase. (An XML
+  must match the issuer already read, so it never sets one.)
 - No refusal (BR-R08) from an inferred buyer or `tipo`: ask.
 
 Every phase holds: no wrong value goes unflagged, and the helper stays inside its time limit. Both are read from

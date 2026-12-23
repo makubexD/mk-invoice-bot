@@ -25,6 +25,7 @@ from invoicebot.extract.fields import BUYER_NAME, UNCHECKED_BUYER_RUC, Field, Fl
 from invoicebot.extract.qr_payload import INFERRED_CONFIDENCE
 from invoicebot.gaps.kinds import fingerprint
 from invoicebot.github.issue_text import IssueFields, issue_marker, render_issue
+from invoicebot.pipeline.edits import apply_fields, parse_field
 from invoicebot.pipeline.extract import ROUTE_STEP
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import handle_inbound
@@ -436,19 +437,21 @@ async def test_boleta_to_work_ruc_is_cancelled(db_pool: AsyncConnectionPool[Asyn
     ]
 
 
+@pytest.mark.parametrize("buyer_type", ["6", "0"])
 async def test_another_companys_receipt_gets_no_flow_menu(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], buyer_type: str
 ) -> None:
     """BR-R11, D246: a RUC that is not ours is named, with [Corregir cliente] and [Cancelar] only."""
-    reading = _reading(await _today(db_pool), buyer=UNKNOWN_BUYER_RUC)
+    reading = _reading(await _today(db_pool), buyer=UNKNOWN_BUYER_RUC, buyer_type=buyer_type)
     _, profile_id, invoice_id = await _asked(db_pool, reading)
 
     row, sent = await _sent(db_pool, profile_id, invoice_id)
 
     assert row == ("CONFIRMING", "BR-R11")
+    named = "RUC" if buyer_type == "6" else "documento"
     [(text, _, buttons)] = sent
     assert text == (
-        f"Este comprobante está a nombre del RUC {UNKNOWN_BUYER_RUC}, que es otra empresa. "
+        f"Este comprobante está a nombre del {named} {UNKNOWN_BUYER_RUC}, que es otra empresa. "
         "Si leí mal el cliente, corrígelo; si no, cancélalo."
     )
     assert buttons == [
@@ -2066,17 +2069,17 @@ async def test_change_on_the_buyer_only_question_asks_for_the_document_once(
     [(WORK_RUC, "6", BOLETA, "BR-R08"), (DNI_BUYER, "1", "07", "BR-R07")],
     ids=["wrong_tipo_for_flow", "no_flow_takes_tipo"],
 )
+@pytest.mark.parametrize("flag", ["inferred", "conflict"])
 async def test_an_inferred_tipo_is_asked_before_it_refuses(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
     buyer: str,
     buyer_type: str,
     tipo: str,
     refusal: str,
+    flag: str,
 ) -> None:
-    """BR-R12: an inferred tipo is asked; [Sí] stores it as the sender's and the refusal applies."""
-    reading = _reading(
-        await _today(db_pool), buyer=buyer, buyer_type=buyer_type, tipo=tipo, tipo_flag="inferred"
-    )
+    """BR-R12: a doubtful tipo is asked; [Sí] stores it as the sender's and the refusal applies."""
+    reading = _reading(await _today(db_pool), buyer=buyer, buyer_type=buyer_type, tipo=tipo, tipo_flag=flag)
     cfg, profile_id, invoice_id = await _asked(db_pool, reading)
 
     row, sent = await _sent(db_pool, profile_id, invoice_id)
@@ -2110,6 +2113,33 @@ async def test_change_on_an_inferred_tipo_asks_for_the_tipo(
         assert await editing_field(conn, invoice_id) == "tipo"
 
 
+@pytest.mark.parametrize("field", ["num_doc_adq", "tipo"])
+async def test_answering_a_doubt_with_the_value_read_routes_again(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], field: str
+) -> None:
+    """BR-E09, D246: after [Cambiar], giving the value already read is an answer, not a dead end."""
+    today = await _today(db_pool)
+    reading = (
+        _ocr_buyer_reading(today, buyer=UNKNOWN_BUYER_RUC)
+        if field == "num_doc_adq"
+        else _reading(today, tipo=BOLETA, tipo_flag="inferred")
+    )
+    cfg, profile_id, invoice_id = await _asked(db_pool, reading)
+    await _answer(db_pool, cfg, profile_id, invoice_id, "change")
+
+    async with db_pool.connection() as conn, conn.transaction():
+        await apply_fields(
+            conn,
+            _press(invoice_id, "cancel", profile_id),
+            invoice_id,
+            parse_field(field, reading.fields[field].value),
+        )
+
+    async with db_pool.connection() as conn:
+        assert await _invoice(conn, invoice_id) == ("ROUTING", None, None)
+        assert await _jobs(conn, invoice_id) == ["route", "route"]
+
+
 async def test_a_press_from_another_menu_of_the_tipo_question_is_stale(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
@@ -2124,8 +2154,9 @@ async def test_a_press_from_another_menu_of_the_tipo_question_is_stale(
     assert sent[-1][1] == "BR-S02"
 
 
+@pytest.mark.parametrize("dropped", [("tipo_doc_adq", "num_doc_adq"), ("num_doc_adq",)])
 async def test_a_boleta_with_no_buyer_is_always_asked(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], dropped: tuple[str, ...]
 ) -> None:
     """BR-R03, D246: a boleta with no buyer is asked, even from an issuer filed before."""
     profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
@@ -2137,7 +2168,8 @@ async def test_a_boleta_with_no_buyer_is_always_asked(
         async with db_pool.connection() as conn, conn.transaction():
             await set_state(conn, earlier, "DONE")
     fields = dict(_reading(today, tipo=BOLETA).fields)
-    del fields["tipo_doc_adq"], fields["num_doc_adq"]
+    for name in dropped:
+        del fields[name]
 
     invoice_id = await _routing_invoice(db_pool, profile_id, Reading(fields=fields, document_url=None))
     await _run(db_pool, cfg, invoice_id)

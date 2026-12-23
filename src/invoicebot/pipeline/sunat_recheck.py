@@ -25,6 +25,7 @@ import httpx
 from psycopg import AsyncConnection
 
 from invoicebot.config.models import Config
+from invoicebot.extract.confirm import CONFLICT, NUMBER_PAIR
 from invoicebot.extract.fields import FULL_CONFIDENCE, REQUIRED, Field, Reading
 from invoicebot.pipeline.outgoing import queue_admin_alert
 from invoicebot.pipeline.questions import PRINTED_SOURCES
@@ -240,7 +241,7 @@ async def _flag_unproven(conn: AsyncConnection[Any], cfg: Config, recheck: _Rech
     if reading is None or _asked(reading) != _asked(recheck.reading):
         return
     unproven = {
-        name: replace(field, flag="conflict")
+        name: _doubted(name, field)
         for name in REQUIRED
         if (field := reading.fields.get(name)) is not None and _unproven(field)
     }
@@ -253,6 +254,17 @@ async def _flag_unproven(conn: AsyncConnection[Any], cfg: Config, recheck: _Rech
         fields_desc=fields_desc(list(unproven)) if unproven else "ninguno",
     )
     await queue_admin_alert(conn, cfg.profiles, "BR-V01_admin", text)
+
+
+def _doubted(name: str, field: Field) -> Field:
+    """Return ``field`` marked for review.
+
+    A conflict on the number outlives SUNAT finding the document, so a number the readers
+    agreed on only loses its confidence, which that answer gives back (D246).
+    """
+    if name in NUMBER_PAIR and field.flag != CONFLICT:
+        return replace(field, confidence=0.0)
+    return replace(field, flag=CONFLICT)
 
 
 def _unproven(field: Field) -> bool:

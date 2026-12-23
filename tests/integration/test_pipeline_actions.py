@@ -3254,8 +3254,9 @@ XML_BUYER = "20000000002"
 
 async def _xml_parked(pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str) -> int:
     """Create an invoice parked on BR-F30 with its fetched PDF and XML (D246)."""
-    invoice_id = await _confirming_invoice(pool, profile_id, "BR-F30", answers={"xml_asked": XML_BUYER})
+    invoice_id = await _confirming_invoice(pool, profile_id, "BR-F30", answers={})
     async with pool.connection() as conn, conn.transaction():
+        await merge_flow_data(conn, invoice_id, {"choices": [XML_BUYER], "menu": 1})
         await save_reading(conn, invoice_id, _reading())
         for kind in ("pdf", "xml"):
             record = FileRecord(
@@ -3266,14 +3267,14 @@ async def _xml_parked(pool: AsyncConnectionPool[AsyncConnection[Any]], profile_i
 
 
 async def _press_xml_ok(
-    pool: AsyncConnectionPool[AsyncConnection[Any]], invoice_id: int, profile_id: str
+    pool: AsyncConnectionPool[AsyncConnection[Any]], invoice_id: int, profile_id: str, menu: int = 1
 ) -> None:
     """Press BR-F30's [Sí] with the config a flow's required documents come from."""
     roles = IntakeRoles(reprocess_min_interval_s=0, field_ask=field_ask_setup(load_config(EXAMPLE_CONFIG)))
     async with pool.connection() as conn:
         await handle_inbound(
             conn,
-            _press(invoice_id, "xml_ok", profile_id),
+            _press(invoice_id, "xml_ok", profile_id, 0, menu),
             max_queued_per_sender=MAX_QUEUED,
             media_max_bytes=MEDIA_MAX_BYTES,
             timezone=TIMEZONE,
@@ -3301,6 +3302,20 @@ async def test_xml_ok_delivers_once_and_stores_the_buyer(
     assert answers == {"xml_buyer": XML_BUYER}
 
 
+async def test_xml_ok_from_an_older_question_is_stale(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-F30, BR-S02: [Sí] from an earlier question never accepts the buyer asked about now."""
+    profile_id = _profile()
+    invoice_id = await _xml_parked(db_pool, profile_id)
+
+    await _press_xml_ok(db_pool, invoice_id, profile_id, menu=0)
+
+    async with db_pool.connection() as conn:
+        assert await _invoice_row(conn, invoice_id) == (CONFIRMING, "BR-F30")
+        assert await _jobs(conn, invoice_id) == []
+
+
 async def test_cancel_on_the_xml_question_cancels(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
     """BR-F30: [Cancelar] cancels the parked invoice."""
     profile_id = _profile()
@@ -3320,7 +3335,7 @@ async def test_an_edit_drops_the_fetched_files_and_the_answer(
     profile_id = _profile()
     invoice_id = await _xml_parked(db_pool, profile_id)
     async with db_pool.connection() as conn, conn.transaction():
-        await merge_flow_data(conn, invoice_id, {"answers": {"xml_buyer": XML_BUYER, "xml_asked": XML_BUYER}})
+        await merge_flow_data(conn, invoice_id, {"answers": {"xml_buyer": XML_BUYER, "xml_seen": XML_BUYER}})
 
     async with db_pool.connection() as conn, conn.transaction():
         await apply_fields(
@@ -3331,7 +3346,8 @@ async def test_an_edit_drops_the_fetched_files_and_the_answer(
         assert (await _invoice_row(conn, invoice_id))[0] == ROUTING
         assert await get_file_path(conn, invoice_id, "pdf") is None
         assert await get_file_path(conn, invoice_id, "xml") is None
-        assert (await load_flow_data(conn, invoice_id))["answers"] == {}
+        kept = {} if name == "numero" else {"xml_seen": XML_BUYER}
+        assert (await load_flow_data(conn, invoice_id))["answers"] == kept
 
 
 @pytest.mark.parametrize(

@@ -19,6 +19,7 @@ from invoicebot.channels.whatsapp.transport import Notice
 from invoicebot.config.models import Config, MediaLimits
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.after import AfterCommit
+from invoicebot.kernel.capture_docs import effective_flow
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.context import KernelServices, ReceiptIntake, address_taken_for, recipient_channel_for
 from invoicebot.kernel.daily import (
@@ -277,7 +278,7 @@ def _receipt_intake(deps: ModuleDeps | None, registry: Registry, senders: DbSend
 
 def _capture_for(cfg: Config) -> Callable[[AsyncConnection[Any], InboundMessage], Awaitable[object]]:
     """Build the hook that hands a stored file to capture, with the settings the webhook uses (D4)."""
-    intake = intake_settings(cfg)
+    intake = intake_settings(cfg, effective_flow)
 
     async def capture(conn: AsyncConnection[Any], msg: InboundMessage) -> object:
         return await handle_inbound(

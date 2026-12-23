@@ -51,6 +51,7 @@ from invoicebot.pipeline.field_ask import (
     likely_values,
     picker,
 )
+from invoicebot.pipeline.flow_docs import FlowResolver, as_configured
 from invoicebot.pipeline.outgoing import (
     RULE_STALE_BUTTON,
     Addressee,
@@ -84,7 +85,6 @@ from invoicebot.pipeline.questions import (
     STATUS_ACTION,
     TEACH_PORTAL_ACTION,
     WAIT_MAIL_ACTION,
-    XML_ASKED_KEY,
     XML_BUYER_KEY,
     XML_OK_ACTION,
     YES_ACTION,
@@ -272,6 +272,8 @@ class FieldAskSetup:
     flows: Mapping[str, Flow]
     extraction: Extraction
     timezone: str
+    #: The flow with the documents the owner chose in Ajustes (Q48); the file's own without one.
+    flow_resolver: FlowResolver = as_configured
 
 
 async def handle_press(
@@ -487,7 +489,7 @@ async def _xml_ok(
     conn: AsyncConnection[Any],
     invoice_id: int,
     msg: InboundMessage,
-    _press: ButtonPress,
+    press: ButtonPress,
     _laptop_flows: frozenset[str],
     *,
     field_ask: FieldAskSetup | None,
@@ -499,14 +501,18 @@ async def _xml_ok(
     """
     if not await _still_asks(conn, invoice_id, msg, ASKED_RULES[XML_OK_ACTION]):
         return ()
+    asked = await choice_at(conn, invoice_id, press.choice, press.menu)
+    if asked is None:
+        await send_stale(conn, msg, invoice_id)
+        return ()
     stored = (await load_flow_data(conn, invoice_id)).get("answers")
     answers: dict[str, Any] = dict(stored) if isinstance(stored, dict) else {}
-    asked = answers.pop(XML_ASKED_KEY, None)
     flow_name = await load_flow(conn, invoice_id)
-    if asked is None or flow_name is None or field_ask is None:
-        raise RuntimeError(f"invoice {invoice_id} cannot answer BR-F30: no asked buyer, flow or config")
+    if flow_name is None or field_ask is None:
+        raise RuntimeError(f"invoice {invoice_id} cannot answer BR-F30: no flow or config")
     await merge_flow_data(conn, invoice_id, {"answers": {**answers, XML_BUYER_KEY: asked}})
-    required = field_ask.flows[flow_name].required_docs
+    flow = await field_ask.flow_resolver(conn, flow_name, field_ask.flows[flow_name])
+    required = flow.required_docs
     missing = await missing_docs(conn, invoice_id, required)
     if not missing:
         await set_state(conn, invoice_id, DELIVERING, rule_id=RULE_XML_BUYER, expected=CONFIRMING)

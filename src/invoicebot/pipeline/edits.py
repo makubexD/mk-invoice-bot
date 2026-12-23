@@ -53,9 +53,11 @@ from invoicebot.pipeline.overrides import (
 from invoicebot.pipeline.questions import (
     CAP_ASKED_KEY,
     CAP_TOTAL_KEY,
+    RULE_BUYER,
+    RULE_TIPO,
     RULE_XML_BUYER,
-    XML_ASKED_KEY,
     XML_BUYER_KEY,
+    XML_SEEN_KEY,
     unreadable_buttons,
 )
 from invoicebot.pipeline.route import NATURAL_KEY_FIELDS
@@ -71,6 +73,7 @@ from invoicebot.rules.messages_es import (
     state_desc,
 )
 from invoicebot.states import (
+    CONFIRMING,
     EDITABLE,
     EXTRACT_FAILED,
     MANUAL_REQUIRED,
@@ -103,17 +106,19 @@ TIPO_BY_SERIE_PREFIX: Mapping[str, str] = {"F": "01", "B": "03"}
 #: check and the cap follow the buyer, the brand the issuer and serie, the cap the total (R-3.5).
 STALE_ANSWERS: Mapping[str, frozenset[str]] = {
     "num_doc_adq": frozenset({"flow", "buyer_ok", "cap_ok", CAP_TOTAL_KEY, XML_BUYER_KEY}),
-    "ruc_emisor": frozenset({"comercio", XML_BUYER_KEY}),
-    "tipo": frozenset({XML_BUYER_KEY}),
-    "serie": frozenset({"comercio", XML_BUYER_KEY}),
-    "numero": frozenset({XML_BUYER_KEY}),
+    "ruc_emisor": frozenset({"comercio", XML_BUYER_KEY, XML_SEEN_KEY}),
+    "tipo": frozenset({XML_BUYER_KEY, XML_SEEN_KEY}),
+    "serie": frozenset({"comercio", XML_BUYER_KEY, XML_SEEN_KEY}),
+    "numero": frozenset({XML_BUYER_KEY, XML_SEEN_KEY}),
     "total": frozenset({"cap_ok", CAP_TOTAL_KEY}),
 }
 #: A change to one of these means other documents, so the ones already stored are dropped (D246).
 _DOCUMENT_FIELDS: Final = frozenset({*NATURAL_KEY_FIELDS, "num_doc_adq"})
 #: [Confirmar] was said of the values as they were, and a cap question asked at delivery is
 #: left behind by the edit's new round, so any changed value drops both (D126, R-7.13).
-_STALE_ON_ANY_EDIT: Final = frozenset({"confirmed", CAP_ASKED_KEY, XML_ASKED_KEY})
+_STALE_ON_ANY_EDIT: Final = frozenset({"confirmed", CAP_ASKED_KEY})
+#: The field each doubt question asks about; answering it with the value read still routes (D246).
+_DOUBT_FIELDS: Final = {RULE_BUYER: "num_doc_adq", RULE_TIPO: "tipo"}
 _DATE_PATTERN = re.compile(r"([0-9]{2})[/-]([0-9]{2})[/-]([0-9]{4})")
 #: At most 10 integer digits, since ``invoices.total`` is ``NUMERIC(12,2)`` (R-3.5).
 _TOTAL_PATTERN = re.compile(r"[0-9]{1,10}(?:[.,][0-9]{1,2})?")
@@ -326,7 +331,8 @@ async def apply_fields(
         reading = without_sunat(reading, fields)
         await clear_sunat_status(conn, invoice_id)
     await save_reading(conn, invoice_id, reading)
-    if state != EXTRACT_FAILED and _unchanged(stored, fields):
+    confirms_only = state != EXTRACT_FAILED and _unchanged(stored, fields)
+    if confirms_only and not await _answers_doubt(conn, invoice_id, state, fields):
         await clear_editing(conn, invoice_id)
         text = MESSAGES[RULE_FIELD_CONFIRMED].format(fields_desc=fields_desc(list(fields)))
         await _reply(conn, msg, invoice_id, text, rule_id=RULE_FIELD_CONFIRMED)
@@ -429,6 +435,16 @@ async def _state_of(conn: AsyncConnection[Any], invoice_id: int) -> str:
     if current is None:
         raise RuntimeError(f"invoice {invoice_id} does not exist")
     return current[0]
+
+
+async def _answers_doubt(
+    conn: AsyncConnection[Any], invoice_id: int, state: str, fields: Mapping[str, str]
+) -> bool:
+    """Return whether ``fields`` answer the open BR-R04 or BR-R12 question, so it routes again (D246)."""
+    if state != CONFIRMING:
+        return False
+    current = await get_state_rule(conn, invoice_id)
+    return current is not None and _DOUBT_FIELDS.get(current[1] or "") in fields
 
 
 def _changes_asked(reading: Reading | None, fields: Mapping[str, str]) -> bool:

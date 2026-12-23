@@ -814,6 +814,24 @@ async def test_the_last_missing_answer_flags_what_nothing_proves(
         assert "Sin prueba: ninguno." not in outbox[0][0]
 
 
+async def test_the_last_missing_answer_doubts_a_number_without_a_lasting_conflict(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-V01, D246: a number the readers agreed on loses confidence, which a later code 1 restores."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    reading = _reading(await _today(db_pool))
+    serie = replace(reading.fields["serie"], source="ocr", confidence=0.6, flag=None)
+    reading = replace(reading, fields={**reading.fields, "serie": serie})
+    invoice_id = await _fetching_invoice(db_pool, profile_id, reading, rechecks=2)
+
+    await _run(db_pool, _config(profile_id), invoice_id, transport=_sunat_handler(0))
+
+    async with db_pool.connection() as conn:
+        stored = await load_reading(conn, invoice_id)
+    assert stored is not None
+    assert (stored.fields["serie"].confidence, stored.fields["serie"].flag) == (0.0, None)
+
+
 @pytest.mark.parametrize(("stored_code", "alerts"), [(True, 1), (False, 0)])
 async def test_no_answer_at_the_cap_alerts_only_with_a_stored_code_0(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], stored_code: bool, alerts: int

@@ -108,10 +108,12 @@ from invoicebot.pipeline.questions import (
     DOCS_ACTION,
     RULE_CAP,
     RULE_XML_BUYER,
-    XML_ASKED_KEY,
     XML_BUYER_KEY,
+    XML_SEEN_KEY,
     cap_question,
     later_button,
+    next_menu,
+    other_buyer,
     other_xml_buyer,
     retry_button,
     xml_buyer_question,
@@ -362,21 +364,24 @@ class _XmlChecked(Protocol):
 async def asked_xml_buyer(pool: Pool, cfg: Config, invoice: _XmlChecked, xml: bytes | None) -> bool:
     """Ask BR-F30 when the stored XML names another buyer and it is not yet accepted (D246).
 
-    Like BR-D06, the invoice goes back to ``CONFIRMING`` before anything is claimed or sent,
-    and an invoice with a claimed sequence number is never asked. Both delivery handlers call it.
+    Like BR-D06, the invoice goes back to ``CONFIRMING`` before anything is sent. It is asked
+    even with a claimed sequence number, since an edit after a failed delivery can bring
+    another XML. An XML the fetch had to drop is remembered and asked about too. Both
+    delivery handlers call it.
     """
-    if xml is None or "seq" in invoice.flow_data:
-        return False
-    buyer = other_xml_buyer(cfg, invoice.reading, xml)
     stored = invoice.flow_data.get("answers")
     answers: Mapping[str, Any] = stored if isinstance(stored, dict) else {}
+    buyer = None if xml is None else other_xml_buyer(cfg, invoice.reading, xml)
+    if buyer is None:
+        buyer = other_buyer(cfg, invoice.reading, str(answers.get(XML_SEEN_KEY, "")))
     if buyer is None or answers.get(XML_BUYER_KEY) == buyer:
         return False
     invoice_id = invoice.job.invoice_id
-    text, buttons = xml_buyer_question(invoice_id, invoice.reading.value("tipo") or "", buyer)
+    menu = next_menu(invoice.flow_data)
+    text, buttons = xml_buyer_question(invoice_id, invoice.reading.value("tipo") or "", buyer, menu)
     async with pool.connection() as conn, conn.transaction():
         await set_state(conn, invoice_id, CONFIRMING, rule_id=RULE_XML_BUYER, expected=DELIVERING)
-        await merge_flow_data(conn, invoice_id, {"answers": {**answers, XML_ASKED_KEY: buyer}})
+        await merge_flow_data(conn, invoice_id, {"choices": [buyer], "menu": menu})
         await queue_message(
             conn,
             Addressee(invoice.head.origin_channel, invoice.head.profile_id),

@@ -2433,6 +2433,32 @@ async def test_an_xml_naming_another_buyer_asks_br_f30_before_filing(
         assert [button["title"] for button in buttons] == ["Sí", "Cancelar"]
 
 
+@pytest.mark.parametrize(
+    "flow_data",
+    [{"seq": 1}, {"answers": {"xml_seen": "20000000009"}}],
+    ids=["claimed_number", "dropped_xml"],
+)
+async def test_br_f30_is_asked_past_a_claim_and_for_a_dropped_xml(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, flow_data: dict[str, Any]
+) -> None:
+    """BR-F30, D246: a claimed number or an XML the fetch dropped still stops the filing."""
+    profile_id = f"deliver-{uuid4().hex}"
+    cfg = _config(tmp_path, profile_id)
+    answers = {"cap_ok": True, "cap_total": "51.61", **flow_data.get("answers", {})}
+    invoice_id = await _delivering_invoice(
+        db_pool, tmp_path, profile_id, flow_data={**flow_data, "answers": answers}
+    )
+    buyer = "20000000009" if "seq" in flow_data else cfg.work.ruc
+    await _replace_xml(db_pool, invoice_id, _xml_for_buyer(buyer))
+    drive = FakeDrive()
+
+    await _handler(db_pool, cfg, drive, tmp_path)(_job(invoice_id))
+
+    async with db_pool.connection() as conn:
+        assert await _invoice_state(conn, invoice_id) == ("CONFIRMING", "BR-F30")
+    assert drive.uploads == {}
+
+
 async def test_an_xml_naming_the_invoices_buyer_is_filed(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:

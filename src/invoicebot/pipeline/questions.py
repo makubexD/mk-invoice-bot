@@ -45,6 +45,7 @@ from invoicebot.rules.messages_es import (
     buyer_desc,
     tipo_phrase,
 )
+from invoicebot.text import replace_unsafe_chars
 
 #: The button actions routing asks with (R-3.5); the actions that answer them import these.
 PICK_ACTION = "pick"
@@ -88,7 +89,7 @@ RULE_XML_BUYER = "BR-F30"
 XML_OK_ACTION = "xml_ok"
 #: The stored answers of BR-F30: the XML buyer the sender accepted, and the one asked about.
 XML_BUYER_KEY = "xml_buyer"
-XML_ASKED_KEY = "xml_asked"
+XML_SEEN_KEY = "xml_seen"
 #: The stored answers of BR-D06: the total the sender accepted, and the total asked about
 #: at delivery, whose [Continuar] goes back to delivery (R-7.13).
 CAP_TOTAL_KEY = "cap_total"
@@ -241,7 +242,11 @@ def other_xml_buyer(cfg: Config, reading: Reading, data: bytes) -> str | None:
     Raises:
         XmlRejected: as :func:`invoice_buyer` does.
     """
-    found = (invoice_buyer(data) or "").strip()
+    return other_buyer(cfg, reading, replace_unsafe_chars(invoice_buyer(data) or "").strip())
+
+
+def other_buyer(cfg: Config, reading: Reading, found: str) -> str | None:
+    """Return ``found``, a buyer a document names, when it is not the invoice's (BR-F30)."""
     if not found.strip("0-"):
         return None
     buyer = reading.value("num_doc_adq")
@@ -249,11 +254,11 @@ def other_xml_buyer(cfg: Config, reading: Reading, data: bytes) -> str | None:
     return None if found in expected else found
 
 
-def xml_buyer_question(invoice_id: int, tipo: str, buyer: str) -> tuple[str, list[Button]]:
+def xml_buyer_question(invoice_id: int, tipo: str, buyer: str, menu: int) -> tuple[str, list[Button]]:
     """Return BR-F30's question naming the XML's ``buyer``, with [Sí] and [Cancelar] (D246)."""
     desc = buyer_desc(tipo, buyer_document_type(buyer) or "", buyer)
     buttons = [
-        Button(id=button_id(invoice_id, XML_OK_ACTION), title=BUTTON_YES),
+        Button(id=button_id(invoice_id, XML_OK_ACTION, 0, menu), title=BUTTON_YES),
         Button(id=button_id(invoice_id, CANCEL_ACTION), title=BUTTON_CANCEL),
     ]
     return MESSAGES[RULE_XML_BUYER].format(buyer_desc=desc), buttons

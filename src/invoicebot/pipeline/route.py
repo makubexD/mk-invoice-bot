@@ -28,8 +28,8 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import Button
 from invoicebot.channels.buttons import button_id
 from invoicebot.config.models import Config, Flow, Profile, StoreDirectory
-from invoicebot.extract.fields import RUC_DOCUMENT_TYPE, Reading
-from invoicebot.extract.validate import RULE_BAD_DATE, check_date
+from invoicebot.extract.fields import RUC_DOCUMENT_TYPE, RUC_LENGTH, Reading
+from invoicebot.extract.validate import OTHER_ID_TYPES, RULE_BAD_DATE, check_date
 from invoicebot.gaps.kinds import fingerprint
 from invoicebot.gaps.privacy import PERSON_MARKER, has_person_ruc
 from invoicebot.github.issue_text import IssueFields
@@ -46,6 +46,7 @@ from invoicebot.pipeline.gaps import GapContext, GapSighting, raise_gap
 from invoicebot.pipeline.key_data import awaiting_key, has_official_pdf
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.questions import (
+    PRINTED_SOURCES,
     RULE_BRAND,
     RULE_BUYER,
     RULE_CAP,
@@ -378,11 +379,18 @@ def _refuse(decision: _Decision, rule_id: str, flow_id: str | None) -> _Step:
 
 
 def _other_company(reading: Reading, cfg: Config) -> bool:
-    """Return whether the buyer is a RUC that is neither the owner's nor the employer's (BR-R11)."""
-    return reading.value("tipo_doc_adq") == RUC_DOCUMENT_TYPE and reading.value("num_doc_adq") not in (
-        cfg.owner.ruc,
-        cfg.work.ruc,
-    )
+    """Return whether the buyer is a RUC that is neither the owner's nor the employer's (BR-R11).
+
+    A buyer with no number is nobody's. Eleven digits count as a RUC whatever type was read
+    with them, since a QR's type is only its raw character, unless it names a foreign ID.
+    """
+    number = reading.value("num_doc_adq")
+    if number is None or number in (cfg.owner.ruc, cfg.work.ruc):
+        return False
+    typed = reading.value("tipo_doc_adq")
+    if typed == RUC_DOCUMENT_TYPE:
+        return True
+    return typed not in OTHER_ID_TYPES and len(number) == RUC_LENGTH and number.isascii() and number.isdigit()
 
 
 def _other_company_step(decision: _Decision) -> _Step:
@@ -413,9 +421,15 @@ def _ask_buyer_first(decision: _Decision) -> _Step | None:
 
 
 def _ask_tipo_first(decision: _Decision) -> _Step | None:
-    """Ask about an inferred ``tipo`` before it refuses the invoice (BR-R12, D246)."""
+    """Ask about a doubtful ``tipo`` before it refuses the invoice (BR-R12, D246).
+
+    Doubtful means flagged (inferred or disputed), or printed and below the review threshold.
+    """
     field = decision.reading.fields.get("tipo")
-    if field is None or field.flag != "inferred":
+    if field is None:
+        return None
+    printed = field.source in PRINTED_SOURCES
+    if field.flag is None and not (printed and field.confidence < decision.cfg.extraction.review_threshold):
         return None
     if decision.answers.get("tipo_ok") is False:
         return _field_step(decision, "tipo", RULE_TIPO)
@@ -759,7 +773,7 @@ def _sighted_buyer(reading: Reading) -> str | None:
 
 
 def _doubtful_buyer(reading: Reading, threshold: float) -> bool:
-    """Return whether the buyer was read by OCR below the review threshold or inferred (BR-R04).
+    """Return whether the buyer is disputed, inferred, or read by OCR below the threshold (BR-R04).
 
     An inferred buyer (D212, D213) is matched from a misread RUC and a name, so it is asked
     about whatever its confidence.
@@ -767,6 +781,6 @@ def _doubtful_buyer(reading: Reading, threshold: float) -> bool:
     buyer = reading.fields.get("num_doc_adq")
     if buyer is None:
         return False
-    if buyer.flag == "inferred" and buyer.source in _INFERRING_SOURCES:
+    if buyer.flag == "conflict" or (buyer.flag == "inferred" and buyer.source in _INFERRING_SOURCES):
         return True
     return buyer.source == "ocr" and buyer.confidence < threshold
