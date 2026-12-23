@@ -302,6 +302,9 @@ Capture can ask SUNAT, through apiperu, whether each receipt issued to the compa
 does nothing while the validez API is on. The plan has 100 calls a month, and asking again about a receipt that was
 not found uses one too.
 
+Before turning it on, decide whether to cap the calls. There is no limit of ours: each edit of one of the six values
+asks again, so one sender can use up the month, and a refused token or a used-up quota only writes a warning to the log.
+
 The token is already in the live secret store as `apiperu_token`. Turn the check on only after the new image has been
 running well, because an older image refuses the `sunat.apiperu` key:
 
@@ -311,11 +314,13 @@ running well, because an older image refuses the `sunat.apiperu` key:
    apiperu: { enabled: true }
    ```
 
-2. Run `./deploy/deploy-live.sh --config <candidate>`. Without the token the candidate is refused.
+2. Run `./deploy/deploy-live.sh --config <candidate>`. The script cannot see secrets, so it installs the file even
+   without the token. The app then refuses the reload and says so in the admin chat (BR-O05): put the old config back
+   before any restart, or the app will not start.
 
-To turn it off, remove the `apiperu` line and install the config the same way. Remove it **before** going back to an
-older image, including the script's own rollback. See [Rollback](#rollback-r-913) for receipts SUNAT has already
-confirmed.
+To turn it off, remove the `apiperu` line and install the config the same way. The line must be out of the config
+before any deploy whose previous image predates this check, or the script's automatic rollback cannot start that
+image. See [Rollback](#rollback-r-913) for receipts SUNAT has already confirmed.
 
 ## Windows through WSL2 (D141, D163)
 

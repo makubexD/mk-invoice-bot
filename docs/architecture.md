@@ -42,7 +42,7 @@ flowchart LR
     subgraph adapters["Adapters"]
         fetchers["fetchers: qr_url, portal, sunat_sol, mail inbox"]
         sinks["sinks: OneDrive, Excel, mail, Drive, Sheets, laptop job"]
-        sunat["sunat: validez API"]
+        sunat["sunat: validez API, apiperu"]
         github["github: App token, issues"]
         auth["auth: Microsoft and Google tokens"]
         net["net: outbound URL guard"]
@@ -134,7 +134,7 @@ flowchart LR
 | `store`        | Postgres: the connection pool and one module of SQL functions per table group.                 |
 | `fetchers`     | Get an invoice's official PDF and XML (R-5.1).                                                 |
 | `sinks`        | Where a filed invoice goes: OneDrive folder, Excel, mail, Drive, Sheets.                       |
-| `sunat`        | The SUNAT validez API client.                                                                  |
+| `sunat`        | The SUNAT validez API client and the apiperu check.                                            |
 | `github`       | GitHub writes for capability gaps: the App token, the issue text, the transport.               |
 | `auth`         | Sign-in and token caches for the accounts the sinks use (R-7.9).                               |
 | `net`          | Outbound request guard: pure URL and address checks (R-5.10).                                  |
@@ -332,7 +332,7 @@ flowchart LR
         ms["Microsoft Graph: OneDrive, Excel, Outlook mail"]
         google["Google: Drive, Sheets, Gmail"]
         portals["store portals"]
-        sunatapi["SUNAT: validez API, padrón"]
+        sunatapi["SUNAT: validez API or apiperu, padrón"]
         gh["GitHub App: ops repo issues"]
     end
 

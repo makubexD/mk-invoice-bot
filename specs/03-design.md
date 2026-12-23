@@ -16,7 +16,7 @@
    │ routing/         ordered rules → flow id (no menu unless unmatched, see §12)                 │
    │ rules/           business-rule catalog BR-* → state + es-PE message (spec 06)                │
    │ extract/         qr → ocr → merge → validate (+ padron); no llm_fallback yet (E3b)           │
-   │ sunat/           validez API client (token cache)                                            │
+   │ sunat/           validez API client (token cache), apiperu check                             │
    │ fetchers/        chain (flow A): qr_url → portal_registry → email_inbox → perunio → manual   │
    │ sinks/           google_drive, google_sheets, onedrive, excel_template, mailer               │
    │ net/             outbound request guard shared by httpx and Chromium (R-5.10)                │
