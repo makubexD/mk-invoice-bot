@@ -85,7 +85,7 @@ like `xml`.
 
 Cases: the six fields change and no other; a doubtful `igv` stays doubtful; a failed base plus IGV sum still names
 `total`; all confirmed and nothing else
-doubtful gives no buttons; all confirmed and `igv` doubtful gives the `igv` button, [Corregir] and [Anular]; QR and
+doubtful gives no buttons; all confirmed and `igv` doubtful gives [Corregir] and [Anular] (`igv` has no ask button); QR and
 XML readings behave as today.
 
 A rollback to the previous image cannot read an invoice saved with the new source. Say so in `deploy/README.md`.

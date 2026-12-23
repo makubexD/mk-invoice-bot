@@ -16,6 +16,7 @@ from invoicebot.pipeline.questions import (
     buyer_question,
     candidate_flows,
     docs_needed_buttons,
+    field_buttons,
     flow_question,
     summary_buttons,
 )
@@ -241,3 +242,27 @@ def test_candidate_flows_drops_a_flow_that_rejects_the_tipo() -> None:
     candidates = candidate_flows(["personal", "work"], flows, "03")
 
     assert [flow_id for flow_id, _flow_model in candidates] == ["personal"]
+
+
+_ALL_SUNAT: dict[str, Source] = dict.fromkeys(REQUIRED, "sunat")
+
+
+def test_summary_buttons_are_empty_when_sunat_confirmed_and_nothing_is_doubtful() -> None:
+    """D244, R-3.4: a confirmed reading with no doubt carries no buttons."""
+    assert summary_buttons(42, _reading_with_sources(**_ALL_SUNAT), []) == []
+
+
+@pytest.mark.parametrize(("review", "asked"), [("igv", []), ("total", ["total"])])
+def test_summary_buttons_stay_when_sunat_confirmed_and_a_value_is_doubtful(
+    review: str, asked: list[str]
+) -> None:
+    """D244, R-3.4: a doubt keeps [Corregir] and [Anular], after the field's button if it has one."""
+    buttons = summary_buttons(42, _reading_with_sources(**_ALL_SUNAT), [review])
+
+    assert [button.id for button in buttons][-2:] == ["42:edit", "42:cancel"]
+    assert buttons[:-2] == field_buttons(42, asked)
+
+
+def test_summary_buttons_are_empty_when_a_qr_reading_has_a_doubtful_field() -> None:
+    """D189: without SUNAT, a QR reading carries no buttons, doubtful or not."""
+    assert summary_buttons(42, _reading_with_sources(), ["igv"]) == []

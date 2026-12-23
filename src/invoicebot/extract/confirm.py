@@ -1,10 +1,10 @@
-"""Updates a photo reading with the fields a matching invoice XML confirms (R-5.6, D202)."""
+"""Updates a photo reading with what a matching invoice XML or SUNAT confirms (R-5.6, D202, D244)."""
 
 from __future__ import annotations
 
 from dataclasses import replace
 
-from invoicebot.extract.fields import AMOUNT_FIELDS, Flag, Reading
+from invoicebot.extract.fields import AMOUNT_FIELDS, FULL_CONFIDENCE, REQUIRED, Field, Flag, Reading
 from invoicebot.extract.ubl import integer
 
 #: The flag a read field gets when the XML disagrees with it (D202, S3.7).
@@ -24,6 +24,19 @@ def confirmed_by_xml(reading: Reading, xml: Reading) -> Reading:
             fields[name] = field
         else:
             fields[name] = replace(fields[name], flag=CONFLICT)
+    return replace(reading, fields=fields)
+
+
+def confirmed_by_sunat(reading: Reading) -> Reading:
+    """Return ``reading`` with the values SUNAT found the document by marked as SUNAT's (R-4.4, D244).
+
+    Those are the required fields, the ones the check sends: each takes source ``sunat``,
+    full confidence and no flag. Their values and every other field stay as they are.
+    """
+    fields = dict(reading.fields)
+    for name in REQUIRED:
+        if (value := reading.value(name)) is not None:
+            fields[name] = Field(value=value, source="sunat", confidence=FULL_CONFIDENCE)
     return replace(reading, fields=fields)
 
 

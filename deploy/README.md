@@ -409,6 +409,8 @@ What rollback **does**:
 
 What rollback **does not** do:
 
+- let the previous image read an invoice saved with a newer field source: once a receipt has been confirmed by
+  SUNAT (`source` `sunat`, D244), an image from before that cannot read it;
 - run `alembic downgrade`: migrations follow expand/contract, so the previous
   image works on the new schema; there is no down migration;
 - restore the pre-deploy database backup automatically. The dump is at

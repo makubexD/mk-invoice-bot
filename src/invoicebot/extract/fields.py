@@ -16,7 +16,7 @@ from typing import Any, Literal, cast, get_args
 
 from invoicebot.text import replace_unsafe_chars
 
-Source = Literal["qr", "xml", "ocr", "pdf", "padron", "llm", "user", "clave"]
+Source = Literal["qr", "xml", "ocr", "pdf", "padron", "llm", "user", "clave", "sunat"]
 Flag = Literal["inferred", "conflict"]
 
 #: A RUC has eleven digits; its SUNAT document type is "6".
