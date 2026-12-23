@@ -37,7 +37,7 @@ from invoicebot.extract.fields import (
     reading_from_json,
     without_hints,
 )
-from invoicebot.extract.names import QrDecoder, QrVariant
+from invoicebot.extract.names import QrDecoder, QrStatus, QrVariant
 from invoicebot.extract.padron import with_padron
 from invoicebot.extract.parties import with_own_buyer
 from invoicebot.extract.validate import (
@@ -147,6 +147,7 @@ class _HelperResult(BaseModel):
     reading: dict[str, Any] | None
     variant: QrVariant | None
     decoder: QrDecoder | None
+    qr: QrStatus | None = None
     ocr: bool
     error: Literal["unreadable", "too_many_pages"] | None
     passes: list[dict[str, Any]] = []
@@ -638,7 +639,7 @@ def _log_outcome(
     rule_id: str | None,
     started: float,
 ) -> None:
-    """Log ids, the decoder, whether OCR ran and the timing; never an extracted value (R-9.16)."""
+    """Log ids, decoder, QR status, whether OCR ran and timing; never an extracted value (R-9.16)."""
     logger.info(
         "step done",
         extra={
@@ -646,6 +647,7 @@ def _log_outcome(
             "invoice_id": invoice_id,
             "variant": None if result is None else result.variant,
             "decoder": None if result is None else result.decoder,
+            "qr": None if result is None else result.qr,
             "ocr": None if result is None else result.ocr,
             "rule_id": rule_id,
             "duration_ms": int((time.perf_counter() - started) * 1000),

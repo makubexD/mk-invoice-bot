@@ -86,7 +86,7 @@ def test_generated_qr_decodes_to_the_expected_values(tmp_path: Path) -> None:
     qr_pairs = [(path, expected) for path, expected in _expected_pairs(tmp_path) if expected.has_qr]
     assert qr_pairs
     for image_path, expected in qr_pairs:
-        hit = read_invoice_qr(cv2.imread(str(image_path), cv2.IMREAD_GRAYSCALE))
+        hit = read_invoice_qr(cv2.imread(str(image_path), cv2.IMREAD_GRAYSCALE)).hit
         assert hit is not None
         for name in QR_FIELDS:
             if name in expected.fields:
