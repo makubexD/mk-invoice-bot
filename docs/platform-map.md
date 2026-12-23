@@ -17,11 +17,50 @@ flow does not accept is BR-R08.
 
 The docs call them by name (RK EXPORT, CIGNIUM); the config uses the flow key. Only the key exists in code.
 
-| Flow (doc name) | Config key        | Serves                                      | Required files                                                                       | Stores                                                                                                   | Switch    |
-| --------------- | ----------------- | ------------------------------------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- | --------- |
-| A, RK EXPORT    | `personal_google` | owner's company invoices (tipos 01, 03)     | `required_docs: [pdf]`; XML kept when it arrives (D142); manual uploads `[pdf, xml]` | Google Drive folder and a Sheets row (`google_drive`, `google_sheets` sinks)                             | see below |
-| B, CIGNIUM      | `work_microsoft`  | employer reimbursements (facturas)          | `required_docs: [xml, pdf]`                                                          | OneDrive folder, filled Excel template, mail to HR (`onedrive_folder`, `excel_template`, `mailer` sinks) | see below |
-| C               | `personal_dni`    | boletas issued to the owner's DNI (tipo 03) | none (`fetchers: []`, `required_docs: []`)                                           | one Google Sheets row only (`google_sheets` sink, `account: owner`)                                      | see below |
+| Flow (doc name) | Config key        | Serves                                      | Required files                                                                        | Stores                                                                                                   | Switch    |
+| --------------- | ----------------- | ------------------------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | --------- |
+| A, RK EXPORT    | `personal_google` | owner's company invoices (tipos 01, 03)     | `required_docs: [pdf]`; a fetched XML is not kept (D242); manual uploads `[pdf, xml]` | Google Drive folder and a Sheets row (`google_drive`, `google_sheets` sinks)                             | see below |
+| B, CIGNIUM      | `work_microsoft`  | employer reimbursements (facturas)          | `required_docs: [xml, pdf]`                                                           | OneDrive folder, filled Excel template, mail to HR (`onedrive_folder`, `excel_template`, `mailer` sinks) | see below |
+| C               | `personal_dni`    | boletas issued to the owner's DNI (tipo 03) | none (`fetchers: []`, `required_docs: []`)                                            | one Google Sheets row only (`google_sheets` sink, `account: owner`)                                      | see below |
+
+**XML (D242, owner 2026-12-22).** Only flow B (the employer's reimbursements) needs an XML. Elsewhere it is never
+needed or asked for. What each way in does with one today:
+
+| Way in                      | You give it                       | XML                                                      | Result                  |
+| --------------------------- | --------------------------------- | -------------------------------------------------------- | ----------------------- |
+| Flow A capture              | photo, PDF                        | not asked; a fetched one is not kept, an uploaded one is | Drive folder, Sheet row |
+| Flow B capture              | photo, PDF                        | required: fetched, else asked for                        | OneDrive, Excel, mail   |
+| Flow C, people's receipts   | photo, PDF                        | never                                                    | Sheet row or expense    |
+| Expenses: new or proof      | photo, PDF                        | refused                                                  | Drive folder, book row  |
+| Expenses: attach invoice    | PDF, photo, XML                   | optional                                                 | filed on the expense    |
+| Expenses: batch mail filing | mail attachments                  | optional: a PDF with no XML is read and filed            | Drive, book             |
+| Bank statements, tax        | PDF, zip (tax image)              | never                                                    | Drive                   |
+| Purchases, sales attach     | PDF, XML (image too in purchases) | optional                                                 | request or sale folder  |
+| Exports                     | PDF, image, XML                   | issuing creates it                                       | filed on the operation  |
+| Catalog first load          | Drive, mail                       | a source, as spreadsheets are                            | catalog rows            |
+
+**Owner rules (D243, 2026-12-23).** What the owner expects, so it is not asked again. "Not built" means the code does
+not do it yet.
+
+```
+Flow B:  photo -> read -> SUNAT: does it exist? -> get PDF + XML -> store -> mail -> summary
+                                                   (portal, mailbox, Perunio)
+         reading or download fails -> the sender sends PDF + XML (flow B only)
+
+Bank:    new statement -> compare with the sheet
+         missing line        -> add
+         already typed       -> skip, never twice
+         doubt or difference -> flag in chat, wait for the owner; never delete or overwrite
+         clean run           -> summary of the changes
+```
+
+| Rule                                                                             | State                              |
+| -------------------------------------------------------------------------------- | ---------------------------------- |
+| Providers send no XML; outside flow B it is never asked for                      | built (D242), except purchases     |
+| Purchases file the PDF alone and compare only the total                          | not built                          |
+| Every receipt issued to the company is validated with SUNAT, never ours          | not built                          |
+| SUNAT validation answers only whether a receipt exists; it returns no PDF or XML | fact: downloads stay as above      |
+| The sheet mirrors the bank statement                                             | check against the code per feature |
 
 **Switches.** There is no per-flow enable flag. A flow is live when it is under `flows:` in `config/example.yaml`
 (shape in `src/invoicebot/config/models.py`, `flows.<name>`), a rule in `routing.rules` points at it, and the
@@ -140,6 +179,9 @@ only canonical messages (`channels/base.py`); wiring is in `src/invoicebot/wirin
 
 ## 5. Gaps: where the code does not match the picture
 
+- **Places that still need an XML (D242).** Purchases' SUNAT download (`purchases/screens_invoice.py` `_pair`) asks
+  for PDF and XML, because the XML is the only source of the invoice's lines; a PDF sent by hand is filed without one
+  (E-D297). The `/admin` docs screen can also set any flow with fetchers to require XML.
 - **RK XML requirement.** It is a setting: `flows.personal_google.required_docs` (and the owner's /admin docs
   choice). The /admin choice is stored as a `k_settings` row `capture/docs/<flow>` and at runtime replaces the
   file's `required_docs` (`kernel/capture_docs.py` `effective_flow`); when a choice is stored, editing

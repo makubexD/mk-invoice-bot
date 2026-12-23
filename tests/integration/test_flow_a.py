@@ -326,7 +326,7 @@ async def test_a_photo_is_fetched_and_filed_in_drive_and_sheets(
     tmp_path: Path,
     read_conversation: Any,
 ) -> None:
-    """D194, R-6.1, R-6.4, BR-D16: a routed photo ends DONE, its row in the links."""
+    """D194, D242, R-6.1, R-6.4, BR-D16: a routed photo ends DONE, its row in the links, no XML filed."""
     fake_channel, payload = await read_conversation(True, buyer_ruc=OWNER_RUC, flow=FLOW)
     invoice_id = _invoice_id(fake_channel)
     cfg = _config()
@@ -338,8 +338,9 @@ async def test_a_photo_is_fetched_and_filed_in_drive_and_sheets(
         await dispatch(await _newest_job(db_pool, invoice_id, DELIVER_STEP))
 
     assert await _state(db_pool, invoice_id) == ("DONE", "BR-D16")
-    assert [name.rsplit(".", 1)[-1] for name in google.uploaded] == ["jpg", "pdf", "xml"]
+    assert [name.rsplit(".", 1)[-1] for name in google.uploaded] == ["jpg", "pdf"]
     assert len(google.rows) == 1
+    assert google.rows[0][XML_CELL] == ""
     row_link = ROW_LINK_TEMPLATE.format(
         spreadsheet_id=SPREADSHEET_ID, sheet_id=SHEET_ID, row_number=ROW_NUMBER
     )

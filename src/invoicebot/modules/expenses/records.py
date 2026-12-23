@@ -195,3 +195,5 @@ class ExpensesEnv:
     #: Without them the mailbox is not searched and its files are not read.
     reader: FileReader | None = None
     mail: MailSearch | None = None
+    #: The buyer a PDF with no XML must name (D242); empty, none is read without one.
+    company_ruc: str = ""
