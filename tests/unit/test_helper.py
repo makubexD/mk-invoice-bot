@@ -22,6 +22,7 @@ from invoicebot.extract.fields import REQUIRED, Field, Flag, Reading
 from invoicebot.extract.ocr import OcrText, OcrWord
 from invoicebot.extract.ocr_parse import OcrReading
 from invoicebot.extract.parsing_rules import ParsingRules, load_rules
+from invoicebot.extract.qr import QrRead
 from invoicebot.helper import run_helper
 
 #: Several times a pipe buffer, so the write blocks once the helper has gone.
@@ -43,6 +44,7 @@ THRESHOLD = 0.6
 RATES = (Decimal("0.18"),)
 OCR_CONFIG = Ocr(engine="tesseract", lang="spa", psm=6, timeout_s=5)
 OCR_TEXT = OcrText(lines=((OcrWord(text="RUC", confidence=0.9),),))
+NO_QR = QrRead(None, "not_found", None)
 
 
 @pytest.fixture(scope="module")
@@ -63,7 +65,7 @@ def _ocr_reading(printed_url: str | None = None) -> Reading:
 def _fake_ocr(monkeypatch: pytest.MonkeyPatch, reading: Reading) -> None:
     """Make the photo pass return ``reading`` without running Tesseract or the field rules."""
     monkeypatch.setattr(helper, "load_gray", lambda _data, _max_px: np.full(CANVAS, WHITE, dtype=np.uint8))
-    monkeypatch.setattr(helper, "read_invoice_qr", lambda _gray: None)
+    monkeypatch.setattr(helper, "read_invoice_qr", lambda _gray: NO_QR)
     monkeypatch.setattr(helper, "read_text", lambda _image, _cfg, **_kwargs: OCR_TEXT)
     monkeypatch.setattr(helper, "parse_ocr", lambda _text, _rules: OcrReading(reading=reading))
 
@@ -191,7 +193,7 @@ class _Spy:
         monkeypatch.setattr(
             helper, "load_gray", lambda _data, _max_px: np.full(CANVAS, WHITE, dtype=np.uint8)
         )
-        monkeypatch.setattr(helper, "read_invoice_qr", lambda _gray: None)
+        monkeypatch.setattr(helper, "read_invoice_qr", lambda _gray: NO_QR)
         monkeypatch.setattr(helper, "deskew", lambda image: image)
         monkeypatch.setattr(helper, "binarize", lambda image: np.zeros_like(image))
         monkeypatch.setattr(helper, "crop_receipt", fake_crop)
@@ -524,7 +526,7 @@ def _fake_qr(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
         printed_url=None,
     )
     hit = helper.QrHit(reading=reading, variant="original", decoder="zxing")
-    monkeypatch.setattr(helper, "read_invoice_qr", lambda _gray: hit)
+    monkeypatch.setattr(helper, "read_invoice_qr", lambda _gray: QrRead(hit, "decoded", None))
 
 
 def test_photo_first_read_missing_only_what_the_qr_has_runs_no_retry(
@@ -807,6 +809,11 @@ OCR_SERIE = "F002"
 QR_SERIE = "F001"
 
 
+def _qr_read_on(host: str) -> QrRead:
+    """A decoded read whose URL is on ``host``."""
+    return QrRead(_qr_hit_on(host), "decoded", None)
+
+
 def _qr_hit_on(host: str) -> Any:
     """Return a QR hit whose reading gives serie F001 and a document URL on ``host``."""
     reading = Reading(
@@ -836,7 +843,7 @@ def test_photo_qr_url_host_decides_whether_the_qr_beats_the_ocr(
     """D217: a QR URL on a host outside qr_url_hosts never overrides a different OCR value."""
     _fake_ocr(monkeypatch, _text_reading("ocr"))
     monkeypatch.setattr(helper, "read_url_strip", lambda *_args: None)
-    monkeypatch.setattr(helper, "read_invoice_qr", lambda _gray: _qr_hit_on(host))
+    monkeypatch.setattr(helper, "read_invoice_qr", lambda _gray: _qr_read_on(host))
 
     payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
@@ -862,7 +869,7 @@ def test_pdf_qr_url_host_decides_whether_the_qr_beats_the_text_layer(
     )
     monkeypatch.setattr(helper, "page_text", lambda _document: "layer text")
     monkeypatch.setattr(helper, "render_gray", lambda _document, _max_px: np.full(CANVAS, WHITE, np.uint8))
-    monkeypatch.setattr(helper, "read_invoice_qr", lambda _gray: _qr_hit_on(host))
+    monkeypatch.setattr(helper, "read_invoice_qr", lambda _gray: _qr_read_on(host))
     monkeypatch.setattr(helper, "_pdf_reading", lambda _layer, _rules: _text_reading("pdf"))
 
     payload = helper._pdf_payload(object(), options)

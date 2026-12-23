@@ -225,7 +225,7 @@ def _read_photo(
     passes: list[dict[str, Any]] = []
     try:
         gray = load_gray(data, max_px)
-        hit = read_invoice_qr(gray)
+        hit = read_invoice_qr(gray).hit
         straight = deskew(gray)
         processed = binarize(straight)
     except (ImageUnreadable, cv2.error, MemoryError):
@@ -498,7 +498,7 @@ def _pdf_payload(document: PdfDocument, options: _Options) -> dict[str, Any]:
     try:
         layer = page_text(document)
         gray = render_gray(document, options.max_px)
-        hit = read_invoice_qr(gray)
+        hit = read_invoice_qr(gray).hit
     except (ValueError, cv2.error):
         return _unreadable(ocr=False)
     qr_reading = None if hit is None else with_url_trust(hit.reading, options.rules.qr_url_hosts)
