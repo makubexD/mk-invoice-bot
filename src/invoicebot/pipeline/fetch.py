@@ -380,7 +380,7 @@ async def _run(
         shutil.rmtree(out_dir, ignore_errors=True)
         raise
     duration_ms = int((time.perf_counter() - started) * 1000)
-    result = _with_required_docs(result, inputs.flow.required_docs)
+    result = _without_unneeded_xml(_with_required_docs(result, inputs.flow.required_docs), inputs.flow)
     # An asked captcha's PNG sits in out_dir until the ask moves it, so that folder goes after the commit.
     if not result.ok and result.challenge is None:
         # R-9.2: a failed fetch, a helper killed on timeout included, leaves nothing.
@@ -944,6 +944,21 @@ def _with_required_docs(result: FetchResult, required_docs: Sequence[str]) -> Fe
         with contextlib.suppress(OSError):
             fetched.path.unlink(missing_ok=True)
     return FetchResult(FetchReason.MISSING_DOCS, (), result.portal_key)
+
+
+def _without_unneeded_xml(result: FetchResult, flow: Flow) -> FetchResult:
+    """Drop an ``ok`` fetch's XML when the flow does not require one (D242).
+
+    It is not stored or delivered, and it no longer confirms the reading (BR-F16).
+    """
+    if not result.ok or not flow.required_docs or "xml" in flow.required_docs:
+        return result
+    for fetched in result.files:
+        if fetched.kind == "xml":
+            # best effort: the file only lingers until the invoice's folder is removed
+            with contextlib.suppress(OSError):
+                fetched.path.unlink(missing_ok=True)
+    return replace(result, files=tuple(fetched for fetched in result.files if fetched.kind != "xml"))
 
 
 def _schedule_for(

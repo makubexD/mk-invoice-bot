@@ -1714,6 +1714,24 @@ async def test_pdf_only_flow_tells_the_fetcher_no_xml_is_required(
     assert fetcher.invoices[0].xml_required is False
 
 
+async def test_pdf_only_flow_neither_stores_nor_reports_a_fetched_xml(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D242: a flow not requiring the XML keeps only the PDF of a fetch that brought both."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id)
+    fetcher = FakeFetcher(FetchReason.OK)
+
+    await _run(db_pool, fetcher, invoice_id, tmp_path, cfg=_config(required_docs=("pdf",)))
+
+    async with db_pool.connection() as conn:
+        files = await _files(conn, invoice_id)
+        outbox = await _outbox(conn, profile_id)
+    assert [row[0] for row in files] == ["pdf"]
+    assert not await asyncio.to_thread(lambda: list(tmp_path.rglob("*.xml")))
+    assert not any("XML" in text for _, text in outbox if text is not None)
+
+
 async def test_flow_requiring_pdf_and_xml_tells_the_fetcher_xml_is_required(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
