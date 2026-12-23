@@ -14,7 +14,7 @@ listed), value `owner.ruc`. The text reading gives no buyer. So BR-R04 still ask
   host. No suffix or host trust is added. Amends D217 and BR-R04 for the buyer value only. It needs an issuer that was
   read and is not one of our RUCs, and never applies to a `conflict`.
 - **The owner's DNI is trusted only on a boleta** (default taken without the owner, change it in review; flow C fetches
-  nothing, so nothing catches a wrong filing) (`tipo` `03`, not inferred): from a QR, or from OCR when the DNI is
+  nothing, so nothing catches a wrong filing; the loyalty-word list cannot be complete, so a loyalty line with another word, or a misread one, would still file) (`tipo` `03`, not inferred): from a QR, or from OCR when the DNI is
   tied to a buyer label (step 3 says how). Any other DNI is asked, as today. Amends D232.
 - **A trusted buyer can be refused without a question** (default taken without the owner, change it in review; the
   phase 2 answer was "no refusal from an inferred buyer"), as one from a listed-host QR is today: BR-R05 (the sender's
@@ -83,6 +83,7 @@ when all hold:
 1. A line holds a `buyer_label` match at its start that ends in one of `:;.,!|<>-` (`CLIENTE FRECUENTE` does not).
 2. The DNI is on that line, or on one of the next `BUYER_LINES` lines and starts its line with `DNI`.
 3. No line from the label to the DNI holds `FRECUENTE`, `BONUS`, `PUNTOS`, `TARJETA` or `SOCIO`, ignoring case.
+4. The text after the label is not `VARIOS` (a sale to nobody in particular).
 
 The parser takes the first anchored match (before an earlier unanchored one) for `num_doc_adq`, still `inferred`, and
 adds the hint with the same value and confidence. With none anchored it behaves as today.
@@ -90,7 +91,7 @@ adds the hint with the same value and confidence. With none anchored it behaves 
 Cases: `CLIENTE: ANA DNI <n>`, hint; `CLIENTE:` then a name line then `DNI <n>`, hint; an unanchored DNI first and an
 anchored one later, the anchored value with the hint. No hint, field as today: `CLIENTE FRECUENTE DNI <n>`;
 `CLIENTE BONUS` / `TARJETA 123` / `DNI <n>`; `CLIENTE: VARIOS` / `PUNTOS BONUS DNI <n>`; `CLIENTE: VARIOS` /
-`TARJETA BONUS` / `DNI <n>`; a mid-line `ATENCION AL CLIENTE:` then `DNI <n>`. `without_hints` drops the hint.
+`TARJETA BONUS` / `DNI <n>`; a mid-line `ATENCION AL CLIENTE:` then `DNI <n>`; `CLIENTE: VARIOS` / `DNI <n>`. `without_hints` drops the hint.
 
 Test: `uv run pytest -q tests/unit/test_extract_ocr_parse.py`
 
@@ -116,7 +117,7 @@ Test: `uv run pytest -q tests/unit/test_extract_parties.py`
 Files: `scripts/accuracy_report.py`, `tests/unit/test_accuracy_scripts.py`.
 
 `as_stored` calls `confirm_own_buyer` and `confirm_own_dni` just before `with_own_buyer`, as `_classify` does (R-2.9).
-It gains `owner_dni: str | None = None`, and `build_report` passes the config's `owner.dni`.
+It gains `owner_dni: str | None = None`, and `build_report` takes it from a new `--owner-dni` argument, beside `--own-ruc` (the report's config is the example one).
 
 Cases: a `qr` `inferred` own buyer is stored with no flag; an anchored owner DNI on a boleta is stored with no flag;
 with no own RUCs and no owner DNI the reading is stored as before.
@@ -132,7 +133,7 @@ One table-driven test from a helper result through extract and route. Setup, all
 - Inject the helper result as `tests/integration/test_pipeline_extract.py` does, by monkeypatching
   `run_extract_helper`. `test_flow_dni.py` draws a real QR and can't inject one.
 - Load a copy of `config/example.yaml` with `20XXXXXXXXX` and `20YYYYYYYYY` replaced by two numeric RUCs from
-  `tests/synthetic_rucs.txt`, so routing rules and owner and work agree. The issuer is a third one, with a padrón row.
+  `tests/synthetic_rucs.txt`, so routing rules and owner and work agree. The issuer is a third one, with a padrón row; clear the padrón first, with a fixture like the one in `test_pipeline_extract.py`.
 - Pass `owner_dni=cfg.owner.dni`. Totals stay under 50, so BR-D06 does not ask.
 
 | Case (buyer link host unlisted)                                         | Expected                       |
