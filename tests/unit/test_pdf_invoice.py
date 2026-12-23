@@ -961,3 +961,15 @@ def test_split_ruc_inside_a_discarded_twelve_digit_group_is_unreadable_buyer() -
     body = "Ref: 1-20-55555555-1\nImporte Total: S/ 118.00"
 
     assert read_invoice(_STEP11_HEADER + body, _STEP11_BUYER, TODAY) == PdfUnreadable("buyer")
+
+
+def test_total_de_cuotas_count_line_does_not_compete_with_the_total() -> None:
+    """R-9.16: a ``Total de Cuotas : 1`` count line is no rival total, so the Importe Total line is read."""
+    text = (
+        f"FACTURA ELECTRONICA F001-9\nRUC {ISSUER}\nRUC {BUYER}\nSub Total Ventas : S/ 100.00\n"
+        "Importe Total : S/ 118.00\nTotal de Cuotas : 1\nEsta es una representación impresa"
+    )
+
+    assert read_invoice(text, BUYER, TODAY) == PdfInvoice(
+        doc="F001-9", kind="Factura", issuer=ISSUER, total=Decimal("118.00"), currency="PEN"
+    )
