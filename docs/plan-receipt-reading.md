@@ -39,15 +39,18 @@ Phase 2 fixes, from the reviews of 2026-12-23:
 Every phase holds: no wrong value goes unflagged, and the helper stays inside its time limit. Both are read from
 what phase 1 leaves. Phase 3 can run while phase 1's cases collect; phases 5 to 7 wait for a kept set of real size.
 
-Owner questions, each asked when its phase starts:
+Owner answers (2026-12-23), binding on each phase's plan:
 
-- Phase 2: a boleta with no buyer: always flow C, always ask, or by history? A document our own company issued:
-  refuse? Does our company ever invoice the employer? A receipt made out to another company: refuse, or allow after
-  a second step? The official document names another buyer after routing: hold and ask (recommended)?
-- Phase 3: trust a per-issuer QR host suffix (D217), or leave it to phase 4 and the SUNAT check?
-- Phase 5: may the helper return candidate values, stored until confirmed (R-9.16)?
-- Phase 6: Q12 said alert only, before a pick existed. Cap a receipt at today's four calls, pick included?
-- Phase 7: may BR-E01 name the flow before the reading is complete?
-- Phase 8: add `perunio` to the live flow A chain (needs a GO; check the secret and credits)? May flow A file the
-  row and photo at once when SUNAT confirms, marked "PDF pendiente" (R-5.9)?
-- Phase 10: is ONNX Runtime with its models acceptable on the host?
+- Phase 2: a boleta with no buyer printed is always asked; history may only preselect.
+- Phase 2: a document our own company issued is refused with a message. The company never invoices the employer.
+- Phase 2: a receipt made out to another company is refused, naming the buyer read, with a correct-the-buyer button.
+- Phase 2: an official document that names another buyer stops the invoice and asks; nothing is filed or mailed.
+- Phase 3 (D217): no trust for a per-issuer QR host suffix; the SUNAT check confirms.
+- Phase 5: the helper may return candidate values, kept until the invoice is confirmed or cancelled, never logged.
+- Phase 6 (changes Q12): a receipt costs at most four SUNAT calls, candidates included; the alert stays.
+- Phase 7: BR-E01 names the flow in the same message.
+- Phase 8: add `perunio` to the live flow A chain, after building the only-after-SUNAT-code-1 gate, ahead of the
+  other download work; check the secret and credits first.
+- Phase 8 (R-5.9): a flow A receipt SUNAT confirmed is filed at once, marked "PDF pendiente"; the PDF is attached
+  when it arrives.
+- Phase 10: try the second engine offline on the kept set first; decide on the host after the results.
