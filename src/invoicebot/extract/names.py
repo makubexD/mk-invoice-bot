@@ -19,7 +19,7 @@ QrVariant = Literal[
 ]
 
 #: The decoders :func:`invoicebot.extract.qr.read_invoice_qr` tries.
-QrDecoder = Literal["zxing", "opencv"]
+QrDecoder = Literal["zxing", "opencv", "rescue"]
 
 #: How the search for a QR ended: a payload read, a code that failed its checksum, or nothing (D247).
 QrStatus = Literal["decoded", "checksum_failed", "not_found"]

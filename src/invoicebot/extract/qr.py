@@ -3,7 +3,8 @@
 zxing (QR and PDF417) tries every image variant from :func:`invoicebot.extract.image.variants`
 with both binarizers first; OpenCV's built-in detector, which adds no dependency, runs over them
 only when zxing gave neither a SUNAT payload nor a code that failed its checksum (D247). The text
-of a failed code is never read. A code that decodes but is not a SUNAT payload is skipped; a URL is
+of a failed code is never read; its bent image is rescued within ``RESCUE_S``.
+A code that decodes but is not a SUNAT payload is skipped; a URL is
 kept only when no variant yields a data payload (R-2.8).
 ``cv2`` and ``zxingcpp`` are imported at module top because lint forbids imports inside
 functions; the ``heavy-in-helper-only`` contract keeps this module in the helper process.
@@ -11,6 +12,7 @@ functions; the ``heavy-in-helper-only`` contract keeps this module in the helper
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Final, cast
@@ -23,9 +25,13 @@ from invoicebot.extract.fields import Reading
 from invoicebot.extract.image import variants
 from invoicebot.extract.names import QrDecoder, QrStatus, QrVariant
 from invoicebot.extract.qr_payload import parse_qr_payload
+from invoicebot.extract.qr_rescue import rescue_qr
 
 ZXING_DECODER: Final[QrDecoder] = "zxing"
 OPENCV_DECODER: Final[QrDecoder] = "opencv"
+RESCUE_DECODER: Final[QrDecoder] = "rescue"
+#: How long the rescue of a bent code may search (D247).
+RESCUE_S: Final = 2.0
 ZXING_FORMATS = zxingcpp.BarcodeFormats((zxingcpp.BarcodeFormat.QRCode, zxingcpp.BarcodeFormat.PDF417))
 ZXING_BINARIZERS: Final = (zxingcpp.Binarizer.LocalAverage, zxingcpp.Binarizer.GlobalHistogram)
 ORIGINAL_VARIANT: Final[QrVariant] = "original"
@@ -100,7 +106,21 @@ def read_invoice_qr(gray: np.ndarray) -> QrRead:
         data_hit = _search_opencv(gray, search)
     if data_hit is not None:
         return QrRead(data_hit, "decoded", None)
-    return search.result()
+    return _rescued(gray, search.result())
+
+
+def _rescued(gray: np.ndarray, read: QrRead) -> QrRead:
+    """Return ``read``, or the hit the rescue finds for its code that failed its checksum.
+
+    A rescued URL with no invoice fields replaces nothing: a URL hit already found stays.
+    """
+    if read.status != "checksum_failed" or read.corners is None:
+        return read
+    text = rescue_qr(gray, read.corners, deadline=time.monotonic() + RESCUE_S)
+    reading = None if text is None else parse_qr_payload(text)
+    if reading is None or (not reading.fields and read.hit is not None):
+        return read
+    return QrRead(QrHit(reading, ORIGINAL_VARIANT, RESCUE_DECODER), "decoded", None)
 
 
 def _search_zxing(gray: np.ndarray, search: _Search) -> QrHit | None:

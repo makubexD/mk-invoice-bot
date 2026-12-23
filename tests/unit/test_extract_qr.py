@@ -21,8 +21,8 @@ from invoicebot.extract.fields import QR_ISSUER, reading_from_json, without_hint
 from invoicebot.extract.image import variants
 from invoicebot.extract.names import QrDecoder, QrVariant
 from invoicebot.extract.pdf import TooManyPages
-from invoicebot.extract.qr import OPENCV_DECODER, ZXING_DECODER, QrRead, read_invoice_qr
-from invoicebot.extract.qr_payload import parse_qr_payload
+from invoicebot.extract.qr import OPENCV_DECODER, RESCUE_DECODER, ZXING_DECODER, QrRead, read_invoice_qr
+from invoicebot.extract.qr_payload import parse_qr_payload, with_url_trust
 
 # Synthetic RUC from tests/synthetic_rucs.txt. No real RUC may appear here.
 SYNTHETIC_RUC = "20000000001"
@@ -463,7 +463,7 @@ def test_variant_and_decoder_names_are_the_closed_sets() -> None:
     yielded = {name for name, _image in variants(gray)}
 
     assert yielded == set(get_args(QrVariant))
-    assert {ZXING_DECODER, OPENCV_DECODER} == set(get_args(QrDecoder))
+    assert {ZXING_DECODER, OPENCV_DECODER, RESCUE_DECODER} == set(get_args(QrDecoder))
 
 
 @pytest.mark.parametrize("type_", [QrVariant | None, QrDecoder | None])
@@ -594,3 +594,135 @@ def test_helper_too_many_pages_reports_no_qr_status(
     result = _run_helper(monkeypatch, capsys, b"%PDF", "pdf", "2", "40")
 
     assert (result["error"], result["qr"]) == ("too_many_pages", None)
+
+
+FIELDS_URL = (
+    "https://unlisted.example/consulta?doc_type=01&doc_serie=F001&doc_number=15160"
+    "&issue_date=2026-11-13&total=49,90"
+)
+
+
+def _fake_rescue(monkeypatch: pytest.MonkeyPatch, text: str | None) -> list[np.ndarray]:
+    """Make the rescue answer ``text``; record the corners it was called with."""
+    calls: list[np.ndarray] = []
+
+    def rescue(_gray: np.ndarray, corners: np.ndarray, **_options: object) -> str | None:
+        calls.append(corners)
+        return text
+
+    monkeypatch.setattr(qr, "rescue_qr", rescue)
+    return calls
+
+
+def _fail_checksum(monkeypatch: pytest.MonkeyPatch, *texts: str) -> None:
+    """Make zxing read ``texts`` and also locate a code that fails its checksum."""
+    results = [*(_result(text) for text in texts), _result(PAYLOAD, valid=False)]
+    _fake_zxing(monkeypatch, lambda _image, _binarizer: results)
+
+
+def test_read_invoice_qr_rescued_text_is_the_hit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R-2.1: a text the rescue reads is the hit."""
+    _fail_checksum(monkeypatch)
+    calls = _fake_rescue(monkeypatch, PAYLOAD)
+
+    read = read_invoice_qr(_canvas(*CANVAS))
+
+    assert read.status == "decoded"
+    assert read.hit is not None
+    assert (read.hit.reading, read.hit.decoder, read.hit.variant) == (EXPECTED, "rescue", "original")
+    assert len(calls) == 1
+
+
+def test_read_invoice_qr_rescued_unlisted_url_stays_inferred(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R-2.1, D217: a rescued URL is trusted no more than any other."""
+    _fail_checksum(monkeypatch)
+    _fake_rescue(monkeypatch, FIELDS_URL)
+
+    read = read_invoice_qr(_canvas(*CANVAS))
+
+    assert read.hit is not None
+    trusted = with_url_trust(read.hit.reading, ["listed.example"])
+    assert trusted.fields
+    assert {field.flag for field in trusted.fields.values()} == {"inferred"}
+
+
+@pytest.mark.parametrize("text", [None, NOT_A_PAYLOAD], ids=["no_text", "not_sunat"])
+def test_read_invoice_qr_failed_rescue_stays_checksum_failed(
+    monkeypatch: pytest.MonkeyPatch, text: str | None
+) -> None:
+    """R-2.1: a rescue that yields nothing usable changes nothing."""
+    _fail_checksum(monkeypatch)
+    _fake_rescue(monkeypatch, text)
+
+    read = read_invoice_qr(_canvas(*CANVAS))
+
+    assert (read.hit, read.status) == (None, "checksum_failed")
+
+
+@pytest.mark.parametrize(
+    "results",
+    [
+        [_result(PAYLOAD), _result(PAYLOAD, valid=False)],
+        [],
+    ],
+    ids=["decoded", "not_located"],
+)
+def test_read_invoice_qr_rescue_is_not_called(
+    monkeypatch: pytest.MonkeyPatch, results: list[SimpleNamespace]
+) -> None:
+    """R-2.1: nothing to rescue, so no rescue."""
+    _fake_zxing(monkeypatch, lambda _image, _binarizer: results)
+    _opencv_calls(monkeypatch)
+    calls = _fake_rescue(monkeypatch, PAYLOAD)
+
+    read_invoice_qr(_canvas(*CANVAS))
+
+    assert calls == []
+
+
+def test_read_invoice_qr_without_corners_is_not_rescued(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R-2.1: a failure located on another variant only has no corners to rescue from."""
+    _fake_zxing(
+        monkeypatch,
+        lambda image, _binarizer: [_result(PAYLOAD, valid=False)] if _is_upscaled_2x(image) else [],
+    )
+    calls = _fake_rescue(monkeypatch, PAYLOAD)
+
+    read = read_invoice_qr(_canvas(*CANVAS))
+
+    assert read.status == "checksum_failed"
+    assert calls == []
+
+
+def test_read_invoice_qr_rescued_payload_replaces_a_bare_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R-2.1, R-2.8: a rescued payload with fields replaces a URL with none."""
+    _fail_checksum(monkeypatch, URL)
+    calls = _fake_rescue(monkeypatch, PAYLOAD)
+
+    read = read_invoice_qr(_canvas(*CANVAS))
+
+    assert read.hit is not None
+    assert (read.hit.reading, read.hit.decoder) == (EXPECTED, "rescue")
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("found", "decoder", "status"),
+    [((), "rescue", "decoded"), ((URL,), "zxing", "checksum_failed")],
+    ids=["no_earlier_hit", "earlier_url_stays"],
+)
+def test_read_invoice_qr_rescued_bare_url_only_fills_a_gap(
+    monkeypatch: pytest.MonkeyPatch, found: tuple[str, ...], decoder: str, status: str
+) -> None:
+    """R-2.1, R-2.8: a rescued URL with no fields is kept only when there is no hit."""
+    _fail_checksum(monkeypatch, *found)
+    _fake_rescue(monkeypatch, "https://example.com/rescued")
+
+    read = read_invoice_qr(_canvas(*CANVAS))
+
+    assert read.hit is not None
+    assert (read.hit.decoder, read.status) == (decoder, status)
