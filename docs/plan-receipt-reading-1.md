@@ -49,7 +49,7 @@ a synced folder; keep it for the later runs):
 scripts/accuracy_report.py --set /set --own-ruc <owner> --own-ruc <work> --padron /set/padron.yaml`. Exit code 1
    is expected (the set is under the R-2.9 targets). The pair count must equal the number of cases. "The extract helper failed for one pair": find it by running the set in halves, move it aside, count it as unread and note it.
 5. On the host, read-only: the `duration_ms` of `step done` log lines with `step=extract` (median, largest), and
-   `SELECT payload_json->>'rule_id', count(*) FROM outbox WHERE payload_json->>'rule_id' IN (<the question rules of step 8, and 'BR-V01' counted apart>) GROUP BY 1`, `SELECT state, count(*) FROM invoices GROUP BY 1` and `SELECT fetcher, ok,
+   `SELECT payload_json->>'rule_id', count(*) FROM outbox WHERE payload_json->>'rule_id' IN ('BR-D06', 'BR-E01', 'BR-E02', 'BR-E03', 'BR-E08', 'BR-E09', 'BR-R03', 'BR-R04', 'BR-R06', 'BR-R09', 'BR-S10', 'BR-V02', 'BR-V06', 'BR-V01') GROUP BY 1`, `SELECT state, count(*) FROM invoices GROUP BY 1` and `SELECT fetcher, ok,
 count(*) FROM fetch_attempts GROUP BY 1, 2`.
 6. Add a section "Private set, baseline 2026-12" to `specs/spikes/accuracy.md` by hand: set size, both rates, the
    per-field rates, `wrong_but_sure`, the Revisa line, seconds per case, the host's extract times and the counts of
@@ -124,7 +124,7 @@ Files: `src/invoicebot/pipeline/learning.py`, `src/invoicebot/pipeline/extract.p
 
 `keep_reading(data_dir: Path, invoice_id: int, result: Mapping[str, Any]) -> None` writes `record.json` (0600,
 folder as in step 3) holding `result` with every name in `HINTS` (`invoicebot.extract.fields`) removed from
-`result["reading"]["fields"]`. A later read overwrites it. `OSError` is logged as in step 3.
+`result["reading"]["fields"]`; when `result["reading"]` is `null` (an unreadable photo), write the result as is. Write `record.json` only when it does not exist yet: the first read is kept. `OSError` is logged as in step 3.
 `ExtractInputs` gains `data_dir: Path | None = None` (`None` keeps nothing), and `app.py`'s `_extract_handler` passes
 `settings.data_dir`. `make_extract_handler` is at the complexity cap: put the photo and `None` checks in a new
 module-level coroutine and give the handler one unconditional call to it, after the helper returns and before the
@@ -138,6 +138,8 @@ Test cases (`uv run pytest -q tests/integration/test_pipeline_extract.py -k lear
 
 - a photo that reads well leaves `record.json` with `passes`, `variant`, `decoder` and `ms`;
 - a photo that ends in BR-E01 leaves it too;
+- a helper result with `reading: null` leaves `record.json` with `passes`, and the invoice ends `EXTRACT_FAILED` as before;
+- a second run for the same invoice leaves the first file's bytes;
 - hint names in the helper's reading are not in the file;
 - a PDF leaves nothing;
 - `ruff check src tests` still passes with no new `noqa`.
@@ -169,9 +171,9 @@ symlinks are skipped. A case whose photo's SHA-256 matches no `files.sha256` of 
 and skipped (ids repeat after a restore).
 
 For every case write `DIR/telemetry/<id>.json`: `record` (`record.json`, or `null`), `fields` (from `load_reading`:
-value, source, confidence, flag per name), `typed`, `proven`, `state`, `flow_id`, `rule_id`, `answers` (`flow_data_json->'answers'`, or `{}`), `created_at`, `updated_at`, and `questions`: `[rule_id, created_at]` of the invoice's `outbox` rows whose `payload_json->>'rule_id'` is a question rule, in id order. It is overwritten on each run.
+value, source, confidence, flag per name), `typed`, `proven`, `state`, `flow_id`, `rule_id`, `answers` (`flow_data_json->'answers'`, or `{}`), `created_at`, `updated_at`, `fetch` (`[fetcher, ok, reason]` of the invoice's `fetch_attempts` rows, in id order), and `questions`: `[rule_id, created_at]` of the invoice's `outbox` rows whose `payload_json->>'rule_id'` is a question rule, in id order. It is overwritten on each run.
 
-Question rules are the ids in `RULES` (`invoicebot.rules.catalog`) whose `state` is `CONFIRMING`, `CONFIRM_INVALID` or `EXTRACT_FAILED`, plus `BR-E09`. A field's source says who confirmed it last, and SUNAT's confirmation overwrites `user`, so `typed` lists the names in `REQUIRED` whose source is `user`, or whose source is `sunat` and whose value is missing from `record.reading.fields` or differs from it by `same_value` (`invoicebot.extract.merge`); `typed` is `null` when there is no record. (An issuer/buyer swap, D199, shows `ruc_emisor` as typed: a known limit.) `proven` lists the proven names.
+Question rules are the ids in `RULES` (`invoicebot.rules.catalog`) whose `state` is `CONFIRMING`, `CONFIRM_INVALID` or `EXTRACT_FAILED`, plus `BR-E09`. A field's source says who confirmed it last, and SUNAT's confirmation overwrites `user`, so `typed` lists the names in `REQUIRED` whose source is `user`, or whose source is `sunat` and whose value is missing from `record.reading.fields` or differs from it by `same_value` (`invoicebot.extract.merge`); `typed` is `null` when there is no record; when `record.reading` is `null`, every name in `REQUIRED` with source `user` or `sunat` is typed. (An issuer/buyer swap, D199, shows `ruc_emisor` as typed: a known limit.) `proven` lists the proven names.
 
 A field is proven when its source is not in `PRINTED_SOURCES` (`invoicebot.pipeline.questions`) and it has no flag.
 When every name in `REQUIRED` is proven and `fecha_emision` parses with `date.fromisoformat`, also write the golden
@@ -206,8 +208,8 @@ Files: `scripts/learning_report.py` (new), `tests/unit/test_learning_report.py` 
 `learning_report.py --set DIR` reads `DIR/telemetry/*.json` and prints, with counts, field names, rule ids and times
 only, never a value:
 
-- cases, and filed with no question (state `DONE`, `questions` empty, `typed` empty; a `null` `typed` is counted apart);
-- questions by rule id; flow by `flow_id` and by how it was chosen: picked by the sender (`answers.flow`), buyer confirmed (`answers.buyer_ok` is true), else by rule;
+- cases, and filed with no question (state `DONE`, `questions` empty, `typed` empty, no `manual` row in `fetch`; a `null` `typed` is counted apart);
+- questions by rule id; fetch outcomes by fetcher; flow by `flow_id` and by how it was chosen: picked by the sender (`answers.flow`), buyer confirmed (`answers.buyer_ok` is true), else by rule;
 - per required field: how often each source gave the final value;
 - QR: decoded by variant and decoder, not decoded, no record (crash, timeout or PDF);
 - passes, over the `proven` fields only: how often each pass position was the first whose value equals the final one (`same_value`), how often it gave a different value, and median and largest `ms`;
