@@ -222,6 +222,7 @@ def _boleta(
     fields = {
         "tipo": Field(value=tipo, source="ocr", confidence=0.9, flag=tipo_flag),
         "num_doc_adq": Field(value=DNI, source=source, confidence=0.4, flag=flag),
+        "ruc_emisor": Field(value=STORE, source="ocr", confidence=0.9),
     }
     if hint is not None:
         fields[BUYER_DNI_ANCHORED] = Field(value=hint, source="ocr", confidence=0.4)
@@ -255,3 +256,36 @@ def test_owner_dni_on_a_boleta_is_confirmed(reading: Reading) -> None:
 def test_other_dnis_are_left_as_read(reading: Reading, owner_dni: str | None) -> None:
     """D248: anything but the owner's own DNI, well read, on a sure boleta is unchanged."""
     assert confirm_own_dni(reading, owner_dni) is reading
+
+
+def _disputed(reading: Reading, *names: str) -> Reading:
+    """Return ``reading`` with total and date, those in ``names`` flagged ``conflict``."""
+    extra = {
+        name: Field(value="1", source="qr", confidence=0.9, flag="conflict" if name in names else None)
+        for name in ("total", "fecha_emision")
+    }
+    return replace(reading, fields={**reading.fields, **extra})
+
+
+def test_a_contradicted_qr_confirms_no_buyer() -> None:
+    """D248: a QR disagreeing on total and date may be another document's."""
+    ruc = _disputed(_bought(OWN), "total", "fecha_emision")
+    dni = _disputed(_boleta(source="qr", hint=None), "total", "fecha_emision")
+
+    assert confirm_own_buyer(ruc, OWN_RUCS) is ruc
+    assert confirm_own_dni(dni, DNI) is dni
+
+
+def test_one_disputed_field_still_confirms_the_buyer() -> None:
+    """D248: one disputed anchor is a misread, not another document."""
+    result = confirm_own_buyer(_disputed(_bought(OWN), "total"), OWN_RUCS)
+
+    assert result.fields["num_doc_adq"].flag is None
+
+
+def test_owner_dni_without_an_issuer_is_left_as_read() -> None:
+    """D248: the DNI is not trusted on a reading with no issuer."""
+    reading = _boleta()
+    reading = replace(reading, fields={n: f for n, f in reading.fields.items() if n != "ruc_emisor"})
+
+    assert confirm_own_dni(reading, DNI) is reading

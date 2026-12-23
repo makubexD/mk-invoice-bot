@@ -474,7 +474,7 @@ def route(reading, profile_flows, rules, flows, unmatched) -> RouteResult:   # (
 - Unmatched → `RouteResult(flow=None, rule="BR-R03")` with `unmatched: ask`, or `RouteResult(flow=None, rule="BR-R07")` with `unmatched: reject`. BR-R03's candidates are the sender's profile flows that accept the `tipo` (`pipeline/questions.py`). A matched flow outside the profile is BR-R05; one that doesn't accept the `tipo` is BR-R08.
 - BR-R03 asks with one button per candidate flow plus Cancelar. WhatsApp allows 3 reply buttons, so above that the channel sends a list message (up to 10 rows).
 - The low-confidence check (BR-R04) runs **after** the match, using `fields["num_doc_adq"].confidence`.
-- The extract stage first stores a buyer D248 trusts at full confidence with no flag, so BR-R04 does not ask: a QR buyer flagged `inferred` that is `owner.ruc` or `work.ruc` (issuer read and not ours), and `owner.dni` on a sure boleta from an `inferred` QR or from OCR tied to a buyer label (on the label's line, or starting one of the next lines with `DNI`, with no loyalty word between).
+- The extract stage first stores a buyer D248 trusts at full confidence with no flag, so BR-R04 does not ask: a QR buyer flagged `inferred` that is `owner.ruc` or `work.ruc` (issuer read and not ours), and `owner.dni` on a sure boleta from an `inferred` QR or from OCR tied to a buyer label (on the label's line, or starting one of the next lines with `DNI`, with no loyalty or staff word between or above). Nothing is trusted when total and date are all in `conflict`.
 - Adding a flow C (for example, a second company) means a new `flows:` entry plus one routing rule. The code stays the same.
 
 ## 13. Gap service and GitHub alerts (D44, D45)

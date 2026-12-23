@@ -31,6 +31,9 @@ from invoicebot.extract.fields import (
     reading_to_json,
 )
 from invoicebot.extract.merge import merge
+from invoicebot.extract.ocr import OcrText, OcrWord
+from invoicebot.extract.ocr_parse import parse_ocr
+from invoicebot.extract.parsing_rules import load_rules
 from invoicebot.pipeline import extract as extract_module
 from invoicebot.pipeline.extract import (
     ROUTE_STEP,
@@ -121,6 +124,30 @@ def _crossed_readers() -> Reading:
     other = _buyer(STRANGER_RUC, source="ocr", flag=None, confidence=FULL_CONFIDENCE)
     fields = {**qr.fields, "num_doc_adq": other, "tipo_doc_adq": replace(other, value="6")}
     return merge(Reading(fields=fields, document_url=None), qr)
+
+
+def _another_documents_qr() -> Reading:
+    """Return the merge of a printed receipt with a QR that differs on total and date."""
+    qr = _reading(_buyer(OWNER_RUC))
+    other = {
+        "total": Field("33.00", "ocr", FULL_CONFIDENCE),
+        "fecha_emision": Field("2026-01-02", "ocr", FULL_CONFIDENCE),
+    }
+    printed = {name: field for name, field in qr.fields.items() if not name.endswith("_adq")}
+    doubted = {name: replace(field, flag="inferred") for name, field in qr.fields.items()}
+    return merge(
+        Reading(fields={**printed, **other}, document_url=None),
+        Reading(fields=doubted, document_url=qr.document_url),
+    )
+
+
+def _printed_dni(*lines: str) -> Reading:
+    """Return a boleta whose buyer is what the OCR parser reads from ``lines``."""
+    words = tuple(tuple(OcrWord(text=word, confidence=0.95) for word in line.split()) for line in lines)
+    printed = parse_ocr(OcrText(lines=words), load_rules(RULES_PATH)).reading
+    rest = _reading(_buyer(OWNER_RUC), tipo="03").fields
+    fields = {name: field for name, field in rest.items() if not name.endswith("_adq")}
+    return merge(printed, Reading(fields=fields, document_url=None))
 
 
 @dataclass(frozen=True)
@@ -261,6 +288,10 @@ class Case:
             id="work-without-permission",
         ),
         pytest.param(Case(_dni_receipt(anchored=True, dni=OTHER_DNI), ASKED), id="another-persons-dni"),
+        pytest.param(Case(_dni_receipt(anchored=True, tipo="01"), ASKED), id="anchored-dni-factura"),
+        pytest.param(Case(_another_documents_qr(), ASKED), id="another-documents-qr"),
+        pytest.param(Case(_printed_dni("CLIENTE: ANA DNI 40000000"), _filed(DNI_FLOW)), id="printed-dni"),
+        pytest.param(Case(_printed_dni("CLIENTE: CLIENTES VARIOS", "DNI 40000000"), ASKED), id="nobody"),
     ],
 )
 async def test_decoy_ends_where_it_should(

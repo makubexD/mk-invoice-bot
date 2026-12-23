@@ -1018,6 +1018,17 @@ def test_parse_ocr_marks_a_dni_tied_to_a_buyer_label(rules: ParsingRules, lines:
         ("CLIENTE: VARIOS", "DNI 12345678"),
         ("CLIENTE:", "VARIOS", "DNI 12345678"),
         ("CLIENTE: ANA", "CAJERO DNI 12345678"),
+        ("CLIENTE ANA DNI 12345678",),
+        ("CLIENTE: ANA PUNTOS DNI 12345678",),
+        ("CLIENTE: ANA", "TARJETA BONUS", "DNI 12345678"),
+        ("PROGRAMA BONUS", "CLIENTE: ANA", "DNI 12345678"),
+        ("CLIENTE: ANA CAJERO DNI 12345678",),
+        ("CLIENTE: ANA", "VENDEDOR: JUAN", "DNI 12345678"),
+        ("CLIENTE: CLIENTES VARIOS", "DNI 12345678"),
+        ("SEÑORES: CLIENTE VARIOS", "DNI 12345678"),
+        ("CLIENTE: PUBLICO GENERAL", "DNI 12345678"),
+        ("CLIENTE: CONSUMIDOR FINAL", "DNI 12345678"),
+        ("CLIENTE: EMPRESA SAC", f"RUC: {WRONG_CHECK_DIGIT_RUC}", "DNI 12345678"),
     ],
 )
 def test_parse_ocr_leaves_a_loose_dni_unmarked(rules: ParsingRules, lines: tuple[str, ...]) -> None:

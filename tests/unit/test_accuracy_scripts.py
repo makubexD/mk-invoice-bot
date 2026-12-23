@@ -367,7 +367,7 @@ def test_as_stored_confirms_an_own_qr_buyer() -> None:
 
 def test_as_stored_confirms_the_owners_anchored_dni_on_a_boleta() -> None:
     """R-2.9, D248: the report stores the owner's anchored DNI without its flag."""
-    reading = _reading(tipo=("03", SURE), num_doc_adq_anchored=("00000001", LOW))
+    reading = _reading(ruc_emisor=(RUC, SURE), tipo=("03", SURE), num_doc_adq_anchored=("00000001", LOW))
     buyer = Field(value="00000001", source="ocr", confidence=LOW, flag="inferred")
     reading = replace(reading, fields={**reading.fields, "num_doc_adq": buyer})
 

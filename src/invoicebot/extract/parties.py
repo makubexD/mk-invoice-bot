@@ -46,11 +46,14 @@ def with_own_buyer(reading: Reading, own_rucs: frozenset[str]) -> Reading:
 def confirm_own_buyer(reading: Reading, own_rucs: frozenset[str]) -> Reading:
     """Trust a QR buyer that is exactly one of our RUCs, whatever the link's host (D248).
 
-    It needs an issuer that was read and is not ours, the QR's own issuer included. Only
-    the buyer's flag and confidence change; any other reading is returned as it is.
+    It needs an issuer that was read and is not ours (the ``QR_ISSUER`` hint too, should a
+    link ever give one), and a QR that the printed text does not contradict. Only the
+    buyer's flag and confidence change; any other reading is returned as it is.
     """
     buyer = reading.fields.get("num_doc_adq")
     if buyer is None or buyer.source != "qr" or buyer.flag != "inferred" or buyer.value not in own_rucs:
+        return reading
+    if _contradicted(reading):
         return reading
     issuer = reading.value("ruc_emisor")
     if issuer is None or issuer in own_rucs or reading.value(QR_ISSUER) in own_rucs:
@@ -62,8 +65,9 @@ def confirm_own_buyer(reading: Reading, own_rucs: frozenset[str]) -> Reading:
 def confirm_own_dni(reading: Reading, owner_dni: str | None) -> Reading:
     """Trust the owner's DNI as the buyer of a boleta (D248).
 
-    The DNI comes from a QR, or from OCR when it is tied to a buyer label, and the boleta's
-    ``tipo`` is not doubted. Only the buyer's flag and confidence change.
+    The DNI comes from a QR that the printed text does not contradict, or from OCR when it is
+    tied to a buyer label. The issuer was read, and the boleta's ``tipo`` is not flagged. Only the
+    buyer's flag and confidence change.
     """
     buyer = reading.fields.get("num_doc_adq")
     tipo = reading.fields.get("tipo")
@@ -71,11 +75,22 @@ def confirm_own_dni(reading: Reading, owner_dni: str | None) -> Reading:
         return reading
     if tipo is None or tipo.value != _BOLETA or tipo.flag is not None:
         return reading
+    if reading.value("ruc_emisor") is None or _contradicted(reading):
+        return reading
     anchored = buyer.source == "ocr" and reading.value(BUYER_DNI_ANCHORED) == owner_dni
     if buyer.source != "qr" and not anchored:
         return reading
     confirmed = replace(buyer, confidence=FULL_CONFIDENCE, flag=None)
     return replace(reading, fields={**reading.fields, "num_doc_adq": confirmed})
+
+
+def _contradicted(reading: Reading) -> bool:
+    """Tell whether every read one of total and date is in ``conflict`` (D248).
+
+    Then the QR is likely another document's, such as a second receipt in the photo.
+    """
+    flags = [reading.fields[name].flag for name in ("total", "fecha_emision") if name in reading.fields]
+    return bool(flags) and all(flag == "conflict" for flag in flags)
 
 
 def _is_ruc_buyer(reading: Reading) -> bool:

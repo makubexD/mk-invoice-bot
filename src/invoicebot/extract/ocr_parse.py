@@ -53,10 +53,12 @@ MAX_ISSUER_NAME_CHARS = 120
 BUYER_LINES = 2
 #: How a buyer label ends when it names the buyer: ``CLIENTE FRECUENTE`` does not (D248).
 _LABEL_ENDINGS = tuple(":;.,!|<>-")
-#: A loyalty-programme line, whose DNI names a card holder and not the buyer (D248).
-_LOYALTY = re.compile(r"FRECUENTE|BONUS|PUNTOS|TARJETA|SOCIO", re.IGNORECASE)
+#: A loyalty-programme or staff line, whose DNI is not the buyer's (D248).
+_NOT_THE_BUYER = re.compile(
+    r"FRECUENTE|BONUS|PUNTOS|TARJETA|SOCIO|CAJER[OA]|VENDEDOR|ATENDIDO", re.IGNORECASE
+)
 #: A sale to nobody in particular, right after the label (D248).
-_NOBODY = re.compile(r"\W*VARIOS\b", re.IGNORECASE)
+_NOBODY = re.compile(r"\W*(?:CLIENTES?\s+)?(?:VARIOS|P[UÚ]BLICO|CONSUMIDOR\s+FINAL)\b", re.IGNORECASE)
 SERIE_FIX_LENGTH = 3
 SERIE_DIGIT_FIXES = {"O": "0", "Q": "0", "D": "0", "I": "1", "L": "1"}
 #: OCR letters and marks read in place of a RUC digit, applied after upper-casing (D212).
@@ -248,15 +250,17 @@ def _add_buyer_dni(
     dni = _ocr_field(chosen.group("value"), confidence, flag="inferred")
     fields["num_doc_adq"] = dni
     fields["tipo_doc_adq"] = _ocr_field(DNI_DOCUMENT_TYPE, confidence, flag="inferred")
-    if anchored is not None:
+    # A buyer RUC that was printed but misread means the DNI is only a contact's (D248).
+    if anchored is not None and UNCHECKED_BUYER_RUC not in fields:
         fields[BUYER_DNI_ANCHORED] = dni
 
 
 def _is_anchored(match: re.Match[str], lines: list[str], rules: ParsingRules) -> bool:
-    """Tell whether the DNI ``match`` belongs to a buyer label, with no loyalty line between (D248).
+    """Tell whether the DNI ``match`` belongs to a buyer label, with no loyalty or staff line (D248).
 
     The label starts its line and ends in punctuation. The DNI is on that line, or starts one of
-    the :data:`BUYER_LINES` lines after it. A sale to ``VARIOS`` names nobody.
+    the :data:`BUYER_LINES` lines after it. A sale to ``VARIOS`` or the public names nobody. The
+    loyalty and staff words are also looked for on the line above the label.
     """
     before = match.string[: match.start()].split(LINE_SEPARATOR)
     keyword_line, column = len(before) - 1, len(before[-1])
@@ -271,7 +275,8 @@ def _is_anchored(match: re.Match[str], lines: list[str], rules: ParsingRules) ->
             continue
         block = lines[number : value_line + 1]
         after = LINE_SEPARATOR.join([block[0][label.end() :], *block[1:]])
-        if not _NOBODY.match(after) and not any(_LOYALTY.search(line) for line in block):
+        around = lines[max(0, number - 1) : value_line + 1]
+        if not _NOBODY.match(after) and not any(_NOT_THE_BUYER.search(line) for line in around):
             return True
     return False
 
