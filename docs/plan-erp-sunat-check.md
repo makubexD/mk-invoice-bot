@@ -1,27 +1,36 @@
-# Plan: confirm an unclear receipt with SUNAT before asking
+# Plan: check every incoming receipt with SUNAT
 
-When a receipt's reading is complete but doubtful, ask SUNAT (through `mk_sunat.validate_document`, apiperu) whether
-that document exists. If it does, the doubtful fields are confirmed and no question is asked. Otherwise the flow asks
-as it does today.
+When a photo's reading is complete, ask SUNAT (through `mk_sunat.validate_document`, apiperu) whether that document
+exists (D243). If it does and fields were doubtful, they are confirmed and no question is asked. In every other case
+the flow goes on as it does today.
 
 **Waits for:** the `mk-sunat-api` release with `validate_document` (its `docs/plan-sunat-validate.md`). Do not start
 before the tag exists.
 
 ## Design
 
-- **Owner decisions (2026-12-22):** apiperu for validation only (downloads stay Perunio); any receipt may be sent; 100
-  calls a month; only unclear receipts; buttons when the quota is out.
-- **Never a rejection.** `not_found` can mean the issuer has not reported it yet, so it changes nothing. A failure of
-  any kind changes nothing and is logged by its class name.
+- **Owner decisions:** D243 (every receipt issued to the company, never one it issued). From 2026-12-22: apiperu only
+  validates (downloads stay as they are), 100 calls a month, buttons when the quota is out.
+- **Never ours:** no call when `ruc_emisor` is `owner.ruc` or `work.ruc`. The filter is on the issuer, not the buyer,
+  since flow B receipts are issued to the employer and are checked too.
+- **Never a rejection.** `not_found` can mean the issuer has not reported it yet, so it changes nothing and is logged.
+  A failure of any kind changes nothing and is logged by its class name.
+- **Scope:** the capture pipeline, with the official `validez` check off (with it on, that check already covers
+  capture). The other ways a receipt comes in are listed as not built (step 5).
+- **Budget:** one call per receipt, the values as read. The owner expects a low volume, so no calls are held back for
+  doubtful readings. Several candidates (at most 3) need a reader that offers alternatives; that belongs to the
+  receipt-reading plan, which must then fit them in the 100. A retried job may spend a second call.
 - **Its own small port**, not a `SunatPort` method: capture is the only caller.
-- **One candidate:** the values as read. Several candidates (at most 3 per receipt) need a reader that offers
-  alternatives; that belongs to the receipt-reading plan.
-- **Off by default:** no `apiperu_token` in the store means nothing is sent. The official `validez` check is left as it
-  is.
+- **Off by default:** no `apiperu_token` in the store means nothing is sent.
+
+## Open for the owner
+
+- A clear receipt that SUNAT does not have is only logged. Telling the sender in the summary is new chat text: build
+  it only if the owner asks for it.
 
 ## Step 1: spec, config and pin `[inline: spec text and a new pin]`
 
-Files: `specs/05-open-questions.md` (the next free D number: the decisions above), `config/example.yaml` and
+Files: `specs/05-open-questions.md` (D244: the decisions above, citing D243), `config/example.yaml` and
 `src/invoicebot/config/models.py` (`sunat.apiperu.monthly_calls`, default 100), `pyproject.toml` with `uv.lock` (the
 new `mk-sunat-api` tag).
 
@@ -45,28 +54,40 @@ Files: `src/invoicebot/sunat/validator.py` (new: `Validator` protocol, `async ex
 `src/invoicebot/sunat/apiperu.py` (new: the adapter over `validate_document`, token from a scoped `Secrets` view),
 `tests/unit/test_sunat_apiperu.py` (new, `httpx.MockTransport`).
 
-Cases: `accepted` is true; `not_found` and `unknown` are false; each `mk_sunat` error is false and logs the class name
-only; a reading without issuer, type, series, number, date or total is false with no request.
+Cases: `accepted` is true; `not_found` and `unknown` are false and log the state; each `mk_sunat` error is false and
+logs the class name only; a reading without issuer, type, series, number, date or total is false with no request.
 
 Test: `uv run pytest -q tests/unit/test_sunat_apiperu.py && uv run lint-imports`
 
-## Step 4: use it for a doubtful reading `[inline: decides which fields count as confirmed]`
+## Step 4: use it on every complete reading `[inline: decides which fields count as confirmed]`
 
 Files: `src/invoicebot/pipeline/validate.py` (on the path with `validez` off), `src/invoicebot/extract/confirm.py` (a
 `confirmed_by_sunat(reading)` beside `confirmed_by_xml`), `src/invoicebot/app.py` (build the adapter only when the
 token is there), `tests/integration/test_pipeline_validate.py`.
 
-Order: the reading is complete and `review_fields` is not empty; take one quota unit in its own transaction; call with
-no connection held; on true, save the confirmed reading in the transaction that moves the invoice on.
+Order: the reading is complete and the issuer is not us; take one quota unit in its own transaction; call with no
+connection held; on true with doubtful fields, save the confirmed reading in the transaction that moves the invoice on.
 
-Cases: a clear reading makes no call; doubtful and found has no buttons; doubtful and not found keeps them; quota out
-makes no call and keeps them; no token makes no call.
+| Case                              | Expected                          |
+| --------------------------------- | --------------------------------- |
+| clear reading, found              | one call, filed as today          |
+| clear reading, not found          | one call, filed as today          |
+| doubtful, found                   | one call, no buttons              |
+| doubtful, not found               | one call, buttons stay            |
+| clear reading, quota out          | no call, filed as today           |
+| doubtful, quota out               | no call, buttons stay             |
+| issuer is `owner.ruc`             | no call, no quota taken           |
+| issuer is `work.ruc`              | no call, no quota taken           |
+| no token                          | no call, no quota taken           |
+| flow B receipt (buyer `work.ruc`) | one call                          |
+| reading not complete              | no call, no quota taken, as today |
 
 Test: `uv run pytest -q tests/integration/test_pipeline_validate.py`
 
 ## Step 5: docs and turn-on `[inline: owner-facing steps]`
 
-Files: `docs/platform-map.md` (the new outbound call and what is sent: issuer RUC, type, series, number, date, total),
+Files: `docs/platform-map.md` (the new outbound call and what is sent: issuer RUC, type, series, number, date, total;
+in the D243 table, capture is built and mailbox filing, purchases and the ERP receipts module are not),
 `deploy/README.md` (the token is `apiperu_token` in the age store; it is already saved on the live host).
 
 Test: `uv run pytest -q tests/unit/test_docs.py`
