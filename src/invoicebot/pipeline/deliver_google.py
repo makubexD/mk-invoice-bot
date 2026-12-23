@@ -18,6 +18,7 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from invoicebot.auth.msal_cache import AuthRequired
 from invoicebot.channels.base import Button
@@ -32,7 +33,7 @@ from invoicebot.config.models import (
 from invoicebot.extract.fields import Reading
 from invoicebot.extract.ubl import parse_invoice_xml
 from invoicebot.pipeline.chat_docs import keep_documents
-from invoicebot.pipeline.deliver import TEMPLATE_INVALID
+from invoicebot.pipeline.deliver import TEMPLATE_INVALID, asked_xml_buyer
 from invoicebot.pipeline.gaps import close_if_fixed
 from invoicebot.pipeline.outgoing import Addressee, outbound, queue_outbound, safe_links
 from invoicebot.pipeline.pending_auth import GOOGLE, park_for_auth
@@ -49,7 +50,7 @@ from invoicebot.sinks.expr import render
 from invoicebot.sinks.sheet_rows import LINK_ROW, upsert_row
 from invoicebot.states import DELIVERING, DONE
 from invoicebot.store.db import Pool
-from invoicebot.store.flow_b import take_photo_paths
+from invoicebot.store.flow_b import load_flow_data, take_photo_paths
 from invoicebot.store.invoices import (
     InvoiceHead,
     get_file_path,
@@ -93,6 +94,7 @@ class _Invoice:
     head: InvoiceHead
     reading: Reading
     flow: Flow
+    flow_data: Mapping[str, Any]
     files: DriveInput
     base: dict[str, object]
     #: The completion message's line about the XML's amounts, "" when none differs (R-2.7).
@@ -122,6 +124,8 @@ def make_google_deliver_handler(context: GoogleDeliverContext) -> Handler:
         started = time.perf_counter()
         invoice = await _load(context, job)
         if invoice is None:
+            return
+        if await asked_xml_buyer(context.pool, context.cfg, invoice, invoice.files.xml):
             return
         sinks = _sinks(invoice.flow)
         try:
@@ -158,6 +162,7 @@ async def _load(context: GoogleDeliverContext, job: Job) -> _Invoice | None:
         pdf_path = await get_file_path(conn, job.invoice_id, "pdf")
         xml_path = await get_file_path(conn, job.invoice_id, "xml")
         sunat_status = await load_sunat_status(conn, job.invoice_id)
+        flow_data = await load_flow_data(conn, job.invoice_id)
     if reading is None or flow_name is None:
         raise RuntimeError(f"invoice {job.invoice_id} lacks its reading or flow")
     flow = context.cfg.flows.get(flow_name)
@@ -171,6 +176,7 @@ async def _load(context: GoogleDeliverContext, job: Job) -> _Invoice | None:
         head=head,
         reading=reading,
         flow=flow,
+        flow_data=flow_data,
         files=DriveInput(photos=photos, pdf=pdf, xml=xml),
         base=invoice_values(reading, xml_reading, sunat_status),
         xml_amounts=xml_amounts_line(reading, xml_reading),

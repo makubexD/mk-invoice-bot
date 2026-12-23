@@ -16,8 +16,10 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import MENU_MAX, Button, ButtonPress, InboundMessage
 from invoicebot.channels.buttons import button_id, command_button_id
-from invoicebot.config.models import Flow, Store
+from invoicebot.config.models import Config, Flow, Store
 from invoicebot.extract.fields import REQUIRED, Reading
+from invoicebot.extract.ubl import invoice_buyer
+from invoicebot.extract.validate import buyer_document_type
 from invoicebot.pipeline.field_ask import EDIT_ACTION, field_buttons
 from invoicebot.routing.router import RULE_ASK
 from invoicebot.rules.messages_es import (
@@ -78,6 +80,13 @@ RULE_BRAND = "BR-R09"
 RULE_OTHER_COMPANY = "BR-R11"
 RULE_TIPO = "BR-R12"
 RULE_CAP = "BR-D06"
+#: BR-F30: the stored XML names another buyer, asked at delivery (D246).
+RULE_XML_BUYER = "BR-F30"
+#: BR-F30's [Sí].
+XML_OK_ACTION = "xml_ok"
+#: The stored answers of BR-F30: the XML buyer the sender accepted, and the one asked about.
+XML_BUYER_KEY = "xml_buyer"
+XML_ASKED_KEY = "xml_asked"
 #: The stored answers of BR-D06: the total the sender accepted, and the total asked about
 #: at delivery, whose [Continuar] goes back to delivery (R-7.13).
 CAP_TOTAL_KEY = "cap_total"
@@ -219,6 +228,33 @@ def cap_question(total: Decimal | None, flow: Flow, invoice_id: int) -> tuple[st
         Button(id=button_id(invoice_id, CANCEL_ACTION), title=BUTTON_CANCEL),
     ]
     return MESSAGES[RULE_CAP].format(total=f"{total:.2f}", cap=cap), buttons
+
+
+def other_xml_buyer(cfg: Config, reading: Reading, data: bytes) -> str | None:
+    """Return the buyer the XML names when it is not the invoice's (BR-F30, D246).
+
+    A reading with no buyer is compared with our own documents. An XML naming no buyer, or a
+    placeholder of zeros and dashes, names nobody else.
+
+    Raises:
+        XmlRejected: as :func:`invoice_buyer` does.
+    """
+    found = (invoice_buyer(data) or "").strip()
+    if not found.strip("0-"):
+        return None
+    buyer = reading.value("num_doc_adq")
+    expected = (buyer,) if buyer else (cfg.owner.ruc, cfg.work.ruc, cfg.owner.dni)
+    return None if found in expected else found
+
+
+def xml_buyer_question(invoice_id: int, tipo: str, buyer: str) -> tuple[str, list[Button]]:
+    """Return BR-F30's question naming the XML's ``buyer``, with [Sí] and [Cancelar] (D246)."""
+    desc = buyer_desc(tipo, buyer_document_type(buyer) or "", buyer)
+    buttons = [
+        Button(id=button_id(invoice_id, XML_OK_ACTION), title=BUTTON_YES),
+        Button(id=button_id(invoice_id, CANCEL_ACTION), title=BUTTON_CANCEL),
+    ]
+    return MESSAGES[RULE_XML_BUYER].format(buyer_desc=desc), buttons
 
 
 def invalid_question(invoice_id: int, rule_id: str) -> tuple[str, list[Button]]:

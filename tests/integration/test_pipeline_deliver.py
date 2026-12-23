@@ -8,6 +8,7 @@ real.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from dataclasses import replace
@@ -266,6 +267,23 @@ class CancellingGraphMode:
         """Cancel the invoice during the send."""
         async with self._pool.connection() as conn, conn.transaction():
             await set_state(conn, invoice_id, "CANCELLED", rule_id="BR-E05")
+
+
+def _xml_for_buyer(buyer: str) -> bytes:
+    """Return the synthetic XML naming ``buyer`` as its customer."""
+    party = (
+        "<AccountingCustomerParty><Party><PartyIdentification>"
+        f"<ID>{buyer}</ID></PartyIdentification></Party></AccountingCustomerParty>"
+    )
+    return XML_BYTES.replace(b"<TaxTotal>", party.encode() + b"<TaxTotal>")
+
+
+async def _replace_xml(pool: AsyncConnectionPool[AsyncConnection[Any]], invoice_id: int, data: bytes) -> None:
+    """Overwrite the invoice's stored XML file with ``data``."""
+    async with pool.connection() as conn:
+        path = await get_file_path(conn, invoice_id, "xml")
+    assert path is not None
+    await asyncio.to_thread(Path(path).write_bytes, data)
 
 
 def _field(value: str) -> Field:
@@ -2366,3 +2384,72 @@ async def test_review_still_holds_a_confident_mail_without_a_revisa_line(
     assert outbox[-1][1] == "BR-D19"
     assert "⚠️" not in text
     assert text.split("\n")[1].startswith("Para: ")
+
+
+@pytest.mark.parametrize(
+    ("buyer", "answers", "asked"),
+    [
+        ("20000000009", {}, True),
+        ("40000009", {}, True),
+        ("20000000009", {"xml_buyer": "20000000009"}, False),
+        ("20000000009", {"xml_buyer": "20000000008"}, True),
+        ("", {}, False),
+        ("00000000", {}, False),
+        ("-", {}, False),
+    ],
+    ids=["other_ruc", "other_dni", "accepted", "accepted_another", "ours", "zeros", "dash"],
+)
+async def test_an_xml_naming_another_buyer_asks_br_f30_before_filing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    buyer: str,
+    answers: dict[str, str],
+    asked: bool,
+) -> None:
+    """BR-F30, D246: the stored XML, however it arrived, is checked before anything is filed."""
+    profile_id = f"deliver-{uuid4().hex}"
+    cfg = _config(tmp_path, profile_id)
+    invoice_id = await _delivering_invoice(
+        db_pool,
+        tmp_path,
+        profile_id,
+        flow_data={"answers": {"cap_ok": True, "cap_total": "51.61", **answers}},
+    )
+    buyer = buyer or cfg.work.ruc
+    await _replace_xml(db_pool, invoice_id, _xml_for_buyer(buyer))
+    drive = FakeDrive()
+
+    await _handler(db_pool, cfg, drive, tmp_path)(_job(invoice_id))
+
+    async with db_pool.connection() as conn:
+        state = await _invoice_state(conn, invoice_id)
+        outbox = await _outbox(conn, profile_id)
+    assert (state == ("CONFIRMING", "BR-F30")) is asked
+    assert (drive.uploads == {}) is asked
+    if asked:
+        [(text, rule_id, buttons)] = outbox
+        assert rule_id == "BR-F30"
+        assert buyer in text
+        assert [button["title"] for button in buttons] == ["Sí", "Cancelar"]
+
+
+async def test_an_xml_naming_the_invoices_buyer_is_filed(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F30: the XML's buyer is compared with the invoice's own, whoever it is."""
+    profile_id = f"deliver-{uuid4().hex}"
+    cfg = _config(tmp_path, profile_id)
+    invoice_id = await _delivering_invoice(db_pool, tmp_path, profile_id)
+    await _replace_xml(db_pool, invoice_id, _xml_for_buyer("20000000009"))
+    async with db_pool.connection() as conn, conn.transaction():
+        reading = _reading()
+        fields = {**reading.fields, "num_doc_adq": _field("20000000009")}
+        await save_reading(conn, invoice_id, replace(reading, fields=fields))
+    drive = FakeDrive()
+
+    await _handler(db_pool, cfg, drive, tmp_path)(_job(invoice_id))
+
+    async with db_pool.connection() as conn:
+        state = await _invoice_state(conn, invoice_id)
+    assert state[0] != "CONFIRMING"
+    assert drive.uploads != {}

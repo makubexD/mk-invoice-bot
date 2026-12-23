@@ -40,7 +40,7 @@ from invoicebot.config.models import (
 )
 from invoicebot.extract.confirm import confirmed_by_xml, confirmed_names
 from invoicebot.extract.fields import Reading
-from invoicebot.extract.ubl import parse_invoice_xml
+from invoicebot.extract.ubl import XmlRejected, parse_invoice_xml
 from invoicebot.fetchers.base import (
     TECHNICAL_REASONS,
     Fetcher,
@@ -86,6 +86,7 @@ from invoicebot.pipeline.questions import (
     RULE_REPROCESS,
     ask_portal_buttons,
     docs_needed_buttons,
+    other_xml_buyer,
     retry_button,
 )
 from invoicebot.pipeline.steps import DELIVER_STEP
@@ -380,7 +381,13 @@ async def _run(
         shutil.rmtree(out_dir, ignore_errors=True)
         raise
     duration_ms = int((time.perf_counter() - started) * 1000)
-    result = _without_unneeded_xml(_with_required_docs(result, inputs.flow.required_docs), inputs.flow)
+    result = await asyncio.to_thread(
+        _without_unneeded_xml,
+        _with_required_docs(result, inputs.flow.required_docs),
+        inputs.flow,
+        inputs.cfg,
+        reading,
+    )
     # An asked captcha's PNG sits in out_dir until the ask moves it, so that folder goes after the commit.
     if not result.ok and result.challenge is None:
         # R-9.2: a failed fetch, a helper killed on timeout included, leaves nothing.
@@ -662,8 +669,12 @@ async def _found_lines(
     invoice_id = inputs.job.invoice_id
     text = FOUND_LINE.format(docs_desc=docs_desc(sorted({fetched.kind for fetched in result.files})))
     xml_file = next((fetched for fetched in result.files if fetched.kind == "xml"), None)
+    data = None
     if xml_file is not None and fetcher in CONFIRMING_FETCHERS:
-        xml_reading = parse_invoice_xml(await asyncio.to_thread(xml_file.path.read_bytes))
+        data = await asyncio.to_thread(xml_file.path.read_bytes)
+    # An XML naming another buyer confirms nothing: delivery asks about it (BR-F30, D246).
+    if data is not None and other_xml_buyer(inputs.cfg, reading, data) is None:
+        xml_reading = parse_invoice_xml(data)
         confirmed = confirmed_by_xml(reading, xml_reading)
         await save_reading(conn, invoice_id, confirmed)
         today = await owner_today(conn, inputs.cfg.owner.timezone)
@@ -946,12 +957,17 @@ def _with_required_docs(result: FetchResult, required_docs: Sequence[str]) -> Fe
     return FetchResult(FetchReason.MISSING_DOCS, (), result.portal_key)
 
 
-def _without_unneeded_xml(result: FetchResult, flow: Flow) -> FetchResult:
+def _without_unneeded_xml(result: FetchResult, flow: Flow, cfg: Config, reading: Reading) -> FetchResult:
     """Drop an ``ok`` fetch's XML when the flow does not require one (D242).
 
-    It is not stored or delivered, and it no longer confirms the reading (BR-F16).
+    It is not stored or delivered, and it no longer confirms the reading (BR-F16). One that
+    names another buyer is kept, so delivery asks BR-F30 (D246).
     """
     if not result.ok or not flow.required_docs or "xml" in flow.required_docs:
+        return result
+    if any(
+        fetched.kind == "xml" and _names_another_buyer(cfg, reading, fetched.path) for fetched in result.files
+    ):
         return result
     for fetched in result.files:
         if fetched.kind == "xml":
@@ -959,6 +975,14 @@ def _without_unneeded_xml(result: FetchResult, flow: Flow) -> FetchResult:
             with contextlib.suppress(OSError):
                 fetched.path.unlink(missing_ok=True)
     return replace(result, files=tuple(fetched for fetched in result.files if fetched.kind != "xml"))
+
+
+def _names_another_buyer(cfg: Config, reading: Reading, path: Path) -> bool:
+    """Return whether the XML at ``path`` names another buyer (BR-F30); an unreadable one names none."""
+    try:
+        return other_xml_buyer(cfg, reading, path.read_bytes()) is not None
+    except (OSError, XmlRejected):
+        return False
 
 
 def _schedule_for(

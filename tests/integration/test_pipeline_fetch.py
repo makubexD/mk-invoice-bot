@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import hashlib
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
@@ -2646,3 +2647,60 @@ async def test_captcha_timeout_queues_br_f05_only(
     async with db_pool.connection() as conn:
         outbox = await _outbox(conn, profile_id)
     assert [rule_id for _text, rule_id in outbox] == ["BR-F05"]
+
+
+_OTHER_BUYER_XML = XML_BYTES.replace(
+    b"</Invoice>",
+    b"<AccountingCustomerParty><Party><PartyIdentification><ID>20000000009</ID>"
+    b"</PartyIdentification></Party></AccountingCustomerParty></Invoice>",
+)
+
+
+class OtherBuyerFetcher(FakeFetcher):
+    """An ``ok`` fetch whose XML names a buyer that is not the invoice's."""
+
+    async def fetch(self, invoice: FetchInvoice, out_dir: Path) -> FetchResult:
+        result = await super().fetch(invoice, out_dir)
+        files = tuple(
+            _written(out_dir, "xml", _OTHER_BUYER_XML) if file.kind == "xml" else file
+            for file in result.files
+        )
+        return dataclasses.replace(result, files=files)
+
+
+async def test_pdf_only_flow_keeps_an_xml_naming_another_buyer(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F30, D246: the XML stays stored so delivery can ask about its buyer."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id)
+
+    await _run(
+        db_pool,
+        OtherBuyerFetcher(FetchReason.OK),
+        invoice_id,
+        tmp_path,
+        cfg=_config(required_docs=("pdf",)),
+    )
+
+    async with db_pool.connection() as conn:
+        files = await _files(conn, invoice_id)
+    assert sorted(row[0] for row in files) == ["pdf", "xml"]
+
+
+async def test_an_xml_naming_another_buyer_confirms_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F30, BR-F16: the reading keeps its doubt; the summary still goes out."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _with_saved_summary(db_pool, profile_id, _with_ocr_serie_and_numero())
+
+    await _run(db_pool, OtherBuyerFetcher(FetchReason.OK), invoice_id, tmp_path)
+
+    async with db_pool.connection() as conn:
+        outbox = await _outbox(conn, profile_id)
+        reading = await load_reading(conn, invoice_id)
+    assert [rule_id for _text, rule_id in outbox] == [SUMMARY_RULE]
+    assert "⚠️ Revisa" in outbox[0][0]
+    assert reading is not None
+    assert reading.fields["serie"].source == "ocr"
