@@ -141,6 +141,8 @@ class _HelperResult(BaseModel):
     decoder: QrDecoder | None
     ocr: bool
     error: Literal["unreadable", "too_many_pages"] | None
+    passes: list[dict[str, Any]] = []
+    ms: int | None = None
 
 
 def make_extract_handler(
