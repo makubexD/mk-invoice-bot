@@ -40,8 +40,9 @@ logger = logging.getLogger(__name__)
 SEARCH_TOP = 25
 #: XML attachments downloaded per fetch before the fetcher gives up (S11.9).
 MAX_XML_DOWNLOADS = 5
-#: PDF attachments downloaded to look for one that names the invoice (D242).
-MAX_PDF_DOWNLOADS = 5
+#: PDF downloads tried to find one that names the invoice (D242). Each read may take the helper's whole
+#: timeout, so the count keeps the search inside the job's lease.
+MAX_PDF_DOWNLOADS = 3
 #: How far before the invoice date a message may have arrived (S11.9).
 DATE_SLACK = timedelta(days=1)
 
@@ -109,8 +110,10 @@ class EmailInboxFetcher:
         pattern = _name_pattern(invoice)
         match, reason = await self._find_xml(messages, invoice, pattern)
         if match is not None:
-            return await self._ok_result(match, pattern, out_dir)
-        pdf = await self._find_pdf(messages, invoice, pattern)
+            return await self._ok_result(match, invoice, pattern, out_dir)
+        # A mailed XML that contradicts the reading is evidence against a PDF alone.
+        mismatch = reason is FetchReason.XML_MISMATCH
+        pdf = None if mismatch else await self._find_pdf(messages, invoice, pattern)
         if pdf is not None:
             return FetchResult(FetchReason.OK, (_write("pdf", pdf, out_dir),), None)
         return _result(reason if reason is not None else FetchReason.NOT_FOUND_YET)
@@ -121,44 +124,28 @@ class EmailInboxFetcher:
         invoice: FetchInvoice,
         pattern: re.Pattern[str],
     ) -> bytes | None:
-        """Return the first matching PDF that names the invoice, when no XML is needed (R-5.2, D242)."""
-        if self._reader is None or invoice.xml_required:
-            return None
-        downloaded = 0
-        for message in messages:
-            if downloaded >= MAX_PDF_DOWNLOADS:
-                break
-            data, used = await self._pdf_in_message(message, invoice, pattern, MAX_PDF_DOWNLOADS - downloaded)
-            downloaded += used
-            if data is not None:
-                return data
-        return None
+        """Return the one PDF that names the invoice, when no XML is needed (R-5.2, D242).
 
-    async def _pdf_in_message(
-        self,
-        message: MailMessage,
-        invoice: FetchInvoice,
-        pattern: re.Pattern[str],
-        remaining: int,
-    ) -> tuple[bytes | None, int]:
-        """Try one message's PDF attachments, returning a matching PDF's bytes and downloads made."""
+        Mail is unsigned, so two different PDFs that both pass leave neither.
+        """
         reader = self._reader
-        if reader is None:
-            return None, 0
-        attachments = await self._mailbox.attachments(message.id)
-        downloaded = 0
-        for attachment in attachments:
-            if downloaded >= remaining:
-                break
-            if not _matches(attachment, ".pdf", pattern) or attachment.size > self._max_bytes.pdf:
-                continue
-            data = await _download(self._mailbox, message.id, attachment, self._max_bytes.pdf)
-            if data is None:
-                continue
-            downloaded += 1
-            if is_pdf(data) and await names_invoice(reader, data, invoice, need_issuer=True):
-                return data, downloaded
-        return None, downloaded
+        if reader is None or invoice.xml_required:
+            return None
+        found: set[bytes] = set()
+        tried = 0
+        for message in messages:
+            for attachment in await self._mailbox.attachments(message.id):
+                if tried >= MAX_PDF_DOWNLOADS:
+                    return _only(found)
+                if not _matches(attachment, ".pdf", pattern) or attachment.size > self._max_bytes.pdf:
+                    continue
+                tried += 1
+                data = await _download(self._mailbox, message.id, attachment, self._max_bytes.pdf)
+                if data is None or not is_pdf(data):
+                    continue
+                if await names_invoice(reader, data, invoice, need_issuer=True):
+                    found.add(data)
+        return _only(found)
 
     async def _find_xml(
         self,
@@ -215,18 +202,23 @@ class EmailInboxFetcher:
     async def _ok_result(
         self,
         match: _Match,
+        invoice: FetchInvoice,
         pattern: re.Pattern[str],
         out_dir: Path,
     ) -> FetchResult:
         """Write the matching XML and, when usable, the PDF beside it (R-5.6)."""
         files = [_write("xml", match.data, out_dir)]
-        pdf = await self._pdf(match, pattern)
+        pdf = await self._pdf(match, invoice, pattern)
         if pdf is not None:
             files.append(_write("pdf", pdf, out_dir))
         return FetchResult(FetchReason.OK, tuple(files), None)
 
-    async def _pdf(self, match: _Match, pattern: re.Pattern[str]) -> bytes | None:
-        """Return the PDF that belongs with the matching XML, or ``None`` (R-5.6)."""
+    async def _pdf(self, match: _Match, invoice: FetchInvoice, pattern: re.Pattern[str]) -> bytes | None:
+        """Return the PDF that belongs with the matching XML, or ``None`` (R-5.6).
+
+        Where no XML is required the XML is dropped later, so a PDF its name does not tie to the invoice
+        must name it in its own text.
+        """
         pdfs = [attachment for attachment in match.attachments if _matches(attachment, ".pdf", pattern)]
         if not pdfs:
             only = [attachment for attachment in match.attachments if _name_is_pdf(attachment)]
@@ -239,7 +231,15 @@ class EmailInboxFetcher:
         data = await _download(self._mailbox, match.message.id, attachment, self._max_bytes.pdf)
         if data is None or not is_pdf(data):
             return None
-        return data
+        reader = self._reader
+        if reader is None or invoice.xml_required or _matches(attachment, ".pdf", pattern):
+            return data
+        return data if await names_invoice(reader, data, invoice, need_issuer=True) else None
+
+
+def _only(found: set[bytes]) -> bytes | None:
+    """Return the single PDF found, or ``None`` when there is none or they differ."""
+    return next(iter(found)) if len(found) == 1 else None
 
 
 def _search_terms(invoice: FetchInvoice) -> tuple[str, ...]:
@@ -267,7 +267,7 @@ def _merge_messages(searches: list[list[MailMessage]]) -> list[MailMessage]:
 
 def _name_pattern(invoice: FetchInvoice) -> re.Pattern[str]:
     """Compile the serie-numero name match once per fetch (S11.9)."""
-    return re.compile(rf"{re.escape(invoice.serie.upper())}-0*{int(invoice.numero)}(?!\d)")
+    return re.compile(rf"(?<![A-Z0-9]){re.escape(invoice.serie.upper())}-0*{int(invoice.numero)}(?!\d)")
 
 
 def _newest_first(messages: list[MailMessage], fecha: date) -> list[MailMessage]:

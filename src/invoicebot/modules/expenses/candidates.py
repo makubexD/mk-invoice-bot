@@ -1,10 +1,12 @@
 """The invoices that may be the one an expense lacks, from capture and from the mailbox (R-G20).
 
-Only a candidate with a total can be filed without a person: capture's, or a mailbox PDF paired with its XML.
+Only a candidate with a total can be filed without a person: capture's, or a mailbox PDF paired with its XML
+or, from a known vendor, read whole (D242).
 """
 
 from __future__ import annotations
 
+import asyncio
 import re
 import unicodedata
 from collections.abc import Iterable, Sequence
@@ -208,10 +210,12 @@ async def first_pdf(
         named = reading.doc_from_text(text)
     xml = _xml_of(None if named is None else named[1], xmls, only_pair=len(pdfs) == 1 and len(xmls) == 1)
     if xml is None:
-        if company is None:
+        # An XML that disagrees, or no vendor RUC to compare, leaves the PDF to a person.
+        if company is None or ruc is None or xmls:
             return None
         text = (await _read(reader, pdfs[0])).text if text is None else text
-        return _from_text(pdfs[0], text, company, ruc)
+        # A crafted text can make the reading slow, so it runs off the event loop.
+        return await asyncio.to_thread(_from_text, pdfs[0], text, company, ruc)
     issuer = ruc or xml.issuer
     return None if issuer is None else _from_xml(pdfs[0], xml, issuer)
 

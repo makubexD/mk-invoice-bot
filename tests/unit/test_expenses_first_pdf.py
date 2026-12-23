@@ -151,3 +151,11 @@ async def test_mailed_pdf_with_no_xml_and_no_company_has_no_total() -> None:
     assert [(m.candidate.doc, m.candidate.total, m.candidate.mailed) for m in found] == [
         ("F001-123", None, True)
     ]
+
+
+async def test_first_pdf_pdf_only_of_a_vendor_without_a_ruc_is_none() -> None:
+    """R-G20: with no vendor RUC to compare, a PDF with no XML is left to a person."""
+    pdf = MediaFile(b"%PDF-1.4 synthetic", "application/pdf", "F001-123.pdf")
+    reader = FakeReader({"F001-123.pdf": _pdf_text()})
+
+    assert await candidates.first_pdf([pdf], reader, ruc=None, company=_company()) is None

@@ -43,10 +43,10 @@ def _invoice(serie: str = "F001", numero: str = "123") -> FetchInvoice:
 @pytest.mark.parametrize(
     "text",
     [
-        "Factura Electronica F001-123",
-        "Factura Electronica F001-00000123",
-        "Factura F001 - 123",
-        "Factura f001-123",
+        "Factura Electronica F001-123 S/ 118.50",
+        "Factura Electronica F001-00000123 S/ 118.50",
+        "Factura F001 - 123 S/ 118.50",
+        "Factura f001-123 S/ 118.50",
     ],
 )
 async def test_pdf_naming_the_invoice_matches(text: str) -> None:
@@ -70,7 +70,7 @@ async def test_pdf_with_another_serie_does_not_match(text: str) -> None:
 @pytest.mark.asyncio
 async def test_need_issuer_with_ruc_present_matches() -> None:
     """R-5.1: with need_issuer, the text holding the RUC is True."""
-    text = f"F001-123 RUC {SYNTHETIC_RUC}"
+    text = f"F001-123 RUC {SYNTHETIC_RUC} TOTAL 118.50"
     assert await names_invoice(FakeReader(text), PDF, _invoice(), need_issuer=True) is True
 
 
@@ -83,7 +83,7 @@ async def test_need_issuer_without_ruc_is_false() -> None:
 @pytest.mark.asyncio
 async def test_no_need_issuer_without_ruc_matches() -> None:
     """R-5.1: without need_issuer, the text lacking the RUC is True."""
-    assert await names_invoice(FakeReader("F001-123"), PDF, _invoice(), need_issuer=False) is True
+    assert await names_invoice(FakeReader("F001-123 118.50"), PDF, _invoice(), need_issuer=False) is True
 
 
 @pytest.mark.asyncio
@@ -98,3 +98,27 @@ async def test_pdf_is_read_as_pdf() -> None:
     reader = FakeReader("F001-123")
     await names_invoice(reader, PDF, _invoice(), need_issuer=False)
     assert [(file.data, file.mime) for file in reader.files] == [(PDF, "application/pdf")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text",
+    [
+        "FACTURA F001-123 TOTAL 999.00",
+        "FACTURA F001-123 TOTAL 1118.50",
+        "FACTURA F001-123",
+        "NOTA DE CREDITO ELECTRONICA\nModifica la factura F001-123 TOTAL 118.50",
+        "NOTA DE DÉBITO F001-123 TOTAL 118.50",
+        "GUÍA DE REMISIÓN REMITENTE\nDoc. relacionado F001-123 118.50",
+    ],
+)
+async def test_pdf_without_the_total_or_citing_the_invoice_does_not_match(text: str) -> None:
+    """R-5.6: another total, a credit or debit note, or a guia is not the invoice."""
+    assert await names_invoice(FakeReader(text), PDF, _invoice(), need_issuer=False) is False
+
+
+@pytest.mark.asyncio
+async def test_invoice_that_cites_its_guia_matches() -> None:
+    """R-5.6: a factura that mentions a guia below its title is still the invoice."""
+    text = "FACTURA ELECTRONICA F001-123\nGuia de remision: T001-5\nTOTAL 118.50"
+    assert await names_invoice(FakeReader(text), PDF, _invoice(), need_issuer=False) is True

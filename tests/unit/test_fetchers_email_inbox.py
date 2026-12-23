@@ -464,7 +464,7 @@ async def test_fetch_pdf_only_with_serie_numero_and_ruc_is_ok(tmp_path: Path) ->
     message = _message("M1", datetime(2026, 11, 13, 10, 0, tzinfo=UTC))
     attachment = _attachment("A1", "F001-123.pdf", len(PDF))
     mailbox = FakeMailbox([message], {"M1": [attachment]}, {"A1": PDF})
-    reader = FakeReader(f"Factura Electronica F001-123 RUC {SYNTHETIC_RUC}")
+    reader = FakeReader(f"Factura Electronica F001-123 RUC {SYNTHETIC_RUC} 118.50")
 
     result = await EmailInboxFetcher(mailbox, MEDIA_MAX_BYTES, reader).fetch(
         replace(_invoice(), xml_required=False), tmp_path
@@ -483,7 +483,7 @@ async def test_fetch_pdf_only_without_the_ruc_is_not_found_yet(tmp_path: Path) -
     message = _message("M1", datetime(2026, 11, 13, 10, 0, tzinfo=UTC))
     attachment = _attachment("A1", "F001-123.pdf", len(PDF))
     mailbox = FakeMailbox([message], {"M1": [attachment]}, {"A1": PDF})
-    reader = FakeReader("Factura Electronica F001-123")
+    reader = FakeReader("Factura Electronica F001-123 118.50")
 
     result = await EmailInboxFetcher(mailbox, MEDIA_MAX_BYTES, reader).fetch(
         replace(_invoice(), xml_required=False), tmp_path
@@ -520,10 +520,81 @@ async def test_fetch_pdf_only_with_xml_required_is_not_found_yet(tmp_path: Path)
     message = _message("M1", datetime(2026, 11, 13, 10, 0, tzinfo=UTC))
     attachment = _attachment("A1", "F001-123.pdf", len(PDF))
     mailbox = FakeMailbox([message], {"M1": [attachment]}, {"A1": PDF})
-    reader = FakeReader(f"Factura Electronica F001-123 RUC {SYNTHETIC_RUC}")
+    reader = FakeReader(f"Factura Electronica F001-123 RUC {SYNTHETIC_RUC} 118.50")
 
     result = await EmailInboxFetcher(mailbox, MEDIA_MAX_BYTES, reader).fetch(_invoice(), tmp_path)
 
     assert result.reason is FetchReason.NOT_FOUND_YET
     assert result.files == ()
     assert reader.files == []
+
+
+def _pdfs_in_two_mails(first: bytes, second: bytes) -> FakeMailbox:
+    """Return a mailbox with one F001-123 PDF in each of two mails, the second one newer."""
+    older = _message("M1", datetime(2026, 11, 13, 10, 0, tzinfo=UTC))
+    newer = _message("M2", datetime(2026, 11, 20, 10, 0, tzinfo=UTC))
+    attachments = {
+        "M1": [_attachment("A1", "F001-123.pdf", len(first))],
+        "M2": [_attachment("A2", "F001-123.pdf", len(second))],
+    }
+    return FakeMailbox([older, newer], attachments, {"A1": first, "A2": second})
+
+
+@pytest.mark.parametrize(
+    ("second", "reason"), [(PDF, FetchReason.OK), (PDF + b" x", FetchReason.NOT_FOUND_YET)]
+)
+async def test_fetch_takes_a_mailed_pdf_only_when_the_passing_ones_agree(
+    tmp_path: Path, second: bytes, reason: FetchReason
+) -> None:
+    """R-5.6: the same PDF twice is ok; two different PDFs that both pass leave neither."""
+    reader = FakeReader(f"Factura F001-123 RUC {SYNTHETIC_RUC} 118.50")
+    fetcher = EmailInboxFetcher(_pdfs_in_two_mails(PDF, second), MEDIA_MAX_BYTES, reader)
+
+    result = await fetcher.fetch(replace(_invoice(), xml_required=False), tmp_path)
+
+    assert result.reason is reason
+
+
+async def test_fetch_stops_after_three_pdf_downloads(tmp_path: Path) -> None:
+    """R-5.2: the PDF search is bounded, a download over the cap included."""
+    messages = [_message(f"M{i}", datetime(2026, 11, 13, 10, i, tzinfo=UTC)) for i in range(6)]
+    attachments = {m.id: [_attachment(f"A{m.id}", "F001-123.pdf", len(PDF))] for m in messages}
+    files = {f"A{m.id}": PDF + b" " * MEDIA_MAX_BYTES.pdf for m in messages}
+    mailbox = FakeMailbox(messages, attachments, files)
+
+    result = await EmailInboxFetcher(mailbox, MEDIA_MAX_BYTES, FakeReader("")).fetch(
+        replace(_invoice(), xml_required=False), tmp_path
+    )
+
+    assert result.reason is FetchReason.NOT_FOUND_YET
+    assert len(mailbox.downloaded) == 3
+
+
+async def test_fetch_takes_no_pdf_alone_beside_a_contradicting_xml(tmp_path: Path) -> None:
+    """R-5.6: a mailed XML that contradicts the invoice rules out a PDF alone."""
+    xml = _xml("999")
+    message = _message("M1", datetime(2026, 11, 13, 10, 0, tzinfo=UTC))
+    attachments = [_attachment("A1", "F001-123.xml", len(xml)), _attachment("A2", "F001-123.pdf", len(PDF))]
+    mailbox = FakeMailbox([message], {"M1": attachments}, {"A1": xml, "A2": PDF})
+    reader = FakeReader(f"Factura F001-123 RUC {SYNTHETIC_RUC} 118.50")
+
+    result = await EmailInboxFetcher(mailbox, MEDIA_MAX_BYTES, reader).fetch(
+        replace(_invoice(), xml_required=False), tmp_path
+    )
+
+    assert result.reason is FetchReason.XML_MISMATCH
+    assert result.files == ()
+
+
+async def test_fetch_drops_an_unrelated_lone_pdf_when_the_xml_will_not_be_kept(tmp_path: Path) -> None:
+    """R-5.6: beside a matching XML, a PDF neither named nor reading as the invoice is left out."""
+    xml = _xml()
+    message = _message("M1", datetime(2026, 11, 13, 10, 0, tzinfo=UTC))
+    attachments = [_attachment("A1", "F001-123.xml", len(xml)), _attachment("A2", "terms.pdf", len(PDF))]
+    mailbox = FakeMailbox([message], {"M1": attachments}, {"A1": xml, "A2": PDF})
+
+    result = await EmailInboxFetcher(mailbox, MEDIA_MAX_BYTES, FakeReader("conditions")).fetch(
+        replace(_invoice(), xml_required=False), tmp_path
+    )
+
+    assert [file.kind for file in result.files] == ["xml"]

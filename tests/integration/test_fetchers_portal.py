@@ -368,7 +368,7 @@ async def test_fetch_pdf_only_is_missing_docs_and_removes_the_pdf(tmp_path: Path
 async def test_fetch_pdf_only_naming_invoice_without_xml_required_is_ok(tmp_path: Path) -> None:
     """R-5.6: with XML not required, a PDF whose text names the invoice is ok with one pdf file."""
     out_dir = tmp_path / OUT_DIR_NAME
-    reader = _FakeReader(f"{SERIE}-{NUMERO}")
+    reader = _FakeReader(f"{SERIE}-{NUMERO} {TOTAL}")
 
     result = await _pdf_fetcher(tmp_path, "pdf_only", reader).fetch(_invoice(xml_required=False), out_dir)
 
@@ -386,7 +386,7 @@ async def test_fetch_pdf_only_naming_invoice_without_xml_required_is_ok(tmp_path
 async def test_fetch_pdf_only_naming_another_invoice_is_missing_docs(tmp_path: Path) -> None:
     """R-5.6: with XML not required, a PDF naming another invoice is missing_docs and removed."""
     out_dir = tmp_path / OUT_DIR_NAME
-    reader = _FakeReader(f"{SERIE}-{OTHER_NUMERO}")
+    reader = _FakeReader(f"{SERIE}-{OTHER_NUMERO} {TOTAL}")
 
     result = await _pdf_fetcher(tmp_path, "pdf_only", reader).fetch(_invoice(xml_required=False), out_dir)
 
