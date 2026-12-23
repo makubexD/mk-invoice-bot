@@ -437,6 +437,19 @@ async def test_boleta_to_work_ruc_is_cancelled(db_pool: AsyncConnectionPool[Asyn
     ]
 
 
+@pytest.mark.parametrize("number", ["00000000000", "0"])
+async def test_a_placeholder_buyer_is_not_another_company(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], number: str
+) -> None:
+    """BR-R11, D246: a buyer of zeros names nobody, so the flow menu is offered."""
+    reading = _reading(await _today(db_pool), buyer=number, buyer_type="0", tipo=BOLETA)
+    _, profile_id, invoice_id = await _asked(db_pool, reading)
+
+    row, _ = await _sent(db_pool, profile_id, invoice_id)
+
+    assert row[1] != "BR-R11"
+
+
 @pytest.mark.parametrize("buyer_type", ["6", "0"])
 async def test_another_companys_receipt_gets_no_flow_menu(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], buyer_type: str

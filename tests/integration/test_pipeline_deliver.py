@@ -2448,8 +2448,12 @@ async def test_br_f30_is_asked_past_a_claim_and_for_a_dropped_xml(
     invoice_id = await _delivering_invoice(
         db_pool, tmp_path, profile_id, flow_data={**flow_data, "answers": answers}
     )
-    buyer = "20000000009" if "seq" in flow_data else cfg.work.ruc
-    await _replace_xml(db_pool, invoice_id, _xml_for_buyer(buyer))
+    buyer = "20000000009"
+    if "seq" in flow_data:
+        await _replace_xml(db_pool, invoice_id, _xml_for_buyer(buyer))
+    else:
+        async with db_pool.connection() as conn, conn.transaction():
+            await conn.execute("DELETE FROM files WHERE invoice_id = %s AND kind = 'xml'", (invoice_id,))
     drive = FakeDrive()
 
     await _handler(db_pool, cfg, drive, tmp_path)(_job(invoice_id))

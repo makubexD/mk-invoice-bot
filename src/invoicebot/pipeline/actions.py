@@ -522,8 +522,9 @@ async def _xml_ok(
     reading = await load_reading(conn, invoice_id)
     if reading is None:
         raise RuntimeError(f"invoice {invoice_id} has no reading")
-    # The XML is there whether or not the flow requires it: it is what was asked about.
-    received = ["xml", *(kind for kind in required if kind not in missing and kind != "xml")]
+    # A stored XML is listed even when the flow does not require it.
+    stored_xml = [] if await missing_docs(conn, invoice_id, ["xml"]) else ["xml"]
+    received = [*stored_xml, *(kind for kind in required if kind not in missing and kind != "xml")]
     text = MESSAGES[RULE_MISSING_DOCS].format(
         received_desc=docs_desc(received),
         missing_desc=docs_desc(missing),

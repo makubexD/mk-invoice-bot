@@ -87,7 +87,8 @@ RULE_CAP = "BR-D06"
 RULE_XML_BUYER = "BR-F30"
 #: BR-F30's [Sí].
 XML_OK_ACTION = "xml_ok"
-#: The stored answers of BR-F30: the XML buyer the sender accepted, and the one asked about.
+#: Answer keys for BR-F30 (D246): the XML buyer the sender accepted, and the buyer of an XML
+#: the fetch dropped for want of the PDF.
 XML_BUYER_KEY = "xml_buyer"
 XML_SEEN_KEY = "xml_seen"
 #: The stored answers of BR-D06: the total the sender accepted, and the total asked about
@@ -245,9 +246,14 @@ def other_xml_buyer(cfg: Config, reading: Reading, data: bytes) -> str | None:
     return other_buyer(cfg, reading, replace_unsafe_chars(invoice_buyer(data) or "").strip())
 
 
+def names_nobody(number: str) -> bool:
+    """Return whether a buyer number is empty or a placeholder of zeros and dashes."""
+    return not number.strip("0-")
+
+
 def other_buyer(cfg: Config, reading: Reading, found: str) -> str | None:
     """Return ``found``, a buyer a document names, when it is not the invoice's (BR-F30)."""
-    if not found.strip("0-"):
+    if names_nobody(found):
         return None
     buyer = reading.value("num_doc_adq")
     expected = (buyer,) if buyer else (cfg.owner.ruc, cfg.work.ruc, cfg.owner.dni)

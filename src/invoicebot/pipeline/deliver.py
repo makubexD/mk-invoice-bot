@@ -372,7 +372,7 @@ async def asked_xml_buyer(pool: Pool, cfg: Config, invoice: _XmlChecked, xml: by
     stored = invoice.flow_data.get("answers")
     answers: Mapping[str, Any] = stored if isinstance(stored, dict) else {}
     buyer = None if xml is None else other_xml_buyer(cfg, invoice.reading, xml)
-    if buyer is None:
+    if xml is None:
         buyer = other_buyer(cfg, invoice.reading, str(answers.get(XML_SEEN_KEY, "")))
     if buyer is None or answers.get(XML_BUYER_KEY) == buyer:
         return False

@@ -16,7 +16,7 @@ from psycopg_pool import AsyncConnectionPool
 from invoicebot.channels.base import InboundMessage
 from invoicebot.channels.buttons import button_id
 from invoicebot.config.loader import load_config
-from invoicebot.config.models import MediaMaxBytes
+from invoicebot.config.models import Flow, MediaMaxBytes
 from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Reading
 from invoicebot.net.guard import Resolver
 from invoicebot.pipeline.actions import (
@@ -42,7 +42,7 @@ from invoicebot.pipeline.field_ask import (
 )
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import IntakeRoles, handle_inbound
-from invoicebot.pipeline.intake_config import field_ask_setup
+from invoicebot.pipeline.intake_config import field_ask_setup, intake_settings
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.questions import CANCEL_ACTION, LATER_ACTION, unreadable_buttons
 from invoicebot.pipeline.summary import review_fields
@@ -3300,6 +3300,33 @@ async def test_xml_ok_delivers_once_and_stores_the_buyer(
         assert await _jobs(conn, invoice_id) == ["deliver"]
         answers = (await load_flow_data(conn, invoice_id))["answers"]
     assert answers == {"xml_buyer": XML_BUYER}
+
+
+async def test_xml_ok_follows_the_documents_the_owner_chose(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-F30, Q48: [Sí] delivers an XML-only invoice when the owner's choice asks only for XML."""
+
+    async def xml_only(_conn: AsyncConnection[Any], _name: str, flow: Flow) -> Flow:
+        return flow.model_copy(update={"required_docs": ["xml"]})
+
+    profile_id = _profile()
+    invoice_id = await _xml_parked(db_pool, profile_id)
+    async with db_pool.connection() as conn, conn.transaction():
+        await conn.execute("DELETE FROM files WHERE invoice_id = %s AND kind = 'pdf'", (invoice_id,))
+    settings = intake_settings(load_config(EXAMPLE_CONFIG), xml_only)
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            _press(invoice_id, "xml_ok", profile_id, 0, 1),
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+            roles=settings.roles,
+        )
+
+    async with db_pool.connection() as conn:
+        assert await _invoice_row(conn, invoice_id) == (DELIVERING, "BR-F30")
 
 
 async def test_xml_ok_from_an_older_question_is_stale(

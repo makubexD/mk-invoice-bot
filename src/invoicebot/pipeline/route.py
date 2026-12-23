@@ -60,6 +60,7 @@ from invoicebot.pipeline.questions import (
     cap_question,
     confirm_buttons,
     flow_question,
+    names_nobody,
     next_menu,
     other_company_question,
     tipo_question,
@@ -385,7 +386,7 @@ def _other_company(reading: Reading, cfg: Config) -> bool:
     with them, since a QR's type is only its raw character, unless it names a foreign ID.
     """
     number = reading.value("num_doc_adq")
-    if number is None or number in (cfg.owner.ruc, cfg.work.ruc):
+    if number is None or names_nobody(number) or number in (cfg.owner.ruc, cfg.work.ruc):
         return False
     typed = reading.value("tipo_doc_adq")
     if typed == RUC_DOCUMENT_TYPE:
