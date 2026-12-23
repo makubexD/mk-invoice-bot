@@ -1,5 +1,8 @@
 # The 35 mails with a PDF and no XML: which route? (decision page, 2026-12-22)
 
+**Closed (D242).** The owner ruled that XML is never needed or asked for outside flow B, so option A and its message
+are void. Mailbox filing now reads a PDF with no XML (`docs/mailbox-filing.md`). The rest is kept as history.
+
 Nothing here is built, and nothing has been written to Drive, the sheet or the book. The counts come from the read-only
 mail dry run summarised in `docs/live-filing-first-batch-1221.md`. No sender names, RUCs, amounts or mail content from
 the live mailbox appear on this page; every example below is invented.

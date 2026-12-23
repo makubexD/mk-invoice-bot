@@ -157,6 +157,22 @@ def test_platform_map_names_every_flow() -> None:
     assert not missing, f"flows missing from platform-map.md: {missing}"
 
 
+def test_platform_map_states_every_flows_required_docs() -> None:
+    """D161 each flow's row in the platform map states the ``required_docs`` of ``config/example.yaml``."""
+    rows = [line for line in PLATFORM_MAP.read_text(encoding="utf-8").splitlines() if line.startswith("|")]
+    flows = yaml.safe_load(EXAMPLE_CONFIG.read_text(encoding="utf-8"))["flows"]
+
+    wrong = [
+        key
+        for key, flow in flows.items()
+        if not any(
+            f"`{key}`" in row and f"`required_docs: [{', '.join(flow['required_docs'])}]`" in row
+            for row in rows
+        )
+    ]
+    assert not wrong, f"required_docs stale in platform-map.md: {wrong}"
+
+
 def test_platform_map_names_every_sink_kind() -> None:
     """D161 the platform map names every sink kind of the sink discriminated union."""
     text = PLATFORM_MAP.read_text(encoding="utf-8")
