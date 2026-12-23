@@ -3,9 +3,11 @@
 Closes the wrong-value and wrong-flow holes listed in `docs/plan-receipt-reading.md`. Each step leaves a test that
 holds or flags its hole. No migration: readings and answers are JSON.
 
-Assumed here, change before `/next` if wrong:
+Decided by the owner, 2026-12-23:
 
-- "Our own company" as issuer means either own RUC (`owner.ruc`, `work.ruc`), as the roadmap says.
+- Only `owner.ruc` is our own company. `work.ruc` is the employer's, in whose name the owner never issues anything:
+  BR-E12 does not cover it, and a reading that names it as issuer is handled as today. This narrows the roadmap's
+  "one of our RUCs".
 - Under `unmatched: reject` (receipt users), printed values are still refused without asking; inferred or doubtful ones are asked, as for everyone.
 - "No proof" means a flag, or a source in `PRINTED_SOURCES` below full confidence. A field OCR and the QR agree on is
   proven, unlike in phase 1's export.
@@ -15,7 +17,7 @@ Assumed here, change before `/next` if wrong:
 
 Files: `specs/02-requirements.md`, `specs/06-business-rules.md`, `specs/05-open-questions.md`.
 
-- D246: these decisions and the assumptions above; D199, D222 and D227 no longer swap a QR-read own issuer; D143 and
+- D246: these decisions and the assumptions above; D199, D222 and D227 no longer swap a QR-read `owner.ruc` issuer; D143 and
   R-3.2 no longer offer the flow menu for another company's receipt; D244 no longer lets code 1 clear a number conflict (`serie` and `numero` are one disagreement pair, so both stay flagged).
 - R-2.3, R-2.4, R-2.6: a repaired serie is `inferred`; amounts are confirmed only when they add up to the cent.
 - New rules, with their message texts (`tests/unit/test_rules_parity.py` matches them): BR-E12 (issued by us),
@@ -23,7 +25,6 @@ Files: `specs/02-requirements.md`, `specs/06-business-rules.md`, `specs/05-open-
 - BR-V01 gains an `Admin:` text for a receipt still not found after the last re-check. BR-R05, R07, R08: an inferred
   or doubtful buyer, or an inferred `tipo`, is asked before any refusal.
 - `config/example.yaml` uses `BR-R11` in a commented example: renumber it there.
-
 - Texts also for the buyer-only question of step 7 (no `{flow}`), and BR-F30's buttons.
 - R-4.4, D244: a lost SUNAT proof after an edit is low confidence, not `conflict`.
 
@@ -91,17 +92,17 @@ Test: `uv run pytest -q tests/unit/test_extract_confirm.py tests/integration/tes
 
 ## Step 6: Refuse a document we issued `[inline: the merge hides which source read the issuer]`
 
-Files: `src/invoicebot/extract/fields.py`, `src/invoicebot/extract/merge.py`, `src/invoicebot/pipeline/extract.py`,
+Files: `src/invoicebot/app.py`, `src/invoicebot/extract/fields.py`, `src/invoicebot/extract/merge.py`, `src/invoicebot/pipeline/extract.py`,
 `src/invoicebot/rules/catalog.py`, `src/invoicebot/rules/messages_es.py`, `tests/unit/test_extract_merge.py`,
 `tests/integration/test_pipeline_extract.py`.
 
 The merge runs in the helper process, and only the merged reading reaches `_classify`. `merge` adds a hint field with
-the QR's issuer (in `HINTS`, so it is dropped like the others). `_classify` reads it before the hints go: an issuer in
-`own_rucs`, from a QR that is not `inferred`, returns BR-E12. Add BR-E12 to the `RuleId` literal and to
+the QR's issuer (in `HINTS`, so it is dropped like the others). `_classify` reads it before the hints go: an issuer equal to `owner.ruc` (passed in beside `own_rucs`, so `src/invoicebot/app.py` changes too), from a QR that is
+not `inferred`, returns BR-E12. Add BR-E12 to the `RuleId` literal and to
 `FAILURE_STATE` as `CANCELLED`. An OCR-only own issuer is swapped as today (D199).
 
 Cases: QR own issuer with another buyer, cancelled, not swapped; QR and OCR agree on it, cancelled; QR own issuer and
-no buyer, cancelled; inferred QR, not refused; OCR only, swapped as today; QR store issuer with our buyer, unchanged;
+no buyer, cancelled; inferred QR, not refused; OCR only, swapped as today; QR store issuer with our buyer, unchanged; QR `work.ruc` issuer, not refused, as today;
 the hint is not stored.
 
 Test: `uv run pytest -q tests/unit/test_extract_merge.py tests/integration/test_pipeline_extract.py tests/unit/test_rules_parity.py`
