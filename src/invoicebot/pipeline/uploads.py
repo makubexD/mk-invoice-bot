@@ -19,7 +19,7 @@ import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from psycopg import AsyncConnection
 
@@ -44,6 +44,7 @@ from invoicebot.pipeline.handlers import (
 )
 from invoicebot.pipeline.intake import UPLOAD_KINDS
 from invoicebot.pipeline.outgoing import Addressee, queue_message
+from invoicebot.pipeline.questions import RULE_MISSING_DOCS
 from invoicebot.pipeline.steps import DELIVER_STEP
 from invoicebot.queue.jobs import Job, enqueue
 from invoicebot.queue.worker import Handler
@@ -56,16 +57,15 @@ from invoicebot.rules.messages_es import (
 from invoicebot.states import DELIVERING, MANUAL_REQUIRED
 from invoicebot.store.db import Pool
 from invoicebot.store.invoices import (
-    FileKind,
     FileRecord,
     InvoiceHead,
     StoredUpload,
     add_file,
-    get_file_path,
     list_unattached_uploads,
     load_flow,
     load_invoice_head,
     load_reading,
+    missing_docs,
     record_upload_rejection,
     set_state,
 )
@@ -80,8 +80,6 @@ RULE_XML_MISMATCH = "BR-F06"
 RULE_PDF_INVALID = "BR-D15"
 #: BR-E11's reply when an upload cannot be downloaded at all.
 RULE_DOWNLOAD_FAILED = "BR-E11"
-#: BR-D09's reply while a required document is still missing.
-RULE_MISSING_DOCS = "BR-D09"
 
 
 @dataclass(frozen=True)
@@ -339,22 +337,13 @@ async def _commit(conn: AsyncConnection[Any], inputs: _Inputs, outcome: _Outcome
         return False
     for record in outcome.kept:
         await add_file(conn, inputs.job.invoice_id, record)
-    missing = await _missing_docs(conn, inputs)
+    missing = await missing_docs(conn, inputs.job.invoice_id, inputs.flow.required_docs)
     if not missing:
         await set_state(conn, inputs.job.invoice_id, DELIVERING, expected=MANUAL_REQUIRED)
         await enqueue(conn, inputs.job.invoice_id, DELIVER_STEP)
     else:
         await _reply_missing(conn, inputs, outcome, missing, addressee)
     return True
-
-
-async def _missing_docs(conn: AsyncConnection[Any], inputs: _Inputs) -> list[str]:
-    """Return the flow's required kinds the invoice still lacks, in flow order (R-1.5)."""
-    missing: list[str] = []
-    for kind in inputs.flow.required_docs:
-        if await get_file_path(conn, inputs.job.invoice_id, cast(FileKind, kind)) is None:
-            missing.append(kind)
-    return missing
 
 
 async def _reply_missing(

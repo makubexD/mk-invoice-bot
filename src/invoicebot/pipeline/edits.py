@@ -50,7 +50,14 @@ from invoicebot.pipeline.overrides import (
     edit_target,
     without_accents,
 )
-from invoicebot.pipeline.questions import CAP_ASKED_KEY, CAP_TOTAL_KEY, unreadable_buttons
+from invoicebot.pipeline.questions import (
+    CAP_ASKED_KEY,
+    CAP_TOTAL_KEY,
+    RULE_XML_BUYER,
+    XML_ASKED_KEY,
+    XML_BUYER_KEY,
+    unreadable_buttons,
+)
 from invoicebot.pipeline.route import NATURAL_KEY_FIELDS
 from invoicebot.pipeline.unreadable import ALIASES, RULE_UNREADABLE, unreadable_text
 from invoicebot.queue import outbox
@@ -76,6 +83,7 @@ from invoicebot.store.flow_b import load_flow_data, merge_flow_data
 from invoicebot.store.invoices import (
     clear_editing,
     clear_sunat_status,
+    drop_documents,
     get_state_rule,
     get_waiting,
     load_reading,
@@ -94,14 +102,18 @@ TIPO_BY_SERIE_PREFIX: Mapping[str, str] = {"F": "01", "B": "03"}
 #: The stored routing answers (D92) each edited field invalidates: the flow, the buyer
 #: check and the cap follow the buyer, the brand the issuer and serie, the cap the total (R-3.5).
 STALE_ANSWERS: Mapping[str, frozenset[str]] = {
-    "num_doc_adq": frozenset({"flow", "buyer_ok", "cap_ok", CAP_TOTAL_KEY}),
-    "ruc_emisor": frozenset({"comercio"}),
-    "serie": frozenset({"comercio"}),
+    "num_doc_adq": frozenset({"flow", "buyer_ok", "cap_ok", CAP_TOTAL_KEY, XML_BUYER_KEY}),
+    "ruc_emisor": frozenset({"comercio", XML_BUYER_KEY}),
+    "tipo": frozenset({XML_BUYER_KEY}),
+    "serie": frozenset({"comercio", XML_BUYER_KEY}),
+    "numero": frozenset({XML_BUYER_KEY}),
     "total": frozenset({"cap_ok", CAP_TOTAL_KEY}),
 }
+#: A change to one of these means other documents, so the ones already stored are dropped (D246).
+_DOCUMENT_FIELDS: Final = frozenset({*NATURAL_KEY_FIELDS, "num_doc_adq"})
 #: [Confirmar] was said of the values as they were, and a cap question asked at delivery is
 #: left behind by the edit's new round, so any changed value drops both (D126, R-7.13).
-_STALE_ON_ANY_EDIT: Final = frozenset({"confirmed", CAP_ASKED_KEY})
+_STALE_ON_ANY_EDIT: Final = frozenset({"confirmed", CAP_ASKED_KEY, XML_ASKED_KEY})
 _DATE_PATTERN = re.compile(r"([0-9]{2})[/-]([0-9]{2})[/-]([0-9]{4})")
 #: At most 10 integer digits, since ``invoices.total`` is ``NUMERIC(12,2)`` (R-3.5).
 _TOTAL_PATTERN = re.compile(r"[0-9]{1,10}(?:[.,][0-9]{1,2})?")
@@ -324,6 +336,13 @@ async def apply_fields(
             )
         return invoice_id
     await _drop_stale_answers(conn, invoice_id, fields)
+    changed = {
+        name for name in _DOCUMENT_FIELDS & set(fields) if not _unchanged(stored, {name: fields[name]})
+    }
+    if changed:
+        # Uploads were matched against the old key, which a new buyer alone does not change.
+        uploaded = bool(changed & set(NATURAL_KEY_FIELDS))
+        await drop_documents(conn, invoice_id, uploaded=uploaded, rule_id=RULE_XML_BUYER)
     if state == EXTRACT_FAILED and (problem := _still_failed(invoice_id, reading)):
         # The pin stays: the reply asks for more fields of this same invoice (D90).
         rule_id, text = problem

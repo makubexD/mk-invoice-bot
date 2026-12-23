@@ -76,12 +76,17 @@ from invoicebot.pipeline.questions import (
     RULE_BUYER,
     RULE_CAP,
     RULE_CONFIRM,
+    RULE_MISSING_DOCS,
     RULE_OTHER_COMPANY,
     RULE_TIPO,
+    RULE_XML_BUYER,
     SEND_PDF_ACTION,
     STATUS_ACTION,
     TEACH_PORTAL_ACTION,
     WAIT_MAIL_ACTION,
+    XML_ASKED_KEY,
+    XML_BUYER_KEY,
+    XML_OK_ACTION,
     YES_ACTION,
     Action,
     next_menu,
@@ -112,6 +117,7 @@ from invoicebot.rules.messages_es import (
     BUTTON_VIA_LAPTOP,
     CANCELLED_BY_USER,
     MESSAGES,
+    docs_desc,
 )
 from invoicebot.states import (
     ALL_STATES,
@@ -125,6 +131,7 @@ from invoicebot.states import (
     EDITABLE,
     EXTRACT_FAILED,
     FETCHING_DOCS,
+    MANUAL_REQUIRED,
     PENDING_USER,
     ROUTING,
     TERMINAL,
@@ -150,6 +157,7 @@ from invoicebot.store.invoices import (
     load_invoice_head,
     load_reading,
     mark_editing,
+    missing_docs,
     save_reading,
     set_state,
     start_fetch_round,
@@ -191,6 +199,7 @@ VALID_STATES: Mapping[str, frozenset[str]] = {
     BRAND_ACTION: frozenset({CONFIRMING}),
     CONTINUE_ACTION: frozenset({CONFIRMING}),
     CONFIRM_ACTION: frozenset({CONFIRMING}),
+    XML_OK_ACTION: frozenset({CONFIRMING}),
     CANCEL_ACTION: CANCELLABLE,
     # A parked invoice resumes to the state it waited in instead of answering here (D94).
     EDIT_ACTION: EDITABLE - frozenset({PENDING_USER}),
@@ -228,6 +237,7 @@ ASKED_RULES: Mapping[str, frozenset[str]] = {
     FIX_BUYER_ACTION: frozenset({RULE_OTHER_COMPANY}),
     BRAND_ACTION: frozenset({RULE_BRAND}),
     CONTINUE_ACTION: frozenset({RULE_CAP}),
+    XML_OK_ACTION: frozenset({RULE_XML_BUYER}),
     CONFIRM_ACTION: frozenset({RULE_BAD_DATE, RULE_CONFIRM}),
     # The questions whose message carries an [Editar] button: BR-E01's (D188), the
     # BR-E03 date check's and the confirmation's (D126).
@@ -298,6 +308,7 @@ async def handle_press(
         VALUE_ACTION: partial(_value, answer_field=answer_field),
         INVALID_OK_ACTION: partial(_invalid_ok, progress_after_s=progress_after_s),
         FIX_BUYER_ACTION: partial(_fix_buyer, field_ask=field_ask),
+        XML_OK_ACTION: partial(_xml_ok, field_ask=field_ask),
     }
     photo_paths = await actions[resolved.action](conn, resolved.invoice_id, msg, resolved, laptop_flows)
     return PressResult(invoice_id=resolved.invoice_id, photo_paths=photo_paths)
@@ -469,6 +480,51 @@ async def _continue(
     await merge_flow_data(conn, invoice_id, {"answers": answers})
     await set_state(conn, invoice_id, DELIVERING, rule_id=RULE_CAP, expected=CONFIRMING)
     await enqueue(conn, invoice_id, DELIVER_STEP)
+    return ()
+
+
+async def _xml_ok(
+    conn: AsyncConnection[Any],
+    invoice_id: int,
+    msg: InboundMessage,
+    _press: ButtonPress,
+    _laptop_flows: frozenset[str],
+    *,
+    field_ask: FieldAskSetup | None,
+) -> tuple[Path, ...]:
+    """Accept the buyer the XML names and go back to delivery, with no second fetch (BR-F30, D246).
+
+    The buyer itself is stored, so a later XML naming another one is asked about again. An
+    invoice still missing a required document waits for it instead, and is told so (BR-D09).
+    """
+    if not await _still_asks(conn, invoice_id, msg, ASKED_RULES[XML_OK_ACTION]):
+        return ()
+    stored = (await load_flow_data(conn, invoice_id)).get("answers")
+    answers: dict[str, Any] = dict(stored) if isinstance(stored, dict) else {}
+    asked = answers.pop(XML_ASKED_KEY, None)
+    flow_name = await load_flow(conn, invoice_id)
+    if asked is None or flow_name is None or field_ask is None:
+        raise RuntimeError(f"invoice {invoice_id} cannot answer BR-F30: no asked buyer, flow or config")
+    await merge_flow_data(conn, invoice_id, {"answers": {**answers, XML_BUYER_KEY: asked}})
+    required = field_ask.flows[flow_name].required_docs
+    missing = await missing_docs(conn, invoice_id, required)
+    if not missing:
+        await set_state(conn, invoice_id, DELIVERING, rule_id=RULE_XML_BUYER, expected=CONFIRMING)
+        await enqueue(conn, invoice_id, DELIVER_STEP)
+        return ()
+    await set_state(conn, invoice_id, MANUAL_REQUIRED, rule_id=RULE_MISSING_DOCS, expected=CONFIRMING)
+    reading = await load_reading(conn, invoice_id)
+    if reading is None:
+        raise RuntimeError(f"invoice {invoice_id} has no reading")
+    # The XML is there whether or not the flow requires it: it is what was asked about.
+    received = ["xml", *(kind for kind in required if kind not in missing and kind != "xml")]
+    text = MESSAGES[RULE_MISSING_DOCS].format(
+        received_desc=docs_desc(received),
+        missing_desc=docs_desc(missing),
+        serie=reading.value("serie"),
+        numero=reading.value("numero"),
+    )
+    await _reply(conn, msg, invoice_id, RULE_MISSING_DOCS, text)
     return ()
 
 

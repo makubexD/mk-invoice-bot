@@ -1108,6 +1108,39 @@ async def get_file_path(conn: AsyncConnection[Any], invoice_id: int, kind: FileK
     return str(row[0])
 
 
+async def missing_docs(conn: AsyncConnection[Any], invoice_id: int, required: Sequence[str]) -> list[str]:
+    """Return the required kinds the invoice still lacks, in the order given (R-1.5)."""
+    return [kind for kind in required if await get_file_path(conn, invoice_id, cast(FileKind, kind)) is None]
+
+
+async def drop_documents(
+    conn: AsyncConnection[Any], invoice_id: int, *, uploaded: bool, rule_id: str
+) -> None:
+    """Delete the rows of the PDFs and XMLs fetched for the invoice (R-3.5, D246); does not commit.
+
+    With ``uploaded``, the documents the sender uploaded after the invoice arrived go too, and
+    each is recorded as rejected under ``rule_id`` so no later upload run stores it again. The
+    file the invoice arrived as and its photos stay.
+    """
+    # shortcut: the files stay on disk until housekeeping removes the invoice's folder.
+    cur = await conn.execute(
+        """
+        DELETE FROM files
+        WHERE invoice_id = %(id)s
+          AND kind IN ('pdf', 'xml')
+          AND (
+              remote_ref IS NULL
+              OR (%(uploaded)s AND id > (SELECT min(id) FROM files WHERE invoice_id = %(id)s))
+          )
+        RETURNING remote_ref
+        """,
+        {"id": invoice_id, "uploaded": uploaded},
+    )
+    for (media_ref,) in await cur.fetchall():
+        if media_ref is not None:
+            await record_upload_rejection(conn, invoice_id, str(media_ref), rule_id)
+
+
 async def photo_paths(conn: AsyncConnection[Any], invoice_id: int) -> list[Path]:
     """Return the local paths of the invoice's photos, oldest first; does not commit (R-9.7).
 

@@ -79,6 +79,8 @@ RULE_BUYER = "BR-R04"
 RULE_BRAND = "BR-R09"
 RULE_OTHER_COMPANY = "BR-R11"
 RULE_TIPO = "BR-R12"
+#: BR-D09: the documents the invoice still lacks.
+RULE_MISSING_DOCS = "BR-D09"
 RULE_CAP = "BR-D06"
 #: BR-F30: the stored XML names another buyer, asked at delivery (D246).
 RULE_XML_BUYER = "BR-F30"
