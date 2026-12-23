@@ -17,6 +17,13 @@ _RUC: Final = re.compile(r"(?<!\d)(?:10|15|17|20)\d{9}(?!\d)")
 _SPLIT_RUC: Final = re.compile(r"(?<![\d.])(?=(\d(?:[ .\-]?\d){10}(?!\d)(?!\.\d)))")
 #: A guía's series and number: ``EG01-0000123`` reads as ``EG01-123``.
 _GUIA_NUMBER: Final = re.compile(r"\b(E[GV]\d{2}|[TV]\d{3})\s*-\s*(\d{1,8})\b")
+#: A series line alone followed by a digits-only line: joined into ``SERIES-NUMBER`` (R-9.16).
+_SPLIT_NUMBER: Final = re.compile(
+    r"^[ \t]*([FBE](?=[A-Z0-9]{0,2}[0-9])[A-Z0-9]{3})[ \t]*\n"
+    r"(?:[ \t]*\n)*"
+    r"[ \t]*(?:[-‐‑–—−]\s*|N[°º]\.?\s*)?([0-9]{1,8})[ \t]*$",
+    re.MULTILINE,
+)
 #: How many non-blank lines make a PDF's title.
 _TITLE_LINES: Final = 8
 #: The folded phrases that mark a text as a credit or debit note, as whole words.
@@ -121,6 +128,11 @@ class PdfUnreadable:
     """Why a PDF's text could not be read: the first field that is missing."""
 
     field: str
+
+
+def _join_split_number(text: str) -> str:
+    """Join a lone series line and the digits-only line below it into ``SERIES-NUMBER`` (R-9.16)."""
+    return _SPLIT_NUMBER.sub(r"\1-\2", text)
 
 
 def _title_lines(text: str) -> list[str]:
@@ -385,6 +397,7 @@ def _read_issuer(text: str, buyer_ruc: str) -> str | PdfUnreadable:
 
 def read_invoice(text: str, buyer_ruc: str, today: date) -> PdfInvoice | PdfUnreadable:
     """Read an invoice from its PDF text (R-9.16): number, total, issuer, buyer, first missing wins."""
+    text = _join_split_number(text)
     if _is_credit_note(text):
         return PdfUnreadable("credit note")
     found = _read_doc(text)
@@ -409,6 +422,7 @@ def read_invoice(text: str, buyer_ruc: str, today: date) -> PdfInvoice | PdfUnre
 
 def read_pdf(text: str, buyer_ruc: str, today: date) -> PdfInvoice | PdfGuia | PdfUnreadable:
     """Read a PDF's text as a guía by its title, else as an invoice (R-9.16)."""
+    text = _join_split_number(text)
     if _is_credit_note(text):
         return PdfUnreadable("credit note")
     state = _guia_state(text)

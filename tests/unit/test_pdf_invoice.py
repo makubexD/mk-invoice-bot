@@ -1029,3 +1029,73 @@ def test_importe_en_letras_header_without_labelled_total_is_unreadable_total() -
     )
 
     assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("total")
+
+
+def test_split_series_and_number_lines_read_the_doc() -> None:
+    """R-9.16: a series line directly followed by its number line joins into the document number."""
+    text = f"FACTURA ELECTRÓNICA\nF001\n00001234\nRUC {ISSUER}\nRUC {BUYER}\nImporte Total: S/ 50.00"
+
+    assert read_invoice(text, BUYER, TODAY) == PdfInvoice(
+        doc="F001-1234", kind="Factura", issuer=ISSUER, total=Decimal("50.00"), currency="PEN"
+    )
+
+
+def test_split_series_and_number_with_dash_reads_the_doc() -> None:
+    """R-9.16: a split number line written with a leading dash joins into the document number."""
+    text = f"FACTURA ELECTRÓNICA\nF001\n- 00001234\nRUC {ISSUER}\nRUC {BUYER}\nImporte Total: S/ 50.00"
+
+    assert read_invoice(text, BUYER, TODAY) == PdfInvoice(
+        doc="F001-1234", kind="Factura", issuer=ISSUER, total=Decimal("50.00"), currency="PEN"
+    )
+
+
+def test_split_series_and_number_with_n_degree_reads_the_doc() -> None:
+    """R-9.16: a split number line written with an N° prefix joins into the document number."""
+    text = f"FACTURA ELECTRÓNICA\nF001\nN° 00001234\nRUC {ISSUER}\nRUC {BUYER}\nImporte Total: S/ 50.00"
+
+    assert read_invoice(text, BUYER, TODAY) == PdfInvoice(
+        doc="F001-1234", kind="Factura", issuer=ISSUER, total=Decimal("50.00"), currency="PEN"
+    )
+
+
+def test_split_series_without_number_line_is_unreadable_number() -> None:
+    """R-9.16: a series line with no digits line below it is not guessed."""
+    text = f"FACTURA\nF001\nRUC {ISSUER}\nRUC {BUYER}\nImporte Total: S/ 50.00"
+
+    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("number")
+
+
+def test_split_series_with_number_not_directly_below_is_unreadable_number() -> None:
+    """R-9.16: a digits line below another non-blank line is not joined to the series above it."""
+    text = f"FACTURA\nF001\nCliente\n00001234\nRUC {ISSUER}\nRUC {BUYER}\nImporte Total: S/ 50.00"
+
+    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("number")
+
+
+def test_two_different_split_series_and_number_pairs_are_unreadable_number() -> None:
+    """R-9.16: two different split series-number pairs in the text are not guessed."""
+    text = (
+        "FACTURA ELECTRÓNICA\nF001\n00001234\n"
+        f"RUC {ISSUER}\nRUC {BUYER}\nImporte Total: S/ 50.00\n"
+        "B001\n00009999"
+    )
+
+    assert read_invoice(text, BUYER, TODAY) == PdfUnreadable("number")
+
+
+def test_split_boleta_series_and_single_digit_number_reads_boleta() -> None:
+    """R-9.16: a split boleta series and number line reads as a boleta."""
+    text = f"BOLETA\nB001\n7\nRUC {ISSUER}\nRUC {BUYER}\nImporte Total: S/ 30.00"
+
+    assert read_invoice(text, BUYER, TODAY) == PdfInvoice(
+        doc="B001-7", kind="Boleta", issuer=ISSUER, total=Decimal("30.00"), currency="PEN"
+    )
+
+
+def test_read_pdf_joins_split_series_and_number() -> None:
+    """R-9.16: read_pdf also reads an invoice whose series and number are split over two lines."""
+    text = f"FACTURA ELECTRÓNICA\nF001\n00001234\nRUC {ISSUER}\nRUC {BUYER}\nImporte Total: S/ 50.00"
+
+    assert read_pdf(text, BUYER, TODAY) == PdfInvoice(
+        doc="F001-1234", kind="Factura", issuer=ISSUER, total=Decimal("50.00"), currency="PEN"
+    )
