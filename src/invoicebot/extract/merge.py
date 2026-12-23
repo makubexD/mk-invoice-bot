@@ -21,6 +21,7 @@ from invoicebot.extract.fields import (
     BUYER_NAME,
     FULL_CONFIDENCE,
     ISSUER_NAME,
+    QR_ISSUER,
     REQUIRED,
     UNCHECKED_BUYER_RUC,
     Field,
@@ -35,13 +36,19 @@ def merge(ocr: Reading | None, qr: Reading | None) -> Reading:
     ``document_url`` is the QR's when it carries one, else the OCR's, and ``printed_url``
     and ``url_strip`` are always the OCR's, the only reader that reads the address printed
     on the ticket. Fields are ordered OCR first, then the ones only the QR has. An OCR issuer and
-    buyer that are the QR's two RUCs crossed are swapped before the merge (D227).
+    buyer that are the QR's two RUCs crossed are swapped before the merge (D227). The QR's
+    issuer is also kept as the ``QR_ISSUER`` hint (BR-E12).
     """
-    if ocr is None:
-        return Reading(fields={}, document_url=None) if qr is None else qr
     if qr is None:
-        return ocr
+        return Reading(fields={}, document_url=None) if ocr is None else ocr
+    merged = qr if ocr is None else _combined(ocr, qr)
+    if (issuer := qr.fields.get("ruc_emisor")) is None:
+        return merged
+    return replace(merged, fields={**merged.fields, QR_ISSUER: issuer})
 
+
+def _combined(ocr: Reading, qr: Reading) -> Reading:
+    """Return the two readings' fields and addresses joined (D81, D227)."""
     ocr = _with_qr_roles(ocr, qr)
     qr_wins = not _contradicts(ocr, qr)
     fields = {

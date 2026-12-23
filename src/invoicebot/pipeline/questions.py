@@ -16,8 +16,10 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import MENU_MAX, Button, ButtonPress, InboundMessage
 from invoicebot.channels.buttons import button_id, command_button_id
-from invoicebot.config.models import Flow, Store
+from invoicebot.config.models import Config, Flow, Store
 from invoicebot.extract.fields import REQUIRED, Reading
+from invoicebot.extract.ubl import invoice_buyer
+from invoicebot.extract.validate import buyer_document_type
 from invoicebot.pipeline.field_ask import EDIT_ACTION, field_buttons
 from invoicebot.routing.router import RULE_ASK
 from invoicebot.rules.messages_es import (
@@ -28,6 +30,7 @@ from invoicebot.rules.messages_es import (
     BUTTON_DONT_KNOW,
     BUTTON_EDIT,
     BUTTON_FIX,
+    BUTTON_FIX_BUYER,
     BUTTON_LATER,
     BUTTON_RETRY,
     BUTTON_SEND_PDF,
@@ -40,12 +43,16 @@ from invoicebot.rules.messages_es import (
     DEFAULT_BUYER_DOC_LABEL,
     MESSAGES,
     buyer_desc,
+    tipo_phrase,
 )
+from invoicebot.text import replace_unsafe_chars
 
 #: The button actions routing asks with (R-3.5); the actions that answer them import these.
 PICK_ACTION = "pick"
 YES_ACTION = "yes"
 CHANGE_ACTION = "change"
+#: BR-R11's [Corregir cliente]: it asks for the buyer's document (D246).
+FIX_BUYER_ACTION = "fix_buyer"
 BRAND_ACTION = "brand"
 CONTINUE_ACTION = "continue"
 CANCEL_ACTION = "cancel"
@@ -71,7 +78,19 @@ RULE_REPROCESS = "REPROCESS_STARTED"
 #: The rule ids of the questions only routing asks.
 RULE_BUYER = "BR-R04"
 RULE_BRAND = "BR-R09"
+RULE_OTHER_COMPANY = "BR-R11"
+RULE_TIPO = "BR-R12"
+#: BR-D09: the documents the invoice still lacks.
+RULE_MISSING_DOCS = "BR-D09"
 RULE_CAP = "BR-D06"
+#: BR-F30: the stored XML names another buyer, asked at delivery (D246).
+RULE_XML_BUYER = "BR-F30"
+#: BR-F30's [Sí].
+XML_OK_ACTION = "xml_ok"
+#: Answer keys for BR-F30 (D246): the XML buyer the sender accepted, and the buyer of an XML
+#: the fetch dropped for want of the PDF.
+XML_BUYER_KEY = "xml_buyer"
+XML_SEEN_KEY = "xml_seen"
 #: The stored answers of BR-D06: the total the sender accepted, and the total asked about
 #: at delivery, whose [Continuar] goes back to delivery (R-7.13).
 CAP_TOTAL_KEY = "cap_total"
@@ -136,22 +155,56 @@ def flow_question(
     return MESSAGES[RULE_ASK].format(buyer_desc=buyer), buttons
 
 
-def buyer_question(invoice_id: int, reading: Reading, flow: Flow, menu: int) -> tuple[str, list[Button]]:
+def other_company_question(
+    invoice_id: int, reading: Reading, buyer_name: str | None = None
+) -> tuple[str, list[Button]]:
+    """Return BR-R11's question and its [Corregir cliente] / [Cancelar] buttons; no flow is offered (D246).
+
+    ``buyer_name`` is the padrón's razón social for the buyer's RUC, when it is known.
+    """
+    buyer = buyer_desc(
+        reading.value("tipo") or "",
+        reading.value("tipo_doc_adq") or "",
+        reading.value("num_doc_adq") or "",
+        buyer_name,
+    )
+    buttons = [
+        Button(id=button_id(invoice_id, FIX_BUYER_ACTION), title=BUTTON_FIX_BUYER),
+        Button(id=button_id(invoice_id, CANCEL_ACTION), title=BUTTON_CANCEL),
+    ]
+    return MESSAGES[RULE_OTHER_COMPANY].format(buyer_desc=buyer), buttons
+
+
+def buyer_question(
+    invoice_id: int, reading: Reading, flow: Flow | None, menu: int
+) -> tuple[str, list[Button]]:
     """Return BR-R04's question and its [Sí] / [Cambiar] / [Cancelar] buttons.
+
+    With no ``flow`` it names none, so no tap can pick a flow past a refusal (D246).
 
     [Sí] and [Cambiar] carry menu number ``menu``, so a press on an older ask is told apart
     and never confirms a buyer number this question did not show (D220, D226).
     """
     doc_label = BUYER_DOC_LABEL.get(reading.value("tipo_doc_adq") or "", DEFAULT_BUYER_DOC_LABEL)
-    text = MESSAGES[RULE_BUYER].format(
+    key = RULE_BUYER if flow is not None else f"{RULE_BUYER}_buyer"
+    text = MESSAGES[key].format(
         doc_label=doc_label, num_doc_adq=reading.value("num_doc_adq") or "", flow=flow
     )
-    buttons = [
+    return text, _yes_change_buttons(invoice_id, menu)
+
+
+def tipo_question(invoice_id: int, tipo: str, menu: int) -> tuple[str, list[Button]]:
+    """Return BR-R12's question about an inferred ``tipo`` and its [Sí] / [Cambiar] / [Cancelar] (D246)."""
+    return MESSAGES[RULE_TIPO].format(tipo_desc=tipo_phrase(tipo)), _yes_change_buttons(invoice_id, menu)
+
+
+def _yes_change_buttons(invoice_id: int, menu: int) -> list[Button]:
+    """Return [Sí] and [Cambiar] of menu ``menu``, then [Cancelar]."""
+    return [
         Button(id=button_id(invoice_id, YES_ACTION, 0, menu), title=BUTTON_YES),
         Button(id=button_id(invoice_id, CHANGE_ACTION, 0, menu), title=BUTTON_CHANGE),
         Button(id=button_id(invoice_id, CANCEL_ACTION), title=BUTTON_CANCEL),
     ]
-    return text, buttons
 
 
 def brand_question(invoice_id: int, store: Store, menu: int) -> tuple[str, list[Button]]:
@@ -179,6 +232,42 @@ def cap_question(total: Decimal | None, flow: Flow, invoice_id: int) -> tuple[st
         Button(id=button_id(invoice_id, CANCEL_ACTION), title=BUTTON_CANCEL),
     ]
     return MESSAGES[RULE_CAP].format(total=f"{total:.2f}", cap=cap), buttons
+
+
+def other_xml_buyer(cfg: Config, reading: Reading, data: bytes) -> str | None:
+    """Return the buyer the XML names when it is not the invoice's (BR-F30, D246).
+
+    A reading with no buyer is compared with our own documents. An XML naming no buyer, or a
+    placeholder of zeros and dashes, names nobody else.
+
+    Raises:
+        XmlRejected: as :func:`invoice_buyer` does.
+    """
+    return other_buyer(cfg, reading, replace_unsafe_chars(invoice_buyer(data) or "").strip())
+
+
+def names_nobody(number: str) -> bool:
+    """Return whether a buyer number is empty or a placeholder of zeros and dashes."""
+    return not number.strip("0-")
+
+
+def other_buyer(cfg: Config, reading: Reading, found: str) -> str | None:
+    """Return ``found``, a buyer a document names, when it is not the invoice's (BR-F30)."""
+    if names_nobody(found):
+        return None
+    buyer = reading.value("num_doc_adq")
+    expected = (buyer,) if buyer else (cfg.owner.ruc, cfg.work.ruc, cfg.owner.dni)
+    return None if found in expected else found
+
+
+def xml_buyer_question(invoice_id: int, tipo: str, buyer: str, menu: int) -> tuple[str, list[Button]]:
+    """Return BR-F30's question naming the XML's ``buyer``, with [Sí] and [Cancelar] (D246)."""
+    desc = buyer_desc(tipo, buyer_document_type(buyer) or "", buyer)
+    buttons = [
+        Button(id=button_id(invoice_id, XML_OK_ACTION, 0, menu), title=BUTTON_YES),
+        Button(id=button_id(invoice_id, CANCEL_ACTION), title=BUTTON_CANCEL),
+    ]
+    return MESSAGES[RULE_XML_BUYER].format(buyer_desc=desc), buttons
 
 
 def invalid_question(invoice_id: int, rule_id: str) -> tuple[str, list[Button]]:

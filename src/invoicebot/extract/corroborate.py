@@ -96,14 +96,15 @@ def _with_sub_total_as_base(reading: Reading, rates: Sequence[Decimal]) -> Readi
 def _confirmed_amounts(reading: Reading, rates: Sequence[Decimal]) -> tuple[str, ...]:
     """Return ``total``, ``base`` and ``igv`` when all three are read, the total is positive and they agree.
 
-    An all-zero trio agrees at any rate, so a misread ``0.00`` line confirms nothing.
+    The sum must hold to the cent (D246); the IGV rate keeps its tolerance. An all-zero trio agrees at any
+    rate, so a misread ``0.00`` line confirms nothing.
     """
     total, base, igv = (reading.amount(name) for name in AMOUNT_TRIO)
     if total is None or base is None or igv is None or total <= 0:
         return ()
     charges = sum_amounts(reading, CHARGE_FIELDS)
     discounts = reading.amount("discounts")
-    if check_totals(total, base, igv, charges, discounts) and check_igv_rate(base, igv, rates):
+    if check_totals(total, base, igv, charges, discounts, Decimal(0)) and check_igv_rate(base, igv, rates):
         return AMOUNT_TRIO
     return ()
 

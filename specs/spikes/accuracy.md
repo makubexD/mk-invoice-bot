@@ -82,3 +82,18 @@ On the live host, read-only, the same day:
 - Invoices by state (10, created from 2026-11-30): BATCHED 1, CANCELLED 4, DONE 2, FETCHING_DOCS 1,
   MANUAL_REQUIRED 2.
 - Fetch attempts (ok / failed): `email_inbox` 0 / 19, `portal_registry` 2 / 6, `qr_url` 0 / 8.
+
+## Amount residuals on correct receipts, 2026-12-23
+
+Run for D246, before amounts were confirmed only to the cent (`docs/plan-receipt-reading-2.md`, step 2). Residuals of
+`total - (base + IGV + charges - discounts)` (sum) and of `IGV - base × rate` at the closest configured rate, the
+product rounded to the cent (IGV). Counts only.
+
+| Source                                                | Cases | Sum: 0 | Sum: 0.01-0.05 | Sum: above | IGV: 0 | IGV: 0.01-0.05 | IGV: above |
+| ----------------------------------------------------- | ----: | -----: | -------------: | ---------: | -----: | -------------: | ---------: |
+| Private XMLs at hand (samples and live data)          |    11 |     11 |              0 |          0 |     10 |              1 |          0 |
+| Stored readings with base, IGV and total all from XML |     2 |      2 |              0 |          0 |      2 |              0 |          0 |
+
+The two sources overlap, so they are not added up. 3 duplicate XML files and 8 readings with an amount from another
+source were left out. SUNAT's published sample XMLs and test fixtures were not counted. The sample is small. The IGV
+tolerance stays at 0.05.

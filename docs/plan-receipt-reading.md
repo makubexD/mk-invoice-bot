@@ -15,7 +15,7 @@ Each phase gets its own `docs/plan-receipt-reading-<n>.md` when it starts.
 | Phase | Stage    | What                                                                                                                                                  | Done when                                                                                              |
 | ----- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | 1 ✅  | Read     | Keep every photo and its telemetry; record the baseline                                                                                               | A new photo leaves a replayable case and a record; the baseline is in `specs/spikes/accuracy.md`       |
-| 2     | Safety   | Close the wrong-value and wrong-flow holes in today's code (below)                                                                                    | Each hole has a test that holds or flags it                                                            |
+| 2 ✅  | Safety   | Close the wrong-value and wrong-flow holes in today's code (below)                                                                                    | Each hole has a test that holds or flags it                                                            |
 | 3     | Read     | QR: zxing first on every variant with both binarizers; "located, checksum failed" reported and never parsed; then the rescue of a bent code (cap 2 s) | The failed live case decodes with a valid checksum; no wrong text on the perturbed set                 |
 | 4     | Flow     | Flow from what is already read: the document's buyer checked against it first, then exact own RUC, near-miss with name, own DNI on a boleta           | The rescued case routes with no question; a decoy set shows no wrong flow                              |
 | 5     | Read     | More views, every value kept; the helper returns candidates for the unsettled required fields                                                         | The right value is among the candidates for every required field of every kept case, inside the budget |
@@ -33,7 +33,8 @@ Phase 2 fixes, from the reviews of 2026-12-23:
   cents off passes at full confidence (checked by running `corroborate`). This amends R-2.4: count first how many
   correct receipts are a few cents off.
 - A SUNAT code 1 does not clear a `conflict` on the number.
-- A QR or XML that names one of our RUCs as issuer is a document we issued: refused, never swapped into a purchase.
+- A QR that names one of our RUCs as issuer is a document we issued: refused, never swapped into a purchase. (An XML
+  must match the issuer already read, so it never sets one.)
 - No refusal (BR-R08) from an inferred buyer or `tipo`: ask.
 
 Every phase holds: no wrong value goes unflagged, and the helper stays inside its time limit. Both are read from

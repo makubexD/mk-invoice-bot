@@ -2043,7 +2043,7 @@ def _intake_deps(
 
     ``front_door`` is the ERP front door, or None when no module is enabled (E-D001).
     """
-    intake = intake_settings(cfg)
+    intake = intake_settings(cfg, effective_flow)
     roles = replace(intake.roles, reset=reset, key_downloads=key_downloads, looping=looping)
     return IntakeDeps(pool=pool, intake=replace(intake, roles=roles), front_door=front_door)
 

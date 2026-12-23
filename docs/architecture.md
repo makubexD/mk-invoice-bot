@@ -378,9 +378,12 @@ stateDiagram-v2
     EXTRACT_FAILED --> EXTRACTING: better photo (spec only, not built yet)
     EXTRACT_FAILED --> ROUTING: campo=valor edit
     ROUTING --> VALIDATING: flow decided
-    ROUTING --> CONFIRMING: needs a question (BR-R03, BR-E03, BR-D06, confirm_mode)
-    ROUTING --> CANCELLED: rejected or duplicate (BR-R07, BR-E04)
+    ROUTING --> CONFIRMING: needs a question (BR-R03, BR-R04, BR-R11, BR-R12, BR-E03, BR-D06, confirm_mode)
+    ROUTING --> CANCELLED: rejected, duplicate or our own (BR-R07, BR-E04, BR-E12)
     CONFIRMING --> ROUTING: answer or edit
+    DELIVERING --> CONFIRMING: XML names another buyer or total over the cap (BR-F30, BR-D06)
+    CONFIRMING --> DELIVERING: [Sí] or [Continuar] on a question asked at delivery
+    CONFIRMING --> MANUAL_REQUIRED: BR-F30 [Sí] with a document still missing
     VALIDATING --> FETCHING_DOCS: valid, outage or validation off
     VALIDATING --> CONFIRM_INVALID: estadoCp 2 or 4 (BR-V02, BR-V06)
     CONFIRM_INVALID --> FETCHING_DOCS: user continues
@@ -416,7 +419,8 @@ Not drawn, to keep the picture readable:
 - **Cancel:** `/cancelar`, or the [Cancelar] button on a question, moves any state in `CANCELLABLE` (every state before
   `DELIVERING`, plus `PENDING_AUTH`) to `CANCELLED`.
 - **Edit:** a `campo=valor` edit in any `EDITABLE` state goes back to
-  `ROUTING`; a `PENDING_USER` invoice is resumed first (D94, D97).
+  `ROUTING`; a `PENDING_USER` invoice is resumed first (D94, D97). A changed
+  key or buyer also drops the fetched documents (D246).
 - **Dead job:** a job that fails 5 times or kills the worker twice moves its
   invoice to `FAILED` (BR-S03).
 - **Waiting:** `WAITING_FOR_USER` is `CONFIRMING`, `EXTRACT_FAILED` and

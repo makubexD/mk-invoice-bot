@@ -11,7 +11,7 @@ from __future__ import annotations
 import itertools
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from invoicebot.extract.fields import (
     BUYER_NAME,
@@ -430,10 +430,17 @@ def _serie_numero_fields(
     serie: str,
     spans: tuple[_WordSpan, ...],
 ) -> tuple[Field, Field]:
-    """Return the serie and numero fields for one accepted serie-numero match."""
+    """Return the serie and numero fields for one accepted serie-numero match.
+
+    A repaired serie is ``inferred`` and keeps the read form as its ``alternative`` (D246).
+    """
     numero = canonical_numero(match.group("numero"))
+    serie_field = _ocr_field(serie, _confidence(spans, *match.span("serie")))
+    read = match.group("serie").upper()
+    if read != serie:
+        serie_field = replace(serie_field, flag="inferred", alternative=read)
     return (
-        _ocr_field(serie, _confidence(spans, *match.span("serie"))),
+        serie_field,
         _ocr_field(numero, _confidence(spans, *match.span("numero"))),
     )
 

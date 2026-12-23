@@ -133,6 +133,7 @@ from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, NoLearnedPortals,
 from invoicebot.filetext import HelperReader
 from invoicebot.google_scopes import erp_google_scopes
 from invoicebot.kernel.access import Roles
+from invoicebot.kernel.capture_docs import effective_flow
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.files import FileReader, MediaSlot
 from invoicebot.kernel.menu import module_menus
@@ -1830,7 +1831,7 @@ def _rehearse_send(
                 settings.data_dir,
                 database_url,
                 cfg,
-                intake_settings(cfg),
+                intake_settings(cfg, effective_flow),
                 request,
                 sys.stdin.buffer,
             )

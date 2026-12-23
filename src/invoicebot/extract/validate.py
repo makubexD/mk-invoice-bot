@@ -96,8 +96,9 @@ def check_totals(
     igv: Decimal | None,
     charges: Decimal | None,
     discounts: Decimal | None,
+    tolerance: Decimal = TOLERANCE,
 ) -> bool:
-    """Return whether ``total`` matches base + IGV + charges - discounts (R-2.4).
+    """Return whether ``total`` matches base + IGV + charges - discounts, within ``tolerance`` (R-2.4).
 
     The check passes when base or IGV is missing, because there is nothing to compare.
     """
@@ -105,7 +106,7 @@ def check_totals(
         return True
     expected = base + igv + (charges if charges is not None else ZERO)
     expected -= discounts if discounts is not None else ZERO
-    return abs(total - expected) <= TOLERANCE
+    return abs(total - expected) <= tolerance
 
 
 def check_igv_rate(
@@ -150,12 +151,15 @@ def _conflicting(reading: Reading) -> list[str]:
 def _failed_checks(reading: Reading, rates: Sequence[Decimal]) -> list[str]:
     """Return ``serie``, ``total``, ``base`` and ``igv`` when their R-2.4 check fails.
 
+    A repaired (``inferred``) serie counts as failed (D246).
+
     A failed totals check names ``total``, plus ``base`` and ``igv`` when read below full confidence: any of
-    them may be the misread one, and a full-confidence value stays trusted (D223).
+    them may be the misread one, and a full-confidence value stays trusted (D223). A sum off by no more than
+    the tolerance, with a member read by OCR, names only the members below full confidence (D246).
     """
     failed: list[str] = []
     serie = reading.fields.get("serie")
-    if serie is not None and not check_serie(serie.value):
+    if serie is not None and (not check_serie(serie.value) or serie.flag == "inferred"):
         failed.append("serie")
 
     base = reading.amount("base")
@@ -169,10 +173,19 @@ def _failed_checks(reading: Reading, rates: Sequence[Decimal]) -> list[str]:
         if not check_totals(total, base, igv, charges, discounts):
             failed.append("total")
             failed.extend(_unconfirmed(reading, ("base", "igv")))
+        elif not check_totals(total, base, igv, charges, discounts, ZERO) and _read_by_ocr(reading):
+            failed.extend(_unconfirmed(reading, ("total", "base", "igv")))
 
     if base is not None and igv is not None and not check_igv_rate(base, igv, rates):
         failed.append("igv")
     return failed
+
+
+def _read_by_ocr(reading: Reading) -> bool:
+    """Return whether OCR read the total, the base or the IGV."""
+    return any(
+        name in reading.fields and reading.fields[name].source == "ocr" for name in ("total", "base", "igv")
+    )
 
 
 def _unconfirmed(reading: Reading, names: Sequence[str]) -> list[str]:

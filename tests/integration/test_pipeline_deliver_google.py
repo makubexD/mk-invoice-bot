@@ -846,3 +846,29 @@ async def test_chat_documents_keep_nothing_without_a_pdf(
 
     assert kept_documents(data_dir, seeded.invoice_id) == []
     assert [(rule, buttons) for _, rule, buttons in outbox] == [("BR-D17", [])]
+
+
+async def test_an_xml_naming_another_buyer_asks_br_f30_before_any_google_call(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F30, D246: flow A parks before Drive or Sheets and keeps the local files."""
+    profile_id = f"google-buyer-{uuid4().hex}"
+    cfg = _config(profile_id)
+    party = (
+        b"<AccountingCustomerParty><Party><PartyIdentification><ID>20000000009</ID>"
+        b"</PartyIdentification></Party></AccountingCustomerParty></Invoice>"
+    )
+    seeded = await _delivering_invoice(db_pool, tmp_path, profile_id)
+    assert seeded.xml is not None
+    seeded.xml.write_bytes(XML_BYTES.replace(b"</Invoice>", party))
+    fake = FakeGoogle()
+
+    async with _handler(db_pool, cfg, fake, tmp_path / "data") as handler:
+        await handler(_job(seeded.invoice_id))
+
+    async with db_pool.connection() as conn:
+        state = await _invoice_state(conn, seeded.invoice_id)
+        outbox = await _outbox(conn, profile_id)
+    assert state == ("CONFIRMING", "BR-F30")
+    assert [rule_id for _, rule_id, _ in outbox] == ["BR-F30"]
+    assert seeded.xml.exists()
