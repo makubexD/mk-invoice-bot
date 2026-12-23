@@ -13,9 +13,11 @@ listed), value `owner.ruc`. The text reading gives no buyer. So BR-R04 still ask
 - **A QR buyer that is exactly ours is trusted** (owner, 2026-12-23): `owner.ruc` or `work.ruc`, whatever the link's
   host. No suffix or host trust is added. Amends D217 and BR-R04 for the buyer value only. It needs an issuer that was
   read and is not one of our RUCs, and never applies to a `conflict`.
-- **The owner's DNI is trusted only on a boleta** (`tipo` `03`, not inferred): from a QR, or from OCR when the DNI is
+- **The owner's DNI is trusted only on a boleta** (default taken without the owner, change it in review; flow C fetches
+  nothing, so nothing catches a wrong filing) (`tipo` `03`, not inferred): from a QR, or from OCR when the DNI is
   tied to a buyer label (step 3 says how). Any other DNI is asked, as today. Amends D232.
-- **A trusted buyer can be refused without a question**, as one from a listed-host QR is today: BR-R05 (the sender's
+- **A trusted buyer can be refused without a question** (default taken without the owner, change it in review; the
+  phase 2 answer was "no refusal from an inferred buyer"), as one from a listed-host QR is today: BR-R05 (the sender's
   profile lacks the flow) and BR-R08 (a sure `tipo` the flow does not take). A doubtful `tipo` is still asked.
 
 Not built, for the owner to change in review:
@@ -30,6 +32,9 @@ Not built, for the owner to change in review:
   the XML; a PDF has no structured buyer.
 - **Still asked, safely:** a repaired OCR buyer that agrees with an unlisted-host QR; a DNI only a second OCR pass
   read; a DNI from a PDF's text.
+
+Existing tests were checked: the route tests skip `_classify`, `test_flow_dni.py` uses a pipe QR (never `inferred`),
+and the DNI parser tests have no buyer label. A test that now fails only because of D248 is a finding: stop and name it.
 
 ## Step 1: Write the rules into the specs `[inline: rules and user-facing flow]`
 
@@ -106,7 +111,19 @@ unchanged; hint with another value, unchanged; anchored on `tipo` `01`, unchange
 
 Test: `uv run pytest -q tests/unit/test_extract_parties.py`
 
-## Step 5: The decoy set, end to end `[worker]`
+## Step 5: The accuracy report reads as the pipeline does `[worker]`
+
+Files: `scripts/accuracy_report.py`, `tests/unit/test_accuracy_scripts.py`.
+
+`as_stored` calls `confirm_own_buyer` and `confirm_own_dni` just before `with_own_buyer`, as `_classify` does (R-2.9).
+It gains `owner_dni: str | None = None`, and `build_report` passes the config's `owner.dni`.
+
+Cases: a `qr` `inferred` own buyer is stored with no flag; an anchored owner DNI on a boleta is stored with no flag;
+with no own RUCs and no owner DNI the reading is stored as before.
+
+Test: `uv run pytest -q tests/unit/test_accuracy_scripts.py`
+
+## Step 6: The decoy set, end to end `[worker]`
 
 Files: `tests/integration/test_flow_decoys.py` (new).
 
@@ -118,26 +135,27 @@ One table-driven test from a helper result through extract and route. Setup, all
   `tests/synthetic_rucs.txt`, so routing rules and owner and work agree. The issuer is a third one, with a padrón row.
 - Pass `owner_dni=cfg.owner.dni`. Totals stay under 50, so BR-D06 does not ask.
 
-| Case (buyer link host unlisted)                                    | Expected                       |
-| ------------------------------------------------------------------ | ------------------------------ |
-| `qr` `inferred` owner RUC, no OCR buyer                            | flow A, no question            |
-| `qr` `inferred` work RUC, `tipo` `01`                              | flow B, no question            |
-| `ocr` work RUC at confidence 0.4                                   | asked, BR-R04                  |
-| `ocr` repaired (`inferred`) owner RUC                              | asked, BR-R04                  |
-| `qr` `inferred` RUC that is not ours                               | asked, BR-R04                  |
-| `merge()` of an OCR buyer (another RUC) and a QR buyer (owner RUC) | asked, BR-R04                  |
-| `qr` `inferred` owner RUC, `tipo` `07` sure                        | cancelled, BR-R08              |
-| `qr` `inferred` owner RUC, issuer not read                         | BR-E01, buyer still `inferred` |
-| Anchored owner DNI, `tipo` `03`                                    | flow C, no question            |
-| Unanchored owner DNI, `tipo` `03`                                  | asked, BR-R04                  |
-| Unanchored owner DNI, `tipo` `01`                                  | asked, BR-R04, not cancelled   |
-| Anchored DNI of another person, `tipo` `03`                        | asked, not filed               |
+| Case (buyer link host unlisted)                                         | Expected                       |
+| ----------------------------------------------------------------------- | ------------------------------ |
+| `qr` `inferred` owner RUC, no OCR buyer                                 | flow A, no question            |
+| `qr` `inferred` work RUC, `tipo` `01`                                   | flow B, no question            |
+| `ocr` work RUC at confidence 0.4                                        | asked, BR-R04                  |
+| `ocr` repaired (`inferred`) owner RUC                                   | asked, BR-R04                  |
+| `qr` `inferred` RUC that is not ours                                    | asked, BR-R04                  |
+| `merge()` of an OCR buyer (another RUC) and a QR buyer (owner RUC)      | asked, BR-R04                  |
+| `qr` `inferred` owner RUC, `tipo` `07` sure                             | cancelled, BR-R08              |
+| `qr` `inferred` owner RUC, issuer not read                              | BR-E01, buyer still `inferred` |
+| Anchored owner DNI, `tipo` `03`                                         | flow C, no question            |
+| Unanchored owner DNI, `tipo` `03`                                       | asked, BR-R04                  |
+| Unanchored owner DNI, `tipo` `01`                                       | asked, BR-R04, not cancelled   |
+| `qr` `inferred` work RUC, sent by the `asistente` profile (flow A only) | cancelled, BR-R05              |
+| Anchored DNI of another person, `tipo` `03`                             | asked, not filed               |
 
 A case that does not give its expected result is a bug: stop and say so, don't change the expectation.
 
 Test: `uv run pytest -q tests/integration/test_flow_decoys.py`
 
-## Step 6: Measure on the failed live receipt `[inline: private data]`
+## Step 7: Measure on the failed live receipt `[inline: private data]`
 
 Scripts stay in the scratchpad; no value, RUC, host or file name is written down. Run the helper on the photo in
 `../reports/receipts/` with the live config, apply `_classify` and `_decide`, and add to `specs/spikes/accuracy.md`:
