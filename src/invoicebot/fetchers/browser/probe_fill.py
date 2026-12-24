@@ -159,7 +159,7 @@ async def _run(page: Page, request: ProbeRequest, run: _Run) -> ProbeReport:
     if plan.blocked is not None:
         return _stopped(run, ProbeOutcome.UNMATCHED_FIELD, _field_name(plan.blocked))
     run.form = replace(form, fields=plan.fields)
-    await _guard(page, approved_host_of(request.url), run.blocked)
+    await guard_site(page, approved_host_of(request.url), run.blocked)
     await apply_fills(page, plan.fills)
     await page.locator(str(form.submit)).click()
     result = await _wait_result(page, request.page_timeout_ms)
@@ -250,7 +250,7 @@ def _stopped(run: _Run, outcome: ProbeOutcome, field_name: str | None) -> ProbeR
     return ProbeReport.model_validate(report.model_dump() | {"stopped_at": field_name})
 
 
-async def _guard(page: Page, approved_host: str, blocked: list[str]) -> None:
+async def guard_site(page: Page, approved_host: str, blocked: list[str]) -> None:
     """From the first fill on, abort every request and WebSocket off the approved host's site (D193, D221).
 
     Once invoice values are in the page, a GET form, a navigation or page script could carry them
