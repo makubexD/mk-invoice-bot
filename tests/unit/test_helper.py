@@ -1155,3 +1155,24 @@ def test_tilted_read_adds_no_field_an_untrusted_qr_already_gives() -> None:
     filled = helper._with_views(reading, [view], qr)
 
     assert "fecha_emision" not in filled.fields
+
+
+def test_tilted_numero_is_not_paired_with_another_serie_of_an_untrusted_qr() -> None:
+    """D212, D249: a view whose ``serie`` differs from the QR's gives neither half."""
+    reading = _without("serie", "numero")
+    qr = _reading_with(
+        {
+            "serie": Field(value="F001", source="qr", confidence=1.0),
+            "total": Field(value="50.00", source="qr", confidence=1.0),
+        }
+    )
+    view = _reading_with(
+        {
+            name: Field(value=value, source="ocr", confidence=0.9)
+            for name, value in (("serie", "F002"), ("numero", "5"))
+        }
+    )
+
+    filled = helper._with_views(reading, [view], qr)
+
+    assert not {"serie", "numero"} & set(filled.fields)
