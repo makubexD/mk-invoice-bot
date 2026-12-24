@@ -156,7 +156,8 @@ def _portal_reply(request: httpx.Request) -> httpx.Response:
     """Answer the portal's one document URL with the invoice's XML, and fail on anything else."""
     if str(request.url) != DOCUMENT_URL:
         pytest.fail(f"unexpected portal request: {request.method} {request.url}")
-    return httpx.Response(200, content=XML_BYTES)
+    # A stream, as a real transport gives it: the download reads the bytes on the wire.
+    return httpx.Response(200, stream=httpx.ByteStream(XML_BYTES))
 
 
 async def _invoice_state(conn: AsyncConnection[Any], invoice_id: int) -> str | None:
