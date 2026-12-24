@@ -14,7 +14,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import re
 import shutil
 import time
 import uuid
@@ -146,10 +145,11 @@ _BROKEN_GAP_STATES = frozenset({"open", "reported"})
 RULE_ASK_PORTAL = "BR-F02"
 #: The rule id of the notice that the captcha tries are used up (BR-F23, D226).
 RULE_TRIES_RAN_OUT = "BR-F23"
-#: The longest defanged link an admin notice carries (BR-F31).
+#: The longest link an admin notice carries (BR-F31).
 _LINK_SHOWN_MAX = 300
 #: The characters a shown link keeps as they are; ``quote`` also keeps letters, digits and ``_.-~``.
-_URL_SAFE = ":/?#[]@!$&'()+,;=%"
+#: ``@`` is not one of them, so a name part cannot disguise the host of a link an admin can tap (D253).
+_URL_SAFE = ":/?#[]!$&'()+,;=%"
 #: How one fetcher's retry delays are chosen from its flow and invoice (D65, D98).
 type Schedule = Callable[[Flow, FetchInvoice], tuple[timedelta, ...]]
 
@@ -489,26 +489,27 @@ async def _record_run(
 
 
 async def _report_blocked_link(conn: AsyncConnection[Any], inputs: _Inputs, reading: Reading) -> None:
-    """Send the admins the QR link that was not followed, in a form nothing can open (BR-F31)."""
+    """Send the admins the QR link that was not followed, as plain text (BR-F31, D253)."""
     if not reading.document_url:
         return
     invoice_id = inputs.job.invoice_id
-    text = MESSAGES[RULE_LINK_BLOCKED].format(id=invoice_id, link=_defanged(reading.document_url))
+    text = MESSAGES[RULE_LINK_BLOCKED].format(id=invoice_id, link=_shown_link(reading.document_url))
     await queue_admin_alert(conn, inputs.cfg.profiles, RULE_LINK_BLOCKED, text, invoice_id=invoice_id)
 
 
-def _defanged(link: str) -> str:
-    """Return the untrusted ``link`` as one cut word that is not a link or a mention (BR-F31).
+def _shown_link(link: str) -> str:
+    """Return the untrusted ``link`` as one word an admin can tap or copy (BR-F31, D253).
 
-    No chat app builds a preview of it, which would fetch the page. The link comes from a QR
-    code, so it can hold any text: everything outside the characters of a URL is percent-encoded.
+    The link comes from a QR code, so it can hold any text: everything outside the characters
+    of a URL is percent-encoded, ``@`` included, so that a name part cannot disguise the host,
+    and an inner ``://`` is encoded so that no second ``://`` stays live. A chat app may still
+    link a bare domain inside the word (D253, known limits). The channels ask for no preview.
     """
     printable = "".join(filter(str.isprintable, link))
     encoded = quote(printable, safe=_URL_SAFE)
-    safe = re.sub("http", "hxxp", encoded, flags=re.IGNORECASE).replace(".", "[.]").replace("@", "[@]")
-    scheme, separator, rest = safe.partition("://")
-    safe = scheme + separator + rest.replace("://", "[:]//")
-    return safe if len(safe) <= _LINK_SHOWN_MAX else safe[:_LINK_SHOWN_MAX] + "…"
+    scheme, separator, rest = encoded.partition("://")
+    shown = scheme + separator + rest.replace("://", "%3A//")
+    return shown if len(shown) <= _LINK_SHOWN_MAX else shown[:_LINK_SHOWN_MAX] + "…"
 
 
 async def _remember_buyer(conn: AsyncConnection[Any], invoice_id: int, buyer: str) -> None:

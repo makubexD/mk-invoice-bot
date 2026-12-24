@@ -1,14 +1,15 @@
 """Deliver Telegram outbox rows as plain text with an inline keyboard, or as a document (D180, D194, R-1.10).
 
 Telegram has no message window and no templates, so a row goes out as plain
-text with no ``parse_mode`` and the row's template is ignored (D180). Buttons
-travel as an inline keyboard, one button per row, with the button id as the
-``callback_data``. Whatever no retry can fix (a recipient with no Telegram user
-id, a text over Telegram's cap, a button id over the ``callback_data`` cap)
-raises ``PermanentSendError``, so the outbox kills the row at once. The id the
-row gets back is ``"<chat_id>:<message_id>"`` (D178), because Telegram message
-ids are unique only per chat. When Telegram accepted the message but its answer
-carried no ids, the row is delivered without one (D102).
+text with no ``parse_mode`` and no link preview (D253) and the row's template
+is ignored (D180). Buttons travel as an inline keyboard, one button per row,
+with the button id as the ``callback_data``. Whatever no retry can fix (a
+recipient with no Telegram user id, a text over Telegram's cap, a button id
+over the ``callback_data`` cap) raises ``PermanentSendError``, so the outbox
+kills the row at once. The id the row gets back is
+``"<chat_id>:<message_id>"`` (D178), because Telegram message ids are unique
+only per chat. When Telegram accepted the message but its answer carried no
+ids, the row is delivered without one (D102).
 """
 
 from __future__ import annotations
@@ -42,6 +43,8 @@ TOKEN_REJECTED_STATUS = 401
 PERMANENT_STATUSES = frozenset({400, 403})
 #: Why a rate-limited row waits: Telegram's own retry delay.
 RATE_LIMITED_REASON = "telegram_rate_limited"
+#: Asks Telegram to build no preview of a link in a text (D253).
+_NO_PREVIEW = {"is_disabled": True}
 
 
 def make_transport(
@@ -147,7 +150,7 @@ def _payload(msg: OutboundMessage, chat_id: int) -> dict[str, Any]:
     text = _text_with_descriptions(msg)
     if _text_length(text) > TEXT_MAX_CHARS:
         raise PermanentSendError(f"Telegram text is over {TEXT_MAX_CHARS} UTF-16 code units")
-    payload: dict[str, Any] = {"chat_id": chat_id, "text": text}
+    payload: dict[str, Any] = {"chat_id": chat_id, "text": text, "link_preview_options": _NO_PREVIEW}
     keyboard = _keyboard(msg.buttons) + _link_rows(msg.links)
     if keyboard:
         payload["reply_markup"] = {"inline_keyboard": keyboard}

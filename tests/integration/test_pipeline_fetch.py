@@ -2914,11 +2914,11 @@ async def _run_qr_url(
     return invoice_id
 
 
-async def test_blocked_qr_link_reaches_each_admin_defanged(
+async def test_blocked_qr_link_reaches_each_admin_as_plain_text(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
-    """BR-F31: a link qr_url did not follow reaches each admin, not tappable, before the chain ends."""
-    link = "HTTPS://portal.example.pe/doc?id=1"
+    """BR-F31: a link qr_url did not follow reaches each admin as read (D253), before the chain ends."""
+    link = "https://portal.example.pe/doc?id=1"
 
     invoice_id = await _run_qr_url(db_pool, tmp_path, FetchReason.GUARD_BLOCKED, link)
 
@@ -2927,7 +2927,7 @@ async def test_blocked_qr_link_reaches_each_admin_defanged(
         state = (await _invoice(conn, invoice_id))[0]
     admins = [profile for profile in _config().profiles.values() if profile.admin]
     assert len(alerts) == len(admins)
-    assert f"#{invoice_id}: hxxpS://portal[.]example[.]pe/doc?id=1" in alerts[0]
+    assert alerts[0].endswith(f"#{invoice_id}: https://portal.example.pe/doc?id=1")
     assert state == "FETCHING_DOCS"
 
 
@@ -2958,17 +2958,45 @@ async def test_long_blocked_qr_link_is_cut(
     assert len(shown) == 301
 
 
-async def test_blocked_qr_link_loses_its_control_characters(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+@pytest.mark.parametrize(
+    ("link", "shown"),
+    [
+        pytest.param(
+            "https://portal.example.pe/a\nb\u202ec",
+            "https://portal.example.pe/abc",
+            id="control characters are dropped",
+        ),
+        pytest.param(
+            "https://a.pe/ *x* @bot tg://resolve evil\u3002com",
+            "https://a.pe/%20%2Ax%2A%20%40bot%20tg%3A//resolve%20evil%E3%80%82com",
+            id="text, a mention and an inner scheme are encoded",
+        ),
+        pytest.param(
+            "https://a.pe/,https://b.pe/",
+            "https://a.pe/,https%3A//b.pe/",
+            id="a second link is not live",
+        ),
+        pytest.param(
+            "https://portal.example.pe@other.example.pe/x",
+            "https://portal.example.pe%40other.example.pe/x",
+            id="a name part cannot disguise the host",
+        ),
+        pytest.param(
+            "http://portal.example.pe:8080/doc?a=1&b=2#f",
+            "http://portal.example.pe:8080/doc?a=1&b=2#f",
+            id="a plain link is left as read",
+        ),
+    ],
+)
+async def test_blocked_qr_link_is_shown_as_one_plain_word(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, link: str, shown: str
 ) -> None:
-    """BR-F31: a line break and a right-to-left override are removed from the link."""
-    link = "https://portal.example.pe/a\nb\u202ec"
-
+    """BR-F31: the link is one word with one ``://`` and nothing outside a URL's characters (D253)."""
     invoice_id = await _run_qr_url(db_pool, tmp_path, FetchReason.GUARD_BLOCKED, link)
 
     async with db_pool.connection() as conn:
         alerts = await _link_alerts(conn, invoice_id)
-    assert alerts[0].endswith("hxxps://portal[.]example[.]pe/abc")
+    assert alerts[0].endswith(": " + shown)
 
 
 async def test_later_job_of_the_round_sends_no_second_link_notice(
@@ -2988,19 +3016,6 @@ async def test_later_job_of_the_round_sends_no_second_link_notice(
     async with db_pool.connection() as conn:
         assert len(await _link_alerts(conn, invoice_id)) == 1
         assert (await _invoice(conn, invoice_id))[0] == "MANUAL_REQUIRED"
-
-
-async def test_blocked_qr_link_cannot_carry_text_a_mention_or_another_link(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
-) -> None:
-    """BR-F31: spaces, mentions, markup, Unicode dots and inner schemes are not shown as they are."""
-    link = "https://a.pe/ *x* @bot tg://resolve evil\u3002com"
-
-    invoice_id = await _run_qr_url(db_pool, tmp_path, FetchReason.GUARD_BLOCKED, link)
-
-    async with db_pool.connection() as conn:
-        alerts = await _link_alerts(conn, invoice_id)
-    assert alerts[0].endswith(": hxxps://a[.]pe/%20%2Ax%2A%20[@]bot%20tg[:]//resolve%20evil%E3%80%82com")
 
 
 async def test_blocked_qr_link_notice_does_not_hide_an_admins_question(
