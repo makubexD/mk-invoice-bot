@@ -46,9 +46,12 @@ async def release_orphan_row(
     await set_pending_row(conn, invoice_id, None)
     holder = await live_key_holder(conn, key, excluding=invoice_id)
     if holder is not None and same_sheet(flows, holder[1], flow):
-        if await pending_row(conn, holder[0]) is None:
+        held = await pending_row(conn, holder[0])
+        if held is None:
             await set_pending_row(conn, holder[0], row)
-        return
+            return
+        if held[0] == key and same_sheet(flows, held[1], flow):
+            return
     text = MESSAGES[RULE_ORPHAN_ROW].format(clave=key, flow_label=flow_label)
     await queue_admin_alert(conn, profiles, RULE_ORPHAN_ROW, text, invoice_id=invoice_id)
 

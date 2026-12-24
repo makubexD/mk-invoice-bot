@@ -12,11 +12,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from pathlib import Path
 from typing import Any
 
 from psycopg import AsyncConnection
 
+from invoicebot.config.models import Config
 from invoicebot.logging import error_where
+from invoicebot.pipeline.deliver import unaccepted_xml_buyer
 from invoicebot.pipeline.deliver_google import GoogleDeliverContext, flow_sinks, load_inputs, run_sinks
 from invoicebot.pipeline.flow_docs import FlowResolver, as_configured
 from invoicebot.pipeline.orphan_row import release_if_stale
@@ -27,6 +30,7 @@ from invoicebot.queue.worker import Handler
 from invoicebot.rules.messages_es import PENDING_PDF_CELL
 from invoicebot.sinks.drive_files import LINK_PDF
 from invoicebot.states import CANCELLED, FETCHING_DOCS, MANUAL_REQUIRED, WAITING_CAPTCHA
+from invoicebot.store.flow_b import load_flow_data
 from invoicebot.store.invoices import (
     get_file_path,
     load_flow,
@@ -58,6 +62,14 @@ def make_file_pending_handler(
 
     async def handle(job: Job) -> None:
         started = time.perf_counter()
+        # Outside the catch-all: this release may be all that sends BR-D30, so a failure is retried.
+        async with (
+            asyncio.timeout(FILE_PENDING_TIMEOUT_S),
+            context.pool.connection() as conn,
+            conn.transaction(),
+        ):
+            await lock_invoice(conn, job.invoice_id)
+            await _release_stale(conn, context, job.invoice_id)
         try:
             async with asyncio.timeout(FILE_PENDING_TIMEOUT_S):
                 filed = await _file(context, flow_resolver, job)
@@ -103,21 +115,32 @@ async def _claim_row(
 
     The row is recorded before the sinks run, so a cancel during the Google calls sees it.
     """
-    head = await load_invoice_head(conn, job.invoice_id)
-    if head is None:
+    current = await _release_stale(conn, context, job.invoice_id)
+    if current is None:
         return False
-    reading = await load_reading(conn, job.invoice_id)
-    flow_name = await load_flow(conn, job.invoice_id)
-    key = None if reading is None else natural_key(head.profile_id, reading)
-    current = None if head.state == CANCELLED else (key, flow_name)
-    await release_if_stale(conn, context.admins, context.cfg.flows, job.invoice_id, current)
+    state, key, flow_name = current
     # A crashed run may have been cut mid-write, so it is not repeated.
-    if job.crashes or head.state not in _EARLY_STATES or key is None or flow_name is None:
+    if job.crashes or state not in _EARLY_STATES or key is None or flow_name is None:
         return False
     if not await _may_file(conn, context, flow_resolver, job.invoice_id, flow_name):
         return False
     await set_pending_row(conn, job.invoice_id, (key, flow_name))
     return True
+
+
+async def _release_stale(
+    conn: AsyncConnection[Any], context: GoogleDeliverContext, invoice_id: int
+) -> tuple[str, str | None, str | None] | None:
+    """Release a row that no longer matches, and return the invoice's (state, key, flow name) (BR-D30)."""
+    head = await load_invoice_head(conn, invoice_id)
+    if head is None:
+        return None
+    reading = await load_reading(conn, invoice_id)
+    flow_name = await load_flow(conn, invoice_id)
+    key = None if reading is None else natural_key(head.profile_id, reading)
+    current = None if head.state == CANCELLED else (key, flow_name)
+    await release_if_stale(conn, context.admins, context.cfg.flows, invoice_id, current)
+    return head.state, key, flow_name
 
 
 async def _may_file(
@@ -136,4 +159,17 @@ async def _may_file(
     answer = await sunat_answer(conn, invoice_id)
     if answer is None or not accepted(answer[0]):
         return False
-    return await get_file_path(conn, invoice_id, "pdf") is None
+    if await get_file_path(conn, invoice_id, "pdf") is not None:
+        return False
+    return not await _names_other_buyer(conn, context.cfg, invoice_id)
+
+
+async def _names_other_buyer(conn: AsyncConnection[Any], cfg: Config, invoice_id: int) -> bool:
+    """Whether BR-F30 is still to be asked, so nothing may be filed yet (D246)."""
+    reading = await load_reading(conn, invoice_id)
+    if reading is None:
+        return False
+    path = await get_file_path(conn, invoice_id, "xml")
+    xml = None if path is None else await asyncio.to_thread(Path(path).read_bytes)
+    flow_data = await load_flow_data(conn, invoice_id)
+    return unaccepted_xml_buyer(cfg, reading, flow_data, xml) is not None

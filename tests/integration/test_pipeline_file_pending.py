@@ -23,12 +23,14 @@ from invoicebot.pipeline.actions import cancel_invoice
 from invoicebot.pipeline.deliver_google import GoogleDeliverContext, make_google_deliver_handler
 from invoicebot.pipeline.file_pending import make_file_pending_handler
 from invoicebot.pipeline.flow_docs import FlowResolver, as_configured
+from invoicebot.pipeline.questions import XML_SEEN_KEY
 from invoicebot.pipeline.steps import DELIVER_STEP, FILE_PENDING_STEP
 from invoicebot.queue.jobs import Job
 from invoicebot.rules.messages_es import PENDING_PDF_CELL
 from invoicebot.sinks.base import DriveFile
 from invoicebot.sinks.google_api import GoogleTransient
 from invoicebot.states import CANCELLED, DELIVERING, DONE, FETCHING_DOCS, MANUAL_REQUIRED
+from invoicebot.store.flow_b import merge_flow_data
 from invoicebot.store.invoices import (
     CpStatus,
     FileKind,
@@ -588,3 +590,41 @@ async def test_delivery_of_a_resend_after_a_cancel_sends_no_notice(
     assert await _orphan_notices(world) == []
     assert await _stored_row(world, second) is None
     assert (world.sheet.appends, world.sheet.updates) == (1, 1)
+
+
+async def test_release_waits_for_a_cancel_of_the_new_holder(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-D30: a row is never handed to an invoice whose cancel is still committing."""
+    world = _world(db_pool, tmp_path)
+    first, _ = await _invoice(world)
+    async with db_pool.connection() as conn, conn.transaction():
+        assert await claim_natural_key(conn, first, world.key()) is None
+    await world.run(first)
+    await _cancel_by_sender(world, first)
+    second = await _resend(world)
+
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_state(conn, second, CANCELLED, rule_id="BR-D06")
+        release = asyncio.create_task(world.run(first))
+        await asyncio.sleep(0.5)
+        assert not release.done()
+    await release
+
+    assert len(await _orphan_notices(world)) == 1
+    assert await _stored_row(world, second) is None
+
+
+async def test_no_early_row_while_the_xml_names_another_buyer(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F30, D246: nothing is filed before the sender answers about the XML's buyer."""
+    world = _world(db_pool, tmp_path)
+    invoice_id, _ = await _invoice(world)
+    async with db_pool.connection() as conn, conn.transaction():
+        await merge_flow_data(conn, invoice_id, {"answers": {XML_SEEN_KEY: "20999999999"}})
+
+    await world.run(invoice_id)
+
+    assert world.sheet.appends == 0
+    assert await _stored_row(world, invoice_id) is None

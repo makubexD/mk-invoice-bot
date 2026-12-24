@@ -1208,6 +1208,7 @@ async def live_key_holder(
         WHERE natural_key = %s
           AND id <> %s
           AND state NOT IN (%s, %s)
+        FOR UPDATE -- a cancel in flight is waited for, so the row is never handed to it
         """,
         (key, excluding, FAILED, CANCELLED),
     )

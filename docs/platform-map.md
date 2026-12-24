@@ -79,14 +79,14 @@ used-up quota or a refused token alerts the admins (BR-O12). Mailbox filing, pur
 check yet.
 The paid `perunio` fetcher runs from the fetch chain only after SUNAT answers code 1 for the receipt, so with the
 check off it never runs from the chain; the fetch by typed key does not check (D250).
+When the last re-check still finds no receipt, the fields read only doubtfully from the print are flagged and the
+admins are told to review it (BR-V01, D246).
 
 **Early filing (R-5.9, D251).** In a flow with `deliver_without_docs` on (ships `false`), a receipt SUNAT answers with
 code 1 is filed before its PDF: the job step `file_pending`, queued before `fetch`, uploads the photos to Drive and
 writes the Sheet row with `PDF pendiente`. The invoice keeps its state, and delivery later updates the same row by
 `Clave`. When that row stops matching a live invoice (cancel, or a changed key or sheet), the admins are told to check
 it (BR-D30); the bot does not delete it.
-When the last re-check still finds no receipt, the fields read only doubtfully from the print are flagged and the
-admins are told to review it (BR-V01, D246).
 
 **Kept cases (R-2.16, D245).** Every downloaded photo of every flow and user is copied to
 `<data_dir>/learning/<invoice id>/`, and the extract step adds a record of the reading. Delivery and housekeeping
