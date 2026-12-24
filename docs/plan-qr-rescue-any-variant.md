@@ -41,8 +41,7 @@ versions 11 to 13 in the first pass it is read on try 9, in 0.7 to 0.8 s, and th
 not move. `LIKELY_VERSIONS` became `LIKELY_SPREAD = 1`.
 
 Finish review, 2026-12-24 (Opus, high), one High, checked with the branch's code: a version 5 code with larger
-modules (7 to 10 px, so 11 to 13 fit) was read on `main` and ran out of the 2 s here, 0 read of 5, 5 and 4 (creased,
-seeds 0 to 21): after the nine typical tries its own version came about tenth among the group's others, tried nearest
+modules (7 to 10 px, so 11 to 13 fit) was read on `main` and ran out of the 2 s here or finished just inside it, 0 read of 5, 5 and 4 in one run and 3, 0 and 3 in the re-review (creased, seeds 0 to 21): after the nine typical tries its own version came about tenth among the group's others, tried nearest
 12 first. Fix: the group's other versions go smallest first (`_candidate_versions`). All of those are read again, in
 about 1.0 s (1.3 to 1.5 s on `main`); the 5 px test code is read on try 7, in about 0.4 s; versions 8, 11 and 15
 lose nothing; the photo's 30 copies stay at 28. The numbers are in `specs/spikes/accuracy.md`. Also from the review:

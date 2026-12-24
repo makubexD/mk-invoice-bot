@@ -18,12 +18,16 @@ Each phase gets its own `docs/plan-receipt-reading-<n>.md` when it starts.
 | 2 ✅  | Safety   | Close the wrong-value and wrong-flow holes in today's code (below)                                                                                    | Each hole has a test that holds or flags it                                                            |
 | 3 ✅  | Read     | QR: zxing first on every variant with both binarizers; "located, checksum failed" reported and never parsed; then the rescue of a bent code (cap 2 s) | The failed live case decodes with a valid checksum; no wrong text on the perturbed set                 |
 | 4 ✅  | Flow     | Flow from what is already read: the document's buyer checked against it first, then exact own RUC, near-miss with name, own DNI on a boleta           | The rescued case routes with no question; a decoy set shows no wrong flow                              |
-| 5     | Read     | More views, every value kept; the helper returns candidates for the unsettled required fields. Tilted views built (D249); candidates wait                                                      | The right value is among the candidates for every required field of every kept case, inside the budget |
+| 5     | Read     | More views, every value kept; the helper returns candidates for the unsettled required fields. Tilted views built (D249); candidates wait             | The right value is among the candidates for every required field of every kept case, inside the budget |
 | 6     | SUNAT    | On a code 0 the next candidate is tried; a count of calls per month                                                                                   | The failed live case is confirmed with no question; calls per receipt stay within the agreed cap       |
 | 7     | Ask      | What is still open is asked with candidate buttons, the flow named in the same message                                                                | A partial reading needs one tap, not typing                                                            |
 | 8     | Download | Own plan, `docs/plan-receipt-download.md`: Perunio in flow A only after SUNAT code 1; a QR link on an unknown host goes to the owner                  | A SUNAT-confirmed receipt from a new issuer gets its file without the sender                           |
 | 9     | Flow     | Priors only: company names and short forms, issuer history to preselect and order                                                                     | Look-alike names always ask; history never decides alone                                               |
 | 10    | Read     | A second OCR engine: offline trial on the kept set first, the host last                                                                               | It fixes a kept case, breaks none and fits inside the app container's 900 MiB                          |
+
+Phase 3 follow-up, built 2026-12-24 (D252, `docs/plan-qr-rescue-any-variant.md`): on the live host the rescue never
+ran for cases #104 to #106, because the size cap leaves the checksum failure on the upscaled and rotated views only.
+The rescue now starts from every position the code was located at, on any view.
 
 Phase 2 fixes, from the reviews of 2026-12-23:
 
