@@ -71,6 +71,12 @@ PDF = b"%PDF-1.4 the receipt"
 PDF_NO_RUC = b"%PDF-1.4 no issuer"
 PDF_OTHER_NUMBER = b"%PDF-1.4 another number"
 HTML = b"<html><body>consulta</body></html>"
+#: An XHTML page: ``classify`` says ``xml`` for a body that starts with an XML prolog.
+XHTML = (
+    b'<?xml version="1.0"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN"'
+    b' "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">'
+    b'<html xmlns="http://www.w3.org/1999/xhtml"><body>consulta</body></html>'
+)
 GOOD_TEXT = "FACTURA ELECTRONICA F001-00000123 RUC 20000000001 TOTAL S/ 118.50"
 MEDIA_MAX_BYTES = MediaMaxBytes(image=10 * 1024 * 1024, pdf=1024, xml=2048, zip=20 * 1024 * 1024)
 NOT_FOUND = LinkReport(outcome=LinkOutcome.NOT_FOUND)
@@ -329,6 +335,52 @@ async def test_fetch_link_that_is_the_pdf_is_kept_without_an_open(tmp_path: Path
     assert result.link is not None
     assert result.link.host == HOST
     assert result.link.template is None
+
+
+def _reads_no_issuer() -> FakeReader:
+    """Return a reader for which ``PDF_NO_RUC`` names another issuer."""
+    return FakeReader({PDF_NO_RUC: GOOD_TEXT.replace(SYNTHETIC_RUC, "20000000003")})
+
+
+async def test_fetch_links_that_answer_another_pdf_are_not_found_without_an_open(tmp_path: Path) -> None:
+    """D254: every way of writing the link answers a PDF that does not name the receipt: not found,
+    and no link is opened as a page."""
+    web, opener = Web(dict.fromkeys(TRIES, PDF_NO_RUC)), FakeOpener()
+    result = await _fetch(INVOICE, tmp_path, web, opener, reader=_reads_no_issuer())
+    _assert_failed(result, FetchReason.NOT_FOUND)
+    assert web.requests == list(TRIES)
+    assert opener.calls == []
+    assert _names(tmp_path) == []
+
+
+async def test_fetch_link_that_answers_another_pdf_leaves_the_next_way_to_be_opened(tmp_path: Path) -> None:
+    """D254: the link as read answers a PDF that does not name the receipt and is not opened; the
+    next way of writing it is, and its page's links give both files."""
+    web = Web({LINK: PDF_NO_RUC, PDF_LINK: PDF, XML_LINK: XML})
+    opener = FakeOpener({TOTAL_2_LINK: _links(PDF_LINK, XML_LINK)})
+    result = await _fetch(INVOICE, tmp_path, web, opener, reader=_reads_no_issuer())
+    assert result.reason is FetchReason.OK
+    assert _kinds(result) == ["pdf", "xml"]
+    assert opener.calls == [TOTAL_2_LINK]
+
+
+async def test_fetch_link_that_answers_an_xhtml_page_is_still_opened(tmp_path: Path) -> None:
+    """D254: a page that starts with an XML prolog is no PDF: it is opened, and its links give the files."""
+    web = Web({LINK: XHTML, PDF_LINK: PDF, XML_LINK: XML})
+    opener = FakeOpener({LINK: _links(PDF_LINK, XML_LINK)})
+    result = await _fetch(INVOICE, tmp_path, web, opener)
+    assert result.reason is FetchReason.OK
+    assert _kinds(result) == ["pdf", "xml"]
+    assert opener.calls == [LINK]
+
+
+async def test_fetch_link_that_answers_another_invoices_xml_is_still_opened(tmp_path: Path) -> None:
+    """D254, BR-F09: a link that answers the XML of another invoice keeps nothing and is still opened."""
+    web, opener = Web({LINK: OTHER_XML}), FakeOpener()
+    result = await _fetch(INVOICE, tmp_path, web, opener)
+    _assert_failed(result, FetchReason.NOT_FOUND)
+    assert opener.calls == list(TRIES)
+    assert _names(tmp_path) == []
 
 
 async def test_fetch_every_try_not_found_is_not_found(tmp_path: Path) -> None:

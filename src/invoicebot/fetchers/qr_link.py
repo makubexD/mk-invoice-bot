@@ -2,9 +2,9 @@
 
 The link is trusted only as far as the receipt itself points at it, and a file only by its
 own content. The fetcher tries the issuer's learned link and the receipt's link, written a
-few ways. Each try first asks for the link itself, in case it is the file; if it is not, the
-link helper opens it and the links its page shows on the same site are downloaded through
-the guarded client. A PDF is kept when its text names the receipt and its issuer, an XML
+few ways. Each try first asks for the link itself, in case it is the file; if it is no PDF
+at all, the link helper opens it and the links its page shows on the same site are downloaded
+through the guarded client. A PDF is kept when its text names the receipt and its issuer, an XML
 when it matches the receipt. Logs carry outcome names, counts and exception class names:
 never a link, a host or a receipt value (R-9.16).
 """
@@ -203,13 +203,16 @@ class QrLinkFetcher:
     async def _try(self, candidate: Candidate, run: _Run) -> FetchReason | None:
         """Try one link: itself as a file, then the links its page shows.
 
+        A link that answered with a PDF is not opened, kept or not: it is no page, and the
+        link helper would only start a download and report it as broken.
+
         Returns:
             The reason that ends the fetch without files, ``None`` to go on.
         """
         site = https_host(candidate.url) or ""
         run.asked.add(candidate.url)
-        await self._take(candidate.url, site, run)
-        if run.files:
+        answered_pdf = await self._take(candidate.url, site, run)
+        if run.files or answered_pdf:
             return None
         report = await self._deps.opener.open(candidate.url, run.out_dir)
         run.opens += 1
@@ -236,22 +239,30 @@ class QrLinkFetcher:
             run.downloads += 1
             await self._take(link, site, run)
 
-    async def _take(self, url: str, site: str, run: _Run) -> None:
-        """Ask for ``url`` on ``site`` and keep its body when it is this receipt's file; else skip it."""
+    async def _take(self, url: str, site: str, run: _Run) -> bool:
+        """Ask for ``url`` on ``site`` and keep its body when it is this receipt's file; else skip it.
+
+        Returns:
+            Whether the body is a PDF, kept or not; ``False`` when no body came.
+        """
         deps = self._deps
         cap = max(deps.max_bytes.pdf, deps.max_bytes.xml)
         try:
             reply = await download(deps.http, url, lambda each: _is_on_site(each, site), cap)
         except (GuardBlocked, TooManyRedirects, BodyTooLarge, UnreadableBody, httpx.HTTPError) as err:
             logger.debug("qr link download skipped", extra={"error": type(err).__name__})
-            return
+            return False
         if reply.status != httpx.codes.OK:
             logger.debug("qr link download skipped", extra={"status": reply.status})
-            return
-        await self._keep(reply.body, run)
+            return False
+        return await self._keep(reply.body, run) == "pdf"
 
-    async def _keep(self, data: bytes, run: _Run) -> None:
-        """Keep ``data`` as the receipt's PDF or XML when it is one, the first of each only."""
+    async def _keep(self, data: bytes, run: _Run) -> str | None:
+        """Keep ``data`` as the receipt's PDF or XML when it is one, the first of each only.
+
+        Returns:
+            What ``classify`` says ``data`` is, kept or not; ``None`` when it knows no kind.
+        """
         deps = self._deps
         kind = classify(data)
         if kind == "pdf" and run.pdf is None and len(data) <= deps.max_bytes.pdf:
@@ -259,6 +270,7 @@ class QrLinkFetcher:
                 run.pdf = _written(run.out_dir / "pdf.pdf", data)
         elif kind == "xml" and run.xml is None and len(data) <= deps.max_bytes.xml:
             run.xml = _matching_xml(run.out_dir / "xml.xml", data, run.invoice)
+        return kind
 
 
 def _own_link(url: str | None, known_hosts: frozenset[str]) -> str | None:
