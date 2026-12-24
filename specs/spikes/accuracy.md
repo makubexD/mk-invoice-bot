@@ -147,6 +147,10 @@ No other per-field rate changed. The new doubtful fields are `serie` and `numero
 where `tipo` is no longer doubtful. Still not right: `fecha_emision` on one photo (missing), `base` on one, and
 `service_charge` on one.
 
-Three photos pay for the extra reads: +3.3, +3.7 and +3.8 s (slowest read 15.3 s before, 19.2 s after). On 6 altered
-copies of the gaining photo (turned, scaled, JPEG 60, brighter), read with the local Tesseract, the tilt changed
-neither `serie` nor `numero`. The phase stays open until the kept live set is measured.
+The "before" column is this run's own, on the build then live, so it is not compared with the baseline above.
+
+The views are read only while a required field is missing, and only fill missing required fields. Two photos pay for
+them: +1.1 and +2.0 s on one run each with the machine idle (slowest read 16.4 s before, 16.1 s after, on a photo that
+never reaches them). On 6 altered copies of the gaining photo (turned, scaled, JPEG 60, brighter), read with the local
+Tesseract and an earlier version of the views, the tilt changed neither `serie` nor `numero`. The phase stays open
+until the kept live set is measured.

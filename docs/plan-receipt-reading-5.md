@@ -26,6 +26,13 @@ image.
 So these are two more cheap samples, not a tilt correction. The kept live set is the real test, and the phase is not
 marked done on the local set alone.
 
+## Finish review amendment (2026-12-23)
+
+Step 1 as written let a surer tilted read replace an amount or the buyer with no flag. As built instead: the views are
+read after the retries, only while a required field is missing, and only fill missing required fields (`serie` and
+`numero` as a pair). This replaces step 1's order of yields, its `conflict` case and the claim that a tilted read can
+replace a value. D249 is the record.
+
 ## Step 1: Read the photo tilted as the last retries `[worker]`
 
 Files: `src/invoicebot/extract/__main__.py`, `tests/unit/test_helper.py`.
