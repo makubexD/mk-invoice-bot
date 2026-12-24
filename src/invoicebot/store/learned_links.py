@@ -1,11 +1,12 @@
 """Store the link template learned for an issuer, with its state and proofs (D254).
 
 The store imports no fetcher: a template crosses this boundary as its JSON text,
-and SQL compares it as ``jsonb``.
+``{"base": ..., "params": [{"name": ..., "literal": ..., "fmt": ...}]}``.
 """
 
+import json
 from dataclasses import dataclass
-from enum import StrEnum
+from enum import Enum, StrEnum, auto
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -29,9 +30,7 @@ INSERT_SQL = """
 """
 
 LOCK_SQL = """
-    SELECT state, proofs, last_receipt,
-           template = %s::jsonb,
-           template->>'base' = (%s::jsonb)->>'base'
+    SELECT state, proofs, last_receipt, template::text
     FROM learned_links WHERE ruc_emisor = %s FOR UPDATE
 """
 
@@ -65,9 +64,9 @@ class Proof(StrEnum):
 
     #: The template was saved as ``worked``, new or in place of another.
     LEARNED = "learned"
-    #: This receipt approved the template.
+    #: The template is approved on this receipt: its second proof, or an approved one's other format.
     APPROVED = "approved"
-    #: The files came from another address than the approved template's; nothing changed.
+    #: The files came from a link the saved template is not changed for; nothing changed.
     OTHER = "other"
     #: Nothing to tell: a receipt already counted, an approved template, or a veto.
     NONE = "none"
@@ -87,21 +86,25 @@ async def record_proof(conn: AsyncConnection[Any], ruc_emisor: int, template: st
     """Record that ``template`` got the files of ``receipt`` from the receipt's own link (D254).
 
     ``template`` is JSON text and ``receipt`` the caller's ``tipo-serie-numero``.
-    A second receipt with the same template approves it. Another template
-    replaces a ``worked`` one, and an ``approved`` one only on the same base.
-    A veto is never changed. Does not commit.
+    A second receipt with the same template approves it. A template that
+    differs from the saved one only in values kept as read, such as a token
+    per receipt, changes nothing and is reported. Any other template replaces
+    a ``worked`` one. An ``approved`` one stays approved when only a format
+    differs, starts again as ``worked`` on another query of the same base, and
+    is left alone on another base. A veto is never changed. Does not commit.
     """
     cur = await conn.execute(INSERT_SQL, (ruc_emisor, template, WORKED, receipt))
     if cur.rowcount == 1:
         return Proof.LEARNED
-    cur = await conn.execute(LOCK_SQL, (template, template, ruc_emisor))
+    cur = await conn.execute(LOCK_SQL, (ruc_emisor,))
     row = await cur.fetchone()
     if row is None or row[0] == REJECTED:
         return Proof.NONE
-    state, proofs, last_receipt, same_template, same_base = row
-    if same_template and receipt == last_receipt:
+    state, proofs, last_receipt, saved = row
+    differs = _difference(saved, template)
+    if differs is _Differs.NOTHING and receipt == last_receipt:
         return Proof.NONE
-    change = _change(state, proofs, same_template=same_template, same_base=same_base)
+    change = _change(state, proofs, differs)
     if change is None:
         return Proof.OTHER
     proof, new_state, new_proofs = change
@@ -109,18 +112,54 @@ async def record_proof(conn: AsyncConnection[Any], ruc_emisor: int, template: st
     return proof
 
 
-def _change(
-    state: str, proofs: int, *, same_template: bool, same_base: bool
-) -> tuple[Proof, str, int] | None:
+class _Differs(Enum):
+    """What a receipt's template has that the saved one has not."""
+
+    NOTHING = auto()
+    #: The same parameters, one receipt value written another way: both can be the portal's link.
+    FORMATS = auto()
+    #: The same parameters, another value kept as read: a token per receipt cannot be told
+    #: from a constant that changed, so it is never taken for the saved one.
+    LITERALS = auto()
+    #: Another query on the same base.
+    QUERY = auto()
+    BASE = auto()
+
+
+def _difference(saved: str, template: str) -> _Differs:
+    """Return how ``template`` differs from the ``saved`` one, both JSON text."""
+    old, new = json.loads(saved), json.loads(template)
+    if old == new:
+        return _Differs.NOTHING
+    if old["base"] != new["base"]:
+        return _Differs.BASE
+    if _params_without(old, "fmt") == _params_without(new, "fmt"):
+        return _Differs.FORMATS
+    if _params_without(old, "literal") == _params_without(new, "literal"):
+        return _Differs.LITERALS
+    return _Differs.QUERY
+
+
+def _params_without(template: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    """Return the template's parameters without ``key``; a null is read as a missing key."""
+    return [
+        {name: value for name, value in param.items() if name != key and value is not None}
+        for param in template["params"]
+    ]
+
+
+def _change(state: str, proofs: int, differs: _Differs) -> tuple[Proof, str, int] | None:
     """Return what a new receipt's proof tells and the row's new state and proofs, None when the row stays."""
-    if same_template:
+    if differs is _Differs.NOTHING:
         if state == WORKED and proofs + 1 >= PROOFS_TO_APPROVE:
             return Proof.APPROVED, APPROVED, proofs + 1
         return Proof.NONE, state, proofs + 1
-    if state == WORKED:
+    if differs is _Differs.LITERALS:
+        return None
+    if state == WORKED or differs is _Differs.QUERY:
         return Proof.LEARNED, WORKED, 1
-    if same_base:
-        return Proof.NONE, state, proofs
+    if differs is _Differs.FORMATS:
+        return Proof.APPROVED, APPROVED, proofs
     return None
 
 

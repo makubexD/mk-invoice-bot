@@ -66,10 +66,11 @@ async def record_found(
 ) -> None:
     """Count the receipt as a proof of its link's template and tell the admins (BR-S12, D254).
 
-    A link with no template is only reported. A first proof, an approval and
-    files from another address than the approved template's each have their
-    notice, with [Rechazar]; a receipt already counted, an approved template
-    and a veto tell nothing. The caller owns the transaction.
+    A link with no template is only reported. A first proof, an approval, an
+    approved template written another way and files from a link the saved
+    template is not changed for each have their notice, with [Rechazar]; a
+    receipt already counted, an approved template's own link and a veto tell
+    nothing. The caller owns the transaction.
     """
     message = await _notice(conn, found)
     if message is None:

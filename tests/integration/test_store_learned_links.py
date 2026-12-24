@@ -33,11 +33,13 @@ SECOND = "01-F001-124"
 THIRD = "01-F001-125"
 
 
-def _template(base: str, total_fmt: str) -> str:
+def _template(base: str, total_fmt: str, **literals: str) -> str:
+    """Return a template's JSON; each of ``literals`` is one more parameter kept as read."""
     params = [
         {"name": "doc_serie", "literal": None, "fmt": "serie"},
         {"name": "doc_number", "literal": None, "fmt": "numero_8"},
         {"name": "total", "literal": None, "fmt": total_fmt},
+        *({"name": name, "literal": value, "fmt": None} for name, value in literals.items()),
     ]
     return json.dumps({"base": base, "params": params})
 
@@ -45,6 +47,11 @@ def _template(base: str, total_fmt: str) -> str:
 A = _template(BASE, "total_short")
 A2 = _template(BASE, "total_2")
 B = _template(OTHER_BASE, "total_short")
+#: The same link with a value that is new in every receipt.
+TOKEN_1 = _template(BASE, "total_short", ticket="aaa")
+TOKEN_2 = _template(BASE, "total_short", ticket="bbb")
+#: The same base with another parameter.
+A_OTHER_QUERY = _template(BASE, "total_short", empresa="7")
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -150,15 +157,55 @@ async def test_a_replaced_template_needs_its_own_second_receipt(db_pool: Pool) -
     assert facts == (json.loads(B), APPROVED, 2)
 
 
-async def test_an_approved_template_is_repaired_on_the_same_base(db_pool: Pool) -> None:
-    """D254: a template with the same address replaces an approved one, which stays approved."""
+async def test_an_approved_template_takes_another_format_and_tells(db_pool: Pool) -> None:
+    """D254: the same link with one value written another way replaces an approved one, which stays
+    approved, and the admins are told."""
     async with db_pool.connection() as conn:
         await _approved(conn)
         proof = await record_proof(conn, RUC, A2, THIRD)
+        again = await record_proof(conn, RUC, A2, THIRD)
         facts = await _facts(conn)
 
-    assert proof is Proof.NONE
+    assert proof is Proof.APPROVED
+    assert again is Proof.NONE
     assert facts == (json.loads(A2), APPROVED, 2)
+
+
+async def test_an_approved_template_starts_again_on_another_query(db_pool: Pool) -> None:
+    """D254: one receipt with another query on the same address does not stay approved: the new
+    template is `worked` with one proof until a second receipt proves it."""
+    async with db_pool.connection() as conn:
+        await _approved(conn)
+        proof = await record_proof(conn, RUC, A_OTHER_QUERY, THIRD)
+        facts = await _facts(conn)
+
+    assert proof is Proof.LEARNED
+    assert facts == (json.loads(A_OTHER_QUERY), WORKED, 1)
+
+
+async def test_a_link_with_a_token_per_receipt_is_never_approved(db_pool: Pool) -> None:
+    """D254: a second receipt whose link differs only in a value kept as read (a token) neither
+    proves nor replaces the saved template, and is reported as not saved."""
+    async with db_pool.connection() as conn:
+        first = await record_proof(conn, RUC, TOKEN_1, FIRST)
+        second = await record_proof(conn, RUC, TOKEN_2, SECOND)
+        facts = await _facts(conn)
+
+    assert first is Proof.LEARNED
+    assert second is Proof.OTHER
+    assert facts == (json.loads(TOKEN_1), WORKED, 1)
+
+
+async def test_an_approved_template_keeps_its_values_as_read(db_pool: Pool) -> None:
+    """D254: one receipt cannot put another value kept as read into an approved template."""
+    async with db_pool.connection() as conn:
+        assert await record_proof(conn, RUC, TOKEN_1, FIRST) is Proof.LEARNED
+        assert await record_proof(conn, RUC, TOKEN_1, SECOND) is Proof.APPROVED
+        proof = await record_proof(conn, RUC, TOKEN_2, THIRD)
+        facts = await _facts(conn)
+
+    assert proof is Proof.OTHER
+    assert facts == (json.loads(TOKEN_1), APPROVED, 2)
 
 
 async def test_an_approved_template_is_not_replaced_from_another_base(db_pool: Pool) -> None:

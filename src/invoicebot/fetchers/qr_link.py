@@ -105,11 +105,13 @@ def followable(url: str) -> bool:
 
 @dataclass
 class _Run:
-    """One fetch's state: the links asked for, the opens that broke and the files kept."""
+    """One fetch's state: the links asked for, the hosts refused, the opens that broke and the files kept."""
 
     invoice: FetchInvoice
     out_dir: Path
     asked: set[str] = field(default_factory=set)
+    #: Hosts the request guard refused; a host that no longer resolves is one.
+    blocked_hosts: set[str] = field(default_factory=set)
     downloads: int = 0
     opens: int = 0
     broken: int = 0
@@ -180,13 +182,21 @@ class QrLinkFetcher:
         return tries, own_host
 
     async def _follow(self, tries: Sequence[Candidate], own_host: str | None, run: _Run) -> FetchResult:
-        """Try each candidate in order, until one keeps a file or an open ends the fetch."""
+        """Try each candidate in order, until one keeps a file or an open ends the fetch.
+
+        A host the guard refused is not tried again, and the links on other hosts still are:
+        an issuer whose learned link is on a host that is gone is found by its receipt's own.
+        """
         for candidate in tries:
+            if https_host(candidate.url) in run.blocked_hosts:
+                continue
             ending = await self._try(candidate, run)
             if run.files:
                 return FetchResult(FetchReason.OK, run.files, None, link=_followed(candidate, own_host))
             if ending is not None:
                 return FetchResult(ending, (), None)
+        if all(https_host(candidate.url) in run.blocked_hosts for candidate in tries):
+            return FetchResult(FetchReason.GUARD_BLOCKED, (), None)
         reason = FetchReason.TECHNICAL if run.broken else FetchReason.NOT_FOUND
         return FetchResult(reason, (), None)
 
@@ -204,7 +214,8 @@ class QrLinkFetcher:
         report = await self._deps.opener.open(candidate.url, run.out_dir)
         run.opens += 1
         if report.outcome is LinkOutcome.GUARD_BLOCKED:
-            return FetchReason.GUARD_BLOCKED
+            run.blocked_hosts.add(site)
+            return None
         if report.outcome in _BROKEN_OUTCOMES:
             run.broken += 1
             return FetchReason.TECHNICAL if run.broken >= MAX_BROKEN_OPENS else None
@@ -247,7 +258,7 @@ class QrLinkFetcher:
             if await names_invoice(deps.reader, data, run.invoice, need_issuer=True):
                 run.pdf = _written(run.out_dir / "pdf.pdf", data)
         elif kind == "xml" and run.xml is None and len(data) <= deps.max_bytes.xml:
-            run.xml = _matching_xml(run.out_dir / "xml.xml", data, run.invoice)
+            run.xml = await asyncio.to_thread(_matching_xml, run.out_dir / "xml.xml", data, run.invoice)
 
 
 def _own_link(url: str | None, known_hosts: frozenset[str]) -> str | None:

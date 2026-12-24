@@ -508,7 +508,8 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             timeout=HTTP_TIMEOUT_S, transport=TimingTransport(httpx.AsyncHTTPTransport())
         ) as graph_http,
         _guarded_client() as guarded_http,
-        # A guessed host must not plant cookies in the client the fetchers use (D192).
+        # A guessed host, or one a QR link names, must not plant cookies in the client the
+        # known portals are asked through (D192, D254).
         _guarded_client(_no_cookies()) as probe_http,
     ):
         drive = personal_drive(settings, cfg, graph_http)
@@ -719,6 +720,7 @@ def _job_handlers(started: _Started) -> dict[str, Handler]:
                     PoolLearnedPortals(started.steps.pool),
                     started.sunat_port,
                     started.steps.pool,
+                    started.probe_http,
                 ),
             ),
             started.steps.settings.data_dir,
@@ -2203,6 +2205,9 @@ class _FetcherDeps:
     learned: LearnedPortals
     port: SunatPort
     pool: Pool
+    #: The guarded client that keeps no cookies, for a host nobody approved: one must not
+    #: plant a cookie that ``qr_url`` then sends to a known portal (D192, D254).
+    cookieless_http: httpx.AsyncClient
 
 
 def _sol_fetcher(
@@ -2273,7 +2278,7 @@ def _fetcher_builders(
     )
     qr_link = QrLinkFetcher(
         QrLinkDeps(
-            http=guarded_http,
+            http=shared.cookieless_http,
             opener=BrowserLinkOpener(
                 cfg.limits.media.max_bytes,
                 helper_command=browser_command(shared.prefixes, DEFAULT_LINK_COMMAND),

@@ -95,11 +95,15 @@ def _profiles() -> dict[str, Profile]:
     }
 
 
-def _template(base: str = BASE) -> LinkTemplate:
+def _template(
+    base: str = BASE, *, total: LinkFormat = LinkFormat.TOTAL_SHORT, once: str | None = None
+) -> LinkTemplate:
+    """Return a learnable template; ``once`` adds a token, a value that is new in each receipt."""
     params = (
         LinkParam(name="doc_serie", fmt=LinkFormat.SERIE),
         LinkParam(name="doc_number", fmt=LinkFormat.NUMERO_8),
-        LinkParam(name="total", fmt=LinkFormat.TOTAL_SHORT),
+        LinkParam(name="total", fmt=total),
+        *(() if once is None else (LinkParam(name="token", literal=once),)),
     )
     return LinkTemplate(base=base, params=params)
 
@@ -260,6 +264,39 @@ async def test_other_address_than_the_approved_one_is_reported(db_pool: Pool) ->
         assert await learned_links.get(conn, ISSUER_RUC) == approved
         for admin in ADMINS:
             assert (await _sent(conn, admin))[-1] == _notice(MESSAGE_FOUND, found)
+
+
+async def test_link_with_a_token_per_receipt_is_promised_once_and_never_approved(db_pool: Pool) -> None:
+    """BR-S12: a second receipt whose link has another token is reported as not saved; the first
+    template stays `worked` and its "lo apruebo solo" notice is not sent again."""
+    first = await _record(db_pool, FIRST, template=_template(once="aaa"))
+    async with db_pool.connection() as conn:
+        saved = await learned_links.get(conn, ISSUER_RUC)
+
+    second = await _record(db_pool, SECOND, template=_template(once="bbb"))
+
+    async with db_pool.connection() as conn:
+        assert await learned_links.get(conn, ISSUER_RUC) == saved
+        assert await _state(conn) == WORKED
+        for admin in ADMINS:
+            assert await _sent(conn, admin) == [
+                _notice(RULE_LINK_LEARNED, first),
+                _notice(MESSAGE_FOUND, second),
+            ]
+
+
+async def test_approved_link_written_another_way_tells_each_admin(db_pool: Pool) -> None:
+    """BR-S12: a receipt that changes how an approved template writes a value is told to each admin,
+    with [Rechazar]; the link stays approved."""
+    await _record(db_pool, FIRST, template=_template())
+    await _record(db_pool, SECOND, template=_template())
+
+    third = await _record(db_pool, THIRD, template=_template(total=LinkFormat.TOTAL_2))
+
+    async with db_pool.connection() as conn:
+        assert await _state(conn) == APPROVED
+        for admin in ADMINS:
+            assert (await _sent(conn, admin))[-1] == _notice(MESSAGE_APPROVED, third)
 
 
 async def test_issuer_without_a_name_is_called_este_emisor(db_pool: Pool) -> None:

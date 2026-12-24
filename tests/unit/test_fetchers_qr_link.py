@@ -18,6 +18,7 @@ from invoicebot.config.models import MediaMaxBytes
 from invoicebot.fetchers.base import FetchInvoice, FetchReason, FetchResult
 from invoicebot.fetchers.browser.link_protocol import LinkOutcome, LinkReport
 from invoicebot.fetchers.link_template import (
+    FollowedLink,
     LinkFormat,
     LinkParam,
     LinkTemplate,
@@ -432,11 +433,47 @@ async def test_fetch_skips_links_that_fail_and_keeps_a_good_one_after_them(tmp_p
 
 
 async def test_fetch_guard_blocked_open_ends_the_fetch(tmp_path: Path) -> None:
-    """D254, R-5.10: an open the guard refused ends the fetch as guard_blocked after that one open."""
+    """D254, R-5.10: an open the guard refused ends the fetch as guard_blocked after that one open,
+    when every link is on that host."""
+    web = Web()
     opener = FakeOpener({LINK: _outcome(LinkOutcome.GUARD_BLOCKED)})
-    result = await _fetch(INVOICE, tmp_path, Web(), opener)
+    result = await _fetch(INVOICE, tmp_path, web, opener)
     _assert_failed(result, FetchReason.GUARD_BLOCKED)
     assert opener.calls == [LINK]
+    assert web.requests == [LINK]
+
+
+def _moved_template() -> tuple[LinkTemplate, str]:
+    """Return an approved template on ``OTHER_HOST``, where the issuer's portal was, and its link."""
+    template = LinkTemplate(base=f"https://{OTHER_HOST}/consulta", params=_recognised().params)
+    old_link = filled(template, INVOICE)
+    assert old_link is not None
+    return template, old_link
+
+
+async def test_fetch_blocked_host_of_the_approved_template_leaves_the_receipts_own_link(
+    tmp_path: Path,
+) -> None:
+    """D254, R-5.10: an approved template on a host the guard refuses does not end the fetch: the
+    receipt's own link on another host gives the files, and is what there is to learn."""
+    template, old_link = _moved_template()
+    web = Web({PDF_LINK: PDF, XML_LINK: XML})
+    opener = FakeOpener({old_link: _outcome(LinkOutcome.GUARD_BLOCKED), LINK: _links(PDF_LINK, XML_LINK)})
+    result = await _fetch(INVOICE, tmp_path, web, opener, learned=_learned(template, approved=True))
+    assert result.reason is FetchReason.OK
+    assert _kinds(result) == ["pdf", "xml"]
+    assert result.link == FollowedLink(HOST, _recognised())
+    assert opener.calls == [old_link, LINK]
+
+
+async def test_fetch_blocked_host_then_nothing_on_another_host_is_not_found(tmp_path: Path) -> None:
+    """D254: a fetch is guard_blocked only when every link was on a refused host; with a blocked
+    host and nothing found on another, it is not_found."""
+    template, old_link = _moved_template()
+    opener = FakeOpener({old_link: _outcome(LinkOutcome.GUARD_BLOCKED)})
+    result = await _fetch(INVOICE, tmp_path, Web(), opener, learned=_learned(template, approved=True))
+    _assert_failed(result, FetchReason.NOT_FOUND)
+    assert opener.calls == [old_link, *TRIES[:5]]
 
 
 async def test_fetch_second_broken_open_ends_the_fetch_as_technical(tmp_path: Path) -> None:

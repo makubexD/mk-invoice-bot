@@ -57,7 +57,7 @@ from invoicebot.channels.whatsapp.client import WHATSAPP_ADAPTER, WHATSAPP_SECRE
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import BackupTarget, Config, ConsoleChannel, StoreDirectory, SunatSolSite
 from invoicebot.fetchers.perunio import PerunioFetcher
-from invoicebot.fetchers.qr_link import QrLinkFetcher
+from invoicebot.fetchers.qr_link import QrLinkDeps, QrLinkFetcher
 from invoicebot.fetchers.sunat_sol import SECRETS, SunatSolFetcher
 from invoicebot.kernel.registry import TaskDegraded
 from invoicebot.kernel.wiring import ErpWiring
@@ -960,6 +960,18 @@ def test_perunio_kinds_follow_the_flows_required_docs(required_docs: list[str], 
     assert _kinds(flow.model_copy(update={"required_docs": required_docs})) == expected
 
 
+def _fetcher_deps(cookieless_http: httpx.AsyncClient | None = None) -> _FetcherDeps:
+    """Return the fetchers' shared deps with stand-ins; only ``cookieless_http`` can be told apart."""
+    return _FetcherDeps(
+        None,
+        HelperPrefixes((), ()),
+        cast(Any, object()),
+        FakeSunat({}, {}),
+        cast(Any, object()),
+        cookieless_http or cast(httpx.AsyncClient, object()),
+    )
+
+
 @pytest.mark.parametrize(("fetchers", "listed"), [(["perunio"], True), (["manual"], False)])
 def test_perunio_is_in_a_flows_registry_only_when_the_flow_lists_it(
     tmp_path: Path, fetchers: list[str], listed: bool
@@ -975,9 +987,7 @@ def test_perunio_is_in_a_flows_registry_only_when_the_flow_lists_it(
         _sol_directory("todo"),
         cast(httpx.AsyncClient, object()),
         _InboxDeps(cast(httpx.AsyncClient, object()), cast(httpx.AsyncClient, object()), {}),
-        _FetcherDeps(
-            None, HelperPrefixes((), ()), cast(Any, object()), FakeSunat({}, {}), cast(Any, object())
-        ),
+        _fetcher_deps(),
     )
 
     assert isinstance(registries[name].get("perunio"), PerunioFetcher) is listed
@@ -998,12 +1008,32 @@ def test_qr_link_is_in_a_flows_registry_only_when_the_flow_lists_it(
         _sol_directory("todo"),
         cast(httpx.AsyncClient, object()),
         _InboxDeps(cast(httpx.AsyncClient, object()), cast(httpx.AsyncClient, object()), {}),
-        _FetcherDeps(
-            None, HelperPrefixes((), ()), cast(Any, object()), FakeSunat({}, {}), cast(Any, object())
-        ),
+        _fetcher_deps(),
     )
 
     assert isinstance(registries[name].get("qr_link"), QrLinkFetcher) is listed
+
+
+def test_qr_link_asks_through_the_client_that_keeps_no_cookies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D254, D192: qr_link asks a host nobody approved through the cookie-less client, not the one
+    qr_url asks the known portals through."""
+    seen: list[QrLinkDeps] = []
+    monkeypatch.setattr(app_module, "QrLinkFetcher", seen.append)
+    fetchers_http = cast(httpx.AsyncClient, object())
+    cookieless_http = cast(httpx.AsyncClient, object())
+
+    _fetch_registries(
+        Settings(data_dir=tmp_path),
+        load_config(EXAMPLE),
+        _sol_directory("todo"),
+        fetchers_http,
+        _InboxDeps(cast(httpx.AsyncClient, object()), cast(httpx.AsyncClient, object()), {}),
+        _fetcher_deps(cookieless_http),
+    )
+
+    assert [deps.http for deps in seen] == [cookieless_http]
 
 
 @pytest.mark.parametrize("erp_on", [False, True], ids=["erp_off", "erp_on"])
