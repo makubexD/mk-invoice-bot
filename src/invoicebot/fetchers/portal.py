@@ -227,7 +227,8 @@ class BrowserJob[T: (HelperOutput, ProbeReport, LinkReport)]:
     timeout_s: float
     #: Becomes the ``portal_key`` of a failure result and the ``fetcher`` of a log line.
     name: str
-    out_dir: Path
+    #: The fetch folder the helper may write to; ``None`` for a job that writes no file.
+    out_dir: Path | None
     model: type[T]
 
 
@@ -236,7 +237,8 @@ async def run_browser_job[T: (HelperOutput, ProbeReport, LinkReport)](job: Brows
 
     The helper runs with a minimal environment whose temp files stay in a scratch folder
     removed after the run, and its output is capped at ``MAX_HELPER_OUTPUT_BYTES`` (R-9.2).
-    The fetch folder reaches the sandbox wrapper as ``HELPER_OUT_DIR`` (D150).
+    The fetch folder reaches the sandbox wrapper as ``HELPER_OUT_DIR`` (D150); a job with no
+    folder sets none, and the wrapper then leaves nothing under the data root writable.
     ``job.name`` becomes the ``portal_key`` of a failure result, so each fetcher reports
     itself (R-5.7). A helper that reports an ``error_class``, and one that exits non-zero,
     log a warning naming only the error class and our own message, never page text (D169).
@@ -252,14 +254,14 @@ async def run_browser_job[T: (HelperOutput, ProbeReport, LinkReport)](job: Brows
         asyncio.CancelledError: when the caller is cancelled; the helper's process group is
             killed and reaped first (R-9.2).
     """
-    command, out_dir, fetcher_name = job.command, job.out_dir, job.name
-    check_no_parent_dir(out_dir, "out_dir")
+    command, fetcher_name = job.command, job.name
+    out_dir_env = _out_dir_env(job.out_dir)
     try:
         with tempfile.TemporaryDirectory(prefix="invoicebot-browser-") as scratch:
             stdout = await run_helper(
                 command,
                 job.payload,
-                helper_env(Path(scratch)) | {"HELPER_OUT_DIR": str(out_dir)},
+                helper_env(Path(scratch)) | out_dir_env,
                 job.timeout_s,
                 MAX_HELPER_OUTPUT_BYTES,
             )
@@ -287,6 +289,18 @@ async def run_browser_job[T: (HelperOutput, ProbeReport, LinkReport)](job: Brows
             extra={"fetcher": fetcher_name, "error": output.error_class},
         )
     return output
+
+
+def _out_dir_env(out_dir: Path | None) -> dict[str, str]:
+    """Return the fetch folder as the wrapper's ``HELPER_OUT_DIR``, nothing for a job without one (D150).
+
+    Raises:
+        ValueError: when ``out_dir`` has a ``..`` component.
+    """
+    if out_dir is None:
+        return {}
+    check_no_parent_dir(out_dir, "out_dir")
+    return {"HELPER_OUT_DIR": str(out_dir)}
 
 
 def helper_env(tmp_dir: Path) -> dict[str, str]:

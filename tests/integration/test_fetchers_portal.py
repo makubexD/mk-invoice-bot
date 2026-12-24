@@ -15,8 +15,15 @@ import pytest
 
 from invoicebot.config.models import Brand, MediaMaxBytes, Portal, PortalCaptcha, Store, StoreDirectory
 from invoicebot.fetchers.base import FetchInvoice, FetchReason
-from invoicebot.fetchers.browser.protocol import CaptchaForm
-from invoicebot.fetchers.portal import LearnedPortals, NoLearnedPortals, PortalFetcher, _starts_as_png
+from invoicebot.fetchers.browser.protocol import CaptchaForm, HelperOutput
+from invoicebot.fetchers.portal import (
+    BrowserJob,
+    LearnedPortals,
+    NoLearnedPortals,
+    PortalFetcher,
+    _starts_as_png,
+    run_browser_job,
+)
 from invoicebot.kernel.files import FileReader, FileText, MediaFile
 
 # From tests/synthetic_rucs.txt; the other two have a deliberately wrong check digit.
@@ -121,6 +128,9 @@ elif MODE in ("tmp", "tmp_sleep"):
         report("technical", [])
 elif MODE == "out_env":
     Path(sys.argv[2]).write_text(os.environ.get("HELPER_OUT_DIR", ""))
+    report("technical", [])
+elif MODE == "has_out_env":
+    Path(sys.argv[2]).write_text(str("HELPER_OUT_DIR" in os.environ))
     report("technical", [])
 elif MODE == "match":
     report("ok", [
@@ -664,6 +674,24 @@ async def test_fetch_helper_env_carries_the_fetch_folder(tmp_path: Path) -> None
     await _fetcher(tmp_path, "out_env", extra_args=(str(record),)).fetch(_invoice(), out_dir)
 
     assert record.read_text(encoding="utf-8") == str(out_dir)
+
+
+async def test_run_browser_job_without_a_folder_sets_no_helper_out_dir(tmp_path: Path) -> None:
+    """R-9.2, D150: a job with no fetch folder leaves HELPER_OUT_DIR out of the helper's env."""
+    record = tmp_path / "has_helper_out_dir.txt"
+    job = BrowserJob(
+        command=(sys.executable, str(_script(tmp_path)), "has_out_env", str(record)),
+        payload=json.dumps({"out_dir": str(tmp_path / OUT_DIR_NAME)}).encode(),
+        timeout_s=HELPER_TIMEOUT_S,
+        name="no_folder",
+        out_dir=None,
+        model=HelperOutput,
+    )
+
+    output = await run_browser_job(job)
+
+    assert isinstance(output, HelperOutput)
+    assert record.read_text(encoding="utf-8") == "False"
 
 
 async def test_fetch_helper_tmp_dir_is_removed_when_it_times_out(tmp_path: Path) -> None:
