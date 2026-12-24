@@ -11,7 +11,7 @@ input once, reads its SUNAT QR, reads its text and parses the fields with the co
 then merges both readings (D81). A photo whose first read misses a required field, or holds one
 the QR does not give below the review threshold, is read again on the plain deskewed photo, then
 on that photo upscaled, then on the upscaled photo in block mode, then on a crop of the receipt,
-within the OCR budget (D198, D216).
+then on the deskewed photo turned a little each way, within the OCR budget (D198, D216, D249).
 A text-layer PDF is parsed directly and its fields carry the
 ``pdf`` source; a PDF without enough text is rendered on page 1 and read as a photo (R-2.15).
 It writes exactly one JSON object to stdout: ``{"reading": {...} | null, "variant": ...,
@@ -87,6 +87,8 @@ UPSCALE_MAX_SIDE = 4000
 #: The page segmentation mode of the block-mode retry read of the upscaled photo; it reads the page as one
 #: uniform block of text, which can catch what the configured mode splits wrongly (D198).
 RETRY_PSM = 6
+#: The angle of the last two retry reads, which turn the deskewed photo this much each way (D249).
+TILT_DEGREES = 2.0
 #: A retry read goes on while exactly one of these is read: the amounts are half read (D224). With
 #: neither, the ticket likely prints no breakdown and the retries stay as before.
 RETRY_AMOUNTS = ("base", "igv")
@@ -359,15 +361,36 @@ def _upscaled_candidates(straight: np.ndarray) -> Iterator[_Candidate]:
     yield upscaled, upscaled, RETRY_PSM
 
 
+def _tilted_candidates(straight: np.ndarray) -> Iterator[_Candidate]:
+    """Yield ``straight`` turned by ``TILT_DEGREES`` each way about its centre, white outside (D249).
+
+    A view that cannot be built is skipped.
+    """
+    # shortcut: the angle was measured on one photo and gained nothing on altered copies of it, and the
+    # turn cuts a few pixels at the edges. The kept live set says whether these views stay.
+    height, width = straight.shape[:2]
+    for angle in (TILT_DEGREES, -TILT_DEGREES):
+        try:
+            turn = cv2.getRotationMatrix2D((width / 2, height / 2), angle, 1.0)
+            tilted = cv2.warpAffine(
+                straight, turn, (width, height), flags=cv2.INTER_CUBIC, borderValue=(255, 255, 255)
+            )
+        except (cv2.error, MemoryError):
+            continue
+        # The turned image is its own deskewed image, as the upscaled one is.
+        yield tilted, tilted, None
+
+
 def _candidates(gray: np.ndarray, straight: np.ndarray) -> Iterator[_Candidate]:
     """Yield the (image to read, deskewed image, psm) candidates to retry, in order, lazily (D198).
 
     The plain deskewed photo comes first, then the upscaled one, then the upscaled one in block
-    mode, then the crop; the last three are only computed when they are asked for.
+    mode, then the crop, then the two tilted views; all but the first are only computed when asked for.
     """
     yield straight, straight, None
     yield from _upscaled_candidates(straight)
     yield from _crop_candidates(gray)
+    yield from _tilted_candidates(straight)
 
 
 def _read_candidate(

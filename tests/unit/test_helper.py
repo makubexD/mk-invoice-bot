@@ -258,16 +258,12 @@ def test_photo_crop_read_is_the_fallback_when_the_full_reads_miss_fields(
 def test_photo_crop_with_the_same_shape_adds_no_read(
     monkeypatch: pytest.MonkeyPatch, rules: ParsingRules
 ) -> None:
-    """D198: a crop that keeps the photo's shape is no new candidate: no read follows the block-mode one."""
-    spy = _Spy(
-        monkeypatch,
-        [*[_reading_with({})] * 4, _reading_with(FULL_FIELDS)],
-        crop_shape=CANVAS,
-    )
+    """D198: a crop that keeps the photo's shape is no new candidate: no crop read."""
+    spy = _Spy(monkeypatch, [_reading_with({})] * 6, crop_shape=CANVAS)
 
     helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
-    assert len(spy.calls) == 4
+    assert len(spy.calls) == 6
     assert spy.crops == 1
 
 
@@ -297,7 +293,7 @@ def test_photo_tied_reads_keep_the_earlier_and_re_read_the_strip_on_its_image(
     one, *others = sorted(REQUIRED)[:6]
     spy = _Spy(
         monkeypatch,
-        [_fields(one), *(_fields(name) for name in others)],
+        [_fields(one), *(_fields(name) for name in others), _fields(), _fields()],
         crop_shape=SMALL,
     )
     strip_images: list[np.ndarray] = []
@@ -310,7 +306,7 @@ def test_photo_tied_reads_keep_the_earlier_and_re_read_the_strip_on_its_image(
 
     payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
-    assert len(spy.calls) == 6
+    assert len(spy.calls) == 8
     assert list(payload["reading"]["fields"]) == [one, "ruc_emisor", "tipo", "total"]
     assert [image.shape for image in strip_images] == [CANVAS]
 
@@ -321,7 +317,7 @@ def test_photo_better_crop_reading_re_reads_the_strip_on_the_crop(
     """D198: when the crop reading is kept, the strip re-read gets the deskewed crop."""
     spy = _Spy(
         monkeypatch,
-        [_fields(), _fields(), _fields(), _fields(), _fields(sorted(REQUIRED)[0]), _fields()],
+        [*[_fields()] * 4, _fields(sorted(REQUIRED)[0]), *[_fields()] * 3],
         crop_shape=SMALL,
     )
     strip_images: list[np.ndarray] = []
@@ -334,7 +330,7 @@ def test_photo_better_crop_reading_re_reads_the_strip_on_the_crop(
 
     helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
-    assert len(spy.calls) == 6
+    assert len(spy.calls) == 8
     assert [image.shape for image in strip_images] == [SMALL]
 
 
@@ -486,12 +482,12 @@ def test_photo_doubtful_field_retries_stop_at_the_budget(
 
 def test_photo_field_no_read_has_stays_missing(monkeypatch: pytest.MonkeyPatch, rules: ParsingRules) -> None:
     """D200: with no read having fecha_emision, the payload lacks only that field."""
-    spy = _Spy(monkeypatch, [_without("fecha_emision")] * 6, crop_shape=SMALL)
+    spy = _Spy(monkeypatch, [_without("fecha_emision")] * 8, crop_shape=SMALL)
 
     payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
     assert set(payload["reading"]["fields"]) == set(REQUIRED) - {"fecha_emision"}
-    assert len(spy.calls) == 6
+    assert len(spy.calls) == 8
 
 
 @pytest.mark.parametrize(
@@ -588,8 +584,8 @@ def test_photo_candidate_build_time_is_not_handed_to_the_read(
 
 
 def test_photo_failed_crop_adds_no_read(monkeypatch: pytest.MonkeyPatch, rules: ParsingRules) -> None:
-    """D198: a crop that raises cv2.error yields no candidate; the reads stop after the block-mode one."""
-    spy = _Spy(monkeypatch, [_reading_with({})] * 4, crop_shape=SMALL)
+    """D198: a crop that raises cv2.error yields no candidate: no crop read."""
+    spy = _Spy(monkeypatch, [_reading_with({})] * 6, crop_shape=SMALL)
 
     def explode(_gray: np.ndarray) -> np.ndarray:
         raise cv2.error("crop")
@@ -598,7 +594,7 @@ def test_photo_failed_crop_adds_no_read(monkeypatch: pytest.MonkeyPatch, rules: 
 
     helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
-    assert len(spy.calls) == 4
+    assert len(spy.calls) == 6
 
 
 def test_photo_crop_that_cannot_be_binarized_still_reads_the_plain_crop(
@@ -927,3 +923,125 @@ def test_passes_are_not_reported_for_a_pdf(monkeypatch: pytest.MonkeyPatch, rule
     assert options is not None
 
     assert "passes" not in helper._read_invoice(b"%PDF-", options)
+
+
+def _refuse_warp(*_args: object, **_kwargs: object) -> np.ndarray:
+    raise AssertionError("no tilted view may be built")
+
+
+def _with_total(value: str, confidence: float) -> Reading:
+    """Return a reading that misses ``fecha_emision``, so it is retried, with ``total`` as given."""
+    total = Field(value=value, source="ocr", confidence=confidence)
+    return _reading_with({**_without("fecha_emision").fields, "total": total})
+
+
+def test_photo_complete_first_read_builds_no_tilted_view(
+    monkeypatch: pytest.MonkeyPatch, rules: ParsingRules
+) -> None:
+    """D249: a first read that is complete and sure never turns the photo."""
+    _Spy(monkeypatch, [_reading_with(FULL_FIELDS)], crop_shape=SMALL)
+    monkeypatch.setattr(helper.cv2, "warpAffine", _refuse_warp)
+
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
+
+    assert set(payload["reading"]["fields"]) == set(REQUIRED)
+
+
+def test_photo_tilted_views_are_read_last_and_positive_first(
+    monkeypatch: pytest.MonkeyPatch, rules: ParsingRules
+) -> None:
+    """D249: the tilted views follow the crop reads, turned one way and then the other."""
+    spy = _Spy(monkeypatch, [_reading_with({})] * 8, crop_shape=SMALL)
+    angles: list[float] = []
+    real_matrix = helper.cv2.getRotationMatrix2D
+
+    def matrix(centre: tuple[float, float], angle: float, scale: float) -> np.ndarray:
+        angles.append(angle)
+        return real_matrix(centre, angle, scale)
+
+    monkeypatch.setattr(helper.cv2, "getRotationMatrix2D", matrix)
+
+    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
+
+    shapes = [image.shape for image, _ in spy.calls]
+    assert shapes == [CANVAS, CANVAS, UPSCALED, UPSCALED, SMALL, SMALL, CANVAS, CANVAS]
+    assert spy.psms == [None, None, None, helper.RETRY_PSM, None, None, None, None]
+    assert angles == [helper.TILT_DEGREES, -helper.TILT_DEGREES]
+
+
+def test_photo_field_only_a_tilted_read_gives_is_filled(
+    monkeypatch: pytest.MonkeyPatch, rules: ParsingRules
+) -> None:
+    """D249: a required field only a tilted view reads is in the result."""
+    missing = _without("fecha_emision")
+    _Spy(monkeypatch, [*[missing] * 6, _fields("fecha_emision"), missing], crop_shape=SMALL)
+
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
+
+    assert payload["reading"]["fields"]["fecha_emision"]["value"] == "fecha_emision"
+
+
+@pytest.mark.parametrize(
+    ("tilted_total", "flag"),
+    [("20.00", "conflict"), ("10.00", None)],
+)
+def test_photo_surer_tilted_total_is_flagged_only_when_it_differs(
+    monkeypatch: pytest.MonkeyPatch, rules: ParsingRules, tilted_total: str, flag: str | None
+) -> None:
+    """D216, D249: a tilted read cannot replace a ``total`` another read gave without a flag."""
+    first = _with_total("10.00", 0.8)
+    _Spy(monkeypatch, [*[first] * 6, _with_total(tilted_total, 0.99), first], crop_shape=SMALL)
+
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
+
+    total = payload["reading"]["fields"]["total"]
+    assert (total["value"], total.get("flag")) == (tilted_total, flag)
+
+
+def test_tilted_views_keep_the_shape_with_white_corners() -> None:
+    """D249: a turned dark photo keeps its shape and is white outside."""
+    straight = np.zeros((100, 300), dtype=np.uint8)
+
+    views = [image for image, _, _ in helper._tilted_candidates(straight)]
+
+    assert [view.shape for view in views] == [straight.shape] * 2
+    for view in views:
+        assert [view[0, 0], view[0, -1], view[-1, 0], view[-1, -1]] == [WHITE] * 4
+
+
+def test_tilted_view_that_fails_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """D249: a warp that raises drops that view only."""
+    real_warp = helper.cv2.warpAffine
+    failures = iter([True, False])
+
+    def warp(*args: object, **kwargs: object) -> np.ndarray:
+        if next(failures):
+            raise cv2.error("warp")
+        return real_warp(*args, **kwargs)
+
+    monkeypatch.setattr(helper.cv2, "warpAffine", warp)
+
+    views = list(helper._tilted_candidates(np.zeros((100, 300), dtype=np.uint8)))
+
+    assert len(views) == 1
+
+
+def test_photo_budget_spent_on_the_crop_reads_no_tilted_view(
+    monkeypatch: pytest.MonkeyPatch, rules: ParsingRules
+) -> None:
+    """D198, D249: with less than MIN_RETRY_S left after the crop, no tilted view is built or read."""
+    spy = _Spy(monkeypatch, [_reading_with({})] * 8, crop_shape=SMALL)
+    now = [0.0]
+    cropped = helper.crop_receipt
+
+    def late_crop(gray: np.ndarray) -> np.ndarray:
+        now[0] = OCR_CONFIG.timeout_s - 0.5
+        return cropped(gray)
+
+    monkeypatch.setattr(helper, "crop_receipt", late_crop)
+    monkeypatch.setattr(helper.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(helper.cv2, "warpAffine", _refuse_warp)
+
+    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
+
+    assert len(spy.calls) == 4
