@@ -1172,3 +1172,45 @@ def _ruc_emisor(reading: Reading) -> int | None:
     """Return the issuer RUC as the BIGINT column stores it, or None when missing."""
     value = reading.value("ruc_emisor")
     return None if value is None else int(value)
+
+
+async def pending_row(conn: AsyncConnection[Any], invoice_id: int) -> tuple[str, str] | None:
+    """Return (key, flow) of the row filed before the invoice's PDF, or None (R-5.9, D251)."""
+    cur = await conn.execute(
+        "SELECT pending_row_key, pending_row_flow FROM invoices WHERE id = %s", (invoice_id,)
+    )
+    row = await cur.fetchone()
+    if row is None or row[0] is None:
+        return None
+    return cast("tuple[str, str]", (row[0], row[1]))
+
+
+async def set_pending_row(conn: AsyncConnection[Any], invoice_id: int, row: tuple[str, str] | None) -> None:
+    """Store, replace or clear (None) the invoice's pending row (R-5.9, D251). Does not commit."""
+    key, flow = row if row is not None else (None, None)
+    await conn.execute(
+        "UPDATE invoices SET pending_row_key = %s, pending_row_flow = %s WHERE id = %s",
+        (key, flow, invoice_id),
+    )
+
+
+async def live_key_holder(
+    conn: AsyncConnection[Any], key: str, *, excluding: int
+) -> tuple[int, str | None] | None:
+    """Return (id, flow) of the other invoice holding ``key`` that is still live (D251).
+
+    ``FAILED`` and ``CANCELLED`` invoices are not live.
+    """
+    cur = await conn.execute(
+        """
+        SELECT id, flow_id
+        FROM invoices
+        WHERE natural_key = %s
+          AND id <> %s
+          AND state NOT IN (%s, %s)
+        FOR UPDATE -- a cancel in flight is waited for, so the row is never handed to it
+        """,
+        (key, excluding, FAILED, CANCELLED),
+    )
+    row = await cur.fetchone()
+    return None if row is None else (int(row[0]), row[1])

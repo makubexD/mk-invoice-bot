@@ -1296,6 +1296,22 @@ def test_flow_listing_email_inbox_without_settings_fails_naming_the_flow(tmp_pat
     assert "email_inbox" in str(excinfo.value)
 
 
+@pytest.mark.parametrize("flow", ["personal_google", "work_microsoft"])
+@pytest.mark.parametrize("early", [True, False])
+def test_early_filing_needs_a_sheets_sink(tmp_path: Path, flow: str, early: bool) -> None:
+    """D251: deliver_without_docs without a google_sheets sink fails naming the flow."""
+    document = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    document["flows"][flow]["deliver_without_docs"] = early
+    path = _write_yaml(tmp_path / "example.yaml", document)
+
+    if not early or flow == "personal_google":
+        assert load_config(path).flows[flow].deliver_without_docs is early
+        return
+    with pytest.raises(ValidationError, match="deliver_without_docs") as excinfo:
+        load_config(path)
+    assert flow in str(excinfo.value)
+
+
 def test_retrieval_refuses_email_inbox_settings(tmp_path: Path) -> None:
     """D98, R-5.2: inbox settings belong to the flow, so retrieval refuses them."""
     document = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))

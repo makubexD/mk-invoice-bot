@@ -361,6 +361,22 @@ class _XmlChecked(Protocol):
     def flow_data(self) -> Mapping[str, Any]: ...
 
 
+def unaccepted_xml_buyer(
+    cfg: Config, reading: Reading, flow_data: Mapping[str, Any], xml: bytes | None
+) -> str | None:
+    """Return the other buyer the XML names and the sender has not accepted, or None (BR-F30, D246).
+
+    With no stored XML, the one the fetch dropped and remembered counts.
+    """
+    stored = flow_data.get("answers")
+    answers: Mapping[str, Any] = stored if isinstance(stored, dict) else {}
+    if xml is None:
+        buyer = other_buyer(cfg, reading, str(answers.get(XML_SEEN_KEY, "")))
+    else:
+        buyer = other_xml_buyer(cfg, reading, xml)
+    return None if answers.get(XML_BUYER_KEY) == buyer else buyer
+
+
 async def asked_xml_buyer(pool: Pool, cfg: Config, invoice: _XmlChecked, xml: bytes | None) -> bool:
     """Ask BR-F30 when the stored XML names another buyer and it is not yet accepted (D246).
 
@@ -369,12 +385,8 @@ async def asked_xml_buyer(pool: Pool, cfg: Config, invoice: _XmlChecked, xml: by
     another XML. An XML the fetch had to drop is remembered and asked about too. Both
     delivery handlers call it.
     """
-    stored = invoice.flow_data.get("answers")
-    answers: Mapping[str, Any] = stored if isinstance(stored, dict) else {}
-    buyer = None if xml is None else other_xml_buyer(cfg, invoice.reading, xml)
-    if xml is None:
-        buyer = other_buyer(cfg, invoice.reading, str(answers.get(XML_SEEN_KEY, "")))
-    if buyer is None or answers.get(XML_BUYER_KEY) == buyer:
+    buyer = unaccepted_xml_buyer(cfg, invoice.reading, invoice.flow_data, xml)
+    if buyer is None:
         return False
     invoice_id = invoice.job.invoice_id
     menu = next_menu(invoice.flow_data)

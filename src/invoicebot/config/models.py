@@ -769,6 +769,13 @@ class Flow(BaseModel):
             raise ValueError(f"a flow with a {GOOGLE_DRIVE_KIND!r} sink needs a {GOOGLE_SHEETS_KIND!r} sink")
         return self
 
+    @model_validator(mode="after")
+    def _early_filing_needs_sheets(self) -> Self:
+        """D251: filing before the PDF writes a Sheets row, so it needs a sheets sink."""
+        if self.deliver_without_docs and not any(sink.kind == GOOGLE_SHEETS_KIND for sink in self.sinks):
+            raise ValueError(f"deliver_without_docs needs a {GOOGLE_SHEETS_KIND!r} sink")
+        return self
+
 
 class PaidSolver(BaseModel):
     model_config = ConfigDict(extra="forbid")

@@ -15,10 +15,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from psycopg import AsyncConnection
 
 from invoicebot.auth.msal_cache import AuthRequired
 from invoicebot.channels.base import Button
@@ -35,6 +37,7 @@ from invoicebot.extract.ubl import parse_invoice_xml
 from invoicebot.pipeline.chat_docs import keep_documents
 from invoicebot.pipeline.deliver import TEMPLATE_INVALID, asked_xml_buyer
 from invoicebot.pipeline.gaps import close_if_fixed
+from invoicebot.pipeline.orphan_row import release_if_stale
 from invoicebot.pipeline.outgoing import Addressee, outbound, queue_outbound, safe_links
 from invoicebot.pipeline.pending_auth import GOOGLE, park_for_auth
 from invoicebot.pipeline.questions import DOCS_ACTION
@@ -59,6 +62,7 @@ from invoicebot.store.invoices import (
     load_reading,
     load_sunat_status,
     photo_paths,
+    set_pending_row,
     set_state,
 )
 
@@ -122,14 +126,14 @@ def make_google_deliver_handler(context: GoogleDeliverContext) -> Handler:
 
     async def handle(job: Job) -> None:
         started = time.perf_counter()
-        invoice = await _load(context, job)
+        invoice = await load_inputs(context, job, (DELIVERING,))
         if invoice is None:
             return
         if await asked_xml_buyer(context.pool, context.cfg, invoice, invoice.files.xml):
             return
-        sinks = _sinks(invoice.flow)
+        sinks = flow_sinks(invoice.flow)
         try:
-            values = await _run_sinks(context, invoice, sinks)
+            values = await run_sinks(context, invoice, sinks)
         except AuthRequired as required:
             await _park_auth(context, invoice, required)
             return
@@ -146,15 +150,15 @@ def make_google_deliver_handler(context: GoogleDeliverContext) -> Handler:
     return handle
 
 
-async def _load(context: GoogleDeliverContext, job: Job) -> _Invoice | None:
-    """Read the invoice's delivery inputs, or return None when it is not ``DELIVERING`` (R-9.4).
+async def load_inputs(context: GoogleDeliverContext, job: Job, states: Collection[str]) -> _Invoice | None:
+    """Read the invoice's filing inputs, or return None when it is in none of ``states`` (R-9.4).
 
     All database reads happen in one short connection; the file bytes are read off the event
     loop afterwards, so no connection is held while Google is called.
     """
     async with context.pool.connection() as conn:
         head = await load_invoice_head(conn, job.invoice_id)
-        if head is None or head.state != DELIVERING:
+        if head is None or head.state not in states:
             return None
         reading = await load_reading(conn, job.invoice_id)
         flow_name = await load_flow(conn, job.invoice_id)
@@ -185,7 +189,7 @@ async def _load(context: GoogleDeliverContext, job: Job) -> _Invoice | None:
     )
 
 
-def _sinks(flow: Flow) -> _Sinks:
+def flow_sinks(flow: Flow) -> _Sinks:
     """Return the flow's Sheets sink and its Drive sink when it has one (R-6.1, R-6.2, D144).
 
     Raises:
@@ -198,13 +202,19 @@ def _sinks(flow: Flow) -> _Sinks:
     return _Sinks(drive=drive, sheets=sheets)
 
 
-async def _run_sinks(context: GoogleDeliverContext, invoice: _Invoice, sinks: _Sinks) -> dict[str, object]:
+async def run_sinks(
+    context: GoogleDeliverContext,
+    invoice: _Invoice,
+    sinks: _Sinks,
+    cells: Mapping[str, object] | None = None,
+) -> dict[str, object]:
     """Run the flow's sinks in order, merging each one's links into the values (R-6.1, R-6.2).
 
     The natural key is claimed from the reading before the first call; a missing part is a
     ``RuntimeError``, like any other missing delivery input. A retry repeats both sinks, which
     is safe because Drive reuses names and Sheets upserts by key (R-6.3). A flow with no Drive
-    sink skips the upload, so its row has no Drive links (D144).
+    sink skips the upload, so its row has no Drive links (D144). ``cells`` replaces values
+    after the Drive links and before the row is written (D251).
     """
     key = natural_key(invoice.head.profile_id, invoice.reading)
     if key is None:
@@ -215,6 +225,7 @@ async def _run_sinks(context: GoogleDeliverContext, invoice: _Invoice, sinks: _S
         values.update(
             await file_to_drive(sinks.drive, context.drives[sinks.drive.account], invoice.files, values)
         )
+    values.update(cells or {})
     values.update(await upsert_row(sinks.sheets, context.sheets[sinks.sheets.account], key, values))
     return values
 
@@ -278,6 +289,7 @@ async def _complete(
     )
     async with context.pool.connection() as conn, conn.transaction():
         await set_state(conn, invoice.job.invoice_id, DONE, rule_id=rule, expected=DELIVERING)
+        await _settle_pending_row(conn, context, invoice)
         await queue_outbound(conn, message, invoice_id=invoice.job.invoice_id)
         # The invoice got past the delivery step, so its fixed template gap closes (R-11.9).
         await close_if_fixed(conn, invoice.job.invoice_id, TEMPLATE_INVALID, context.cfg.gaps.github.repo)
@@ -287,6 +299,16 @@ async def _complete(
     documents = [path for path in (invoice.pdf_path, invoice.xml_path) if path is not None]
     for path in [*photos, *documents]:
         await asyncio.to_thread(path.unlink, missing_ok=True)
+
+
+async def _settle_pending_row(
+    conn: AsyncConnection[Any], context: GoogleDeliverContext, invoice: _Invoice
+) -> None:
+    """Clear the early row's record; one this delivery did not overwrite is released (BR-D30)."""
+    invoice_id = invoice.job.invoice_id
+    current = (natural_key(invoice.head.profile_id, invoice.reading), await load_flow(conn, invoice_id))
+    await release_if_stale(conn, context.admins, context.cfg.flows, invoice_id, current)
+    await set_pending_row(conn, invoice_id, None)
 
 
 async def _keep_chat_documents(

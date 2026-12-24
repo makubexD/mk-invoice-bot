@@ -151,7 +151,7 @@ flows:
     required_docs: [pdf]                # D142, D242: a fetched xml is not kept
     manual_uploads: [pdf, xml]          # what a sender may upload by hand, in preference order (R-1.5, D66)
     chat_documents: [pdf]               # D206: kept files [📎 Ver documentos] posts in chat
-    deliver_without_docs: false         # true => deliver now, attach docs later (R-5.9)
+    deliver_without_docs: false         # true => files the row once SUNAT answers code 1, before the PDF (D251)
     sinks:
       - kind: google_drive
         account: owner                   # the account `invoicebot auth-google` signs in (D128)

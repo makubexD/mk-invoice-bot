@@ -49,7 +49,15 @@ from invoicebot.rules.messages_es import (
     REPROCESS_STARTED,
 )
 from invoicebot.states import FAILED
-from invoicebot.store.invoices import CANCELLED, create_invoice, load_reading, save_reading, set_state
+from invoicebot.store.invoices import (
+    CANCELLED,
+    claim_natural_key,
+    create_invoice,
+    load_reading,
+    save_reading,
+    set_pending_row,
+    set_state,
+)
 from invoicebot.store.messages import store_inbound
 from invoicebot.sunat.fake import FakeSunat
 from invoicebot.sunat.key_text import KeyText
@@ -1428,3 +1436,21 @@ async def test_fetch_key_shut_down_with_nothing_paid_keeps_no_folder(
     await _shut_down(db_pool, _EndsInAShutdown(), tmp_path, job)
 
     assert not _kept_pdf(tmp_path, invoice_id).parent.exists()
+
+
+async def test_a_corrected_key_held_elsewhere_queues_the_row_check(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-D30, BR-E04: an invoice with an early row, cancelled by a corrected key, is checked."""
+    corrected = KeyText(KEY.ruc, KEY.tipo, KEY.serie, "41")
+    async with db_pool.connection() as conn, conn.transaction():
+        holder = await create_invoice(conn, PROFILE, "whatsapp")
+        await claim_natural_key(conn, holder, f"{PROFILE}|{KEY.ruc}|{KEY.tipo}|{KEY.serie}|41")
+        invoice_id = await create_invoice(conn, PROFILE, "whatsapp")
+        await set_state(conn, invoice_id, "MANUAL_REQUIRED", rule_id="BR-K03")
+        await set_pending_row(conn, invoice_id, ("key", "flow"))
+
+        await correct_key(conn, _message("fix-held"), invoice_id, corrected, TIMEZONE)
+
+        cur = await conn.execute("SELECT step FROM jobs WHERE invoice_id = %s", (invoice_id,))
+        assert [step for (step,) in await cur.fetchall()] == ["file_pending"]

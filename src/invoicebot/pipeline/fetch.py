@@ -132,6 +132,7 @@ from invoicebot.store.invoices import (
     set_state,
     sunat_answer,
 )
+from invoicebot.sunat.verdict import accepted
 
 logger = logging.getLogger(__name__)
 
@@ -145,8 +146,6 @@ _BROKEN_GAP_STATES = frozenset({"open", "reported"})
 RULE_ASK_PORTAL = "BR-F02"
 #: The rule id of the notice that the captcha tries are used up (BR-F23, D226).
 RULE_TRIES_RAN_OUT = "BR-F23"
-#: The SUNAT ``estadoCp`` of an accepted receipt, the only one the paid fetch runs on (D250).
-_SUNAT_ACCEPTED = 1
 #: The longest defanged link an admin notice carries (BR-F31).
 _LINK_SHOWN_MAX = 300
 #: The characters a shown link keeps as they are; ``quote`` also keeps letters, digits and ``_.-~``.
@@ -316,7 +315,7 @@ async def _perunio_gate(conn: AsyncConnection[Any], invoice_id: int) -> dict[str
     """Return nothing when SUNAT accepted the receipt, else the log field of the gated fetch (D250)."""
     answer = await sunat_answer(conn, invoice_id)
     code = None if answer is None else answer[0]
-    return {} if code == _SUNAT_ACCEPTED else {"perunio_gated": code}
+    return {} if accepted(code) else {"perunio_gated": code}
 
 
 def _needs_no_fetch(flow: Flow) -> bool:

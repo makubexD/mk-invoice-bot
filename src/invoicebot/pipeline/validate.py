@@ -33,7 +33,12 @@ from invoicebot.extract.confirm import confirmed_by_sunat
 from invoicebot.extract.fields import REQUIRED, Reading
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.questions import invalid_question
-from invoicebot.pipeline.steps import FETCH_PROGRESS_STEP, FETCH_STEP, SUNAT_RECHECK_STEP
+from invoicebot.pipeline.steps import (
+    FETCH_PROGRESS_STEP,
+    FETCH_STEP,
+    FILE_PENDING_STEP,
+    SUNAT_RECHECK_STEP,
+)
 from invoicebot.pipeline.summary_post import hold_summary_inputs, save_summary_inputs
 from invoicebot.queue.jobs import Job, db_now_plus, enqueue
 from invoicebot.queue.retry import backoff_minutes
@@ -49,6 +54,7 @@ from invoicebot.store.invoices import (
     load_flow,
     load_invoice_head,
     load_reading,
+    pending_row,
     save_reading,
     set_state,
     set_sunat_status,
@@ -267,9 +273,21 @@ async def _start_fetching(conn: AsyncConnection[Any], inputs: _Inputs, cfg: Conf
     """Move to ``FETCHING_DOCS``, start a fetch round and queue the fetch and its progress note (D206)."""
     await set_state(conn, inputs.invoice_id, FETCHING_DOCS, rule_id=inputs.rule_id, expected=VALIDATING)
     await start_fetch_round(conn, inputs.invoice_id)
+    # Queued before the fetch so it runs first; a pending row may need releasing after an edit (D251).
+    if await _may_file_early(conn, inputs.invoice_id, cfg):
+        await enqueue(conn, inputs.invoice_id, FILE_PENDING_STEP)
     await enqueue(conn, inputs.invoice_id, FETCH_STEP)
     progress_at = await db_now_plus(conn, seconds=cfg.limits.fetch_progress_after_s)
     await enqueue(conn, inputs.invoice_id, FETCH_PROGRESS_STEP, progress_at)
+
+
+async def _may_file_early(conn: AsyncConnection[Any], invoice_id: int, cfg: Config) -> bool:
+    """Whether the invoice's flow files before the PDF, or it already has such a row (D251)."""
+    flow_id = await load_flow(conn, invoice_id)
+    flow = None if flow_id is None else cfg.flows.get(flow_id)
+    if flow is not None and flow.deliver_without_docs:
+        return True
+    return await pending_row(conn, invoice_id) is not None
 
 
 async def _ask(conn: AsyncConnection[Any], inputs: _Inputs, verdict: Verdict) -> None:
