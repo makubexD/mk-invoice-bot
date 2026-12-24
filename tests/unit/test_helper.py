@@ -1143,3 +1143,15 @@ def test_tilted_read_adds_no_field_a_trusted_qr_gives() -> None:
     filled = helper._with_views(reading, [_with("total", "80.00", 0.99)], qr)
 
     assert "total" not in filled.fields
+
+
+def test_tilted_read_adds_no_field_an_untrusted_qr_already_gives() -> None:
+    """D210, D249: a tilted date cannot corroborate a contradicted QR into replacing the ``total`` read."""
+    reading = _with("total", "80.00", 0.9)
+    qr_date = Field(value="2026-01-02", source="qr", confidence=1.0)
+    qr = _reading_with({"total": Field(value="50.00", source="qr", confidence=1.0), "fecha_emision": qr_date})
+    view = _reading_with({"fecha_emision": Field(value="2026-01-02", source="ocr", confidence=0.9)})
+
+    filled = helper._with_views(reading, [view], qr)
+
+    assert "fecha_emision" not in filled.fields
