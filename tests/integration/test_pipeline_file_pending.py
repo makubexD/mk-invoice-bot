@@ -27,15 +27,16 @@ from invoicebot.pipeline.extract import ROUTE_STEP
 from invoicebot.pipeline.file_pending import make_file_pending_handler
 from invoicebot.pipeline.flow_docs import FlowResolver, as_configured
 from invoicebot.pipeline.questions import XML_BUYER_KEY, XML_SEEN_KEY
+from invoicebot.pipeline.resume import retry_documents
 from invoicebot.pipeline.route import make_route_handler
-from invoicebot.pipeline.steps import DELIVER_STEP, FILE_PENDING_STEP
+from invoicebot.pipeline.steps import DELIVER_STEP, FETCH_STEP, FILE_PENDING_STEP
 from invoicebot.pipeline.validate import VALIDATE_STEP, make_validate_handler
 from invoicebot.queue.jobs import Job
 from invoicebot.routing.router import compile_rules
 from invoicebot.rules.messages_es import PENDING_PDF_CELL
 from invoicebot.sinks.base import DriveFile
 from invoicebot.sinks.google_api import GoogleTransient
-from invoicebot.states import CANCELLED, DELIVERING, DONE, FETCHING_DOCS, MANUAL_REQUIRED
+from invoicebot.states import CANCELLED, DELIVERING, DONE, FAILED, FETCHING_DOCS, MANUAL_REQUIRED
 from invoicebot.store.flow_b import merge_flow_data
 from invoicebot.store.invoices import (
     CpStatus,
@@ -228,7 +229,7 @@ async def _notices(world: _World) -> list[str]:
         return [str(text) for (text,) in await cur.fetchall()]
 
 
-async def _orphan_notices(world: _World, rule_id: str = "BR-D30") -> list[str]:
+async def _rule_notices(world: _World, rule_id: str = "BR-D30") -> list[str]:
     """One rule's texts only, for tests whose sender also gets replies in the same outbox."""
     async with world.pool.connection() as conn:
         cur = await conn.execute(
@@ -498,7 +499,7 @@ async def test_cancel_of_a_filed_invoice_queues_the_check_and_reports_the_row(
     assert await _queued(world, invoice_id) == [FILE_PENDING_STEP]
     await world.run(invoice_id)
 
-    [notice] = await _orphan_notices(world)
+    [notice] = await _rule_notices(world)
     assert world.key() in notice
 
 
@@ -529,7 +530,7 @@ async def test_delivery_settles_the_early_row(
 
     await make_google_deliver_handler(world.context)(_job(invoice_id, DELIVER_STEP))
 
-    sent = await _orphan_notices(world)
+    sent = await _rule_notices(world)
     assert len(sent) == notices
     assert all(world.key() in notice for notice in sent)
     assert await _stored_row(world, invoice_id) is None
@@ -549,11 +550,12 @@ async def test_resend_takes_the_row_over_then_reports_it_once_when_cancelled(
 
     await world.run(first)
 
-    assert await _orphan_notices(world) == []
+    assert await _rule_notices(world) == []
     assert await _stored_row(world, second) == (world.key(), FLOW)
+    assert await _queued(world, second) == [FILE_PENDING_STEP]
     await _cancel_by_sender(world, second)
     await world.run(second)
-    assert len(await _orphan_notices(world)) == 1
+    assert len(await _rule_notices(world)) == 1
 
 
 async def test_edited_key_the_sender_accepts_releases_the_old_row_and_files_none(
@@ -594,7 +596,7 @@ async def test_delivery_of_a_resend_after_a_cancel_sends_no_notice(
 
     await make_google_deliver_handler(world.context)(_job(second, DELIVER_STEP))
 
-    assert await _orphan_notices(world) == []
+    assert await _rule_notices(world) == []
     assert await _stored_row(world, second) is None
     assert (world.sheet.appends, world.sheet.updates) == (1, 1)
 
@@ -618,7 +620,7 @@ async def test_release_waits_for_a_cancel_of_the_new_holder(
         assert not release.done()
     await release
 
-    assert len(await _orphan_notices(world)) == 1
+    assert len(await _rule_notices(world)) == 1
     assert await _stored_row(world, second) is None
 
 
@@ -721,11 +723,11 @@ async def test_edited_total_is_reported_as_unconfirmed(
     assert FILE_PENDING_STEP in await _queued(world, invoice_id)
     await world.run(invoice_id)
 
-    [notice] = await _orphan_notices(world, "BR-D31")
+    [notice] = await _rule_notices(world, "BR-D31")
     assert world.key() in notice
     assert world.cfg.flows[FLOW].label in notice
     assert f"#{invoice_id}" in notice
-    assert await _orphan_notices(world) == []
+    assert await _rule_notices(world) == []
     assert (world.sheet.appends, world.sheet.updates) == (1, 0)
     assert await _stored_row(world, invoice_id) == (world.key(), FLOW)
 
@@ -757,7 +759,7 @@ async def test_filed_row_is_reported_by_each_run_without_code_1(
     for _ in range(runs):
         await world.run(invoice_id)
 
-    assert len(await _orphan_notices(world, "BR-D31")) == notices
+    assert len(await _rule_notices(world, "BR-D31")) == notices
     assert await _stored_row(world, invoice_id) == (world.key(), FLOW)
 
 
@@ -774,8 +776,8 @@ async def test_changed_key_sends_only_the_orphan_notice(
 
     await world.run(invoice_id)
 
-    assert len(await _orphan_notices(world)) == 1
-    assert await _orphan_notices(world, "BR-D31") == []
+    assert len(await _rule_notices(world)) == 1
+    assert await _rule_notices(world, "BR-D31") == []
 
 
 async def test_unfiled_receipt_is_not_reported(
@@ -801,7 +803,40 @@ async def test_delivered_row_is_not_reported(
         await _add(world, conn, invoice_id, "pdf")
         await set_state(conn, invoice_id, DELIVERING)
     await make_google_deliver_handler(world.context)(_job(invoice_id, DELIVER_STEP))
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_sunat_status(conn, invoice_id, None, 0)
 
     await world.run(invoice_id)
 
-    assert await _orphan_notices(world, "BR-D31") == []
+    assert await _rule_notices(world, "BR-D31") == []
+
+
+async def test_failed_invoice_with_a_pending_row_is_not_reported(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-D31: only a receipt that still waits for its PDF is reported."""
+    world = _world(db_pool, tmp_path)
+    invoice_id, _ = await _invoice(world)
+    await world.run(invoice_id)
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_sunat_status(conn, invoice_id, None, 0)
+        await set_state(conn, invoice_id, FAILED, rule_id="BR-S03")
+
+    await world.run(invoice_id)
+
+    assert await _rule_notices(world, "BR-D31") == []
+
+
+async def test_reprocessing_a_failed_invoice_queues_the_row_check(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-D30, BR-D31: a retry that skips validate still settles the early row."""
+    world = _world(db_pool, tmp_path)
+    invoice_id, _ = await _invoice(world)
+    await world.run(invoice_id)
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_state(conn, invoice_id, FAILED, rule_id="BR-S03")
+
+        assert await retry_documents(conn, invoice_id, FAILED)
+
+    assert await _queued(world, invoice_id) == [FILE_PENDING_STEP, FETCH_STEP]

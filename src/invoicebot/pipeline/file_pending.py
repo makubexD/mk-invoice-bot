@@ -4,8 +4,8 @@
 invoice locked it first releases a row that no longer matches the invoice (BR-D30), or tells the
 admins about one that SUNAT no longer confirms (BR-D31), in its own transaction. Then, when the
 receipt may file early, it records the row's key and flow and runs the flow's Google sinks with
-no PDF. It never changes the invoice's state, sends the sender
-nothing and unlinks no file, so the later delivery updates the same row (R-6.3).
+no PDF. It never changes the invoice's state, sends the sender nothing and unlinks no file, so
+the later delivery updates the same row (R-6.3).
 """
 
 from __future__ import annotations

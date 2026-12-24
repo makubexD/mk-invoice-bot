@@ -514,3 +514,20 @@ async def test_key_release_keeps_the_early_row_and_says_nothing(
     assert not any(line.startswith("sheet:") for line in lines)
     async with db_pool.connection() as conn:
         assert await pending_row(conn, invoice_id) is not None
+
+
+async def test_purge_of_a_resent_receipt_warns_off_the_new_row(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D251: the row a live resend now owns is never offered for removal."""
+    invoice_id, _, _ = await _seed(db_pool, tmp_path, state="FAILED")
+    await _file_early_row(db_pool, invoice_id)
+    resend, resend_key, _ = await _seed(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        await set_pending_row(conn, invoice_id, (resend_key, "personal_google"))
+
+    lines = await forget(db_pool, tmp_path, None, ForgetRequest(invoice_id, False, True, False))
+
+    [line] = [line for line in lines if line.startswith("sheet:")]
+    assert line.startswith(f"sheet: invoice {resend} now holds Clave {resend_key}")
+    assert "remove it" not in line

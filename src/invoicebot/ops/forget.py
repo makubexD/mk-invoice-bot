@@ -207,6 +207,11 @@ def _pending_row_lines(target: ForgetTarget) -> list[str]:
     if target.pending_row is None:
         return []
     key, flow = target.pending_row
+    if target.row_holder is not None:
+        return [
+            f"sheet: invoice {target.row_holder} now holds Clave {key}; the early row in flow {flow} "
+            "may be its row, so check before removing anything"
+        ]
     return [
         f"sheet: the early row with Clave {key} in flow {flow} stays; remove it and its Drive files by hand"
     ]
