@@ -57,6 +57,7 @@ from invoicebot.channels.whatsapp.client import WHATSAPP_ADAPTER, WHATSAPP_SECRE
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import BackupTarget, Config, ConsoleChannel, StoreDirectory, SunatSolSite
 from invoicebot.fetchers.perunio import PerunioFetcher
+from invoicebot.fetchers.qr_link import QrLinkFetcher
 from invoicebot.fetchers.sunat_sol import SECRETS, SunatSolFetcher
 from invoicebot.kernel.registry import TaskDegraded
 from invoicebot.kernel.wiring import ErpWiring
@@ -980,6 +981,29 @@ def test_perunio_is_in_a_flows_registry_only_when_the_flow_lists_it(
     )
 
     assert isinstance(registries[name].get("perunio"), PerunioFetcher) is listed
+
+
+@pytest.mark.parametrize(("fetchers", "listed"), [(["qr_link"], True), (["manual"], False)])
+def test_qr_link_is_in_a_flows_registry_only_when_the_flow_lists_it(
+    tmp_path: Path, fetchers: list[str], listed: bool
+) -> None:
+    """D254: a flow listing qr_link gets a QrLinkFetcher in its registry; another gets none."""
+    cfg = load_config(EXAMPLE)
+    name, flow = next(iter(cfg.flows.items()))
+    cfg = cfg.model_copy(update={"flows": {name: flow.model_copy(update={"fetchers": fetchers})}})
+
+    registries = _fetch_registries(
+        Settings(data_dir=tmp_path),
+        cfg,
+        _sol_directory("todo"),
+        cast(httpx.AsyncClient, object()),
+        _InboxDeps(cast(httpx.AsyncClient, object()), cast(httpx.AsyncClient, object()), {}),
+        _FetcherDeps(
+            None, HelperPrefixes((), ()), cast(Any, object()), FakeSunat({}, {}), cast(Any, object())
+        ),
+    )
+
+    assert isinstance(registries[name].get("qr_link"), QrLinkFetcher) is listed
 
 
 @pytest.mark.parametrize("erp_on", [False, True], ids=["erp_off", "erp_on"])

@@ -143,7 +143,8 @@ flows:
     accepted_tipos: ["01", "03"]
     # perunio needs `sunat.port: mk_sunat` and the perunio_api_key secret (R-S6), and runs only after SUNAT
     # code 1: with the SUNAT check off it never runs from the chain (D250)
-    fetchers: [qr_url, portal_registry, email_inbox, perunio, manual]   # final failure passes to the next; sunat_sol waits for S0.4 (D153)
+    # qr_link (D254): follows a QR link on an unknown host after SUNAT code 1; keep it after portal_registry
+    fetchers: [qr_url, portal_registry, qr_link, email_inbox, perunio, manual]   # final failure passes to the next; sunat_sol waits for S0.4 (D153)
     email_inbox:
       provider: gmail                   # gmail | graph; prefer a dedicated invoice mailbox (R-6.5)
       account: invoices_a               # the mailbox the fetcher searches (D98)
@@ -203,7 +204,8 @@ flows:
   work_microsoft:
     label: "Trabajo (Microsoft)"
     accepted_tipos: ["01"]              # facturas only (BR-R08)
-    fetchers: [qr_url, portal_registry, email_inbox, manual]   # no sunat_sol: no access to work RUC
+    # qr_link (D254): follows a QR link on an unknown host after SUNAT code 1; keep it after portal_registry
+    fetchers: [qr_url, portal_registry, qr_link, email_inbox, manual]   # no sunat_sol: no access to work RUC
     email_inbox:
       provider: graph                   # gmail | graph; prefer a dedicated invoice mailbox (R-6.5)
       account: bot                      # the mailbox the fetcher searches (D98)

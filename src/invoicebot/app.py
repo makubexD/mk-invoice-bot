@@ -27,6 +27,7 @@ import yaml
 from fastapi import APIRouter, FastAPI
 from fastapi.responses import JSONResponse
 from psycopg import AsyncConnection
+from pydantic import ValidationError
 
 from invoicebot.api.google_callback import google_callback_router
 from invoicebot.api.intake_route import IntakeDeps
@@ -97,9 +98,12 @@ from invoicebot.fetchers.base import Fetcher, FetchInvoice
 from invoicebot.fetchers.email_inbox import EmailInboxFetcher, Mailbox
 from invoicebot.fetchers.gmail import GmailMailbox
 from invoicebot.fetchers.graph_mail import GraphMailbox
+from invoicebot.fetchers.link_opener import DEFAULT_LINK_COMMAND, BrowserLinkOpener
+from invoicebot.fetchers.link_template import LinkTemplate
 from invoicebot.fetchers.perunio import PerunioFetcher
 from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, LearnedPortals, PortalFetcher
 from invoicebot.fetchers.portal_probe import DEFAULT_PROBE_COMMAND, PortalProber
+from invoicebot.fetchers.qr_link import QR_LINK_FETCHER, LearnedLink, QrLinkDeps, QrLinkFetcher
 from invoicebot.fetchers.qr_url import QR_URL_FETCHER, QrUrlFetcher, allowed_hosts
 from invoicebot.fetchers.sunat_sol import SECRETS, SOL_HELPER_COMMAND, SunatSolFetcher
 from invoicebot.filetext import HelperReader
@@ -254,7 +258,7 @@ from invoicebot.sinks.mailer import DryRun, LaptopOutlook, MailerSend, mail_mode
 from invoicebot.sinks.mailer_graph import GraphMailer
 from invoicebot.sinks.mailer_smtp import SmtpEndpoint, SmtpMailer
 from invoicebot.sinks.onedrive import GraphDrive
-from invoicebot.store import learned_portals, ops_state
+from invoicebot.store import learned_links, learned_portals, ops_state
 from invoicebot.store.clock import owner_today
 from invoicebot.store.db import Pool, create_pool, ping
 from invoicebot.store.gaps import get_gap
@@ -2154,6 +2158,42 @@ class PoolLearnedPortals:
             return await learned_portals.usable_entry(conn, int(ruc_emisor))
 
 
+class PoolLearnedLinks:
+    """``LearnedLinks`` over the pool: a connection only during the lookup, not the fetch (D254)."""
+
+    def __init__(self, pool: Pool) -> None:
+        self._pool = pool
+
+    async def link_for(self, ruc_emisor: str) -> LearnedLink | None:
+        """Return what is learned for ``ruc_emisor``; ``None`` when it has no row or is not numeric.
+
+        A stored template that no longer validates is read as no template.
+        """
+        if not ruc_emisor.isdecimal():
+            return None
+        async with self._pool.connection() as conn:
+            row = await learned_links.get(conn, int(ruc_emisor))
+        if row is None:
+            return None
+        return LearnedLink(
+            template=_stored_template(row.template),
+            approved=row.state == learned_links.APPROVED,
+            rejected=row.state == learned_links.REJECTED,
+        )
+
+
+def _stored_template(text: str | None) -> LinkTemplate | None:
+    """Return the template a ``learned_links`` row holds, ``None`` for none or one no longer valid."""
+    if text is None:
+        return None
+    try:
+        return LinkTemplate.model_validate_json(text)
+    except ValidationError as err:
+        # Only the error's class: its text repeats the stored link.
+        logger.warning("learned link template ignored", extra={"error_class": type(err).__name__})
+        return None
+
+
 @dataclass(frozen=True)
 class _FetcherDeps:
     """What several fetchers share: SOL fetcher, sandbox prefixes (D147), learned portals, SUNAT port."""
@@ -2231,9 +2271,25 @@ def _fetcher_builders(
         cfg.limits.media.max_bytes,
         cfg.retrieval.portal_timeout_s,
     )
+    qr_link = QrLinkFetcher(
+        QrLinkDeps(
+            http=guarded_http,
+            opener=BrowserLinkOpener(
+                cfg.limits.media.max_bytes,
+                helper_command=browser_command(shared.prefixes, DEFAULT_LINK_COMMAND),
+            ),
+            learned=PoolLearnedLinks(shared.pool),
+            reader=reader,
+            known_hosts=allowed_hosts(directory),
+            store_rucs=frozenset(directory.stores),
+            max_bytes=cfg.limits.media.max_bytes,
+            timeout_s=cfg.retrieval.portal_timeout_s,
+        )
+    )
     return {
         PORTAL_FETCHER: lambda _name, _flow: portal,
         QR_URL_FETCHER: lambda _name, _flow: qr_url,
+        QR_LINK_FETCHER: lambda _name, _flow: qr_link,
         EMAIL_INBOX_FETCHER: lambda name, flow: _email_inbox_fetcher(
             name, flow, settings, cfg, inbox, reader
         ),
