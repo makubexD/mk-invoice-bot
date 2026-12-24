@@ -49,6 +49,7 @@ GAP_FINGERPRINT = fingerprint("PORTAL_MISSING", ISSUER_RUC)
 EXHAUSTED_REASON = {
     "qr_url": "technical",
     "portal_registry": "no_portal",
+    "qr_link": "not_found",
     "email_inbox": "not_found",
     "manual": "missing_docs",
 }

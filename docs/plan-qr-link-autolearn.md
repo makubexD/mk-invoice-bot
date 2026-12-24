@@ -688,6 +688,11 @@ The steps above are as they were built. The review changed four points, and D254
   hosts are, and the fetch is `GUARD_BLOCKED` only when every link was on such a host.
 - Step 11: `qr_link` asks through the guarded client that keeps no cookies (D192's), not the one `qr_url` uses.
 
+CI, the first full run, found two faults of the build: step 5's integration tests are in
+`tests/integration/test_browser_link_page.py`, since a unit test file already had the other name; and
+`tests/integration/test_gap_resume_flow.py` gives `qr_link` its reason, now that step 12 lists it in the example
+flows.
+
 Left open, all Low: no test with two connections for `record_proof` and `reject`; the followed link's XML is parsed
 on the event loop; a flow that lists `qr_link` before `qr_url` can lose BR-F31; a QR link that is itself an
 unreadable PDF may end `technical`; the link helper gets a writable out directory and a browser context that accepts
