@@ -166,3 +166,20 @@ async def test_a_rolled_back_release_queues_nothing(
 
     assert notices == []
     assert left == (key, FLOW)
+
+
+async def test_a_holder_with_another_pending_row_does_not_cover_the_row(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-D30: a holder still tracking its own older row leaves this one to the admins."""
+    key = _key()
+    async with db_pool.connection() as conn:
+        invoice_id = await _filed(conn, key)
+        holder = await _holder(conn, FLOW, key)
+        await set_pending_row(conn, holder, ("older-key", FLOW))
+        await _release(conn, _config(*ADMINS), invoice_id, key)
+        notices = await _notices(conn, invoice_id)
+        kept = await pending_row(conn, holder)
+
+    assert [to for to, _, _ in notices] == list(ADMINS)
+    assert kept == ("older-key", FLOW)

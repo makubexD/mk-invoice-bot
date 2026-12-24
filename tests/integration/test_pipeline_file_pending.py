@@ -23,7 +23,7 @@ from invoicebot.pipeline.actions import cancel_invoice
 from invoicebot.pipeline.deliver_google import GoogleDeliverContext, make_google_deliver_handler
 from invoicebot.pipeline.file_pending import make_file_pending_handler
 from invoicebot.pipeline.flow_docs import FlowResolver, as_configured
-from invoicebot.pipeline.questions import XML_SEEN_KEY
+from invoicebot.pipeline.questions import XML_BUYER_KEY, XML_SEEN_KEY
 from invoicebot.pipeline.steps import DELIVER_STEP, FILE_PENDING_STEP
 from invoicebot.queue.jobs import Job
 from invoicebot.rules.messages_es import PENDING_PDF_CELL
@@ -628,3 +628,45 @@ async def test_no_early_row_while_the_xml_names_another_buyer(
 
     assert world.sheet.appends == 0
     assert await _stored_row(world, invoice_id) is None
+
+
+async def test_failed_release_is_left_for_the_queue_to_retry(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BR-D30: a release that fails is raised, and the row stays recorded."""
+    world = _world(db_pool, tmp_path)
+    invoice_id, _ = await _invoice(world)
+    await world.run(invoice_id)
+
+    async def _fail(*_args: object) -> None:
+        raise RuntimeError("release failed")
+
+    monkeypatch.setattr(file_pending, "release_if_stale", _fail)
+
+    with pytest.raises(RuntimeError, match="release failed"):
+        await world.run(invoice_id)
+
+    assert await _stored_row(world, invoice_id) == (world.key(), FLOW)
+
+
+@pytest.mark.parametrize(("accepted", "appends"), [(False, 0), (True, 1)], ids=["unasked", "accepted"])
+async def test_stored_xml_naming_another_buyer_files_only_once_accepted(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, accepted: bool, appends: int
+) -> None:
+    """BR-F30, D246: the stored XML's other buyer blocks the early row until the sender accepts it."""
+    world = _world(db_pool, tmp_path)
+    invoice_id, _ = await _invoice(world)
+    path = tmp_path / "other-buyer.xml"
+    path.write_bytes(
+        b'<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2">'
+        b"<AccountingCustomerParty><Party><PartyIdentification>"
+        b"<ID>20999999999</ID></PartyIdentification></Party></AccountingCustomerParty></Invoice>"
+    )
+    async with db_pool.connection() as conn, conn.transaction():
+        await add_file(conn, invoice_id, FileRecord("xml", str(path), None, "0" * 64, path.stat().st_size))
+        if accepted:
+            await merge_flow_data(conn, invoice_id, {"answers": {XML_BUYER_KEY: "20999999999"}})
+
+    await world.run(invoice_id)
+
+    assert world.sheet.appends == appends

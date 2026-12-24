@@ -1,8 +1,8 @@
 """Job handler that files a confirmed receipt's row before its PDF (R-5.9, D251).
 
-:func:`make_file_pending_handler` builds the handler of the ``file_pending`` step. In one
-transaction with the invoice locked it releases a row that no longer matches the invoice
-(BR-D30) and, when the receipt may file early, records the row's key and flow. Then it runs
+:func:`make_file_pending_handler` builds the handler of the ``file_pending`` step. With the
+invoice locked it first releases a row that no longer matches the invoice (BR-D30), in its own
+transaction, and then, when the receipt may file early, records the row's key and flow. Then it runs
 the flow's Google sinks with no PDF. It never changes the invoice's state, sends the sender
 nothing and unlinks no file, so the later delivery updates the same row (R-6.3).
 """
@@ -46,7 +46,7 @@ logger = logging.getLogger(__name__)
 
 #: The states a receipt still waits for its PDF in.
 _EARLY_STATES = (FETCHING_DOCS, WAITING_CAPTCHA, MANUAL_REQUIRED)
-#: The whole step's cap, far under the job lease: a hung Google call never fails the invoice.
+#: The cap of the release and of the write, each far under the job lease (a hung write never fails).
 FILE_PENDING_TIMEOUT_S = 60.0
 
 
@@ -56,8 +56,9 @@ def make_file_pending_handler(
     """Build the handler of the early filing step (R-5.9, D251).
 
     A receipt files early when its flow has ``deliver_without_docs`` and requires a PDF,
-    SUNAT accepted it and no PDF is stored. Any failure, a revoked token included, is logged
-    and completes the job: the delivery writes the row later as before.
+    SUNAT accepted it and no PDF is stored. A failed release is retried like any job. A failed
+    write, a revoked token included, is logged and completes the job: the delivery writes the
+    row later as before.
     """
 
     async def handle(job: Job) -> None:
