@@ -63,6 +63,7 @@ from invoicebot.fetchers.chain import (
     retry_delay,
     technical_retry_delay,
 )
+from invoicebot.fetchers.link_template import FollowedLink
 from invoicebot.fetchers.portal_draft import LEARNED_KEY_PREFIX, learned_ruc
 from invoicebot.fetchers.qr_link import QR_LINK_FETCHER
 from invoicebot.fetchers.qr_url import QR_URL_FETCHER
@@ -74,6 +75,7 @@ from invoicebot.pipeline.docs_help import asked_portal
 from invoicebot.pipeline.flow_docs import FlowResolver, as_configured
 from invoicebot.pipeline.gaps import GapContext, GapSighting, close_if_fixed, raise_gap
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
+from invoicebot.pipeline.link_learning import FoundByLink, record_found
 from invoicebot.pipeline.manual_message import PORTAL_FETCHER as PORTAL_FETCHER
 from invoicebot.pipeline.manual_message import (
     RULE_EXHAUSTED,
@@ -691,12 +693,33 @@ async def _record_found(
         )
     await set_state(conn, inputs.job.invoice_id, DELIVERING, expected=FETCHING_DOCS)
     await _prove_learned_entry(conn, result.portal_key)
+    if result.link is not None:
+        await _prove_followed_link(conn, inputs, reading, result.link)
     await _found_notice(conn, inputs, reading, fetcher, result)
     await enqueue(conn, inputs.job.invoice_id, DELIVER_STEP)
     # The invoice got past the fetch step, so its fixed portal gaps close (R-11.9).
     repo = inputs.cfg.gaps.github.repo
     await close_if_fixed(conn, inputs.job.invoice_id, PORTAL_MISSING, repo)
     await close_if_fixed(conn, inputs.job.invoice_id, PORTAL_BROKEN, repo)
+
+
+async def _prove_followed_link(
+    conn: AsyncConnection[Any], inputs: _Inputs, reading: Reading, link: FollowedLink
+) -> None:
+    """Count the receipt as a proof of the QR link that got its files, and tell the admins (BR-S12, D254).
+
+    The caller owns the transaction.
+    """
+    invoice = inputs.invoice
+    numero = invoice.numero.lstrip("0") or "0"
+    found = FoundByLink(
+        invoice_id=inputs.job.invoice_id,
+        ruc_emisor=int(invoice.ruc_emisor),
+        razon_social=reading.value("razon_social"),
+        receipt=f"{invoice.tipo}-{invoice.serie}-{numero}",
+        link=link,
+    )
+    await record_found(conn, inputs.cfg.profiles, found)
 
 
 async def _prove_learned_entry(conn: AsyncConnection[Any], portal_key: str | None) -> None:

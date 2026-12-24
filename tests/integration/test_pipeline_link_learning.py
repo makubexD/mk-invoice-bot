@@ -1,5 +1,6 @@
 """Integration tests for a learned link's proofs, the admins' notices and the owner's veto (BR-S12, D254)."""
 
+import hashlib
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -13,8 +14,13 @@ from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.config.loader import load_config
-from invoicebot.config.models import Profile
+from invoicebot.config.models import Config, Profile, StoreDirectory
+from invoicebot.extract.fields import Field, Reading
+from invoicebot.fetchers.base import FetchedFile, FetchInvoice, FetchReason, FetchResult
 from invoicebot.fetchers.link_template import FollowedLink, LinkFormat, LinkParam, LinkTemplate
+from invoicebot.pipeline.fetch import FETCH_STEP, make_fetch_handler
+from invoicebot.pipeline.intake import NO_ROLES, IntakeRoles, handle_inbound
+from invoicebot.pipeline.intake_config import intake_settings
 from invoicebot.pipeline.link_learning import (
     MESSAGE_APPROVED,
     MESSAGE_DECIDED,
@@ -29,9 +35,17 @@ from invoicebot.pipeline.link_learning import (
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.teach import NOT_QUESTIONS
 from invoicebot.queue import outbox
+from invoicebot.queue.jobs import Job
 from invoicebot.rules.messages_es import BUTTON_REJECT, MESSAGES, UNKNOWN_ISSUER
 from invoicebot.store import learned_links
-from invoicebot.store.invoices import create_invoice
+from invoicebot.store.invoices import (
+    CpStatus,
+    create_invoice,
+    save_reading,
+    set_flow,
+    set_state,
+    set_sunat_status,
+)
 from invoicebot.store.learned_links import APPROVED, REJECTED, WORKED
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -57,6 +71,10 @@ OTHER_ADMIN = "segundo"
 ADMINS = (OWNER, OTHER_ADMIN)
 VETO_ID = f"q{ISSUER_RUC}:no"
 VETO = [{"id": VETO_ID, "title": BUTTON_REJECT}]
+FLOW = "work_microsoft"
+PDF_BYTES = b"%PDF-1.4 synthetic invoice\n"
+#: SUNAT's answer for a receipt it accepted: only then is ``qr_link`` tried.
+SUNAT_ACCEPTED = 1
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -332,3 +350,153 @@ async def test_notice_does_not_hide_the_owners_question(db_pool: Pool) -> None:
 
     async with db_pool.connection() as conn:
         assert await outbox.last_question(conn, OWNER, NOT_QUESTIONS) == ("BR-F20", asked_id)
+
+
+class LinkFetcher:
+    """A ``qr_link`` that finds the PDF and says which link it followed, None for a learned one."""
+
+    def __init__(self, link: FollowedLink | None) -> None:
+        self._link = link
+
+    async def fetch(self, invoice: FetchInvoice, out_dir: Path) -> FetchResult:
+        del invoice
+        path = out_dir / "invoice.pdf"
+        path.write_bytes(PDF_BYTES)
+        pdf = FetchedFile(
+            kind="pdf", path=path, size=len(PDF_BYTES), sha256=hashlib.sha256(PDF_BYTES).hexdigest()
+        )
+        return FetchResult(FetchReason.OK, (pdf,), None, link=self._link)
+
+
+def _field(value: str) -> Field:
+    return Field(value=value, source="qr", confidence=1.0)
+
+
+def _fetch_config() -> Config:
+    """Return the example config with the work flow fetching by ``qr_link`` and requiring a PDF."""
+    cfg = load_config(EXAMPLE)
+    flow = cfg.flows[FLOW].model_copy(update={"fetchers": ["qr_link", "manual"], "required_docs": ["pdf"]})
+    return cfg.model_copy(update={"flows": {**cfg.flows, FLOW: flow}})
+
+
+async def _fetch(pool: Pool, data_dir: Path, link: FollowedLink | None) -> int:
+    """Run one fetch job of receipt ``FIRST``, which SUNAT accepted, and return its invoice id."""
+    reading = Reading(
+        fields={
+            "ruc_emisor": _field(str(ISSUER_RUC)),
+            "razon_social": _field(RAZON_SOCIAL),
+            "tipo": _field("01"),
+            "serie": _field("F001"),
+            "numero": _field("00000123"),
+            "total": _field("49.90"),
+            "fecha_emision": _field("2026-11-13"),
+        },
+        document_url=f"{BASE}?id=1",
+    )
+    async with pool.connection() as conn, conn.transaction():
+        invoice_id = await create_invoice(conn, f"fetch-{uuid4().hex}", "whatsapp")
+        await save_reading(conn, invoice_id, reading)
+        await set_flow(conn, invoice_id, FLOW)
+        await set_state(conn, invoice_id, "FETCHING_DOCS")
+        await set_sunat_status(conn, invoice_id, CpStatus(SUNAT_ACCEPTED, None, None), 0)
+    registry = {FLOW: {"qr_link": LinkFetcher(link)}}
+    handler = make_fetch_handler(
+        pool, _fetch_config(), StoreDirectory(stores={}, portals={}), registry, data_dir
+    )
+    job = Job(
+        id=1, invoice_id=invoice_id, step=FETCH_STEP, attempts=0, crashes=0, lease_until=datetime.now(UTC)
+    )
+    await handler(job)
+    return invoice_id
+
+
+async def _invoice_state(conn: AsyncConnection[Any], invoice_id: int) -> str:
+    cur = await conn.execute("SELECT state FROM invoices WHERE id = %s", (invoice_id,))
+    row = await cur.fetchone()
+    assert row is not None
+    return str(row[0])
+
+
+async def _link_notices(conn: AsyncConnection[Any]) -> list[int | None]:
+    """Return the invoice id of each BR-S12 notice in the outbox."""
+    cur = await conn.execute(
+        "SELECT invoice_id FROM outbox WHERE payload_json->>'rule_id' = %s ORDER BY id", (RULE_LINK_LEARNED,)
+    )
+    return [row[0] for row in await cur.fetchall()]
+
+
+async def _last_receipt(conn: AsyncConnection[Any]) -> str | None:
+    cur = await conn.execute("SELECT last_receipt FROM learned_links WHERE ruc_emisor = %s", (ISSUER_RUC,))
+    row = await cur.fetchone()
+    assert row is not None
+    return cast(str | None, row[0])
+
+
+async def test_fetch_job_records_the_proof_of_a_followed_link(db_pool: Pool, tmp_path: Path) -> None:
+    """BR-S12: the job that gets the files by the receipt's own link saves the link and tells the admins."""
+    link = FollowedLink(host=HOST, template=_template())
+
+    invoice_id = await _fetch(db_pool, tmp_path, link)
+
+    async with db_pool.connection() as conn:
+        admins = [profile for profile in _fetch_config().profiles.values() if profile.admin]
+        assert await _invoice_state(conn, invoice_id) == "DELIVERING"
+        assert await _state(conn) == WORKED
+        assert await _last_receipt(conn) == FIRST
+        assert await _link_notices(conn) == [invoice_id] * len(admins)
+
+
+async def test_fetch_job_by_a_learned_link_records_no_proof(db_pool: Pool, tmp_path: Path) -> None:
+    """BR-S12: files an approved template got for a receipt with no QR are no proof and no notice."""
+    await _record(db_pool, FIRST, template=_template())
+    await _record(db_pool, SECOND, template=_template())
+    async with db_pool.connection() as conn:
+        approved = await learned_links.get(conn, ISSUER_RUC)
+        last_receipt = await _last_receipt(conn)
+        before = await _link_notices(conn)
+
+    invoice_id = await _fetch(db_pool, tmp_path, None)
+
+    async with db_pool.connection() as conn:
+        assert await _invoice_state(conn, invoice_id) == "DELIVERING"
+        assert await learned_links.get(conn, ISSUER_RUC) == approved
+        assert await _last_receipt(conn) == last_receipt
+        assert await _link_notices(conn) == before
+
+
+async def _inbound(pool: Pool, msg: InboundMessage, roles: IntakeRoles) -> None:
+    """Hand one inbound message to the intake with ``roles``."""
+    settings = intake_settings(load_config(EXAMPLE))
+    async with pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            msg,
+            max_queued_per_sender=settings.max_queued_per_sender,
+            media_max_bytes=settings.media_max_bytes,
+            timezone=settings.timezone,
+            roles=roles,
+        )
+
+
+@pytest.mark.parametrize("teach_via_chat", [True, False])
+async def test_intake_routes_the_owners_veto(db_pool: Pool, teach_via_chat: bool) -> None:
+    """BR-S12: the owner's veto press reaches its handler, whether chat teaching is on or off."""
+    cfg = load_config(EXAMPLE)
+    gaps = cfg.gaps.model_copy(update={"teach_via_chat": teach_via_chat})
+    roles = intake_settings(cfg.model_copy(update={"gaps": gaps})).roles
+
+    await _inbound(db_pool, _press(OWNER), roles)
+
+    async with db_pool.connection() as conn:
+        assert await _state(conn) == REJECTED
+        assert await _link_notices(conn) == [None]
+    assert (roles.teach is not None) is teach_via_chat
+
+
+async def test_intake_without_roles_ignores_the_veto(db_pool: Pool) -> None:
+    """BR-S12: a caller without config names no owner, so the press changes nothing."""
+    await _inbound(db_pool, _press(OWNER), NO_ROLES)
+
+    async with db_pool.connection() as conn:
+        assert await _state(conn) is None
+        assert await _link_notices(conn) == []
