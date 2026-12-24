@@ -18,8 +18,8 @@ company is not filed and offers no flow, only [Corregir cliente] and [Cancelar] 
 only inferred is asked about before anything is refused on it (BR-R04, BR-R12). If the stored XML names another buyer,
 delivery asks first (BR-F30).
 
-**A QR link not followed (BR-F31).** When `qr_url` is blocked, the admins get the link, written so it cannot be
-tapped or previewed. The sender's messages do not change.
+**A QR link not followed (BR-F31).** When `qr_url` is blocked, the admins get the link as plain text, to tap or
+copy; no chat app previews it (D253). The sender's messages do not change.
 
 **Trusted buyers (D248).** A QR that names exactly our own RUC, and the owner's DNI on a boleta, route with no question.
 
