@@ -1192,3 +1192,24 @@ async def set_pending_row(conn: AsyncConnection[Any], invoice_id: int, row: tupl
         "UPDATE invoices SET pending_row_key = %s, pending_row_flow = %s WHERE id = %s",
         (key, flow, invoice_id),
     )
+
+
+async def live_key_holder(
+    conn: AsyncConnection[Any], key: str, *, excluding: int
+) -> tuple[int, str | None] | None:
+    """Return (id, flow) of the other invoice holding ``key`` that is still live (D251).
+
+    ``FAILED`` and ``CANCELLED`` invoices are not live.
+    """
+    cur = await conn.execute(
+        """
+        SELECT id, flow_id
+        FROM invoices
+        WHERE natural_key = %s
+          AND id <> %s
+          AND state NOT IN (%s, %s)
+        """,
+        (key, excluding, FAILED, CANCELLED),
+    )
+    row = await cur.fetchone()
+    return None if row is None else (int(row[0]), row[1])
