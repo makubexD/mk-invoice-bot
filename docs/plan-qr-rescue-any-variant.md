@@ -29,9 +29,16 @@ the repo, `../reports/ocr-scripts-1224/`):
 
 Decision D252 (step 1): a code that fails its checksum on any variant is rescued; its position is mapped to the
 original image and the rescue runs there. The rescue takes every position, in the order found, in groups of three:
-the three likeliest versions on each position of the group, then the group's other versions, then the next group,
-inside the same 2 s (D247 unchanged otherwise). While a URL was kept, only a failure on the original variant is
-rescued, as today. No config key, no new dependency, no migration. The reader's size cap is not changed.
+the typical versions (11 to 13) that fit on each position of the group, then the group's other versions, then the
+next group, inside the same 2 s (D247 unchanged otherwise). While a URL was kept, only a failure on the original
+variant is rescued, as today. No config key, no new dependency, no migration. The reader's size cap is not changed.
+
+Step 3 rework, 2026-12-24, measured with the branch's code on the dev machine: with "the three nearest versions of
+each position first", the tests' small creased code (version 5, where 11 is the only typical version that fits)
+was read on try 13, after 1.1 to 1.3 s of the 2 s (0.5 s on `main`): a slower machine would lose it. With only the
+versions 11 to 13 in the first pass it is read on try 9, in 0.7 to 0.8 s, and the same six of the small creased codes
+(seeds 0 to 21) are read. A code large enough for 11 to 13 gets the same order as before, so the photo's numbers do
+not move. `LIKELY_VERSIONS` became `LIKELY_SPREAD = 1`.
 
 Known limit: the first text the rescue reads wins, so a second bent code that is not the invoice's can be read
 first.
@@ -87,9 +94,10 @@ Files: `src/invoicebot/extract/qr_rescue.py`, `src/invoicebot/extract/qr.py`,
 
 - `rescue_qr(gray, quads: Sequence[np.ndarray], *, deadline, clock=time.monotonic) -> str | None`. Each quad is
   4 x 2 float32 on `gray`.
-- `LIKELY_VERSIONS: Final = 3` and `QUAD_GROUP: Final = 3`. Order of tries, from one generator: the quads are
-  taken in groups of `QUAD_GROUP`, in the order given; for each group, every quad's first `LIKELY_VERSIONS`
-  candidate versions (`_candidate_versions(quad)`), then every quad's other versions; then the next group. The
+- `LIKELY_SPREAD: Final = 1` and `QUAD_GROUP: Final = 3`. Order of tries, from one generator: the quads are
+  taken in groups of `QUAD_GROUP`, in the order given; for each group, every quad's candidate versions
+  (`_candidate_versions(quad)`) within `LIKELY_SPREAD` of `TYPICAL_VERSION`, then every quad's other versions; then
+  the next group (see "Step 3 rework" above; first written as each quad's first three versions). The
   deadline is checked before each try, as today. The first text wins (a `shortcut:` comment names the known
   limit). No quads: `None`.
 - The `except` moves around one try, in a small helper: a quad that raises `cv2.error`, `LinAlgError` or
@@ -106,6 +114,8 @@ starting `R-2.1:`:
 - with `_try_version` replaced by a recorder that returns `None` and four quads of the same width: the first nine
   calls are quads 0, 1 and 2, each with its three likeliest versions; then quads 0, 1 and 2 with every other
   version; only then quad 3, its three likeliest first (a small code's version is not starved by later positions);
+- (rework) two quads 150 px wide, where no version over 8 fits: every version of quad 0, 8 down to 2, then every
+  version of quad 1;
 - `_try_version` raising `cv2.error` for the first quad and returning the payload for the second: the payload;
 - the deadline: with a clock already past it, `_try_version` is never called for two quads.
 

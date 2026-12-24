@@ -28,6 +28,9 @@ BORDER = 60
 CREASE_SEED = 6
 #: Blank paper put beside a code, wide enough for a position that covers no code.
 BLANK_WIDTH = 400
+#: A code this wide has modules of 3 px or more only up to version 8, the nearest to the typical one.
+SMALL_SIDE = 150
+SMALL_SIDE_VERSIONS = [8, 7, 6, 5, 4, 3, 2]
 
 
 def _clean(payload: str = PAYLOAD, ec_level: str = "M") -> np.ndarray:
@@ -204,7 +207,7 @@ def test_rescue_qr_no_position_returns_none() -> None:
 
 
 def test_rescue_qr_tries_positions_in_groups_of_three(monkeypatch: pytest.MonkeyPatch) -> None:
-    """R-2.1: three positions get their likeliest versions, then every other one, before a fourth.
+    """R-2.1: three positions get the typical versions, then every other one, before a fourth.
 
     A small code's version comes late in a position's list: later positions must not starve it
     (D252).
@@ -224,6 +227,19 @@ def test_rescue_qr_tries_positions_in_groups_of_three(monkeypatch: pytest.Monkey
     in_group = [(index, version) for index in (0, 1, 2) for version in others]
     assert rest[: len(in_group)] == in_group
     assert rest[len(in_group) :] == [(3, version) for version in (*likely, *others)]
+
+
+def test_rescue_qr_small_code_skips_the_typical_versions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R-2.1: a code too small for the typical versions goes straight to its own, a position at a time.
+
+    No try is spent on its neighbours before the first position's versions are done (D252).
+    """
+    quads = [_square(SMALL_SIDE), _square(SMALL_SIDE) + 1]
+    calls = _record_tries(monkeypatch, quads, lambda _index: None)
+
+    assert rescue_qr(_clean(), quads, deadline=1.0, clock=lambda: 0.0) is None
+
+    assert calls == [(index, version) for index in (0, 1) for version in SMALL_SIDE_VERSIONS]
 
 
 def test_rescue_qr_position_that_raises_does_not_stop_the_search(

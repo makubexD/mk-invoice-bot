@@ -28,10 +28,11 @@ MIN_MODULE_PX: Final = 3.0
 MAX_MODULE_PX: Final = 12.0
 #: The version most SUNAT codes are near; versions are tried nearest first.
 TYPICAL_VERSION: Final = 12
-#: The located positions are searched this many at a time, and this many of each one's versions
-#: are tried before the others (D252).
+#: The located positions are searched this many at a time (D252).
 QUAD_GROUP: Final = 3
-LIKELY_VERSIONS: Final = 3
+#: Versions this near the typical one are tried on every position of a group before its other
+#: versions (D252).
+LIKELY_SPREAD: Final = 1
 #: A pattern counts when the template scores at least this. The spline needs this many, or every
 #: pattern of a version that has fewer (versions 2 to 6 have four).
 MIN_PATTERN_SCORE: Final = 0.35
@@ -101,16 +102,21 @@ def rescue_qr(
 def _tries(quads: Sequence[np.ndarray]) -> Iterator[tuple[np.ndarray, int]]:
     """Yield each ``(quad, version)`` to try, the quads in groups of ``QUAD_GROUP``.
 
-    A group's likeliest versions come first, then its other versions, then the next group. Every
+    A group's typical versions come first, then its other versions, then the next group. Every
     quad first would use up the time before a small code's version, late in a quad's list, is
-    tried; one quad at a time would miss the code its neighbour reads (D252).
+    tried; one quad at a time would miss the code its neighbour reads. A code too small for the
+    typical versions has none to try first, so it goes straight to its own (D252).
     """
     for start in range(0, len(quads), QUAD_GROUP):
         group = [(quad, _candidate_versions(quad)) for quad in quads[start : start + QUAD_GROUP]]
-        for quad, versions in group:
-            yield from ((quad, version) for version in versions[:LIKELY_VERSIONS])
-        for quad, versions in group:
-            yield from ((quad, version) for version in versions[LIKELY_VERSIONS:])
+        for typical in (True, False):
+            for quad, versions in group:
+                yield from ((quad, version) for version in versions if _is_typical(version) is typical)
+
+
+def _is_typical(version: int) -> bool:
+    """Say whether ``version`` is one most SUNAT codes have."""
+    return abs(version - TYPICAL_VERSION) <= LIKELY_SPREAD
 
 
 def _attempt(gray: np.ndarray, quad: np.ndarray, version: int, is_late: Callable[[], bool]) -> str | None:
