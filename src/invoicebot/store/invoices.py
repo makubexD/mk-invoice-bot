@@ -1172,3 +1172,23 @@ def _ruc_emisor(reading: Reading) -> int | None:
     """Return the issuer RUC as the BIGINT column stores it, or None when missing."""
     value = reading.value("ruc_emisor")
     return None if value is None else int(value)
+
+
+async def pending_row(conn: AsyncConnection[Any], invoice_id: int) -> tuple[str, str] | None:
+    """Return (key, flow) of the row filed before the invoice's PDF, or None (R-5.9, D251)."""
+    cur = await conn.execute(
+        "SELECT pending_row_key, pending_row_flow FROM invoices WHERE id = %s", (invoice_id,)
+    )
+    row = await cur.fetchone()
+    if row is None or row[0] is None:
+        return None
+    return cast("tuple[str, str]", (row[0], row[1]))
+
+
+async def set_pending_row(conn: AsyncConnection[Any], invoice_id: int, row: tuple[str, str] | None) -> None:
+    """Store, replace or clear (None) the invoice's pending row (R-5.9, D251). Does not commit."""
+    key, flow = row if row is not None else (None, None)
+    await conn.execute(
+        "UPDATE invoices SET pending_row_key = %s, pending_row_flow = %s WHERE id = %s",
+        (key, flow, invoice_id),
+    )
