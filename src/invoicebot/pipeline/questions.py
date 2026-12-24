@@ -75,6 +75,8 @@ LATER_ACTION = "later"
 RULE_DOCS_NEEDED = "BR-F13"
 #: /reprocesar's reply, kept on the invoice: a later fetch round sends BR-F13 again (D232).
 RULE_REPROCESS = "REPROCESS_STARTED"
+#: The admins' notice with a QR link ``qr_url`` did not follow (BR-F31, D250). It asks nothing.
+RULE_LINK_BLOCKED = "BR-F31"
 #: The rule ids of the questions only routing asks.
 RULE_BUYER = "BR-R04"
 RULE_BRAND = "BR-R09"

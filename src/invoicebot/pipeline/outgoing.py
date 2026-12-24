@@ -162,29 +162,28 @@ async def queue_admin_alert(
     text: str,
     *,
     buttons: Sequence[Button] = (),
+    invoice_id: int | None = None,
 ) -> None:
-    """Queue one rule's admin alert for every admin profile on its preferred channel."""
+    """Queue one rule's admin alert for every admin profile on its preferred channel.
+
+    ``invoice_id`` ties the rows to an invoice, so ``invoice forget`` removes them.
+    """
     for profile_id, profile in profiles.items():
-        if profile.admin:
-            await _notify_admin(conn, profile_id, profile, rule_id, text, buttons=buttons)
-
-
-async def _notify_admin(
-    conn: AsyncConnection[Any],
-    profile_id: str,
-    profile: Profile,
-    rule_id: str,
-    text: str,
-    *,
-    buttons: Sequence[Button] = (),
-) -> None:
-    """Queue a rule's admin text for one admin profile on its preferred channel, if it has one."""
-    channel = profile.preferred_channel
-    if channel is None:
-        # One unreachable admin must not undo the state change or the other alerts.
-        logger.warning("admin alert skipped: no preferred_channel", extra={"rule_id": rule_id})
-        return
-    await queue_message(conn, Addressee(channel, profile_id), text, rule_id=rule_id, buttons=buttons)
+        if not profile.admin:
+            continue
+        channel = profile.preferred_channel
+        if channel is None:
+            # One unreachable admin must not undo the state change or the other alerts.
+            logger.warning("admin alert skipped: no preferred_channel", extra={"rule_id": rule_id})
+            continue
+        await queue_message(
+            conn,
+            Addressee(channel, profile_id),
+            text,
+            invoice_id=invoice_id,
+            rule_id=rule_id,
+            buttons=buttons,
+        )
 
 
 async def queue_rate_limited_alert(

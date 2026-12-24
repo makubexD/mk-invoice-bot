@@ -113,7 +113,7 @@ Priority: **M** = must, in the MVP; **S** = should, in v1; **C** = could (later)
   - `3` (authorized, only for some CPE types) → continue with a note (BR-V05);
   - `4` (not authorized) → ask whether to continue (BR-V06).
 - **R-4.3 (M)** THE SYSTEM SHALL cache the OAuth token until 60 s before it expires.
-- **R-4.4 (S)** WHEN the apiperu check is on and the validez API is off, THE SYSTEM SHALL ask SUNAT through apiperu, at validation, about every receipt issued to the company and not by it (D243, D244). A found receipt (codes 1 and 3) confirms its issuer, type, series, number, date and total (`source=sunat`), except that a `conflict` on the series or the number stays (D246); codes 0, 2, 3 and 4 act as R-4.2 says. No answer at validation changes nothing and is not BR-V04; a used-up quota or a refused token also alerts the admins (BR-O12); no answer on a BR-V01 re-check counts as one of the three and the next waits 24 hours. An edit that changes one of the six values drops the answer and the "SUNAT" mark, and a value that loses that proof is low confidence, not `conflict` (D246); while the six stay confirmed, the stored answer is reused without a call (an XML that confirms them, or the same value typed again, ends the reuse and the next validation calls again).
+- **R-4.4 (S)** WHEN the apiperu check is on and the validez API is off, THE SYSTEM SHALL ask SUNAT through apiperu, at validation, about every receipt issued to the company and not by it (D243, D244). A found receipt (codes 1 and 3) confirms its issuer, type, series, number, date and total (`source=sunat`), except that a `conflict` on the series or the number stays (D246); codes 0, 2, 3 and 4 act as R-4.2 says. No answer at validation changes nothing and is not BR-V04, and with no stored code 1 Perunio does not run for that receipt (R-S5, D250); a used-up quota or a refused token also alerts the admins (BR-O12); no answer on a BR-V01 re-check counts as one of the three and the next waits 24 hours. An edit that changes one of the six values drops the answer and the "SUNAT" mark, and a value that loses that proof is low confidence, not `conflict` (D246); while the six stay confirmed, the stored answer is reused without a call (an XML that confirms them, or the same value typed again, ends the reuse and the next validation calls again).
 
 ## R-5 · Document retrieval (PDF/XML)
 
@@ -123,9 +123,10 @@ Priority: **M** = must, in the MVP; **S** = should, in v1; **C** = could (later)
   2. **`portal_registry`:** look up the issuer RUC → portal definition (generic YAML form adapter or custom adapter).
   3. **`sunat_sol`:** _(only when the buyer is the RUC of the SOL account; today flow A)_ log into SOL with the owner's secondary user, query received CPE, and download the XML.
   4. **`email_inbox`:** search the configured mailbox (Gmail or Outlook) for `serie-numero` / issuer RUC and download the XML/PDF attachments.
-  - The list order is only the default for flow A (`qr_url, portal_registry, email_inbox, manual`; `sunat_sol` joins after S0.4, D153); each flow sets its own order.
-  5. **`paid_api`:** _(optional, off by default)_ Factiliza, json.pe or similar.
-  6. **`manual`:** always the last step.
+  5. **`perunio`:** _(paid)_ ask Perunio for the documents the flow needs, by the receipt's key (R-S5 in `specs/erp/mvp1/spec.md`); from this chain it runs only after SUNAT answers code 1 (D250).
+  - The list order is only the default for flow A (`qr_url, portal_registry, email_inbox, perunio, manual`; `sunat_sol` joins after S0.4, D153); each flow sets its own order.
+  6. **`paid_api`:** _(optional, off by default)_ Factiliza, json.pe or similar.
+  7. **`manual`:** always the last step.
 - **R-5.3 (M)** WHEN a portal shows an image captcha, THE SYSTEM SHALL first try local OCR (≤ 2 attempts; local OCR deferred, D209). It SHALL then send the captcha image to the user and wait up to 5 min for a text reply.
 - **R-5.4 (S)** WHEN a portal shows reCAPTCHA/hCaptcha, THE SYSTEM SHALL skip to the next fetcher, unless a paid solver is enabled.
 - **R-5.5 (M)** IF every fetcher fails, THE SYSTEM SHALL set `MANUAL_REQUIRED` and send BR-F07: which fetchers failed and why, one line each, using the BR-F catalog. It SHALL accept the files later (R-1.5).

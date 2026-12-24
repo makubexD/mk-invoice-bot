@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import hashlib
+import logging
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -47,8 +48,11 @@ from invoicebot.pipeline.questions import (
     SEND_PDF_ACTION,
     TEACH_PORTAL_ACTION,
 )
+from invoicebot.pipeline.resume import retry_documents
 from invoicebot.pipeline.steps import CAPTCHA_TIMEOUT_STEP, DELIVER_STEP
 from invoicebot.pipeline.summary_post import save_summary_inputs
+from invoicebot.pipeline.teach import NOT_QUESTIONS
+from invoicebot.queue import outbox
 from invoicebot.queue.jobs import Job, enqueue
 from invoicebot.queue.worker import Handler
 from invoicebot.rules.messages_es import (
@@ -74,7 +78,15 @@ from invoicebot.store import captchas, learned_portals
 from invoicebot.store.fetch_attempts import list_attempts, record_attempt
 from invoicebot.store.flow_b import load_flow_data
 from invoicebot.store.gaps import get_gap
-from invoicebot.store.invoices import create_invoice, load_reading, save_reading, set_flow, set_state
+from invoicebot.store.invoices import (
+    CpStatus,
+    create_invoice,
+    load_reading,
+    save_reading,
+    set_flow,
+    set_state,
+    set_sunat_status,
+)
 from invoicebot.sunat.fake import FakeSunat
 from invoicebot.sunat.port import DocKey, doc_key_text
 
@@ -627,6 +639,7 @@ async def test_failed_commit_keeps_the_paid_download_for_the_next_run(
     cfg = _config(("perunio",), required_docs=("pdf",))
     fetcher = PerunioFetcher(fake, frozenset({"pdf"}), cfg.limits.media.max_bytes)
     handler = make_fetch_handler(db_pool, cfg, _directory(), {FLOW: {"perunio": fetcher}}, tmp_path)
+    await _sunat_says(db_pool, invoice_id, 1)
     name = f"fail_commit_{uuid4().hex}"
     async with db_pool.connection() as conn:
         await conn.execute(
@@ -2735,3 +2748,274 @@ async def test_an_xml_naming_another_buyer_confirms_nothing(
     assert "⚠️ Revisa" in outbox[0][0]
     assert reading is not None
     assert reading.fields["serie"].source == "ocr"
+
+
+async def _sunat_says(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], invoice_id: int, code: int | None
+) -> None:
+    """Store a SUNAT answer for ``invoice_id``; None is a stored status with a null code."""
+    status = None if code is None else CpStatus(code, None, None)
+    async with pool.connection() as conn, conn.transaction():
+        await set_sunat_status(conn, invoice_id, status, 0)
+
+
+class _NoUrlFetcher:
+    """A ``qr_url`` fetcher that finds no URL; while it runs SUNAT can answer ``code_meanwhile``."""
+
+    def __init__(self) -> None:
+        self.pool: AsyncConnectionPool[AsyncConnection[Any]] | None = None
+        self.invoice_id = 0
+        self.code_meanwhile: int | None = None
+
+    async def fetch(self, invoice: FetchInvoice, out_dir: Path) -> FetchResult:
+        del invoice, out_dir
+        if self.pool is not None:
+            await _sunat_says(self.pool, self.invoice_id, self.code_meanwhile)
+        return FetchResult(FetchReason.NO_URL, (), None)
+
+
+def _gated_handler(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], data_dir: Path, qr_url: Fetcher, perunio: Fetcher
+) -> Handler:
+    """Build the fetch handler for the chain ``[qr_url, perunio, manual]``."""
+    cfg = _config(("qr_url", "perunio", "manual"), required_docs=("pdf",))
+    registry = {"qr_url": qr_url, "perunio": perunio}
+    return make_fetch_handler(pool, cfg, _directory(), {FLOW: registry}, data_dir)
+
+
+async def _drain(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], handler: Handler, invoice_id: int, job_id: int = 1
+) -> None:
+    """Run the handler on each queued fetch job until the invoice leaves ``FETCHING_DOCS``."""
+    for _ in range(4):
+        await handler(_job(invoice_id, job_id))
+        async with pool.connection() as conn:
+            if (await _invoice(conn, invoice_id))[0] != "FETCHING_DOCS":
+                return
+            job_id = await _latest_fetch_job_id(conn, invoice_id)
+
+
+def _fake_perunio() -> tuple[FakeSunat, PerunioFetcher]:
+    """Return a fake port holding the reading's PDF, and the fetcher on it."""
+    key = doc_key_text(DocKey(STORE_RUC, "01", SERIE, int(NUMERO), "recibido"))
+    fake = FakeSunat({}, {key: {"pdf": b"%PDF-1.4 synthetic"}})
+    return fake, PerunioFetcher(fake, frozenset({"pdf"}), _config().limits.media.max_bytes)
+
+
+async def test_perunio_runs_when_sunat_accepted_the_receipt(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5, D250: SUNAT code 1 lets the paid fetch run."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")
+    await _sunat_says(db_pool, invoice_id, 1)
+    fake, perunio = _fake_perunio()
+
+    await _drain(db_pool, _gated_handler(db_pool, tmp_path, _NoUrlFetcher(), perunio), invoice_id)
+
+    async with db_pool.connection() as conn:
+        attempts = await _attempts(conn, invoice_id)
+    assert [(attempt[0], attempt[3]) for attempt in attempts] == [("qr_url", "no_url"), ("perunio", "ok")]
+    assert len(fake.calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("asked", "code"),
+    [(True, 0), (True, 2), (True, 3), (True, 4), (True, None), (False, None)],
+    ids=["code-0", "code-2", "code-3", "code-4", "null-code", "never-asked"],
+)
+async def test_perunio_is_not_tried_without_sunat_code_1(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    asked: bool,
+    code: int | None,
+) -> None:
+    """R-S5, D250: any other SUNAT answer leaves perunio out, with no attempt and no paid call."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")
+    if asked:
+        await _sunat_says(db_pool, invoice_id, code)
+    fake, perunio = _fake_perunio()
+    kept = tmp_path / "tmp" / str(invoice_id) / "perunio-paid" / f"{STORE_RUC}-01-{SERIE}-{int(NUMERO)}"
+    kept.mkdir(parents=True)
+    (kept / "pdf").write_bytes(b"%PDF-1.4 kept")
+    caplog.set_level(logging.INFO, logger="invoicebot.pipeline.fetch")
+
+    await _drain(db_pool, _gated_handler(db_pool, tmp_path, _NoUrlFetcher(), perunio), invoice_id)
+
+    async with db_pool.connection() as conn:
+        attempts = await _attempts(conn, invoice_id)
+        state = (await _invoice(conn, invoice_id))[0]
+        assert await _files(conn, invoice_id) == []
+    assert [record.__dict__["perunio_gated"] for record in caplog.records if record.msg == "step done"] == [
+        code,
+        code,
+    ]
+    assert [attempt[0] for attempt in attempts] == ["qr_url"]
+    assert state == "MANUAL_REQUIRED"
+    assert fake.calls == []
+
+
+async def test_retry_runs_perunio_once_sunat_accepts_the_receipt(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5, D250: a chain that ended gated runs perunio on [Reintentar] after code 1 is stored."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")
+    await _sunat_says(db_pool, invoice_id, 0)
+    fake, perunio = _fake_perunio()
+    handler = _gated_handler(db_pool, tmp_path, _NoUrlFetcher(), perunio)
+    await _drain(db_pool, handler, invoice_id)
+    assert fake.calls == []
+
+    await _sunat_says(db_pool, invoice_id, 1)
+    async with db_pool.connection() as conn, conn.transaction():
+        assert await retry_documents(conn, invoice_id, "MANUAL_REQUIRED")
+        job_id = await _latest_fetch_job_id(conn, invoice_id)
+    await _drain(db_pool, handler, invoice_id, job_id)
+
+    assert len(fake.calls) == 1
+
+
+async def test_perunio_reads_the_sunat_answer_again_on_each_job(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5, D250: code 0 while qr_url runs, then 1 before the next job: perunio runs."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")
+    await _sunat_says(db_pool, invoice_id, 0)
+    fake, perunio = _fake_perunio()
+    qr_url = _NoUrlFetcher()
+    qr_url.pool, qr_url.invoice_id, qr_url.code_meanwhile = db_pool, invoice_id, 1
+    handler = _gated_handler(db_pool, tmp_path, qr_url, perunio)
+
+    await _drain(db_pool, handler, invoice_id)
+
+    assert len(fake.calls) == 1
+
+
+async def _link_alerts(conn: AsyncConnection[Any], invoice_id: int) -> list[str]:
+    """Return the texts of the invoice's BR-F31 outbox rows, oldest first."""
+    cur = await conn.execute(
+        "SELECT payload_json->>'text' FROM outbox"
+        " WHERE invoice_id = %s AND payload_json->>'rule_id' = 'BR-F31' ORDER BY id",
+        (invoice_id,),
+    )
+    return [row[0] for row in await cur.fetchall()]
+
+
+async def _run_qr_url(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], data_dir: Path, reason: FetchReason, link: str
+) -> int:
+    """Run one ``qr_url`` turn ending in ``reason`` for a reading that holds ``link``."""
+    reading = dataclasses.replace(_reading(), document_url=link)
+    invoice_id = await _fetching_invoice(pool, f"fetch-{uuid4().hex}", reading=reading)
+    cfg = _config(("qr_url", "manual"), required_docs=("pdf",))
+    registry = {"qr_url": FakeFetcher(reason)}
+    handler = make_fetch_handler(pool, cfg, _directory(), {FLOW: registry}, data_dir)
+    await handler(_job(invoice_id))
+    return invoice_id
+
+
+async def test_blocked_qr_link_reaches_each_admin_defanged(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F31: a link qr_url did not follow reaches each admin, not tappable, before the chain ends."""
+    link = "HTTPS://portal.example.pe/doc?id=1"
+
+    invoice_id = await _run_qr_url(db_pool, tmp_path, FetchReason.GUARD_BLOCKED, link)
+
+    async with db_pool.connection() as conn:
+        alerts = await _link_alerts(conn, invoice_id)
+        state = (await _invoice(conn, invoice_id))[0]
+    admins = [profile for profile in _config().profiles.values() if profile.admin]
+    assert len(alerts) == len(admins)
+    assert f"#{invoice_id}: hxxpS://portal[.]example[.]pe/doc?id=1" in alerts[0]
+    assert state == "FETCHING_DOCS"
+
+
+async def test_qr_link_that_was_not_blocked_sends_no_notice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F31: only a blocked qr_url attempt is reported."""
+    link = "https://portal.example.pe/doc"
+
+    invoice_id = await _run_qr_url(db_pool, tmp_path, FetchReason.NOT_FOUND, link)
+
+    async with db_pool.connection() as conn:
+        assert await _link_alerts(conn, invoice_id) == []
+
+
+async def test_long_blocked_qr_link_is_cut(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F31: a long link is cut and ends with an ellipsis."""
+    link = "https://portal.example.pe/" + "a" * 1000
+
+    invoice_id = await _run_qr_url(db_pool, tmp_path, FetchReason.GUARD_BLOCKED, link)
+
+    async with db_pool.connection() as conn:
+        alerts = await _link_alerts(conn, invoice_id)
+    shown = alerts[0].partition(": ")[2]
+    assert shown.endswith("a…")
+    assert len(shown) == 301
+
+
+async def test_blocked_qr_link_loses_its_control_characters(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F31: a line break and a right-to-left override are removed from the link."""
+    link = "https://portal.example.pe/a\nb\u202ec"
+
+    invoice_id = await _run_qr_url(db_pool, tmp_path, FetchReason.GUARD_BLOCKED, link)
+
+    async with db_pool.connection() as conn:
+        alerts = await _link_alerts(conn, invoice_id)
+    assert alerts[0].endswith("hxxps://portal[.]example[.]pe/abc")
+
+
+async def test_later_job_of_the_round_sends_no_second_link_notice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F31: one notice per fetch round."""
+    link = "https://portal.example.pe/doc"
+    invoice_id = await _run_qr_url(db_pool, tmp_path, FetchReason.GUARD_BLOCKED, link)
+    cfg = _config(("qr_url", "manual"), required_docs=("pdf",))
+    registry = {"qr_url": FakeFetcher(FetchReason.GUARD_BLOCKED)}
+    handler = make_fetch_handler(db_pool, cfg, _directory(), {FLOW: registry}, tmp_path)
+    async with db_pool.connection() as conn:
+        next_job_id = await _latest_fetch_job_id(conn, invoice_id)
+
+    await handler(_job(invoice_id, next_job_id))
+
+    async with db_pool.connection() as conn:
+        assert len(await _link_alerts(conn, invoice_id)) == 1
+        assert (await _invoice(conn, invoice_id))[0] == "MANUAL_REQUIRED"
+
+
+async def test_blocked_qr_link_cannot_carry_text_a_mention_or_another_link(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F31: spaces, mentions, markup, Unicode dots and inner schemes are not shown as they are."""
+    link = "https://a.pe/ *x* @bot tg://resolve evil\u3002com"
+
+    invoice_id = await _run_qr_url(db_pool, tmp_path, FetchReason.GUARD_BLOCKED, link)
+
+    async with db_pool.connection() as conn:
+        alerts = await _link_alerts(conn, invoice_id)
+    assert alerts[0].endswith(": hxxps://a[.]pe/%20%2Ax%2A%20[@]bot%20tg[:]//resolve%20evil%E3%80%82com")
+
+
+async def test_blocked_qr_link_notice_does_not_hide_an_admins_question(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F31: the notice asks nothing, so the admin's pending captcha is still the question."""
+    link = "https://portal.example.pe/doc"
+    admin = next(name for name, profile in _config().profiles.items() if profile.admin)
+    asked_id = await _fetching_invoice(db_pool, admin)
+    async with db_pool.connection() as conn, conn.transaction():
+        await queue_message(
+            conn, Addressee("whatsapp", admin), "captcha", invoice_id=asked_id, rule_id="BR-F20"
+        )
+
+    await _run_qr_url(db_pool, tmp_path, FetchReason.GUARD_BLOCKED, link)
+
+    async with db_pool.connection() as conn:
+        assert await outbox.last_question(conn, admin, NOT_QUESTIONS) == ("BR-F20", asked_id)

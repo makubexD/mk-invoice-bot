@@ -84,6 +84,7 @@ RULES: dict[str, Rule] = {
     "BR-F28": Rule("BR-F28", None, "BR-F28"),
     "BR-F29": Rule("BR-F29", None, "BR-F29"),
     "BR-F30": Rule("BR-F30", "CONFIRMING", "BR-F30"),
+    "BR-F31": Rule("BR-F31", None, "BR-F31"),
     "BR-F07": Rule("BR-F07", "MANUAL_REQUIRED", "BR-F07"),
     "BR-K01": Rule("BR-K01", "RECEIVED", "BR-K01"),
     "BR-K02": Rule("BR-K02", None, "BR-K02"),
