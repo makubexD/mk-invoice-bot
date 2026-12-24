@@ -55,7 +55,7 @@ Perunio credits.
 3. **Add the fetcher to Mi empresa.** In the live `personal_google` flow, put `perunio` before `manual`:
 
    ```yaml
-   fetchers: [qr_url, portal_registry, email_inbox, perunio, manual]
+   fetchers: [qr_url, portal_registry, qr_link, email_inbox, perunio, manual]
    ```
 
    In the chain, `perunio` runs only after SUNAT answers code 1 for the receipt (D250). With the SUNAT check off it
