@@ -12,4 +12,7 @@ Phase 1 is built (`docs/plan-receipt-download-1.md`, 2026-12-23, D250, BR-F31). 
 in the live flow A among them, wait for the owner's GO, so row 1's "done when" is not proven yet.
 
 Phase 2 is large: today a sender's upload is accepted only in `MANUAL_REQUIRED`, the fetch job stops outside
-`FETCHING_DOCS`, and delivery deletes the local files. It gets `docs/plan-receipt-download-2.md` when it starts.
+`FETCHING_DOCS`, and delivery deletes the local files. Its plan is `docs/plan-receipt-download-2.md`.
+
+Phase 2 is built (`docs/plan-receipt-download-2.md`, 2026-12-23, D251, BR-D30), with `deliver_without_docs` off. Turning
+it on in the live flow A waits for the owner's GO and for the decision on a same-`Clave` edit (D251, known limits).
