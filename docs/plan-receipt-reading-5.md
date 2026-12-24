@@ -43,23 +43,26 @@ step 3 gate on wrong-but-sure is what watches this.
 The retries stop as soon as `needs_retry` no longer holds, so a photo settled earlier reads as before. One that
 reaches the tilted views can now have a value replaced or flagged `conflict` by them.
 
-Five tests in `test_helper.py` count the reads and run out of fake readings. Give each two more empty reads and keep
-its final assertion:
+Five tests in `test_helper.py` count the reads. Each count rises by two; every other assertion stays, and a
+docstring that says "no read follows" or that reads stop after the block-mode one says "no crop read" instead:
 
-- `test_photo_crop_with_the_same_shape_adds_no_read`
-- `test_photo_tied_reads_keep_the_earlier_and_re_read_the_strip_on_its_image`
-- `test_photo_better_crop_reading_re_reads_the_strip_on_the_crop`
-- `test_photo_field_no_read_has_stays_missing`
-- `test_photo_failed_crop_adds_no_read`
+- `test_photo_crop_with_the_same_shape_adds_no_read`: 4 to 6, `crops == 1` stays. All six fake reads are empty (the
+  fifth, `FULL_FIELDS` today, would stop the +2 view).
+- `test_photo_tied_reads_keep_the_earlier_and_re_read_the_strip_on_its_image`: 6 to 8.
+- `test_photo_better_crop_reading_re_reads_the_strip_on_the_crop`: 6 to 8.
+- `test_photo_field_no_read_has_stays_missing`: 6 to 8, with `[_without("fecha_emision")] * 8`.
+- `test_photo_failed_crop_adds_no_read`: 4 to 6.
 
 New cases:
 
 - A first read that is complete and sure builds no tilted view.
 - With every earlier candidate still missing a field, the reads run in this order: plain, upscaled, upscaled block
   mode, binarized crop, plain crop, tilted +2, tilted -2.
-- A field only a tilted read gives is filled in the result.
+- A field only a tilted read gives is filled in the result (for `serie` or `numero`, the read gives both).
 - A tilted read that gives another `total`, surer than the first read's, gives its value flagged `conflict`
-  (`merge._flag_disagreements` flags any complete read that differs, so a tilt cannot silently overrule a read).
+  (`merge._flag_disagreements` does this for `tipo`, `fecha_emision`, `total` and the `serie`/`numero` pair only; the
+  step 3 wrong-but-sure gate watches the other fields). The first read must still need a retry, and no QR gives
+  `total`.
 - A tilted read that gives the same `total` as the first leaves it unflagged.
 - A tilted view of a dark image keeps its shape and has white corners.
 - `cv2.warpAffine` raising for the first angle still reads the second.
@@ -81,13 +84,16 @@ Test: `grep -rn D249 specs docs/plan-receipt-reading.md`
 
 Files: `specs/spikes/accuracy.md`.
 
-Run `scripts/accuracy_report.py` over `~/receipt-learning-set` twice, in throwaway containers of the live app image
-with no network: once with the image's own code (`main`), once with this checkout's `src/` mounted read-only and
-first on `PYTHONPATH` (mount `scripts/` and `config/` too, the same way in both runs). Check first that
-`invoicebot.extract` imports from the mount in the second run. Do not touch the running containers. Pass the padrón, the own RUCs and the DNI at run time and
+Run `scripts/accuracy_report.py` over `~/receipt-learning-set` twice, in throwaway containers
+(`podman run --rm --network none --user 0`, the live app image, set and padrón mounted read-only; do not touch the
+running containers or the files' permissions). Both runs mount this checkout's `scripts/` and `config/` over
+`/app/scripts` and `/app/config`. The first uses the image's own code (`main`); the second also mounts `src/` over
+`/app/src`, the image's editable install (`PYTHONPATH` does not reach the helper's child process). In both, check with
+a child started with `env=extract_helper_env(cfg.limits.media)` that `invoicebot.extract.__main__.TILT_DEGREES`
+exists only in the second. Pass the padrón, the own RUCs and the DNI at run time and
 write them nowhere. Run it without `--write`, which would replace the whole `accuracy.md`; it exits 1 because of the
 known wrong-but-sure field. Time each photo both ways from the helper's `ms`, with a throwaway script in the
-scratchpad that prints positions and seconds only.
+scratchpad, run with the same mounts, that prints positions and seconds only.
 
 Gate:
 
