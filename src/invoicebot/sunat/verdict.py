@@ -33,6 +33,9 @@ RULE_AUTHORIZED = "BR-V05"
 #: SUNAT says the comprobante is not authorized (R-4.2).
 RULE_NOT_AUTHORIZED = "BR-V06"
 
+#: The ``estadoCp`` of an accepted receipt (D250).
+_ACCEPTED = 1
+
 #: The ``estadoRuc`` codes and the names they stand for (BR-V03).
 _ESTADO_RUC: Mapping[str, str] = MappingProxyType(
     {
@@ -132,3 +135,8 @@ def _abnormal(estado: str, condicion: str) -> tuple[str, str] | None:
 def confirms(estado_cp: int | None) -> bool:
     """Whether SUNAT's answer stands for the comprobante: accepted or authorized (BR-V05)."""
     return _DECISIONS[estado_cp][0] in (None, RULE_AUTHORIZED)
+
+
+def accepted(estado_cp: int | None) -> bool:
+    """Whether SUNAT accepted the comprobante (code 1): the paid fetch and early filing need it."""
+    return estado_cp == _ACCEPTED

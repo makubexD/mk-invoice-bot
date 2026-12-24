@@ -17,6 +17,8 @@ the placeholders spec 06 §1 describes in prose.
 from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 
+#: What the PDF cell of a row filed before its PDF says (R-5.9, D251).
+PENDING_PDF_CELL = "PDF pendiente"
 #: BR-F16's first line, sent on every ``ok`` fetch; ``{docs_desc}`` names the kinds found (D202).
 FOUND_LINE = "📄 Encontré {docs_desc}. Lo archivo…"
 #: BR-F16's second line, only when the XML cleared a field the summary's ⚠️ Revisa named (D202).
@@ -237,6 +239,11 @@ MESSAGES: dict[str, str] = {
     "BR-D29": (
         "No pude reenviar {serie}-{numero}: la plantilla de Excel está mal configurada. "
         "Vuelve a intentar cuando la corrijan."
+    ),
+    "BR-D30": (
+        "⚠️ La fila con Clave {clave} en «{flow_label}» ya no corresponde a un comprobante vigente. "
+        "Si está en la hoja, bórrala junto con sus archivos en Drive. "
+        "Si el comprobante se volvió a enviar, no la borres."
     ),
     "BR-D02": (
         "No pude llenar la plantilla de Excel (configuración incompleta). "
