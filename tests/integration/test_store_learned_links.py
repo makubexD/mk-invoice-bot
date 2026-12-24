@@ -1,7 +1,8 @@
 """Integration tests for the learned links store (D254)."""
 
+import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 import pytest
@@ -23,6 +24,8 @@ from invoicebot.store.learned_links import (
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 Pool = AsyncConnectionPool[AsyncConnection[Any]]
+#: One store call on the connection it is given.
+Call = Callable[[AsyncConnection[Any]], Awaitable[Any]]
 
 #: From tests/synthetic_rucs.txt; no real RUC may appear here.
 RUC = 20000000001
@@ -381,3 +384,134 @@ async def test_reject_twice_changes_nothing_the_second_time(db_pool: Pool) -> No
         changed = await reject(conn, RUC)
 
     assert changed is False
+
+
+#: The test's own row lock, so that removing the store's ``FOR UPDATE`` does not remove this one.
+ROW_LOCK_SQL = "SELECT 1 FROM learned_links WHERE ruc_emisor = %s FOR UPDATE"
+
+
+def _proof(receipt: str) -> Call:
+    return lambda conn: record_proof(conn, RUC, A, receipt)
+
+
+async def _veto(conn: AsyncConnection[Any]) -> bool:
+    return await reject(conn, RUC)
+
+
+async def _row_lock(conn: AsyncConnection[Any]) -> None:
+    await conn.execute(ROW_LOCK_SQL, (RUC,))
+
+
+async def _worked(db_pool: Pool) -> None:
+    """Commit ``A`` as worked, proven by ``FIRST``."""
+    async with db_pool.connection() as conn:
+        assert await record_proof(conn, RUC, A, FIRST) is Proof.LEARNED
+
+
+async def _until_waiting(
+    watch: AsyncConnection[Any], waiting: AsyncConnection[Any], task: asyncio.Task[Any]
+) -> None:
+    """Return once ``waiting`` is blocked by another transaction; a task that ended did not wait."""
+    async with asyncio.timeout(5):
+        while True:
+            assert not task.done()
+            cur = await watch.execute("SELECT cardinality(pg_blocking_pids(%s))", (waiting.info.backend_pid,))
+            row = await cur.fetchone()
+            if row is not None and row[0]:
+                return
+            await asyncio.sleep(0.02)
+
+
+async def _race(
+    db_pool: Pool, first: Call, second: Call, *, then: Call | None = None, commit: bool = True
+) -> tuple[Any, Any, Any]:
+    """Run ``first`` in one transaction, see ``second`` wait for it in another, then end the first.
+
+    ``then`` runs in the first transaction while the second waits. Returns what ``first``,
+    ``then`` and ``second`` returned.
+    """
+    async with db_pool.connection() as one, db_pool.connection() as two:
+        started = await first(one)
+        task = asyncio.create_task(second(two))
+        try:
+            await _until_waiting(one, two, task)
+            after = None if then is None else await then(one)
+            await (one.commit() if commit else one.rollback())
+            async with asyncio.timeout(5):
+                return started, after, await task
+        finally:
+            if not task.done():
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
+async def _stored(db_pool: Pool) -> tuple[Any, str, int, str | None]:
+    """Return the row's template, state, proofs and last receipt, read after both transactions."""
+    async with db_pool.connection() as conn:
+        return (*await _facts(conn), await _last_receipt(conn))
+
+
+async def test_record_proof_two_first_proofs_at_once_approve_the_template(db_pool: Pool) -> None:
+    """D254: the second of two first proofs waits for the first one's insert and is its second receipt."""
+    first, _, second = await _race(db_pool, _proof(FIRST), _proof(SECOND))
+
+    assert (first, second) == (Proof.LEARNED, Proof.APPROVED)
+    assert await _stored(db_pool) == (json.loads(A), APPROVED, 2, SECOND)
+
+
+async def test_record_proof_after_a_first_proof_rolled_back_is_the_first(db_pool: Pool) -> None:
+    """D254: a first proof that is rolled back counts for nothing: the waiting one saves the row."""
+    first, _, second = await _race(db_pool, _proof(FIRST), _proof(SECOND), commit=False)
+
+    assert (first, second) == (Proof.LEARNED, Proof.LEARNED)
+    assert await _stored(db_pool) == (json.loads(A), WORKED, 1, SECOND)
+
+
+async def test_record_proof_waiting_for_an_approval_is_counted_after_it(db_pool: Pool) -> None:
+    """D254: a third receipt that waits for the approving one tells nothing and loses no proof."""
+    await _worked(db_pool)
+
+    first, _, second = await _race(db_pool, _proof(SECOND), _proof(THIRD))
+
+    assert (first, second) == (Proof.APPROVED, Proof.NONE)
+    assert await _stored(db_pool) == (json.loads(A), APPROVED, 3, THIRD)
+
+
+async def test_record_proof_waiting_for_a_veto_changes_nothing(db_pool: Pool) -> None:
+    """D254: a proof that waits for the owner's veto finds the veto and leaves the row alone."""
+    await _worked(db_pool)
+
+    first, _, second = await _race(db_pool, _veto, _proof(SECOND))
+
+    assert (first, second) == (True, Proof.NONE)
+    assert await _stored(db_pool) == (json.loads(A), REJECTED, 1, FIRST)
+
+
+async def test_reject_waiting_for_a_proof_vetoes_the_approved_template(db_pool: Pool) -> None:
+    """D254: a veto that waits for an approving proof is set after it: the veto wins."""
+    await _worked(db_pool)
+
+    first, _, second = await _race(db_pool, _proof(SECOND), _veto)
+
+    assert (first, second) == (Proof.APPROVED, True)
+    assert await _stored(db_pool) == (json.loads(A), REJECTED, 2, SECOND)
+
+
+async def test_record_proof_waiting_for_a_veto_with_no_row_saves_no_template(db_pool: Pool) -> None:
+    """D254: a first proof that waits for a veto's new row finds the veto: nothing is learned."""
+    first, _, second = await _race(db_pool, _veto, _proof(FIRST))
+
+    assert (first, second) == (True, Proof.NONE)
+    template, state, _, last_receipt = await _stored(db_pool)
+    assert (template, state, last_receipt) == (None, REJECTED, None)
+
+
+async def test_record_proof_waiting_for_the_row_lock_reads_the_row_after_it(db_pool: Pool) -> None:
+    """D254: a proof reads the row under its lock: one that waited for an approval sees it, so it
+    neither approves a second time nor loses the other receipt's proof."""
+    await _worked(db_pool)
+
+    _, approving, waiting = await _race(db_pool, _row_lock, _proof(THIRD), then=_proof(SECOND))
+
+    assert (approving, waiting) == (Proof.APPROVED, Proof.NONE)
+    assert await _stored(db_pool) == (json.loads(A), APPROVED, 3, THIRD)
