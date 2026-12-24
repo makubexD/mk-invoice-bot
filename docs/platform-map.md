@@ -210,6 +210,9 @@ only canonical messages (`channels/base.py`); wiring is in `src/invoicebot/wirin
 
 ## 5. Gaps: where the code does not match the picture
 
+- **Following an unknown QR link (D254).** Specified, not built: `docs/plan-qr-link-autolearn.md`. Until it is, a QR
+  link on a host the bot does not know is only reported to the admins (BR-F31), and `specs/02-requirements.md`
+  (R-5.2, R-5.6) describes `qr_link` ahead of the code.
 - **Places that still need an XML (D242).** Purchases' SUNAT download (`purchases/screens_invoice.py` `_pair`) asks
   for PDF and XML, because the XML is the only source of the invoice's lines; a PDF sent by hand is filed without one
   (E-D297). The `/admin` docs screen can also set any flow with fetchers to require XML.
