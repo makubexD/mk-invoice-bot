@@ -245,6 +245,10 @@ MESSAGES: dict[str, str] = {
         "Si está en la hoja, bórrala junto con sus archivos en Drive. "
         "Si el comprobante se volvió a enviar, no la borres."
     ),
+    "BR-D31": (
+        "⚠️ La fila con Clave {clave} en «{flow_label}» puede estar desactualizada: el comprobante #{id} "
+        "cambió y SUNAT no lo ha confirmado. Revísala en la hoja."
+    ),
     "BR-D02": (
         "No pude llenar la plantilla de Excel (configuración incompleta). "
         "Ya avisé para corregirlo; reintento automáticamente."
