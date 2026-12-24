@@ -3,13 +3,16 @@
 A scanned QR code points at a document on SUNAT or on a configured portal. Only
 ``https`` URLs on those hosts are fetched; everything else is refused before a
 request is made. :class:`QrUrlFetcher` follows redirects one checked hop at a time
-and writes the invoice's files by kind.
+and writes the invoice's files by kind. :func:`download` is that guarded download,
+shared with the fetcher that follows a receipt's own link (D254).
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import zlib
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -40,6 +43,11 @@ QR_URL_FETCHER = "qr_url"
 MAX_REDIRECTS = 3
 #: The first bytes that make a ``<`` document an HTML page rather than an XML (R-5.4).
 _HTML_PREFIXES = (b"<!doctype html", b"<html")
+_IDENTITY_ENCODING = "identity"
+#: Sent with every download: the body's bytes on the wire are the bytes kept.
+_IDENTITY = {"Accept-Encoding": _IDENTITY_ENCODING}
+#: zlib's window setting that reads a gzip header and trailer.
+_GZIP_WBITS = 31
 
 _DocumentKind = Literal["pdf", "xml", "html"]
 
@@ -59,25 +67,32 @@ def allowed_hosts(directory: StoreDirectory) -> frozenset[str]:
     return frozenset(hosts)
 
 
-def is_allowed(url: str, hosts: frozenset[str]) -> bool:
-    """Return whether ``url`` is an https URL on SUNAT or an allowed host (R-5.2, R-5.10)."""
+def https_host(url: str) -> str | None:
+    """Return the lower-case host of a plain https URL, else None (R-5.10).
+
+    Plain means the default port and no user name or password.
+    """
     try:
         parts = urlsplit(url)
         port = parts.port
     except ValueError:
-        return False
+        return None
     if parts.scheme != "https" or port not in (None, HTTPS_PORT):
-        return False
+        return None
     if parts.username is not None or parts.password is not None:
-        return False
+        return None
     host = parts.hostname
-    if host is None:
-        return False
-    return is_sunat_host(host) or host.lower() in hosts
+    return None if host is None else host.lower()
+
+
+def is_allowed(url: str, hosts: frozenset[str]) -> bool:
+    """Return whether ``url`` is an https URL on SUNAT or an allowed host (R-5.2, R-5.10)."""
+    host = https_host(url)
+    return host is not None and (is_sunat_host(host) or host in hosts)
 
 
 @dataclass(frozen=True)
-class _Reply:
+class Reply:
     """One HTTP hop: its status, its redirect target and, for a 200, its body."""
 
     status: int
@@ -85,12 +100,96 @@ class _Reply:
     body: bytes
 
 
-class _TooManyRedirects(Exception):
+class TooManyRedirects(Exception):
     """The redirect chain is longer than ``MAX_REDIRECTS`` (R-5.10)."""
 
 
-class _BodyTooLarge(Exception):
-    """The body outgrew the larger of the PDF and XML caps (R-5.6)."""
+class BodyTooLarge(Exception):
+    """The body outgrew the download's cap, on the wire or decoded (R-5.6)."""
+
+
+class UnreadableBody(Exception):
+    """The answer's body has an encoding the download does not read."""
+
+
+async def download(http: httpx.AsyncClient, url: str, allowed: Callable[[str], bool], cap: int) -> Reply:
+    """Return the final hop of ``url``, following at most ``MAX_REDIRECTS`` redirects (R-5.10).
+
+    Every hop must pass ``allowed`` before it is requested, and a 200's body is
+    read under ``cap`` bytes (R-5.6).
+
+    Raises:
+        GuardBlocked: a hop is not allowed or is no URL.
+        TooManyRedirects: the chain is longer than ``MAX_REDIRECTS``.
+        BodyTooLarge: the body is over ``cap``.
+        UnreadableBody: the body's encoding is not read.
+        httpx.HTTPError: the request failed.
+    """
+    current = url
+    redirects = 0
+    while True:
+        if not allowed(current):
+            raise GuardBlocked(GuardReason.BAD_URL)
+        reply = await _send(http, current, cap)
+        if not _is_redirect(reply.status) or reply.location is None:
+            return reply
+        if redirects >= MAX_REDIRECTS:
+            raise TooManyRedirects
+        try:
+            current = urljoin(current, reply.location)
+        except ValueError as err:
+            raise GuardBlocked(GuardReason.BAD_URL) from err
+        redirects += 1
+
+
+async def _send(http: httpx.AsyncClient, url: str, cap: int) -> Reply:
+    """Make one un-followed GET, reading a 200's body under ``cap`` (R-5.6)."""
+    try:
+        # identity: a compressed body is small on the wire and large in memory.
+        async with http.stream("GET", url, follow_redirects=False, headers=_IDENTITY) as response:
+            if response.status_code != httpx.codes.OK:
+                return Reply(response.status_code, response.headers.get("location"), b"")
+            raw = await _read_raw(response, cap)
+            return Reply(
+                response.status_code, None, _decoded(raw, response.headers.get("content-encoding"), cap)
+            )
+    except httpx.InvalidURL as err:
+        raise GuardBlocked(GuardReason.BAD_URL) from err
+
+
+async def _read_raw(response: httpx.Response, cap: int) -> bytes:
+    """Read the body as sent, refusing it once its bytes on the wire pass ``cap`` (R-5.6)."""
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in response.aiter_raw():
+        total += len(chunk)
+        if total > cap:
+            raise BodyTooLarge
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _decoded(raw: bytes, content_encoding: str | None, cap: int) -> bytes:
+    """Return the body behind its ``Content-Encoding``, never more than ``cap`` bytes (R-5.6).
+
+    A server may compress although identity was asked for. One gzip layer is
+    decoded under the cap; any other encoding is not read.
+    """
+    encoding = (content_encoding or _IDENTITY_ENCODING).strip().lower()
+    if encoding == _IDENTITY_ENCODING:
+        return raw
+    if encoding != "gzip":
+        raise UnreadableBody
+    decoder = zlib.decompressobj(wbits=_GZIP_WBITS)
+    try:
+        body = decoder.decompress(raw, cap + 1)
+    except zlib.error as err:
+        raise UnreadableBody from err
+    if len(body) > cap or decoder.unconsumed_tail:
+        raise BodyTooLarge
+    if not decoder.eof:
+        raise UnreadableBody
+    return body
 
 
 class QrUrlFetcher:
@@ -116,14 +215,19 @@ class QrUrlFetcher:
             return FetchResult(FetchReason.NO_URL, (), None)
         try:
             async with asyncio.timeout(self._timeout_s):
-                reply = await self._follow(url)
-        except (GuardBlocked, _TooManyRedirects) as err:
+                reply = await download(
+                    self._http,
+                    url,
+                    lambda each: is_allowed(each, self._hosts),
+                    max(self._max_bytes.pdf, self._max_bytes.xml),
+                )
+        except (GuardBlocked, TooManyRedirects) as err:
             logger.warning("qr url fetch blocked", extra={"error": type(err).__name__})
             return FetchResult(FetchReason.GUARD_BLOCKED, (), None)
         except (TimeoutError, httpx.TimeoutException) as err:
             logger.warning("qr url fetch timed out", extra={"error": type(err).__name__})
             return _TIMEOUT_RESULT
-        except (httpx.HTTPError, _BodyTooLarge) as err:
+        except (httpx.HTTPError, BodyTooLarge, UnreadableBody) as err:
             logger.warning("qr url fetch failed", extra={"error": type(err).__name__})
             return FetchResult(FetchReason.TECHNICAL, (), None)
         if reply.status != httpx.codes.OK:
@@ -131,47 +235,13 @@ class QrUrlFetcher:
             return FetchResult(FetchReason.TECHNICAL, (), None)
         return _store(reply.body, out_dir, invoice, self._max_bytes)
 
-    async def _follow(self, url: str) -> _Reply:
-        """Return the final hop, following at most ``MAX_REDIRECTS`` checked redirects (R-5.10)."""
-        current = url
-        redirects = 0
-        while True:
-            if not is_allowed(current, self._hosts):
-                raise GuardBlocked(GuardReason.BAD_URL)
-            reply = await self._send(current)
-            if not _is_redirect(reply.status) or reply.location is None:
-                return reply
-            if redirects >= MAX_REDIRECTS:
-                raise _TooManyRedirects
-            current = urljoin(current, reply.location)
-            redirects += 1
-
-    async def _send(self, url: str) -> _Reply:
-        """Make one un-followed GET, reading a 200's body under the larger cap (R-5.6)."""
-        async with self._http.stream("GET", url, follow_redirects=False) as response:
-            if response.status_code != httpx.codes.OK:
-                return _Reply(response.status_code, response.headers.get("location"), b"")
-            return _Reply(response.status_code, None, await self._read_body(response))
-
-    async def _read_body(self, response: httpx.Response) -> bytes:
-        """Read the body into memory, refusing it once past the larger kind cap (R-5.6)."""
-        cap = max(self._max_bytes.pdf, self._max_bytes.xml)
-        chunks: list[bytes] = []
-        total = 0
-        async for chunk in response.aiter_bytes():
-            total += len(chunk)
-            if total > cap:
-                raise _BodyTooLarge
-            chunks.append(chunk)
-        return b"".join(chunks)
-
 
 def _is_redirect(status: int) -> bool:
     """Return whether ``status`` is a redirect the fetcher follows (R-5.10)."""
     return 300 <= status < 400
 
 
-def _classify(data: bytes) -> _DocumentKind | None:
+def classify(data: bytes) -> _DocumentKind | None:
     """Return what the body is, judged by its first bytes (R-5.6)."""
     if is_pdf(data):
         return "pdf"
@@ -186,7 +256,7 @@ def _classify(data: bytes) -> _DocumentKind | None:
 
 def _store(data: bytes, out_dir: Path, invoice: FetchInvoice, max_bytes: MediaMaxBytes) -> FetchResult:
     """Write the body under its kind and return it, or why it is unusable (R-5.6)."""
-    kind = _classify(data)
+    kind = classify(data)
     if kind is None or kind == "html":
         return FetchResult(FetchReason.NOT_FOUND, (), None)
     cap = max_bytes.pdf if kind == "pdf" else max_bytes.xml

@@ -1,0 +1,301 @@
+"""Integration tests for the learned links store (D254)."""
+
+import json
+from collections.abc import AsyncIterator
+from typing import Any
+
+import pytest
+import pytest_asyncio
+from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
+
+from invoicebot.store.learned_links import (
+    APPROVED,
+    REJECTED,
+    WORKED,
+    LearnedLinkRow,
+    Proof,
+    get,
+    record_proof,
+    reject,
+)
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+Pool = AsyncConnectionPool[AsyncConnection[Any]]
+
+#: From tests/synthetic_rucs.txt; no real RUC may appear here.
+RUC = 20000000001
+BASE = "https://portal.example.pe/consulta"
+OTHER_BASE = "https://portal.example.pe/otra"
+FIRST = "01-F001-123"
+SECOND = "01-F001-124"
+THIRD = "01-F001-125"
+
+
+def _template(base: str, total_fmt: str, **literals: str) -> str:
+    """Return a template's JSON; each of ``literals`` is one more parameter kept as read."""
+    params = [
+        {"name": "doc_serie", "literal": None, "fmt": "serie"},
+        {"name": "doc_number", "literal": None, "fmt": "numero_8"},
+        {"name": "total", "literal": None, "fmt": total_fmt},
+        *({"name": name, "literal": value, "fmt": None} for name, value in literals.items()),
+    ]
+    return json.dumps({"base": base, "params": params})
+
+
+A = _template(BASE, "total_short")
+A2 = _template(BASE, "total_2")
+B = _template(OTHER_BASE, "total_short")
+#: The same link with a value that is new in every receipt.
+TOKEN_1 = _template(BASE, "total_short", ticket="aaa")
+TOKEN_2 = _template(BASE, "total_short", ticket="bbb")
+#: Another token in a receipt whose total also reads as another format.
+TOKEN_3 = _template(BASE, "total_2", ticket="ccc")
+#: The same base with another parameter.
+A_OTHER_QUERY = _template(BASE, "total_short", empresa="7")
+#: The same parameter names, with the total kept as read where ``A`` has a format.
+A_TOTAL_AS_READ = json.dumps(
+    {
+        **json.loads(A),
+        "params": [*json.loads(A)["params"][:2], {"name": "total", "literal": "1,234.50", "fmt": None}],
+    }
+)
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def clean_links(db_pool: Pool) -> AsyncIterator[None]:
+    """Start each test from an empty learned_links table."""
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM learned_links")
+    yield
+
+
+async def _row(conn: AsyncConnection[Any]) -> LearnedLinkRow:
+    row = await get(conn, RUC)
+    assert row is not None
+    return row
+
+
+async def _facts(conn: AsyncConnection[Any]) -> tuple[Any, str, int]:
+    """Return the row's template as JSON, its state and its proofs."""
+    row = await _row(conn)
+    return (None if row.template is None else json.loads(row.template), row.state, row.proofs)
+
+
+async def _approved(conn: AsyncConnection[Any]) -> None:
+    assert await record_proof(conn, RUC, A, FIRST) is Proof.LEARNED
+    assert await record_proof(conn, RUC, A, SECOND) is Proof.APPROVED
+
+
+async def test_get_without_a_row_is_none(db_pool: Pool) -> None:
+    """D254: an issuer with nothing learned has no row."""
+    async with db_pool.connection() as conn:
+        assert await get(conn, RUC) is None
+
+
+async def test_first_proof_saves_the_template_as_worked(db_pool: Pool) -> None:
+    """D254: the first receipt saves the template as `worked` with one proof."""
+    async with db_pool.connection() as conn:
+        proof = await record_proof(conn, RUC, A, FIRST)
+        row = await _row(conn)
+
+    assert proof is Proof.LEARNED
+    assert row.ruc_emisor == RUC
+    assert row.template is not None
+    assert json.loads(row.template) == json.loads(A)
+    assert (row.state, row.proofs) == (WORKED, 1)
+
+
+async def test_the_same_receipt_is_not_a_second_proof(db_pool: Pool) -> None:
+    """D254: the receipt that taught the template does not prove it again."""
+    async with db_pool.connection() as conn:
+        await record_proof(conn, RUC, A, FIRST)
+        proof = await record_proof(conn, RUC, A, FIRST)
+        facts = await _facts(conn)
+
+    assert proof is Proof.NONE
+    assert facts == (json.loads(A), WORKED, 1)
+
+
+async def test_a_second_receipt_approves_the_template(db_pool: Pool) -> None:
+    """D254: a second receipt (another serie-número) with the same template approves it."""
+    async with db_pool.connection() as conn:
+        await record_proof(conn, RUC, A, FIRST)
+        proof = await record_proof(conn, RUC, A, SECOND)
+        facts = await _facts(conn)
+
+    assert proof is Proof.APPROVED
+    assert facts == (json.loads(A), APPROVED, 2)
+
+
+async def test_an_approved_template_counts_a_third_receipt_quietly(db_pool: Pool) -> None:
+    """D254: a later receipt of an approved template adds a proof and tells nothing."""
+    async with db_pool.connection() as conn:
+        await _approved(conn)
+        proof = await record_proof(conn, RUC, A, THIRD)
+        facts = await _facts(conn)
+
+    assert proof is Proof.NONE
+    assert facts == (json.loads(A), APPROVED, 3)
+
+
+@pytest.mark.parametrize("receipt", [SECOND, FIRST], ids=["another receipt", "the same receipt"])
+async def test_another_template_replaces_a_worked_one(db_pool: Pool, receipt: str) -> None:
+    """D254: a different template that works from a receipt's own link replaces a `worked` one."""
+    async with db_pool.connection() as conn:
+        await record_proof(conn, RUC, A, FIRST)
+        proof = await record_proof(conn, RUC, B, receipt)
+        facts = await _facts(conn)
+
+    assert proof is Proof.LEARNED
+    assert facts == (json.loads(B), WORKED, 1)
+
+
+async def test_a_replaced_template_needs_its_own_second_receipt(db_pool: Pool) -> None:
+    """D254: after a replacement the receipt that replaced it is the newest proof, not a second one."""
+    async with db_pool.connection() as conn:
+        await record_proof(conn, RUC, A, FIRST)
+        await record_proof(conn, RUC, B, SECOND)
+        again = await record_proof(conn, RUC, B, SECOND)
+        proof = await record_proof(conn, RUC, B, THIRD)
+        facts = await _facts(conn)
+
+    assert again is Proof.NONE
+    assert proof is Proof.APPROVED
+    assert facts == (json.loads(B), APPROVED, 2)
+
+
+async def test_an_approved_template_takes_another_format_and_tells(db_pool: Pool) -> None:
+    """D254: the same link with one value written another way replaces an approved one, which stays
+    approved, and the admins are told."""
+    async with db_pool.connection() as conn:
+        await _approved(conn)
+        proof = await record_proof(conn, RUC, A2, THIRD)
+        again = await record_proof(conn, RUC, A2, THIRD)
+        facts = await _facts(conn)
+
+    assert proof is Proof.APPROVED
+    assert again is Proof.NONE
+    assert facts == (json.loads(A2), APPROVED, 2)
+
+
+@pytest.mark.parametrize(
+    "template", [A_OTHER_QUERY, A_TOTAL_AS_READ], ids=["one more parameter", "a format now kept as read"]
+)
+async def test_an_approved_template_starts_again_on_other_parameters(db_pool: Pool, template: str) -> None:
+    """D254: one receipt with other parameters on the same address does not stay approved: the new
+    template is `worked` with one proof until a second receipt proves it."""
+    async with db_pool.connection() as conn:
+        await _approved(conn)
+        proof = await record_proof(conn, RUC, template, THIRD)
+        facts = await _facts(conn)
+
+    assert proof is Proof.LEARNED
+    assert facts == (json.loads(template), WORKED, 1)
+
+
+async def test_a_link_with_a_token_per_receipt_is_never_approved(db_pool: Pool) -> None:
+    """D254: a second receipt whose link differs only in a value kept as read (a token) neither
+    proves nor replaces the saved template, and is reported as not saved."""
+    async with db_pool.connection() as conn:
+        first = await record_proof(conn, RUC, TOKEN_1, FIRST)
+        second = await record_proof(conn, RUC, TOKEN_2, SECOND)
+        facts = await _facts(conn)
+
+    assert first is Proof.LEARNED
+    assert second is Proof.OTHER
+    assert facts == (json.loads(TOKEN_1), WORKED, 1)
+
+
+async def test_a_token_link_is_not_learned_again_when_a_format_differs_too(db_pool: Pool) -> None:
+    """D254: another token stays "not saved" when the receipt's total also reads as another format."""
+    async with db_pool.connection() as conn:
+        await record_proof(conn, RUC, TOKEN_1, FIRST)
+        proof = await record_proof(conn, RUC, TOKEN_3, SECOND)
+        facts = await _facts(conn)
+
+    assert proof is Proof.OTHER
+    assert facts == (json.loads(TOKEN_1), WORKED, 1)
+
+
+@pytest.mark.parametrize("template", [TOKEN_2, TOKEN_3], ids=["same formats", "another format too"])
+async def test_an_approved_template_keeps_its_values_as_read(db_pool: Pool, template: str) -> None:
+    """D254: one receipt cannot put another value kept as read into an approved template."""
+    async with db_pool.connection() as conn:
+        assert await record_proof(conn, RUC, TOKEN_1, FIRST) is Proof.LEARNED
+        assert await record_proof(conn, RUC, TOKEN_1, SECOND) is Proof.APPROVED
+        proof = await record_proof(conn, RUC, template, THIRD)
+        facts = await _facts(conn)
+
+    assert proof is Proof.OTHER
+    assert facts == (json.loads(TOKEN_1), APPROVED, 2)
+
+
+async def test_an_approved_template_is_not_replaced_from_another_base(db_pool: Pool) -> None:
+    """D254: files from another address change nothing of an approved template, and are reported."""
+    async with db_pool.connection() as conn:
+        await _approved(conn)
+        proof = await record_proof(conn, RUC, B, THIRD)
+        facts = await _facts(conn)
+
+    assert proof is Proof.OTHER
+    assert facts == (json.loads(A), APPROVED, 2)
+
+
+@pytest.mark.parametrize("template", [A, B], ids=["its template", "another template"])
+async def test_a_rejected_row_takes_no_proof(db_pool: Pool, template: str) -> None:
+    """D254: after the owner's veto no template is learned or proved."""
+    async with db_pool.connection() as conn:
+        await record_proof(conn, RUC, A, FIRST)
+        await reject(conn, RUC)
+        proof = await record_proof(conn, RUC, template, SECOND)
+        facts = await _facts(conn)
+
+    assert proof is Proof.NONE
+    assert facts == (json.loads(A), REJECTED, 1)
+
+
+async def test_reject_from_worked(db_pool: Pool) -> None:
+    """D254: [Rechazar] vetoes a `worked` template."""
+    async with db_pool.connection() as conn:
+        await record_proof(conn, RUC, A, FIRST)
+        changed = await reject(conn, RUC)
+        row = await _row(conn)
+
+    assert changed is True
+    assert row.state == REJECTED
+
+
+async def test_reject_from_approved(db_pool: Pool) -> None:
+    """D254: [Rechazar] vetoes an approved template."""
+    async with db_pool.connection() as conn:
+        await _approved(conn)
+        changed = await reject(conn, RUC)
+        row = await _row(conn)
+
+    assert changed is True
+    assert row.state == REJECTED
+
+
+async def test_reject_with_no_row_saves_a_veto_without_a_template(db_pool: Pool) -> None:
+    """D254: a veto can come before anything was learned."""
+    async with db_pool.connection() as conn:
+        changed = await reject(conn, RUC)
+        facts = await _facts(conn)
+        proof = await record_proof(conn, RUC, A, FIRST)
+        after = await _facts(conn)
+
+    assert changed is True
+    assert facts == (None, REJECTED, 0)
+    assert proof is Proof.NONE
+    assert after == (None, REJECTED, 0)
+
+
+async def test_reject_twice_changes_nothing_the_second_time(db_pool: Pool) -> None:
+    """D254: a press on an issuer already vetoed reports that nothing changed."""
+    async with db_pool.connection() as conn:
+        await reject(conn, RUC)
+        changed = await reject(conn, RUC)
+
+    assert changed is False

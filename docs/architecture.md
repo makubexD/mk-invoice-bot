@@ -40,7 +40,7 @@ flowchart LR
     end
 
     subgraph adapters["Adapters"]
-        fetchers["fetchers: qr_url, portal, sunat_sol, mail inbox"]
+        fetchers["fetchers: qr_url, portal, qr_link, sunat_sol, mail inbox"]
         sinks["sinks: OneDrive, Excel, mail, Drive, Sheets, laptop job"]
         sunat["sunat: validez API, apiperu"]
         github["github: App token, issues"]
@@ -481,7 +481,7 @@ sequenceDiagram
     participant WA as WhatsApp
     participant Bot as app (Worker)
     participant SUNAT
-    participant Src as qr_url, portal or Gmail inbox
+    participant Src as qr_url, portal, qr_link or Gmail inbox
     participant Google as Drive and Sheets
 
     User->>WA: photo of the invoice
@@ -508,7 +508,7 @@ sequenceDiagram
     actor User
     participant WA as WhatsApp
     participant Bot as app (Worker)
-    participant Src as qr_url, portal or Outlook inbox
+    participant Src as qr_url, portal, qr_link or Outlook inbox
     participant MS as OneDrive and Excel
     participant Mail as Graph mail or laptop agent
 

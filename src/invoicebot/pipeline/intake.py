@@ -45,6 +45,8 @@ from invoicebot.pipeline.fetch_key import (
 )
 from invoicebot.pipeline.field_ask import RULE_FIELD_ASK
 from invoicebot.pipeline.handlers import MEGABYTE, RULE_MEDIA_REJECTED, refusal_text
+from invoicebot.pipeline.link_learning import handle_press as handle_link_press
+from invoicebot.pipeline.link_learning import is_link_press
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.overrides import apply_overrides, edit_target, parse_overrides
 from invoicebot.pipeline.payments import PAYMENT_BUTTON_PREFIX, handle_payment_press
@@ -137,7 +139,8 @@ class IntakeRoles:
     ``reset`` runs ``/reiniciar`` (D229), None where the bot has no reset wired (the console CLI).
     ``key_downloads`` is False when no document can be downloaded by its key (BR-K07, E-D660).
     ``fetch_progress_after_s`` is when [Sí] queues BR-F17's note, None for a caller without
-    config (D206).
+    config (D206). ``owner_profile`` is the owner's profile, for presses only the owner may
+    make (BR-S12); None for a caller without config.
     """
 
     reprocess_min_interval_s: int
@@ -152,6 +155,7 @@ class IntakeRoles:
     failing: Callable[[], list[str]] | None = None
     key_downloads: bool = True
     fetch_progress_after_s: int | None = None
+    owner_profile: str | None = None
 
 
 #: No admins, no payment flow, no laptop flows and no /reprocesar wait: what a caller without config passes.
@@ -230,8 +234,8 @@ async def _handle_press(
 ) -> PressResult | None:
     """Run one button press, or return None when a special prefix's press is already answered (D189).
 
-    A command button, a payment proposal, a BR-S06 decision and a BR-F14 portal offer
-    change no invoice; every other button goes through :func:`handle_press`. Only a
+    A command button, a payment proposal, a BR-S06 decision, a BR-S12 veto and a BR-F14
+    portal offer change no invoice; every other button goes through :func:`handle_press`. Only a
     command in D190's allowlist runs; any other is logged and ignored.
     """
     if button_id.startswith(COMMAND_BUTTON_PREFIX):
@@ -247,6 +251,9 @@ async def _handle_press(
         return None
     if button_id.startswith(TEACH_BUTTON_PREFIX) and roles.teach is not None:
         await handle_teach_press(conn, msg, roles.teach)
+        return None
+    if is_link_press(button_id):
+        await handle_link_press(conn, msg, roles.owner_profile)
         return None
     if button_id.startswith(OFFER_BUTTON_PREFIX) and roles.teach is not None:
         await handle_offer_press(conn, msg, roles.teach)

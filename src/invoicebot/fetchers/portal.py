@@ -30,6 +30,7 @@ from invoicebot.config.models import MediaMaxBytes, Portal, PortalCaptcha, Store
 from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Reading
 from invoicebot.extract.ubl import XmlRejected, matches_invoice, parse_invoice_xml
 from invoicebot.fetchers.base import FetchedFile, FetchInvoice, FetchReason, FetchResult
+from invoicebot.fetchers.browser.link_protocol import LinkReport
 from invoicebot.fetchers.browser.probe_protocol import ProbeReport
 from invoicebot.fetchers.browser.protocol import (
     CaptchaChallenge,
@@ -218,7 +219,7 @@ def _starts_as_png(path: Path) -> bool:
 
 
 @dataclass(frozen=True)
-class BrowserJob[T: (HelperOutput, ProbeReport)]:
+class BrowserJob[T: (HelperOutput, ProbeReport, LinkReport)]:
     """One browser-helper run: what to start, what to send and the model its line must fit."""
 
     command: Sequence[str]
@@ -230,7 +231,7 @@ class BrowserJob[T: (HelperOutput, ProbeReport)]:
     model: type[T]
 
 
-async def run_browser_job[T: (HelperOutput, ProbeReport)](job: BrowserJob[T]) -> T | FetchResult:
+async def run_browser_job[T: (HelperOutput, ProbeReport, LinkReport)](job: BrowserJob[T]) -> T | FetchResult:
     """Run one browser-helper job in its own temp folder and validate its one JSON line.
 
     The helper runs with a minimal environment whose temp files stay in a scratch folder

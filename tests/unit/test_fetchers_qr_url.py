@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gzip
 import hashlib
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -16,7 +17,7 @@ import pytest
 
 from invoicebot.config.models import MediaMaxBytes, Portal, StoreDirectory
 from invoicebot.fetchers.base import FetchInvoice, FetchReason
-from invoicebot.fetchers.qr_url import MAX_REDIRECTS, QrUrlFetcher, allowed_hosts, is_allowed
+from invoicebot.fetchers.qr_url import MAX_REDIRECTS, QrUrlFetcher, allowed_hosts, https_host, is_allowed
 
 # From tests/synthetic_rucs.txt.
 SYNTHETIC_RUC = "20000000001"
@@ -94,6 +95,30 @@ def _xml(numero: str = NUMERO, *, doctype: bool = False) -> bytes:
     return document.encode("utf-8")
 
 
+def _unread(handler: Handler) -> Callable[[httpx.Request], Awaitable[httpx.Response]]:
+    """Return ``handler`` with each answer's body still unread, as a real transport gives it.
+
+    ``httpx.Response(content=...)`` reads its body at once, and the download reads the bytes
+    on the wire, which httpx gives only for a body nobody read yet.
+    """
+
+    async def unread(request: httpx.Request) -> httpx.Response:
+        answer = handler(request)
+        response = answer if isinstance(answer, httpx.Response) else await answer
+        if not response.is_stream_consumed:
+            return response
+        return httpx.Response(
+            response.status_code, headers=response.headers, stream=httpx.ByteStream(response.content)
+        )
+
+    return unread
+
+
+def _encoded(body: bytes, content_encoding: str) -> httpx.Response:
+    """Return a 200 whose bytes on the wire are ``body``, labelled with ``content_encoding``."""
+    return httpx.Response(200, headers={"Content-Encoding": content_encoding}, stream=httpx.ByteStream(body))
+
+
 @contextlib.asynccontextmanager
 async def _make_fetcher(
     handler: Handler,
@@ -102,7 +127,7 @@ async def _make_fetcher(
     max_bytes: MediaMaxBytes = MEDIA_MAX_BYTES,
     timeout_s: float = 5.0,
 ) -> AsyncIterator[QrUrlFetcher]:
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_unread(handler))) as http:
         yield QrUrlFetcher(http, hosts, max_bytes, timeout_s)
 
 
@@ -124,6 +149,23 @@ async def _make_fetcher(
 def test_is_allowed_url_decides_by_scheme_and_host(url: str, hosts: frozenset[str], expected: bool) -> None:
     """R-5.2, R-5.10: only https URLs on SUNAT or an allowed host pass."""
     assert is_allowed(url, hosts) is expected
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://Portal.Example.pe/x", "portal.example.pe"),
+        ("https://a.pe:443/", "a.pe"),
+        ("http://a.pe/", None),
+        ("https://a.pe:8443/", None),
+        ("https://u@a.pe/", None),
+        ("https://u:p@a.pe/", None),
+        ("notaurl", None),
+    ],
+)
+def test_https_host_gives_the_host_of_a_plain_https_url(url: str, expected: str | None) -> None:
+    """R-5.10: the host, lower-case, only for https on the default port with no user or password."""
+    assert https_host(url) == expected
 
 
 def test_allowed_hosts_lowercases_and_skips_portals_without_url() -> None:
@@ -386,3 +428,86 @@ async def test_fetch_past_the_deadline_is_timeout(tmp_path: Path) -> None:
         result = await fetcher.fetch(_invoice(), tmp_path)
 
     assert result.reason is FetchReason.TIMEOUT
+
+
+async def test_fetch_asks_for_an_uncompressed_body(tmp_path: Path) -> None:
+    """R-5.6, D254: the request asks for the body as it is, so its size on the wire is its size."""
+    seen: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("accept-encoding"))
+        return httpx.Response(200, content=PDF)
+
+    async with _make_fetcher(handler) as fetcher:
+        result = await fetcher.fetch(_invoice(), tmp_path)
+
+    assert result.reason is FetchReason.OK
+    assert seen == ["identity"]
+
+
+async def test_fetch_reads_a_gzipped_pdf(tmp_path: Path) -> None:
+    """R-5.6, D254: a server that compresses anyway is read, and the file kept is the PDF."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return _encoded(gzip.compress(PDF), "gzip")
+
+    async with _make_fetcher(handler) as fetcher:
+        result = await fetcher.fetch(_invoice(), tmp_path)
+
+    assert result.reason is FetchReason.OK
+    assert (tmp_path / "pdf.pdf").read_bytes() == PDF
+
+
+async def test_fetch_refuses_a_small_body_that_decodes_past_the_cap(tmp_path: Path) -> None:
+    """R-5.6, D254: a gzip body under the cap on the wire and over it decoded is a technical failure."""
+    cap = max(MEDIA_MAX_BYTES.pdf, MEDIA_MAX_BYTES.xml)
+    body = gzip.compress(bytes(1024 * 1024))
+    assert len(body) < cap
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return _encoded(body, "gzip")
+
+    async with _make_fetcher(handler) as fetcher:
+        result = await fetcher.fetch(_invoice(), tmp_path)
+
+    assert result.reason is FetchReason.TECHNICAL
+    assert result.files == ()
+
+
+@pytest.mark.parametrize(
+    ("body", "content_encoding"),
+    [
+        pytest.param(gzip.compress(gzip.compress(PDF)), "gzip, gzip", id="gzipped twice"),
+        pytest.param(PDF, "br", id="brotli"),
+        pytest.param(PDF, "gzip", id="gzip label on plain bytes"),
+        pytest.param(gzip.compress(PDF)[:-8], "gzip", id="gzip cut short"),
+    ],
+)
+async def test_fetch_refuses_an_encoding_it_does_not_read(
+    tmp_path: Path, body: bytes, content_encoding: str
+) -> None:
+    """R-5.6, D254: only one whole gzip layer is decoded; any other body is a technical failure."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return _encoded(body, content_encoding)
+
+    async with _make_fetcher(handler) as fetcher:
+        result = await fetcher.fetch(_invoice(), tmp_path)
+
+    assert result.reason is FetchReason.TECHNICAL
+    assert result.files == ()
+
+
+async def test_fetch_redirect_to_something_that_is_no_url_is_guard_blocked(tmp_path: Path) -> None:
+    """R-5.10, D254: a redirect target that cannot be parsed is refused instead of failing the job."""
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested.append(str(request.url))
+        return httpx.Response(302, headers={"location": "https://["})
+
+    async with _make_fetcher(handler) as fetcher:
+        result = await fetcher.fetch(_invoice(), tmp_path)
+
+    assert result.reason is FetchReason.GUARD_BLOCKED
+    assert requested == [START_URL]

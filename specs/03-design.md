@@ -17,7 +17,7 @@
    │ rules/           business-rule catalog BR-* → state + es-PE message (spec 06)                │
    │ extract/         qr → ocr → merge → validate (+ padron); no llm_fallback yet (E3b)           │
    │ sunat/           validez API client (token cache), apiperu check                             │
-   │ fetchers/        chain (flow A): qr_url → portal_registry → email_inbox → perunio → manual   │
+   │ fetchers/        chain: qr_url → portal_registry → qr_link → email_inbox → perunio → manual  │
    │ sinks/           google_drive, google_sheets, onedrive, excel_template, mailer               │
    │ net/             outbound request guard shared by httpx and Chromium (R-5.10)                │
    │ secrets.py       age loader; per-adapter secret scoping (R-9.9, R-9.10)                      │
@@ -259,7 +259,7 @@ Interface: `async def fetch(invoice: FetchInvoice, out_dir: Path) -> FetchResult
 - the HTTP client, wrapped by the request guard (R-5.10),
 - **only the secrets the adapter declares** (R-9.10).
 
-Default order for flow A: `qr_url → portal_registry → email_inbox → perunio → manual` (`sunat_sol` is not listed until S0.4 is done, D153). When a fetcher fails for good, the chain moves to the **next** fetcher (R-5.1).
+Default order for flow A: `qr_url → portal_registry → qr_link → email_inbox → perunio → manual` (`sunat_sol` is not listed until S0.4 is done, D153). When a fetcher fails for good, the chain moves to the **next** fetcher (R-5.1).
 
 **Store directory** (D47, R-5.8): two folders of small files in the repo, `config/stores/` and `config/portals/`. The examples below use a synthetic RUC.
 
@@ -327,7 +327,7 @@ status: active # active | todo | broken
 work_microsoft:
   label: "Trabajo (Microsoft)"
   accepted_tipos: ["01"] # facturas only (BR-R08)
-  fetchers: [qr_url, portal_registry, email_inbox, manual]
+  fetchers: [qr_url, portal_registry, qr_link, email_inbox, manual]
   required_docs: [pdf, xml]
   manual_uploads: [pdf, xml] # what the sender may send for a stuck invoice (R-1.5)
   email_inbox:

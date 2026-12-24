@@ -124,7 +124,7 @@ Priority: **M** = must, in the MVP; **S** = should, in v1; **C** = could (later)
   3. **`sunat_sol`:** _(only when the buyer is the RUC of the SOL account; today flow A)_ log into SOL with the owner's secondary user, query received CPE, and download the XML.
   4. **`email_inbox`:** search the configured mailbox (Gmail or Outlook) for `serie-numero` / issuer RUC and download the XML/PDF attachments.
   5. **`perunio`:** _(paid)_ ask Perunio for the documents the flow needs, by the receipt's key (R-S5 in `specs/erp/mvp1/spec.md`); from this chain it runs only after SUNAT answers code 1 (D250).
-  - The list order is only the default for flow A (`qr_url, portal_registry, email_inbox, perunio, manual`; `sunat_sol` joins after S0.4, D153); each flow sets its own order.
+  - The list order is only the default for flow A (`qr_url, portal_registry, qr_link, email_inbox, perunio, manual`; `sunat_sol` joins after S0.4, D153); each flow sets its own order.
   6. **`paid_api`:** _(optional, off by default)_ Factiliza, json.pe or similar.
   7. **`manual`:** always the last step.
 - **R-5.3 (M)** WHEN a portal shows an image captcha, THE SYSTEM SHALL first try local OCR (≤ 2 attempts; local OCR deferred, D209). It SHALL then send the captcha image to the user and wait up to 5 min for a text reply.

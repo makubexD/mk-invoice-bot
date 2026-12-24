@@ -676,6 +676,29 @@ Test: `npx prettier --check` on the five files.
 - Memory: update `qr-link-autolearn-analysis` with what was built and what is left (the open points of
   "Open (2026-12-24)").
 
+### Changed by the finish review (2026-12-24)
+
+The steps above are as they were built. The review changed four points, and D254's row has the rules as they are:
+
+- Step 3: a template is compared with the saved one by its parameters, then by its values kept as read, then by its
+  formats. Another value kept as read (a per-receipt token) changes nothing and is reported as not saved. One
+  receipt changes an `approved` template only in its formats, and the admins are told; other parameters on the same
+  address start again as `worked`.
+- Step 7, point 5: a `GUARD_BLOCKED` open no longer ends the fetch. That host is not tried again, the links on other
+  hosts are, and the fetch is `GUARD_BLOCKED` only when every link was on such a host.
+- Step 11: `qr_link` asks through the guarded client that keeps no cookies (D192's), not the one `qr_url` uses.
+
+CI, the first full run, found two faults of the build: step 5's integration tests are in
+`tests/integration/test_browser_link_page.py`, since a unit test file already had the other name; and
+`tests/integration/test_gap_resume_flow.py` gives `qr_link` its reason, now that step 12 lists it in the example
+flows.
+
+Left open, all Low: no test with two connections for `record_proof` and `reject`; the followed link's XML is parsed
+on the event loop; a flow that lists `qr_link` before `qr_url` can lose BR-F31; a QR link that is itself an
+unreadable PDF may end `technical`; the link helper gets a writable out directory and a browser context that accepts
+downloads, and needs neither; a token link is still learned again when one of its parameters also changes between a
+format and a value kept as read.
+
 ## After merge (host steps)
 
 1. `git log <live tag>..origin/main`: a deploy must add only this plan's PR. Otherwise tell the owner the list

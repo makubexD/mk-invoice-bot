@@ -97,5 +97,6 @@ def intake_settings(cfg: Config, flow_resolver: FlowResolver = as_configured) ->
             reprocess_min_interval_s=cfg.limits.reprocess_min_interval_s,
             field_ask=field_ask_setup(cfg, flow_resolver),
             fetch_progress_after_s=cfg.limits.fetch_progress_after_s,
+            owner_profile=cfg.owner.profile,
         ),
     )

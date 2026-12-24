@@ -3034,3 +3034,170 @@ async def test_blocked_qr_link_notice_does_not_hide_an_admins_question(
 
     async with db_pool.connection() as conn:
         assert await outbox.last_question(conn, admin, NOT_QUESTIONS) == ("BR-F20", asked_id)
+
+
+QR_LINK = "https://portal.example.pe/doc?id=1"
+
+
+async def _link_invoice(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], *, link: str | None = QR_LINK, sunat_code: int | None = 1
+) -> int:
+    """Create a fetching invoice whose reading holds ``link``; SUNAT answered ``sunat_code``, or never."""
+    reading = dataclasses.replace(_reading(), document_url=link)
+    invoice_id = await _fetching_invoice(pool, f"fetch-{uuid4().hex}", reading=reading)
+    if sunat_code is not None:
+        await _sunat_says(pool, invoice_id, sunat_code)
+    return invoice_id
+
+
+def _link_handler(
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    data_dir: Path,
+    qr_link: Fetcher,
+    qr_url_reason: FetchReason = FetchReason.GUARD_BLOCKED,
+) -> Handler:
+    """Build the fetch handler for the chain ``[qr_url, qr_link, manual]``, with a fake of each."""
+    cfg = _config(("qr_url", "qr_link", "manual"), required_docs=("pdf",))
+    registry = {"qr_url": FakeFetcher(qr_url_reason), "qr_link": qr_link}
+    return make_fetch_handler(pool, cfg, _directory(), {FLOW: registry}, data_dir)
+
+
+def _admin_count() -> int:
+    return len([profile for profile in _config().profiles.values() if profile.admin])
+
+
+async def test_qr_link_is_not_tried_without_sunat_code_1(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """D254, BR-F31: with no SUNAT answer qr_link is left out, and the blocked link goes to the admins."""
+    invoice_id = await _link_invoice(db_pool, sunat_code=None)
+    qr_link = FakeFetcher(FetchReason.OK, ("pdf",))
+    caplog.set_level(logging.INFO, logger="invoicebot.pipeline.fetch")
+
+    await _drain(db_pool, _link_handler(db_pool, tmp_path, qr_link), invoice_id)
+
+    async with db_pool.connection() as conn:
+        attempts = await _attempts(conn, invoice_id)
+        alerts = await _link_alerts(conn, invoice_id)
+    assert qr_link.calls == 0
+    assert [attempt[0] for attempt in attempts] == ["qr_url"]
+    assert [record.__dict__["qr_link_gated"] for record in caplog.records if record.msg == "step done"] == [
+        None,
+        None,
+    ]
+    assert len(alerts) == _admin_count()
+
+
+async def test_blocked_qr_link_waits_for_qr_link(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D254, BR-F31: with SUNAT code 1 a blocked qr_url sends no notice: qr_link takes the link next."""
+    invoice_id = await _link_invoice(db_pool)
+    handler = _link_handler(db_pool, tmp_path, FakeFetcher(FetchReason.OK, ("pdf",)))
+
+    await handler(_job(invoice_id))
+
+    async with db_pool.connection() as conn:
+        assert await _link_alerts(conn, invoice_id) == []
+        assert (await _invoice(conn, invoice_id))[0] == "FETCHING_DOCS"
+
+
+async def test_qr_link_that_finds_the_files_sends_no_link_notice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D254, BR-F31: a link qr_link followed to the files is not reported."""
+    invoice_id = await _link_invoice(db_pool)
+    qr_link = FakeFetcher(FetchReason.OK, ("pdf",))
+
+    await _drain(db_pool, _link_handler(db_pool, tmp_path, qr_link), invoice_id)
+
+    async with db_pool.connection() as conn:
+        assert (await _invoice(conn, invoice_id))[0] == "DELIVERING"
+        assert await _link_alerts(conn, invoice_id) == []
+    assert qr_link.calls == 1
+
+
+@pytest.mark.parametrize("reason", [FetchReason.NOT_FOUND, FetchReason.NO_URL])
+async def test_qr_link_that_finds_nothing_sends_the_link_notice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, reason: FetchReason
+) -> None:
+    """D254, BR-F31: a link that qr_url did not follow and qr_link got nothing from reaches each admin."""
+    invoice_id = await _link_invoice(db_pool)
+
+    await _drain(db_pool, _link_handler(db_pool, tmp_path, FakeFetcher(reason)), invoice_id)
+
+    async with db_pool.connection() as conn:
+        alerts = await _link_alerts(conn, invoice_id)
+    assert len(alerts) == _admin_count()
+    assert alerts[0].endswith(f"#{invoice_id}: {QR_LINK}")
+
+
+async def test_qr_link_technical_retry_reports_the_link_only_at_the_end(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D254, D167, BR-F31: a technical qr_link is retried without a notice; its second failure sends it."""
+    invoice_id = await _link_invoice(db_pool)
+    qr_link = FakeFetcher(FetchReason.TECHNICAL)
+    handler = _link_handler(db_pool, tmp_path, qr_link)
+    await handler(_job(invoice_id))
+
+    async with db_pool.connection() as conn:
+        first_job = await _latest_fetch_job_id(conn, invoice_id)
+    await handler(_job(invoice_id, first_job))
+    async with db_pool.connection() as conn:
+        after_first = await _link_alerts(conn, invoice_id)
+        retry_job = await _latest_fetch_job_id(conn, invoice_id)
+    await handler(_job(invoice_id, retry_job))
+
+    async with db_pool.connection() as conn:
+        after_second = await _link_alerts(conn, invoice_id)
+    assert qr_link.calls == 2
+    assert after_first == []
+    assert len(after_second) == _admin_count()
+
+
+@pytest.mark.parametrize(
+    ("link", "qr_url_reason"),
+    [(None, FetchReason.NO_URL), (QR_LINK, FetchReason.NOT_FOUND)],
+    ids=["no link", "qr_url followed the link"],
+)
+async def test_qr_link_failure_without_a_blocked_qr_url_sends_no_notice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    link: str | None,
+    qr_url_reason: FetchReason,
+) -> None:
+    """D254, BR-F31: a qr_link that ends without files is not reported unless qr_url was blocked."""
+    invoice_id = await _link_invoice(db_pool, link=link)
+    qr_link = FakeFetcher(FetchReason.NO_URL)
+
+    await _drain(db_pool, _link_handler(db_pool, tmp_path, qr_link, qr_url_reason), invoice_id)
+
+    async with db_pool.connection() as conn:
+        assert await _link_alerts(conn, invoice_id) == []
+        assert (await _invoice(conn, invoice_id))[0] == "MANUAL_REQUIRED"
+    assert qr_link.calls == 1
+
+
+async def test_qr_link_xml_does_not_confirm_the_reading(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D254, D202: an XML qr_link found on a host nobody approved is filed, and the reading stays as read."""
+    profile = f"u-{uuid4().hex[:8]}"
+    reading = dataclasses.replace(_with_serie_at(0.43), document_url=QR_LINK)
+    invoice_id = await _fetching_invoice(db_pool, profile, reading=reading)
+    await _sunat_says(db_pool, invoice_id, 1)
+    cfg = _config(("qr_url", "qr_link", "manual"), required_docs=("pdf", "xml"))
+    registry = {
+        "qr_url": FakeFetcher(FetchReason.GUARD_BLOCKED),
+        "qr_link": FakeFetcher(FetchReason.OK, ("pdf", "xml")),
+    }
+    handler = make_fetch_handler(db_pool, cfg, _directory(), {FLOW: registry}, tmp_path)
+
+    await _drain(db_pool, handler, invoice_id)
+
+    async with db_pool.connection() as conn:
+        stored, outbox = await load_reading(conn, invoice_id), await _outbox(conn, profile)
+    assert stored == reading
+    first = MESSAGES["BR-F16"].split("\n")[0]
+    assert outbox == [(first.format(docs_desc="el PDF y el XML"), "BR-F16")]
