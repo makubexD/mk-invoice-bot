@@ -31,7 +31,8 @@ Each has a default, which the steps build. Change the plan before `/next` if you
 - One worker runs one job at a time, and `file_pending` is queued before `fetch`, so it runs first. Only chat commands
   and buttons can change the invoice while it runs.
 - `invoices.pending_row_key` and `pending_row_flow` are written **before** the sinks run, so a cancel during the Google
-  calls still sees them. The row is an **orphan** when the key or the flow no longer matches.
+  calls still sees them. The row is an **orphan** when the invoice is cancelled, its key differs, or its flow writes to
+  another sheet (`spreadsheet_id` and `tab` differ).
 - Known limits: a `FAILED` invoice keeps its row, with no BR-D30; `/reprocesar` does not retry a failed early write;
   housekeeping can delete a cancelled invoice's queued notice; a date edit that SUNAT confirms twice (or a live
   template using `razon_social`) can leave a second set of Drive files.
@@ -67,8 +68,8 @@ Files: `specs/06-business-rules.md`, `src/invoicebot/rules/catalog.py`, `src/inv
 
 - `PENDING_PDF_CELL = "PDF pendiente"` in `messages_es.py`.
 - BR-D30 in spec 06 and in the catalog, shaped like BR-F31 (an admin notice): the early row's `Clave` no longer
-  matches a live invoice (cancelled by the sender, or the key changed). Text:
-  `⚠️ La fila con Clave {clave} ya no corresponde a un comprobante vigente. Si está en la hoja, bórrala junto con sus archivos en Drive. Si el comprobante se volvió a enviar, no la borres.`
+  matches a live invoice (cancelled by the sender, or the key or sheet changed). Text:
+  `⚠️ La fila con Clave {clave} en «{flow_label}» ya no corresponde a un comprobante vigente. Si está en la hoja, bórrala junto con sus archivos en Drive. Si el comprobante se volvió a enviar, no la borres.`
 - Move `_SUNAT_ACCEPTED` from `fetch.py` to `verdict.py` as `accepted(estado_cp: int | None) -> bool`; the Perunio
   gate uses it (one home for "code 1").
 
@@ -78,12 +79,16 @@ Test: `uv run pytest -q tests/unit/test_rules_parity.py tests/unit/test_messages
 
 Files: `src/invoicebot/pipeline/orphan_row.py`, `tests/integration/test_orphan_row.py`.
 
-`notify_orphan_row(conn, admins, invoice_id: int, clave: str) -> None`, in the caller's transaction: send nothing when
-another invoice, not `CANCELLED` or `FAILED`, holds `natural_key = clave`; otherwise queue BR-D30 to every admin with
-`queue_admin_alert` (`pipeline/outgoing.py`), as BR-F31 does. Never to the sender.
+`release_orphan_row(conn, admins, invoice_id: int, row: tuple[str, str], flow_label: str) -> None`, in the caller's
+transaction. It always clears the invoice's pending row. When another invoice, not `CANCELLED` or `FAILED`, holds
+`natural_key = key` and its flow writes to the same sheet, it sends nothing and hands the row over: that holder gets
+`set_pending_row(row)` if it has none, so its own cancel, edit and delivery checks cover the row. Otherwise it queues
+BR-D30 to every admin with `queue_admin_alert` (`pipeline/outgoing.py`), as BR-F31 does. Never to the sender. The
+same-sheet test is one function here, given the flows.
 
-Cases: two admins get one message each, with the `Clave` in it; no admins queues nothing; another live invoice with
-that key queues nothing; a cancelled holder of the key still notifies; a rolled-back transaction queues nothing.
+Cases: two admins get one message each, with the `Clave` and the flow label in it; no admins queues nothing; another
+live invoice with that key in the same sheet queues nothing and takes the pending row; one in another sheet still
+notifies; a cancelled holder of the key still notifies; a rolled-back transaction queues nothing.
 
 Test: `uv run pytest -q tests/integration/test_orphan_row.py`
 
@@ -100,8 +105,8 @@ Files: `src/invoicebot/pipeline/file_pending.py`, `src/invoicebot/pipeline/deliv
     `pipeline/portal_probe.py` does: log `step failed` with the error type and invoice id, and complete the job. No
     retry, no park, `AuthRequired` included.
   - First, in one transaction with the invoice row locked:
-    - With a stored `pending_row` that is orphaned (invoice `CANCELLED`, or its current key or flow differs): notify
-      (step 4) and clear it.
+    - With a stored `pending_row` that is orphaned (invoice `CANCELLED`, or its current key or sheet differs): call
+      `release_orphan_row` (step 4), with the stored flow's label.
     - Go on only when all hold: `job.crashes == 0`; state in `FETCHING_DOCS`, `WAITING_CAPTCHA`, `MANUAL_REQUIRED`; the
       flow has `deliver_without_docs`, and `pdf` in the `required_docs` of `flow_resolver`'s flow; the stored SUNAT
       answer is `accepted`; no PDF is stored.
@@ -120,8 +125,8 @@ Cases (fake Google, real Postgres):
 - Cancel during a fake sink call: the pending row is already stored.
 - Then a PDF is stored, state `DELIVERING`, and the deliver handler runs: still one row (one append, one update), PDF
   cell holds the link, Foto link intact, state `DONE`.
-- Runs again after the key changed, and after the flow changed (to a flow without the flag): BR-D30 names the old
-  `Clave`; a key change with code 0 notifies too.
+- Runs again after the key changed, and after the flow changed (to another sheet, without the flag): BR-D30 names the old
+  `Clave` and flow; a flow change that keeps the sheet sends none; a key change with code 0 notifies too.
 - `CANCELLED` with a pending row: BR-D30, no Google call; running it twice sends one notice.
 
 Test: `uv run pytest -q tests/integration/test_pipeline_file_pending.py tests/integration/test_pipeline_deliver_google.py`
@@ -167,16 +172,20 @@ Test: `uv run pytest -q tests/unit/test_config_models.py`
 Files: `src/invoicebot/pipeline/actions.py`, `src/invoicebot/pipeline/route.py`,
 `src/invoicebot/pipeline/deliver_google.py`, `tests/integration/test_pipeline_file_pending.py`.
 
+- `_invalid_ok` (`actions.py`), which queues `fetch` itself: when there is a `pending_row`, enqueue
+  `FILE_PENDING_STEP` before `FETCH_STEP`.
 - `cancel_invoice`: after `set_state` (which holds the row lock), when the invoice has a `pending_row`, enqueue
   `FILE_PENDING_STEP` in the same transaction.
 - `route.py`: the same where routing moves an invoice to `CANCELLED` (BR-E04 duplicate and the refusals BR-R05, BR-R07,
   BR-R08 and unmatched buyer).
-- The delivery's `DONE` transaction: when the pending row is orphaned (key or flow differs), notify; always clear it.
+- The delivery's `DONE` transaction: when the pending row is orphaned (key or sheet differs), call
+  `release_orphan_row`; always clear it.
 
 Cases: the sender's cancel of a filed invoice queues the step, and running it sends BR-D30; cancelling an unfiled one
 queues nothing; a BR-E04 and a routing refusal after filing queue it; delivering under a changed key sends BR-D30 with
 the old `Clave`; under the same key sends none and clears the pending row; cancel, resend, deliver sends no notice when
-the job runs after the resend holds the key.
+the job runs after the resend holds the key; cancel, resend, cancel the resend sends one BR-D30; an edited key answered
+code 2 and accepted by the sender sends BR-D30 with the old `Clave` and files no early row.
 
 Test: `uv run pytest -q tests/integration/test_pipeline_file_pending.py tests/integration/test_pipeline_deliver_google.py tests/integration/test_pipeline_actions.py tests/integration/test_commands.py tests/integration/test_pipeline_route.py`
 
