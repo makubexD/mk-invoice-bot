@@ -181,7 +181,7 @@ Test: `npx prettier --check specs/spikes/accuracy.md`.
 
 Build the image from the branch and run the helper with the live arguments (`2000 10485760 tesseract spa 4 30
 /app/config/parsing_rules.yaml 0.8 0.18,0.105,0.10`) on the kept photo of case 106, with no network. Expected:
-`qr: decoded`, `num_doc_adq` 20612262161 and `serie`/`numero` FF02/2830 from `qr`. If it is not decoded, stop and
+`qr: decoded`, `num_doc_adq` the owner's own RUC and `serie`/`numero` FF02/2830 from `qr`. If it is not decoded, stop and
 say so: the fix does not do what this plan claims.
 
 ## After merge (host steps; the owner asked for the fix and a clean retest, 2026-12-24)
