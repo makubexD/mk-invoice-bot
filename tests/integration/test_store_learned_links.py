@@ -63,6 +63,24 @@ A_TOTAL_AS_READ = json.dumps(
 )
 
 
+def _total_as_read(template: str) -> str:
+    """Return ``template`` with its total kept as read where it had a format."""
+    data = json.loads(template)
+    params = [
+        {"name": "total", "literal": "1,234.50", "fmt": None} if param["name"] == "total" else param
+        for param in data["params"]
+    ]
+    return json.dumps({**data, "params": params})
+
+
+#: The token of ``TOKEN_1`` in a receipt whose total is kept as read.
+TOKEN_1_TOTAL_AS_READ = _total_as_read(TOKEN_1)
+#: Another token in a receipt whose total is kept as read.
+TOKEN_2_TOTAL_AS_READ = _total_as_read(TOKEN_2)
+#: Another token under another parameter name.
+TOKEN_OTHER_NAME = _template(BASE, "total_short", codigo="bbb")
+
+
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
 async def clean_links(db_pool: Pool) -> AsyncIterator[None]:
     """Start each test from an empty learned_links table."""
@@ -81,6 +99,14 @@ async def _facts(conn: AsyncConnection[Any]) -> tuple[Any, str, int]:
     """Return the row's template as JSON, its state and its proofs."""
     row = await _row(conn)
     return (None if row.template is None else json.loads(row.template), row.state, row.proofs)
+
+
+async def _last_receipt(conn: AsyncConnection[Any]) -> str | None:
+    """Return the receipt of the row's last proof; the store's row does not carry it."""
+    cur = await conn.execute("SELECT last_receipt FROM learned_links WHERE ruc_emisor = %s", (RUC,))
+    row = await cur.fetchone()
+    assert row is not None
+    return row[0]
 
 
 async def _approved(conn: AsyncConnection[Any]) -> None:
@@ -217,6 +243,62 @@ async def test_a_token_link_is_not_learned_again_when_a_format_differs_too(db_po
 
     assert proof is Proof.OTHER
     assert facts == (json.loads(TOKEN_1), WORKED, 1)
+
+
+async def _token_row(conn: AsyncConnection[Any], *, approved: bool) -> tuple[str, int, str]:
+    """Save ``TOKEN_1`` as worked or approved; return the row's state, proofs and last receipt."""
+    assert await record_proof(conn, RUC, TOKEN_1, FIRST) is Proof.LEARNED
+    if not approved:
+        return WORKED, 1, FIRST
+    assert await record_proof(conn, RUC, TOKEN_1, SECOND) is Proof.APPROVED
+    return APPROVED, 2, SECOND
+
+
+@pytest.mark.parametrize("approved", [False, True], ids=["worked", "approved"])
+async def test_a_token_link_stays_unsaved_when_another_parameter_is_now_kept_as_read(
+    db_pool: Pool, approved: bool
+) -> None:
+    """D254: another token is never the saved link, also when the receipt's total is kept as read
+    where the saved template has a format: the row stays as it was and the link is reported."""
+    async with db_pool.connection() as conn:
+        state, proofs, last = await _token_row(conn, approved=approved)
+        proof = await record_proof(conn, RUC, TOKEN_2_TOTAL_AS_READ, THIRD)
+        facts = await _facts(conn)
+        last_receipt = await _last_receipt(conn)
+
+    assert proof is Proof.OTHER
+    assert facts == (json.loads(TOKEN_1), state, proofs)
+    assert last_receipt == last
+
+
+@pytest.mark.parametrize("approved", [False, True], ids=["worked", "approved"])
+async def test_the_same_token_with_another_parameter_kept_as_read_starts_again(
+    db_pool: Pool, approved: bool
+) -> None:
+    """D254: with every shared value as read unchanged, a parameter that is now kept as read is
+    other parameters on the same address: the new template is `worked` with one proof."""
+    async with db_pool.connection() as conn:
+        await _token_row(conn, approved=approved)
+        proof = await record_proof(conn, RUC, TOKEN_1_TOTAL_AS_READ, THIRD)
+        facts = await _facts(conn)
+        last_receipt = await _last_receipt(conn)
+
+    assert proof is Proof.LEARNED
+    assert facts == (json.loads(TOKEN_1_TOTAL_AS_READ), WORKED, 1)
+    assert last_receipt == THIRD
+
+
+async def test_another_token_under_another_name_replaces_a_worked_template(db_pool: Pool) -> None:
+    """D254: parameter names are compared first, so a value under another name is another link."""
+    async with db_pool.connection() as conn:
+        await _token_row(conn, approved=False)
+        proof = await record_proof(conn, RUC, TOKEN_OTHER_NAME, SECOND)
+        facts = await _facts(conn)
+        last_receipt = await _last_receipt(conn)
+
+    assert proof is Proof.LEARNED
+    assert facts == (json.loads(TOKEN_OTHER_NAME), WORKED, 1)
+    assert last_receipt == SECOND
 
 
 @pytest.mark.parametrize("template", [TOKEN_2, TOKEN_3], ids=["same formats", "another format too"])
