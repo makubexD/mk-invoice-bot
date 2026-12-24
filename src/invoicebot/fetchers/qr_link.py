@@ -214,7 +214,7 @@ class QrLinkFetcher:
         answered_pdf = await self._take(candidate.url, site, run)
         if run.files or answered_pdf:
             return None
-        report = await self._deps.opener.open(candidate.url, run.out_dir)
+        report = await self._deps.opener.open(candidate.url)
         run.opens += 1
         if report.outcome is LinkOutcome.GUARD_BLOCKED:
             run.blocked_hosts.add(site)

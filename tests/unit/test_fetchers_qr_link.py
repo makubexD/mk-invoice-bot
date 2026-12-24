@@ -148,7 +148,7 @@ class FakeOpener:
         self._answers = answers or {}
         self.calls: list[str] = []
 
-    async def open(self, url: str, out_dir: Path) -> LinkReport:
+    async def open(self, url: str) -> LinkReport:
         self.calls.append(url)
         return self._answers.get(url, NOT_FOUND)
 
