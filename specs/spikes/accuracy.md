@@ -128,3 +128,29 @@ Synthetic codes of a plain SUNAT payload (versions 4 and 5), 60 per level, bent 
 - The failed live receipt, run with the live config: no question. Its buyer comes from the rescued QR and is exactly
   the owner's, so BR-R01 decides and it goes to flow A (D248).
 - The `tipo` is still flagged `inferred`; no refusal hangs on it, so it is not asked.
+
+## Private set, tilted views (D249), 2026-12-23
+
+The same 9 photos, with the padrón file, both own RUCs and the DNI, in throwaway containers of the live app image with
+no network: the image's own code against the same image with the phase 5 `src/` mounted. One run each.
+
+| measure                  | before | with the tilted views |
+| ------------------------ | ------ | --------------------- |
+| `serie` right            | 8/9    | 9/9                   |
+| `numero` right           | 8/9    | 9/9                   |
+| QR rate                  | 87.5%  | 100.0%                |
+| OCR-only required rate   | 83.3%  | 83.3%                 |
+| right-but-doubtful       | 13     | 14                    |
+| wrong-but-sure           | 1      | 1 (`service_charge`)  |
+
+No other per-field rate changed. The new doubtful fields are `serie` and `numero` on the photo that now reads them,
+where `tipo` is no longer doubtful. Still not right: `fecha_emision` on one photo (missing), `base` on one, and
+`service_charge` on one.
+
+The "before" column is this run's own, on the build then live, so it is not compared with the baseline above.
+
+The views are read only while a required field is missing, and only fill missing required fields. Two photos pay for
+them: +1.1 and +2.0 s on one run each with the machine idle (slowest read 16.4 s before, 16.1 s after, on a photo that
+never reaches them). On 6 altered copies of the gaining photo (turned, scaled, JPEG 60, brighter), read with the local
+Tesseract and an earlier version of the views, the tilt changed neither `serie` nor `numero`. The phase stays open
+until the kept live set is measured.

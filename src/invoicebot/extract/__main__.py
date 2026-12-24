@@ -11,7 +11,8 @@ input once, reads its SUNAT QR, reads its text and parses the fields with the co
 then merges both readings (D81). A photo whose first read misses a required field, or holds one
 the QR does not give below the review threshold, is read again on the plain deskewed photo, then
 on that photo upscaled, then on the upscaled photo in block mode, then on a crop of the receipt,
-within the OCR budget (D198, D216).
+within the OCR budget (D198, D216). One still missing a required field is last read on the deskewed
+photo turned a little each way, which only fills what is missing (D249).
 A text-layer PDF is parsed directly and its fields carry the
 ``pdf`` source; a PDF without enough text is rendered on page 1 and read as a photo (R-2.15).
 It writes exactly one JSON object to stdout: ``{"reading": {...} | null, "variant": ...,
@@ -53,9 +54,9 @@ from invoicebot.config.models import Ocr
 from invoicebot.extract.corroborate import corroborate
 from invoicebot.extract.fields import FULL_CONFIDENCE, REQUIRED, Reading, reading_to_json, without_hints
 from invoicebot.extract.image import ImageUnreadable, crop_receipt, load_gray
-from invoicebot.extract.merge import best_of_reads, merge, qr_corroborated
+from invoicebot.extract.merge import SERIE_NUMERO, best_of_reads, merge, qr_corroborated, same_value
 from invoicebot.extract.names import QrStatus
-from invoicebot.extract.ocr import OcrText, binarize, deskew, preprocess, read_text
+from invoicebot.extract.ocr import WHITE_PIXEL, OcrText, binarize, deskew, preprocess, read_text
 from invoicebot.extract.ocr_parse import parse_ocr
 from invoicebot.extract.parsing_rules import ParsingRules, load_rules
 from invoicebot.extract.pdf import TooManyPages, open_pdf, page_text, render_gray, text_to_ocr
@@ -87,6 +88,8 @@ UPSCALE_MAX_SIDE = 4000
 #: The page segmentation mode of the block-mode retry read of the upscaled photo; it reads the page as one
 #: uniform block of text, which can catch what the configured mode splits wrongly (D198).
 RETRY_PSM = 6
+#: The angle of the two tilted reads, which turn the deskewed photo this much each way (D249).
+TILT_DEGREES = 2.0
 #: A retry read goes on while exactly one of these is read: the amounts are half read (D224). With
 #: neither, the ticket likely prints no breakdown and the retries stay as before.
 RETRY_AMOUNTS = ("base", "igv")
@@ -246,14 +249,17 @@ def _read_photo(
         text, ocr_reading = None, None
     passes.append(_pass_record(processed, None, first_started, ocr_reading))
     qr_reading = None if hit is None else with_url_trust(hit.reading, rules.qr_url_hosts)
+    read_image = _recording(partial(_read_candidate, ocr_cfg=ocr_cfg, rules=rules), passes)
+    deadline = started + ocr_cfg.timeout_s - STRIP_TIMEOUT_S
     text, ocr_reading, source = _retries(
         _candidates(gray, straight),
-        _recording(partial(_read_candidate, ocr_cfg=ocr_cfg, rules=rules), passes),
-        started + ocr_cfg.timeout_s - STRIP_TIMEOUT_S,
+        read_image,
+        deadline,
         (text, ocr_reading, straight),
         qr_reading,
         partial(_needs_retry, qr=qr_reading, threshold=review_threshold, rates=igv_rates),
     )
+    ocr_reading = _fill_from_tilted(ocr_reading, straight, read_image, deadline, qr_reading)
     if text is not None and ocr_reading is not None and ocr_reading.printed_url is None:
         ocr_reading = _with_url_strip(source, text, ocr_cfg, rules, ocr_reading)
     reading = corroborate(merge(ocr_reading, qr_reading), igv_rates)
@@ -357,6 +363,26 @@ def _upscaled_candidates(straight: np.ndarray) -> Iterator[_Candidate]:
     # The upscaled image is its own deskewed image: the strip re-read needs the read's coordinates.
     yield upscaled, upscaled, None
     yield upscaled, upscaled, RETRY_PSM
+
+
+def _tilted_candidates(straight: np.ndarray) -> Iterator[_Candidate]:
+    """Yield ``straight`` turned by ``TILT_DEGREES`` each way about its centre, white outside (D249).
+
+    A view that cannot be built is skipped.
+    """
+    # shortcut: the angle was measured on one photo and gained nothing on altered copies of it, and the
+    # turn cuts a few pixels at the edges. The kept live set says whether these views stay.
+    height, width = straight.shape[:2]
+    for angle in (TILT_DEGREES, -TILT_DEGREES):
+        try:
+            turn = cv2.getRotationMatrix2D((width / 2, height / 2), angle, 1.0)
+            tilted = cv2.warpAffine(
+                straight, turn, (width, height), flags=cv2.INTER_CUBIC, borderValue=WHITE_PIXEL
+            )
+        except (cv2.error, MemoryError):
+            continue
+        # The turned image is its own deskewed image, as the upscaled one is.
+        yield tilted, tilted, None
 
 
 def _candidates(gray: np.ndarray, straight: np.ndarray) -> Iterator[_Candidate]:
@@ -467,6 +493,56 @@ def _filled(best: Reading | None, reads: list[Reading], qr: Reading | None) -> R
     if best is None:
         return None
     return best_of_reads(best, [read for read in reads if read is not best], _trusted_qr_names(qr, best))
+
+
+def _with_views(reading: Reading, views: Sequence[Reading], qr: Reading | None) -> Reading:
+    """Return ``reading`` with the required fields it lacks, as ``best_of_reads`` takes them from ``views``.
+
+    No value ``reading`` holds changes. Neither ``serie``, ``numero`` nor ``tipo`` is added when the
+    views would give another ``serie`` or ``numero`` than one already read (D199, D227, D249).
+    """
+    merged = best_of_reads(reading, views, _trusted_qr_names(qr, reading))
+    # A field the QR gives is not missing, trusted or not: adding it could make the QR win over a value read.
+    current = merge(reading, qr)
+    lacking = current.missing_required()
+    names = {name for name in lacking if name not in reading.fields and name in merged.fields}
+    if any(
+        name in current.fields
+        and name in merged.fields
+        and not same_value(name, current.fields[name].value, merged.fields[name].value)
+        for name in SERIE_NUMERO
+    ):
+        names -= {*SERIE_NUMERO, "tipo"}
+    return replace(reading, fields={**reading.fields, **{name: merged.fields[name] for name in names}})
+
+
+def _fill_from_tilted(
+    reading: Reading | None,
+    straight: np.ndarray,
+    read_image: _CandidateReader,
+    deadline: float,
+    qr_reading: Reading | None,
+) -> Reading | None:
+    """Return ``reading`` with the required fields it still lacks filled from the tilted views (D249).
+
+    A view is read only while a field is missing and ``MIN_RETRY_S`` is left before ``deadline``. These
+    reads never replace a value, give the URL or move the strip re-read to their image.
+    """
+    if reading is None:
+        return None
+    views = _tilted_candidates(straight)
+    reads: list[Reading] = []
+    filled = reading
+    while _missing_count(filled, qr_reading) > 0 and _left(deadline) >= MIN_RETRY_S:
+        view = next(views, None)
+        left = _left(deadline)
+        if view is None or left < MIN_RETRY_S:
+            break
+        read = read_image(view[0], left, view[2])
+        if read is not None and read[1] is not None:
+            reads.append(read[1])
+            filled = _with_views(reading, reads, qr_reading)
+    return filled
 
 
 def _with_url_strip(

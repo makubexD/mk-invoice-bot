@@ -173,7 +173,7 @@ def _iso_date(text: str) -> date | None:
 
 
 #: The invoice number's two parts, taken together from one read or not at all (D200, D212).
-_SERIE_NUMERO = ("serie", "numero")
+SERIE_NUMERO = ("serie", "numero")
 
 #: The buyer hints, carried only without a buyer RUC (D213).
 _BUYER_HINTS = (UNCHECKED_BUYER_RUC, BUYER_NAME)
@@ -183,7 +183,7 @@ _BUYER_TYPE = "tipo_doc_adq"
 _BUYER = ("num_doc_adq", _BUYER_TYPE)
 
 #: The fields whose disagreement between passes is flagged; a pair is compared as one (D216).
-_DISAGREEMENT_GROUPS = (("tipo",), ("fecha_emision",), ("total",), _SERIE_NUMERO)
+_DISAGREEMENT_GROUPS = (("tipo",), ("fecha_emision",), ("total",), SERIE_NUMERO)
 
 #: The score of a read that lacks a field (or half a pair): lower than any confidence.
 _MISSING = (-1, -1.0)
@@ -224,8 +224,8 @@ def best_of_reads(
     taken: dict[str, Field] = {}
     dropped: set[str] = set()
     issuer_read = kept
-    singles = [name for name in (*REQUIRED, *_OTHER_AMOUNTS) if name not in _SERIE_NUMERO]
-    groups = [_SERIE_NUMERO] + [(name,) for name in singles]
+    singles = [name for name in (*REQUIRED, *_OTHER_AMOUNTS) if name not in SERIE_NUMERO]
+    groups = [SERIE_NUMERO] + [(name,) for name in singles]
     buyer = kept.value("num_doc_adq")
     for names in groups:
         if qr_names.isdisjoint(names):

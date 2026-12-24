@@ -6,6 +6,7 @@ import json
 import sys
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from decimal import Decimal
 from functools import partial
 from itertools import chain, repeat
@@ -258,16 +259,12 @@ def test_photo_crop_read_is_the_fallback_when_the_full_reads_miss_fields(
 def test_photo_crop_with_the_same_shape_adds_no_read(
     monkeypatch: pytest.MonkeyPatch, rules: ParsingRules
 ) -> None:
-    """D198: a crop that keeps the photo's shape is no new candidate: no read follows the block-mode one."""
-    spy = _Spy(
-        monkeypatch,
-        [*[_reading_with({})] * 4, _reading_with(FULL_FIELDS)],
-        crop_shape=CANVAS,
-    )
+    """D198: a crop that keeps the photo's shape is no new candidate: no crop read."""
+    spy = _Spy(monkeypatch, [_reading_with({})] * 6, crop_shape=CANVAS)
 
     helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
-    assert len(spy.calls) == 4
+    assert len(spy.calls) == 6
     assert spy.crops == 1
 
 
@@ -276,7 +273,7 @@ def test_photo_first_read_that_used_the_budget_runs_no_retry(
 ) -> None:
     """D198: with less than MIN_RETRY_S left after the first read there is no retry and no crop."""
     spy = _Spy(monkeypatch, [_reading_with({}), _reading_with(FULL_FIELDS)], crop_shape=SMALL)
-    ticks: Callable[[], float] = iter((0.0, OCR_CONFIG.timeout_s - 0.5)).__next__
+    ticks: Callable[[], float] = iter((0.0, *[OCR_CONFIG.timeout_s - 0.5] * 2)).__next__
     monkeypatch.setattr(helper.time, "monotonic", ticks)
 
     payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
@@ -297,7 +294,7 @@ def test_photo_tied_reads_keep_the_earlier_and_re_read_the_strip_on_its_image(
     one, *others = sorted(REQUIRED)[:6]
     spy = _Spy(
         monkeypatch,
-        [_fields(one), *(_fields(name) for name in others)],
+        [_fields(one), *(_fields(name) for name in others), _fields(), _fields()],
         crop_shape=SMALL,
     )
     strip_images: list[np.ndarray] = []
@@ -310,7 +307,7 @@ def test_photo_tied_reads_keep_the_earlier_and_re_read_the_strip_on_its_image(
 
     payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
-    assert len(spy.calls) == 6
+    assert len(spy.calls) == 8
     assert list(payload["reading"]["fields"]) == [one, "ruc_emisor", "tipo", "total"]
     assert [image.shape for image in strip_images] == [CANVAS]
 
@@ -321,7 +318,7 @@ def test_photo_better_crop_reading_re_reads_the_strip_on_the_crop(
     """D198: when the crop reading is kept, the strip re-read gets the deskewed crop."""
     spy = _Spy(
         monkeypatch,
-        [_fields(), _fields(), _fields(), _fields(), _fields(sorted(REQUIRED)[0]), _fields()],
+        [*[_fields()] * 4, _fields(sorted(REQUIRED)[0]), *[_fields()] * 3],
         crop_shape=SMALL,
     )
     strip_images: list[np.ndarray] = []
@@ -334,7 +331,7 @@ def test_photo_better_crop_reading_re_reads_the_strip_on_the_crop(
 
     helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
-    assert len(spy.calls) == 6
+    assert len(spy.calls) == 8
     assert [image.shape for image in strip_images] == [SMALL]
 
 
@@ -486,12 +483,12 @@ def test_photo_doubtful_field_retries_stop_at_the_budget(
 
 def test_photo_field_no_read_has_stays_missing(monkeypatch: pytest.MonkeyPatch, rules: ParsingRules) -> None:
     """D200: with no read having fecha_emision, the payload lacks only that field."""
-    spy = _Spy(monkeypatch, [_without("fecha_emision")] * 6, crop_shape=SMALL)
+    spy = _Spy(monkeypatch, [_without("fecha_emision")] * 8, crop_shape=SMALL)
 
     payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
     assert set(payload["reading"]["fields"]) == set(REQUIRED) - {"fecha_emision"}
-    assert len(spy.calls) == 6
+    assert len(spy.calls) == 8
 
 
 @pytest.mark.parametrize(
@@ -588,8 +585,8 @@ def test_photo_candidate_build_time_is_not_handed_to_the_read(
 
 
 def test_photo_failed_crop_adds_no_read(monkeypatch: pytest.MonkeyPatch, rules: ParsingRules) -> None:
-    """D198: a crop that raises cv2.error yields no candidate; the reads stop after the block-mode one."""
-    spy = _Spy(monkeypatch, [_reading_with({})] * 4, crop_shape=SMALL)
+    """D198: a crop that raises cv2.error yields no candidate: no crop read."""
+    spy = _Spy(monkeypatch, [_reading_with({})] * 6, crop_shape=SMALL)
 
     def explode(_gray: np.ndarray) -> np.ndarray:
         raise cv2.error("crop")
@@ -598,7 +595,7 @@ def test_photo_failed_crop_adds_no_read(monkeypatch: pytest.MonkeyPatch, rules: 
 
     helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
-    assert len(spy.calls) == 4
+    assert len(spy.calls) == 6
 
 
 def test_photo_crop_that_cannot_be_binarized_still_reads_the_plain_crop(
@@ -927,3 +924,255 @@ def test_passes_are_not_reported_for_a_pdf(monkeypatch: pytest.MonkeyPatch, rule
     assert options is not None
 
     assert "passes" not in helper._read_invoice(b"%PDF-", options)
+
+
+def _refuse_warp(*_args: object, **_kwargs: object) -> np.ndarray:
+    raise AssertionError("no tilted view may be built")
+
+
+def test_photo_complete_first_read_builds_no_tilted_view(
+    monkeypatch: pytest.MonkeyPatch, rules: ParsingRules
+) -> None:
+    """D249: a first read that is complete and sure never turns the photo."""
+    _Spy(monkeypatch, [_reading_with(FULL_FIELDS)], crop_shape=SMALL)
+    monkeypatch.setattr(helper.cv2, "warpAffine", _refuse_warp)
+
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
+
+    assert set(payload["reading"]["fields"]) == set(REQUIRED)
+
+
+def test_photo_tilted_views_are_read_last_and_positive_first(
+    monkeypatch: pytest.MonkeyPatch, rules: ParsingRules
+) -> None:
+    """D249: the tilted views follow the crop reads, turned one way and then the other."""
+    spy = _Spy(monkeypatch, [_reading_with({})] * 8, crop_shape=SMALL)
+    angles: list[float] = []
+    real_matrix = helper.cv2.getRotationMatrix2D
+
+    def matrix(centre: tuple[float, float], angle: float, scale: float) -> np.ndarray:
+        angles.append(angle)
+        return real_matrix(centre, angle, scale)
+
+    monkeypatch.setattr(helper.cv2, "getRotationMatrix2D", matrix)
+
+    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
+
+    shapes = [image.shape for image, _ in spy.calls]
+    assert shapes == [CANVAS, CANVAS, UPSCALED, UPSCALED, SMALL, SMALL, CANVAS, CANVAS]
+    assert spy.psms == [None, None, None, helper.RETRY_PSM, None, None, None, None]
+    assert angles == [helper.TILT_DEGREES, -helper.TILT_DEGREES]
+
+
+def test_photo_field_only_a_tilted_read_gives_is_filled(
+    monkeypatch: pytest.MonkeyPatch, rules: ParsingRules
+) -> None:
+    """D249: a required field only a tilted view reads is in the result."""
+    missing = _without("fecha_emision")
+    _Spy(monkeypatch, [*[missing] * 6, _fields("fecha_emision"), missing], crop_shape=SMALL)
+
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
+
+    assert payload["reading"]["fields"]["fecha_emision"]["value"] == "fecha_emision"
+
+
+@pytest.mark.parametrize("name", ["total", "base", "service_charge"])
+def test_photo_surer_tilted_read_replaces_no_value(
+    monkeypatch: pytest.MonkeyPatch, rules: ParsingRules, name: str
+) -> None:
+    """D249: a tilted read, however sure, never replaces or flags a value an earlier read gave."""
+    first = _with(name, "10.00", 0.8)
+    tilted = _with(name, "20.00", 0.99)
+    _Spy(monkeypatch, [*[first] * 6, tilted, tilted], crop_shape=SMALL)
+
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
+
+    field = payload["reading"]["fields"][name]
+    assert (field["value"], field.get("flag")) == ("10.00", None)
+
+
+def test_photo_complete_tilted_read_fills_only_and_keeps_the_strip_image(
+    monkeypatch: pytest.MonkeyPatch, rules: ParsingRules
+) -> None:
+    """D249: a tilted read with every field fills the gap, and the strip still gets the untilted photo."""
+    buyer = Field(value="first-buyer", source="ocr", confidence=0.8)
+    other = Field(value="tilted-buyer", source="ocr", confidence=0.99)
+    missing = replace(
+        _reading_with({**_without("serie", "numero").fields, "num_doc_adq": buyer}), printed_url="first-url"
+    )
+    tilted = replace(_reading_with({**FULL_FIELDS, "num_doc_adq": other}), printed_url="tilted-url")
+    spy = _Spy(monkeypatch, [*[missing] * 6, tilted], crop_shape=SMALL)
+    strip_images: list[np.ndarray] = []
+
+    def fake_strip(image: np.ndarray, *_args: object) -> str:
+        strip_images.append(image)
+        return STRIP
+
+    monkeypatch.setattr(helper, "read_url_strip", fake_strip)
+
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
+
+    fields = payload["reading"]["fields"]
+    assert (fields["serie"]["value"], fields["total"]["value"]) == ("x", "total")
+    assert fields["num_doc_adq"]["value"] == "first-buyer"
+    assert payload["reading"]["printed_url"] == "first-url"
+    assert len(spy.calls) == 7
+    assert strip_images == []  # the first read printed its URL, and no tilted read replaces that
+
+
+@pytest.mark.parametrize(
+    ("read", "taken"),
+    [
+        (("serie", "numero"), {"serie", "numero"}),
+        (("serie",), set()),
+    ],
+)
+def test_tilted_serie_and_numero_come_as_a_pair(read: tuple[str, ...], taken: set[str]) -> None:
+    """D212, D249: half a pair from a tilted read is not taken."""
+    reading = _without("serie", "numero")
+
+    filled = helper._with_views(reading, [_fields(*read)], None)
+
+    assert set(filled.fields) - set(reading.fields) == taken
+
+
+def test_tilted_pair_that_contradicts_a_read_half_is_not_taken() -> None:
+    """D212, D249: a tilted read with another ``serie`` gives neither ``numero`` nor ``tipo``."""
+    reading = _without("numero", "tipo")
+    other = Field(value="other-serie", source="ocr", confidence=0.99)
+    read = _reading_with({**_fields("numero", "tipo").fields, "serie": other})
+
+    assert helper._with_views(reading, [read], None) == reading
+
+
+def _with(name: str, value: str, confidence: float) -> Reading:
+    """Return a reading that misses ``fecha_emision``, so the views are read, with ``name`` as given."""
+    field = Field(value=value, source="ocr", confidence=confidence)
+    return _reading_with({**_without("fecha_emision").fields, name: field})
+
+
+def test_tilted_views_keep_the_shape_with_white_corners() -> None:
+    """D249: a turned dark photo keeps its shape and is white outside."""
+    straight = np.zeros((100, 300), dtype=np.uint8)
+
+    views = [image for image, _, _ in helper._tilted_candidates(straight)]
+
+    assert [view.shape for view in views] == [straight.shape] * 2
+    for view in views:
+        assert [view[0, 0], view[0, -1], view[-1, 0], view[-1, -1]] == [WHITE] * 4
+
+
+def test_tilted_view_that_fails_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """D249: a warp that raises drops that view only."""
+    straight = np.tile(np.arange(300, dtype=np.uint8), (100, 1))
+    _, (second, _, _) = helper._tilted_candidates(straight)
+    real_warp = helper.cv2.warpAffine
+    failures = iter([True, False])
+
+    def warp(*args: object, **kwargs: object) -> np.ndarray:
+        if next(failures):
+            raise cv2.error("warp")
+        return real_warp(*args, **kwargs)
+
+    monkeypatch.setattr(helper.cv2, "warpAffine", warp)
+
+    views = [image for image, _, _ in helper._tilted_candidates(straight)]
+
+    assert len(views) == 1
+    assert np.array_equal(views[0], second)
+
+
+def test_photo_budget_spent_after_the_crop_reads_no_tilted_view(
+    monkeypatch: pytest.MonkeyPatch, rules: ParsingRules
+) -> None:
+    """D198, D249: with less than MIN_RETRY_S left after the crop reads, no tilted view is built."""
+    spy = _Spy(monkeypatch, [_reading_with({})] * 8, crop_shape=SMALL)
+    now = [0.0]
+    read = helper.read_text
+
+    def late_read(*args: object, **kwargs: object) -> OcrText | None:
+        result = read(*args, **kwargs)
+        if len(spy.calls) == 6:
+            now[0] = OCR_CONFIG.timeout_s - 0.5
+        return result
+
+    monkeypatch.setattr(helper, "read_text", late_read)
+    monkeypatch.setattr(helper.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(helper.cv2, "warpAffine", _refuse_warp)
+
+    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
+
+    assert len(spy.calls) == 6
+
+
+@pytest.mark.parametrize(
+    ("reading", "view", "added"),
+    [
+        (_without("tipo"), _fields("tipo"), set()),
+        (_without("tipo"), _fields("tipo", "serie", "numero"), {"tipo"}),
+        (
+            _reading_with({**_without("ruc_emisor").fields, "num_doc_adq": _fields("tipo").fields["tipo"]}),
+            _reading_with({"ruc_emisor": _fields("tipo").fields["tipo"]}),
+            set(),
+        ),
+    ],
+    ids=["tipo-without-serie", "tipo-with-serie", "issuer-is-the-buyer"],
+)
+def test_tilted_field_passes_the_merge_guards(reading: Reading, view: Reading, added: set[str]) -> None:
+    """D199, D227, D249: a tilted read's ``tipo`` or issuer is taken only as another retry's would be."""
+    filled = helper._with_views(reading, [view], None)
+
+    assert set(filled.fields) - set(reading.fields) == added
+
+
+def test_tilted_views_that_disagree_flag_the_value_they_filled() -> None:
+    """D216, D249: two views giving different totals leave the filled ``total`` flagged."""
+    reading = _without("total", "fecha_emision")
+    views = [_with("total", "80.00", 0.9), _with("total", "50.00", 0.8)]
+
+    total = helper._with_views(reading, views, None).fields["total"]
+
+    assert (total.value, total.flag) == ("80.00", "conflict")
+
+
+def test_tilted_read_adds_no_field_a_trusted_qr_gives() -> None:
+    """D217, D249: a QR that gives ``total`` keeps deciding it."""
+    reading = _without("total", "serie", "numero")
+    qr = _reading_with({"total": Field(value="50.00", source="qr", confidence=1.0)})
+
+    filled = helper._with_views(reading, [_with("total", "80.00", 0.99)], qr)
+
+    assert "total" not in filled.fields
+
+
+def test_tilted_read_adds_no_field_an_untrusted_qr_already_gives() -> None:
+    """D210, D249: a tilted date cannot corroborate a contradicted QR into replacing the ``total`` read."""
+    reading = _with("total", "80.00", 0.9)
+    qr_date = Field(value="2026-01-02", source="qr", confidence=1.0)
+    qr = _reading_with({"total": Field(value="50.00", source="qr", confidence=1.0), "fecha_emision": qr_date})
+    view = _reading_with({"fecha_emision": Field(value="2026-01-02", source="ocr", confidence=0.9)})
+
+    filled = helper._with_views(reading, [view], qr)
+
+    assert "fecha_emision" not in filled.fields
+
+
+def test_tilted_numero_is_not_paired_with_another_serie_of_an_untrusted_qr() -> None:
+    """D212, D249: a view whose ``serie`` differs from the QR's gives neither half."""
+    reading = _without("serie", "numero")
+    qr = _reading_with(
+        {
+            "serie": Field(value="F001", source="qr", confidence=1.0),
+            "total": Field(value="50.00", source="qr", confidence=1.0),
+        }
+    )
+    view = _reading_with(
+        {
+            name: Field(value=value, source="ocr", confidence=0.9)
+            for name, value in (("serie", "F002"), ("numero", "5"))
+        }
+    )
+
+    filled = helper._with_views(reading, [view], qr)
+
+    assert not {"serie", "numero"} & set(filled.fields)
