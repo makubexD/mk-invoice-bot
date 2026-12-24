@@ -7,6 +7,7 @@ stores the files with the deliver job, schedules the next try, or moves the invo
 Each fetcher retries on the flow's schedule: the inbox's, its portal's, or the default.
 A chain with nothing left moves the invoice to ``MANUAL_REQUIRED`` with BR-F07's message.
 A flow with no fetchers and no required documents goes straight to ``DELIVERING`` (D144).
+``qr_link``, like Perunio, is left out of a job's registry until SUNAT accepted the receipt (D254).
 """
 
 from __future__ import annotations
@@ -63,6 +64,7 @@ from invoicebot.fetchers.chain import (
     technical_retry_delay,
 )
 from invoicebot.fetchers.portal_draft import LEARNED_KEY_PREFIX, learned_ruc
+from invoicebot.fetchers.qr_link import QR_LINK_FETCHER
 from invoicebot.fetchers.qr_url import QR_URL_FETCHER
 from invoicebot.gaps.kinds import fingerprint
 from invoicebot.github.issue_text import IssueFields
@@ -150,6 +152,8 @@ _LINK_SHOWN_MAX = 300
 #: The characters a shown link keeps as they are; ``quote`` also keeps letters, digits and ``_.-~``.
 #: ``@`` is not one of them, so a name part cannot disguise the host of a link an admin can tap (D253).
 _URL_SAFE = ":/?#[]!$&'()+,;=%"
+#: The fetchers that run only once SUNAT accepted the receipt (D250, D254).
+_SUNAT_GATED = (PERUNIO_FETCHER, QR_LINK_FETCHER)
 #: How one fetcher's retry delays are chosen from its flow and invoice (D65, D98).
 type Schedule = Callable[[Flow, FetchInvoice], tuple[timedelta, ...]]
 
@@ -171,6 +175,8 @@ class _Inputs:
     #: Each fetcher's retry schedule, keyed by fetcher name (D65, D98).
     schedules: Mapping[str, Schedule]
     data_dir: Path
+    #: ``qr_link`` is registered for this job, after the SUNAT gate (D254).
+    link_follows: bool
 
 
 @dataclass(frozen=True)
@@ -252,18 +258,16 @@ def make_fetch_handler(
                 if configured is None or flow_name is None
                 else await flow_resolver(conn, flow_name, configured)
             )
-            gate: dict[str, int | None] = {}
-            if flow is not None and PERUNIO_FETCHER in flow.fetchers:
-                gate = await _perunio_gate(conn, job.invoice_id)
+            gate = {} if flow is None else await _sunat_gate(conn, job.invoice_id, flow.fetchers)
         if reading is None:
             raise RuntimeError(f"invoice {job.invoice_id} has no reading")
         if flow_name is None:
             raise RuntimeError(f"invoice {job.invoice_id} was not routed")
         if flow is None:
             raise RuntimeError(f"invoice {job.invoice_id} has unknown flow {flow_name!r}")
-        registry = registries.get(flow_name, {})
-        if gate:
-            registry = {name: each for name, each in registry.items() if name != PERUNIO_FETCHER}
+        registry = {
+            name: each for name, each in registries.get(flow_name, {}).items() if f"{name}_gated" not in gate
+        }
         if _needs_no_fetch(flow):
             await _nothing_to_fetch(pool, cfg, job)
             logger.info(
@@ -293,6 +297,7 @@ def make_fetch_handler(
             no_retry=no_retry,
             schedules=retry_schedules,
             data_dir=data_dir,
+            link_follows=QR_LINK_FETCHER in registry,
         )
         outcome = await _step(inputs, reading, registry, pending)
         logger.info(
@@ -311,11 +316,20 @@ def make_fetch_handler(
     return handle
 
 
-async def _perunio_gate(conn: AsyncConnection[Any], invoice_id: int) -> dict[str, int | None]:
-    """Return nothing when SUNAT accepted the receipt, else the log field of the gated fetch (D250)."""
+async def _sunat_gate(
+    conn: AsyncConnection[Any], invoice_id: int, fetchers: Sequence[str]
+) -> dict[str, int | None]:
+    """Return nothing when SUNAT accepted the receipt, else one log field per gated fetcher (D250, D254).
+
+    Only the gated fetchers the flow lists count: each gives ``"<fetcher>_gated"`` with SUNAT's
+    code. The answer is not read for a flow that lists none of them.
+    """
+    gated = [name for name in _SUNAT_GATED if name in fetchers]
+    if not gated:
+        return {}
     answer = await sunat_answer(conn, invoice_id)
     code = None if answer is None else answer[0]
-    return {} if accepted(code) else {"perunio_gated": code}
+    return {} if accepted(code) else {f"{name}_gated": code for name in gated}
 
 
 def _needs_no_fetch(flow: Flow) -> bool:
@@ -473,7 +487,7 @@ async def _record_run(
     await record_attempt(
         conn, invoice_id, call.fetcher, result.portal_key, result.reason.value, ran.duration_ms
     )
-    if call.fetcher == QR_URL_FETCHER and result.reason is FetchReason.GUARD_BLOCKED:
+    if _link_not_followed(inputs, call.fetcher, ran):
         await _report_blocked_link(conn, inputs, reading)
     if call.answered is not None:
         # Before a new ask's put, so a resume that asks again keeps the new row.
@@ -488,8 +502,28 @@ async def _record_run(
     await _record_result(conn, inputs, reading, call.fetcher, result, delay)
 
 
+def _link_not_followed(inputs: _Inputs, fetcher: str, ran: _Ran) -> bool:
+    """Whether this run leaves the receipt's QR link followed by nothing (BR-F31, D254).
+
+    Either ``qr_url`` was just blocked and no ``qr_link`` is there to take the link, or ``qr_link``
+    ended for good without files in a round where ``qr_url`` was blocked.
+    """
+    result = ran.result
+    if fetcher == QR_URL_FETCHER:
+        return result.reason is FetchReason.GUARD_BLOCKED and not inputs.link_follows
+    if fetcher != QR_LINK_FETCHER or result.ok:
+        return False
+    if result.reason in TECHNICAL_REASONS and ran.delay is not None:
+        # Its one retry is still to come (D167).
+        return False
+    return any(
+        attempt.fetcher == QR_URL_FETCHER and attempt.reason is FetchReason.GUARD_BLOCKED
+        for attempt in inputs.attempts
+    )
+
+
 async def _report_blocked_link(conn: AsyncConnection[Any], inputs: _Inputs, reading: Reading) -> None:
-    """Send the admins the QR link that was not followed, as plain text (BR-F31, D253)."""
+    """Send the admins the QR link that nothing followed, as plain text (BR-F31, D253, D254)."""
     if not reading.document_url:
         return
     invoice_id = inputs.job.invoice_id
@@ -703,7 +737,8 @@ async def _record_wait(
 
 
 #: The fetchers whose XML confirms the reading: the issuer's portal and the printed QR link;
-#: a mailbox XML is unsigned until BR-F10 (D202).
+#: a mailbox XML is unsigned until BR-F10 (D202), and the XML ``qr_link`` found on a host nobody
+#: approved confirms nothing (D254).
 CONFIRMING_FETCHERS = frozenset({PORTAL_FETCHER, QR_URL_FETCHER})
 
 
