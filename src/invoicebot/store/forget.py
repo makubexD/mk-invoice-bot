@@ -6,7 +6,7 @@ from typing import Any
 from psycopg import AsyncConnection, sql
 
 from invoicebot.states import BATCHED, CANCELLED
-from invoicebot.store.invoices import set_state
+from invoicebot.store.invoices import pending_row, set_state
 
 #: Tables whose ``invoice_id`` references ``invoices(id)``; purge deletes the invoice's rows from each.
 #: A new referencing table is one line here (a guard test fails until it is added).
@@ -76,6 +76,8 @@ class ForgetTarget:
     paid: bool
     held: bool
     local_paths: tuple[str, ...]
+    #: (key, flow) of the row filed before the PDF, which a purge cannot remove (D251).
+    pending_row: tuple[str, str] | None
 
 
 async def has_leased_job(conn: AsyncConnection[Any], invoice_id: int) -> bool:
@@ -108,6 +110,7 @@ async def lock_target(conn: AsyncConnection[Any], invoice_id: int) -> ForgetTarg
         paid=bool(row[5]),
         held=bool(row[6]),
         local_paths=tuple(str(p[0]) for p in await paths.fetchall()),
+        pending_row=await pending_row(conn, invoice_id),
     )
 
 
