@@ -86,10 +86,10 @@ async def record_proof(conn: AsyncConnection[Any], ruc_emisor: int, template: st
     """Record that ``template`` got the files of ``receipt`` from the receipt's own link (D254).
 
     ``template`` is JSON text and ``receipt`` the caller's ``tipo-serie-numero``.
-    A second receipt with the same template approves it. A template with the
-    saved one's parameter names and another value in a parameter both keep as
-    read, such as a token per receipt, changes nothing and is reported, whatever
-    else differs in it. Any other template replaces a ``worked`` one. An
+    A second receipt with the same template approves it. A template on the saved
+    one's base, with its parameter names and another value in a parameter both
+    keep as read, such as a token per receipt, changes nothing and is reported,
+    whatever else differs in its query. Any other template replaces a ``worked`` one. An
     ``approved`` one stays approved when only formats differ, starts again as
     ``worked`` with other parameters on the same base, and is left alone on
     another base. A veto is never changed. Does not commit.
@@ -119,9 +119,9 @@ class _Differs(Enum):
     NOTHING = auto()
     #: The same parameters and values as read, with another format in a parameter that had one.
     FORMATS = auto()
-    #: The same parameter names with another value in one both keep as read, whatever else
-    #: differs: a token per receipt cannot be told from a constant that changed, so it is never
-    #: taken for the saved one.
+    #: The same base and parameter names with another value in one both keep as read, whatever
+    #: else differs in the query: a token per receipt cannot be told from a constant that
+    #: changed, so it is never taken for the saved one.
     LITERALS = auto()
     #: Other parameters on the same base: a name, the order, or, with every value both keep as
     #: read unchanged, which ones are kept as read.

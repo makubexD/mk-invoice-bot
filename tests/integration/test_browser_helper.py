@@ -8,9 +8,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import pytest
+from playwright.async_api import Error, Page, Route
+
 from invoicebot.fetchers.base import FetchReason, FetchResult
 from invoicebot.fetchers.browser.routing import RouteGuard
-from invoicebot.fetchers.browser.session import guarded_result
+from invoicebot.fetchers.browser.session import BrowseOptions, browse, guarded_result
 from invoicebot.net.guard import GuardReason
 
 
@@ -94,6 +97,40 @@ def test_guarded_result_keeps_technical_without_a_block() -> None:
     technical = FetchResult(reason=FetchReason.TECHNICAL, files=(), portal_key="synthetic")
 
     assert guarded_result(technical, None) is technical
+
+
+_DOWNLOAD_URL = "https://portal.example.test/doc"
+_PAGE_TIMEOUT_MS = 5000
+
+
+async def _answer_with_a_download(route: Route) -> None:
+    await route.fulfill(
+        body=b"%PDF-1.4 synthetic",
+        content_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="doc.pdf"'},
+    )
+
+
+async def _download_failure(page: Page) -> str | None:
+    """Open a link that answers with a download; return why the download failed, ``None`` when it did not."""
+    await page.route(_DOWNLOAD_URL, _answer_with_a_download)
+    async with page.expect_download() as started:
+        # A navigation that turns into a download always ends in this error.
+        with pytest.raises(Error, match="Download is starting"):
+            await page.goto(_DOWNLOAD_URL)
+    return await (await started.value).failure()
+
+
+@pytest.mark.parametrize("accept_downloads", [True, False])
+async def test_browse_takes_a_download_only_when_its_options_accept_them(accept_downloads: bool) -> None:
+    """D254, R-9.1: the context ``browse`` creates accepts a download only when the run's options do,
+    so the link helper's browser refuses every one."""
+    options = BrowseOptions(http_hosts=frozenset(), allow_images=False, accept_downloads=accept_downloads)
+
+    failure, block = await browse(options, _PAGE_TIMEOUT_MS, _download_failure, chromium_sandbox=False)
+
+    assert (failure is None) is accept_downloads
+    assert block is None
 
 
 def _request(out_dir: Path) -> dict[str, Any]:

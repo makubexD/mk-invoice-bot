@@ -2,9 +2,9 @@
 
 The link is trusted only as far as the receipt itself points at it, and a file only by its
 own content. The fetcher tries the issuer's learned link and the receipt's link, written a
-few ways. Each try first asks for the link itself, in case it is the file; if it is no PDF
-at all, the link helper opens it and the links its page shows on the same site are downloaded
-through the guarded client. A PDF is kept when its text names the receipt and its issuer, an XML
+few ways. Each try first asks for the link itself, in case it is the file; unless a PDF came,
+kept or not, the link helper opens it and the links its page shows on the same site are
+downloaded through the guarded client. A PDF is kept when its text names the receipt and its issuer, an XML
 when it matches the receipt. Logs carry outcome names, counts and exception class names:
 never a link, a host or a receipt value (R-9.16).
 """
@@ -204,7 +204,8 @@ class QrLinkFetcher:
         """Try one link: itself as a file, then the links its page shows.
 
         A link that answered with a PDF is not opened, kept or not: it is no page, and the
-        link helper would only start a download and report it as broken.
+        link helper would only start a download and report it as broken. A download that
+        failed, or whose body passed the size cap, gave no body to judge: that link is opened.
 
         Returns:
             The reason that ends the fetch without files, ``None`` to go on.
