@@ -19,7 +19,7 @@ only inferred is asked about before anything is refused on it (BR-R04, BR-R12). 
 delivery asks first (BR-F30).
 
 **A QR link not followed (BR-F31).** When `qr_url` is blocked, the admins get the link as plain text, to tap or
-copy; no chat app previews it (D253). The sender's messages do not change.
+copy, with no preview asked for (D253). The sender's messages do not change.
 
 **Trusted buyers (D248).** A QR that names exactly our own RUC, and the owner's DNI on a boleta, route with no question.
 

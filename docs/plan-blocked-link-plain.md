@@ -32,7 +32,7 @@ Decision D253 (step 1), the owner asked for the plain link and the details below
 4. A second `://` inside the link is written `%3A//`, as today's `[:]//` did, so no second `://` stays live: an
    inner `https://` or `tg://` cannot be linked on its own. A browser still opens the first host, and in a query
    `%3A` means the same as `:`.
-5. Telegram never builds a preview: every text message of the outbox goes out with
+5. Telegram is asked for no preview: every text message of the outbox goes out with
    `link_preview_options: {"is_disabled": true}`. This is meant for every text: the ones that carry a raw link
    today (BR-F14 and the other portal texts in `rules/messages_es.py`, and texts of the partner, exports and
    purchases modules) lose any preview card on Telegram. No code depends on one. Amends D180. No new field on
@@ -46,7 +46,7 @@ Known limits, accepted:
 - A link over 300 characters is cut, so it opens the wrong page; the `…` shows it was cut. 300 is also the longest
   link that can be taught (`MAX_TAUGHT_URL_CHARS`).
 - A link with a name and password does not open as written (point 3). Receipt QRs do not carry one. A chat app
-  might still link only one side of `%40`.
+  might still link only one side of `%40`, or each side on its own (next point).
 - A bare domain inside the link (`https://a.pe/,other.pe`) is left as read; today's `[.]` broke it. It has no
   `://` of its own and sits inside the one word. Finish review, 2026-12-24 (on a port of Telegram's link detection,
   not on a live client): when a character other than a letter, a digit, `.` or `-` sits in the host part
@@ -58,9 +58,9 @@ Known limits, accepted:
   (`taught_url_refusal`).
 - The two direct sends outside the outbox (`wiring/telegram.py`, `api/telegram_webhook.py`) carry fixed texts
   with no link and are not changed.
-- Tapping the link opens an unknown site on the admin's phone (a `t.me` or `wa.me` link opens inside the chat app,
-  and a link to a host of the admin's own network is asked from there). That is the owner's choice; the bot still
-  never follows it.
+- Tapping the link opens an unknown site on the admin's phone (a `t.me` or `wa.me` link opens in Telegram or
+  WhatsApp itself, and a link to a host of the admin's own network is asked from there). That is the owner's
+  choice; the bot still never follows it.
 
 Out of scope, from the same talk: the Choza Nautica store file and host, and finding a printed link by its shape.
 
