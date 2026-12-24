@@ -107,6 +107,10 @@ not (D254 leaves an approved link alone there): delete that row and run the comm
   overlap can carry it in the other order; the later one is then closed as `stale` and the file waits for the next
   change. A veto is not affected: it merges whatever its time.
 - A workflow run that fails leaves the issue open: re-run the job from the Actions tab.
+- A `needs-owner` pull request can show a conflict when an earlier change of its issuer merged in the same seconds:
+  re-run its job, which builds the branch again on the new `main`.
+- An approved link's issue that arrives while a veto's pull request of its issuer is still open (its merge failed)
+  is closed with "a veto of this issuer waits": merge the veto's pull request.
 
 ## Threats
 
@@ -467,88 +471,148 @@ Files: `deploy/ops-repo/scripts/learned_link_run.py` (new), `tests/unit/test_lea
 Standard library only. Its one job: carry out a verdict with `git` and `gh`. Python and not a shell block: every
 command is an argument list, and the tests see each one. It imports `learned_link_pr` from its own folder (the
 workflow runs it as a file, so that folder is on the path; the test loads `learned_link_pr` first, as step 10 does,
-so the import finds it in `sys.modules`). It prints nothing: what happened is in the comments it leaves.
+so the import finds it in `sys.modules`). What happened is in the comments it leaves; the run's log holds only
+the commands that failed.
 
 - Constants: `MERGE_TRIES = 3`, `RETRY_WAIT_S = 10`, `OWNER_LABEL = "needs-owner"`, `INVALID_LABEL = "invalid"`,
   `GIT_AUTHOR = ("github-actions[bot]", "41898282+github-actions[bot]@users.noreply.github.com")` (a runner has no
   git identity, so every commit passes both as `-c user.name=` and `-c user.email=`).
 - `Run = Callable[[list[str]], subprocess.CompletedProcess[str]]`: never a shell, output captured, no exception on
-  a non-zero exit. `main` passes a wrapper of `subprocess.run`: the file's one `# noqa: S603`, with its reason on the
-  line (argument lists of fixed words and checked digits).
+  a non-zero exit.
+- `run_command(args: list[str]) -> subprocess.CompletedProcess[str]`: the `Run` that `main` passes, a wrapper of
+  `subprocess.run`: the file's one `# noqa: S603`, with its reason on the line (argument lists of fixed words and
+  checked digits). On a non-zero exit it writes one line to stderr with `sys.stderr.write` (lint bans `print`
+  here): the command's first three words, the exit code and the command's own stderr. The issue body is never an
+  argument, so it is never in that line.
 - `branch_of(decision, issue) -> str`: `learned-link/<ruc>/<the 20 digits of changed_at>-<issue>`.
-- `issuer_pulls(run, ruc) -> list[Pull] | None`: `gh pr list --state open --limit 200 --json number,headRefName`,
-  kept when the branch fullmatches `learned-link/<ruc>/([0-9]{20})-([0-9]+)`. A `Pull` (frozen dataclass) is the
-  number, the branch, the issue ending the branch and `order = (digits, issue as int)`. This issue's own pull
-  request is left out. None when the command fails.
+- `issuer_pulls(run, ruc) -> list[Pull] | None`:
+  `gh pr list --state open --limit 200 --json number,headRefName,title`, kept when the branch fullmatches
+  `learned-link/<ruc>/([0-9]{20})-([0-9]+)`. A `Pull` (frozen dataclass) is the number, the branch, the issue
+  ending the branch, `order = (digits, issue as int)` and `veto` (the title is exactly
+  `learned link <ruc>: rejected`). This issue's own pull request is left out. None when the command fails.
 - `handle(body: str, issue: int, repo: Path, run: Run, sleep: Callable[[float], None]) -> int`. An `invalid` body
   is known before any `git`: comment on the issue, add `INVALID_LABEL`, return 0. Otherwise up to `MERGE_TRIES`
   tries. A try that fails calls `sleep(RETRY_WAIT_S)` and the next one starts at point 1. A command that exits
   non-zero fails the try at once, before any merge, unless the point says it is ignored. "Earlier" and "later"
-  compare `order` with this issue's `(digits, issue)`.
-  1. `git fetch origin main`, keep `git rev-parse origin/main`, `git checkout -B <branch> origin/main`, read
-     `learned_links/<ruc>.json` if it is there, `decide`.
+  compare `order` with this issue's `(digits, issue)`. `handle` stays inside the lint limits (complexity 10, six
+  arguments) by being split: `attempt(job) -> int | None` is one try (None: it failed), `settle(job, comment)`,
+  `close_pull(job, pull)` and `give_up(job)`, where `Job` is a frozen dataclass of the decision's inputs, the
+  issue, the repo folder, `run` and `sleep`.
+  1. `git fetch origin main`, keep `git rev-parse origin/main`,
+     `git checkout --force --no-track -B <branch> origin/main`, `git clean -fdq -- learned_links` (a try that
+     failed between the write and the commit leaves its file there, and it would read as `unchanged`), read
+     `learned_links/<ruc>.json` if it is there (`encoding="utf-8", errors="replace"`, so a file that is not UTF-8
+     is one that does not validate), `decide`.
   2. `unchanged` or `stale`: settle (below).
-  3. Not a veto: `issuer_pulls`. A later one: settle, with the comment "a later change of this issuer waits in a
-     pull request".
-  4. Write the file, `git add learned_links/<ruc>.json`, commit with the title `learned link <ruc>: <state>`,
-     `git push --force origin HEAD:refs/heads/<branch>`, keep `git rev-parse HEAD`, and create the pull request
-     unless one is open for the branch (base `main`, body `Closes #<issue>`).
-  5. Not a veto, look again, since two runs at once can both pass point 3: `issuer_pulls`; a later one: settle with
-     that comment. For `in_doubt` also `git fetch origin main` and
+  3. Not a veto: `issuer_pulls`. A veto's pull request among them: settle, with the comment "a veto of this
+     issuer waits in a pull request". A later one: settle, with the comment "a later change of this issuer waits
+     in a pull request".
+  4. Create `learned_links/` when it is missing, write the file, `git add learned_links/<ruc>.json`, commit with
+     the title `learned link <ruc>: <state>`, `git push --force origin HEAD:refs/heads/<branch>`, keep
+     `git rev-parse HEAD`. Then `gh pr list --state open --head <branch> --json number`. Empty:
+     `gh pr create --base main --head <branch> --title "learned link <ruc>: <state>" --body "Closes #<issue>"`
+     (`--no-track` and `--head` keep `gh` from reading the head off a branch that tracks `main`), and the pull
+     request's number is the digits after the last `/` of what it prints; no digits there fails the try. Not
+     empty: the number is the listed one, and the push went over an open pull request. Every later command on
+     this pull request names it by number, never by branch.
+  5. Not a veto, look again, since two runs at once can both pass point 3: `issuer_pulls`; a veto's or a later
+     one: settle with point 3's comment. For `in_doubt` also `git fetch origin main` and
      `git diff --quiet <the commit kept in point 1> origin/main -- learned_links/<ruc>.json`: anything but 0 (the
      file changed meanwhile) fails the try.
-  6. `in_doubt`: add `OWNER_LABEL` to the pull request (every time, also when an earlier try created it), comment
-     on it and on the issue, close the issuer's earlier pull requests; return 0.
-  7. `merge`: `gh pr merge <branch> --squash --delete-branch --match-head-commit <the commit of point 4>`;
-     non-zero fails the try. On success: comment, close the issue, then `issuer_pulls` again and close the earlier
-     ones, for a veto every one; return 0.
+  6. `in_doubt`: `gh pr edit <number> --add-label needs-owner` (every time, also when an earlier try created the
+     pull request), `gh pr comment <number> --body <text>` and `gh issue comment <issue> --body <text>`, close the
+     issuer's earlier pull requests; return 0.
+  7. `merge`: when the push went over an open pull request, `sleep(RETRY_WAIT_S)` first: GitHub may not have moved
+     its head yet, and the merge would refuse the new commit. Then
+     `gh pr merge <number> --squash --delete-branch --match-head-commit <the commit of point 4>`; non-zero fails
+     the try. After a merge no new try starts. `gh issue comment`, `gh issue close <issue>`, then `issuer_pulls`
+     again and close the earlier ones, for a veto every one; each is attempted once. Return 0, or 1 with no label
+     and no failure comment when the comment, the issue close or the listing failed: a re-run of the job decides
+     `unchanged` and settles the rest.
   - Settle: close this issue's own pull request (`gh pr close <branch> --delete-branch`, non-zero ignored: there
     may be none). For `unchanged`, also close the issuer's earlier pull requests, for a veto every one: an earlier
     try may have merged and stopped before closing them. Comment on the issue, close it, return 0.
   - Closing another pull request: `gh pr close <number> --delete-branch --comment "superseded by #<issue>"` and
-    `gh issue close <its issue>` with the same comment; non-zero ignored (another run may have closed it).
-  - After the last failed try: add `OWNER_LABEL` to the branch's pull request (non-zero ignored: there may be
-    none) and comment on it and on the issue. For a `merge` verdict the comment is "nothing is in doubt: the merge
-    failed. Re-run the job, or merge this pull request. Do not close it". Return 1.
+    `gh issue close <its issue> --comment "superseded by #<issue>"`; non-zero ignored (another run may have closed
+    it). A run that is not a veto never closes a veto's pull request (`Pull.veto`): the veto is the owner's own
+    answer, and its time can be the earlier one (Known limits).
+  - After the last failed try (`give_up`): first point 1 once more; `unchanged` settles and returns 0 (the third
+    merge can exit non-zero although it merged). Otherwise look for the own pull request with point 4's listing
+    (none when it is empty or fails), add `OWNER_LABEL` to it, comment on it and on the issue; the label and both
+    comments are each attempted, non-zero ignored. For a `merge` verdict with its pull request open the comment is
+    "nothing is in doubt: the merge failed. Re-run the job, or merge this pull request. Do not close it". In every
+    other case (`in_doubt`, no verdict because the fetch failed, no pull request) it is "the run failed before
+    this change was filed. Re-run the job". Return 1.
 - `main() -> int`: `ISSUE_BODY` and `ISSUE_NUMBER` from the environment; returns 2, running nothing, when the
-  number is not 1 to 12 digits; else `handle` with the current folder, the wrapper and `time.sleep`.
+  number is not 1 to 12 digits; else `handle` with the current folder, `run_command` and `time.sleep`.
 
-Cases, with a `run` that records every argument list and answers from a script (the repo folder is a `tmp_path`
-that holds the existing file or not):
+Cases, with a fake `run` that records every argument list and answers from a script. The repo folder is a
+`tmp_path`; on each `git checkout` the fake puts `learned_links/<ruc>.json` there as that try's scripted `main` has
+it (a text, or no file), so a second try reads what a real checkout would give and not the file the first try wrote:
 
 - an invalid body: one issue comment and the `invalid` label; no `git` command; 0.
-- no file: fetch, checkout of `learned-link/20000000001/<digits>-7`, add, a commit carrying both `-c user.`
-  values, the forced push to that branch, `pr create` with `Closes #7`, `pr merge --squash --delete-branch
---match-head-commit <the rev-parse answer>`, the issue commented and closed; 0; no `needs-owner`.
+- no file: fetch, checkout of `learned-link/20000000001/<digits>-7` with `--force --no-track`, the clean, add, a
+  commit carrying both `-c user.` values, the forced push to that branch, `pr create` with `--head` that branch,
+  the title and `Closes #7`, `pr merge 9 --squash --delete-branch --match-head-commit <the rev-parse answer>`
+  (`pr create` printed a URL ending in `/pull/9`), the issue commented and closed; 0; no `needs-owner`; `sleep`
+  never called.
+- `pr create` prints no number: no `pr merge` in that try.
 - `unchanged`, and `stale`: no push, no `pr create`, no `pr merge`; the issue commented and closed.
-- `in_doubt`: push, `pr create`, `pr edit --add-label needs-owner`, a comment on both; no `pr merge`.
+- `unchanged` for an approved link closes the issuer's earlier pull request and leaves a later one; for a veto it
+  closes both.
+- `in_doubt`: push, `pr create`, `pr edit 9 --add-label needs-owner`, a comment on both; no `pr merge`.
 - `in_doubt` when the branch's pull request is already open: no second `pr create`; the label is still added.
 - an open pull request of this issuer with later digits: no push, no merge; the issue is closed with that comment.
   One of another issuer with later digits, and a branch `learned-link/20000000001/x`: ignored.
 - an open pull request of this issuer with earlier digits, issue 5: after the merge, `pr close` on it with
   `--delete-branch` and issue 5 closed.
+- an approved link while a veto's pull request of this issuer is open, with earlier digits, and again with later
+  ones: no push, no `pr merge`, no `pr close` on the veto's; the issue closed with "a veto of this issuer waits".
+- an approved link whose listing after the merge shows a veto's pull request with earlier digits: it is not
+  closed.
 - the same number of digits and a later issue number: it counts as later.
 - `in_doubt`, and the second listing shows a later pull request the first did not: the own one is closed, the
   issue closed with the "later change" comment, no label; 0.
+- `merge`, and the second listing shows a later pull request the first did not: the own one is closed, the issue
+  closed with the "later change" comment, no `pr merge`; 0.
 - `in_doubt`, and the second listing shows an earlier one the first did not: that one and its issue are closed, the
   own one stays and gets the label.
-- `in_doubt`, and `git diff --quiet` answers 1 after the push: no label in that try; the next try decides again
-  (scripted `stale`): the own pull request closed, the issue closed; 0.
+- `in_doubt`, and `git diff --quiet` answers 1 after the push: no label in that try; the next try's `main` holds
+  a later file, so it decides `stale`: the own pull request closed, the issue closed; 0.
 - a veto while pull requests of the issuer with later and with earlier digits are open: merged without listing
   first, and both are closed with their issues after the merge.
-- the merge fails once: a second fetch and decision, a second `pr merge`; `sleep` called once with 10; 0.
-- `gh pr merge` answers non-zero although it merged, and the second decision is `unchanged`: the own pull request
-  closed, the issuer's earlier one closed with its issue, the issue closed, one `pr merge` in all; 0.
+- a veto whose merge fails once because `main` moved: the second try merges; 0.
+- the merge fails once: a second fetch and decision, no second `pr create`, a second `pr merge`; `sleep` called
+  twice with 10 (after the failed try, and before the merge of a push over an open pull request); 0.
+- a re-run with the branch pushed and its pull request open, verdict `merge`: no `pr create`, one `sleep`, one
+  `pr merge`; 0.
+- `gh pr merge` answers non-zero although it merged, and the second try's `main` holds this file, so it decides
+  `unchanged`: the own pull request closed, the issuer's earlier one closed with its issue, the issue closed, one
+  `pr merge` in all; 0.
 - the merge fails three times: exactly three `pr merge`, the label `needs-owner`, the comment says nothing is in
   doubt and not to close it; 1.
-- `git fetch` fails every time: no push, no `pr create`, no `pr merge`; three tries; 1.
+- the third `pr merge` answers non-zero although it merged (the look after the last try finds this file on
+  `main`): settled, no `needs-owner`, no failure comment; 0.
+- the listing after a merge fails: 1, no `needs-owner`, no failure comment, no further `pr merge`.
+- the issue comment after a merge fails: the issue close and the closings are still attempted; 1.
+- `git fetch` fails every time: no push, no `pr create`, no `pr merge`; three tries; the issue's comment is "the
+  run failed before this change was filed"; 1.
+- `in_doubt` whose label command fails three times: that same comment, not the "nothing is in doubt" one; 1.
 - `gh pr list` fails at point 3: no push, no `pr merge` in that try.
+- `gh pr list` fails at point 5: no `pr merge` and no label in that try.
 - `git push` fails: no `pr create`, no `pr merge` in that try.
-- over all the cases above, `pr merge` is among the commands only when the verdict was `merge`.
+- `pr create` fails: no `pr merge` in that try.
+- one parametrized test over a script of each verdict (`merge`, `unchanged`, `stale`, `in_doubt`, `invalid`):
+  `pr merge` is among the commands only for `merge`.
+- `run_command` on `git rev-parse --verify no-such-ref` in an empty repo: non-zero, and stderr holds
+  `git rev-parse --verify`, the exit code and git's message. On a command that succeeds: nothing on stderr.
 - `main` with `ISSUE_NUMBER="7; rm"`: 2, no command.
 - with real `git` (a bare `origin` with a `main`, a clone, `GIT_CONFIG_GLOBAL` set to an empty file and
   `GIT_CONFIG_NOSYSTEM=1`, `gh` answered by the recorder): after the no-file case the bare repo has the branch, one
-  commit over `main` by `github-actions[bot]`, changing only `learned_links/20000000001.json`.
+  commit over `main` by `github-actions[bot]`, changing only `learned_links/20000000001.json`, and
+  `learned_links/` did not exist before it.
+- with real `git`, `git commit` fails on the first try (the recorder answers 1 for it and runs nothing): the
+  second try still commits and pushes, and reaches `pr merge`; it does not answer `unchanged`.
 
 Test: `uv run pytest -q tests/unit/test_learned_link_run.py && uv run ruff check deploy/ops-repo && uv run ruff format --check deploy/ops-repo`
 
@@ -593,13 +657,17 @@ Files: `docs/platform-map.md`, `deploy/README.md`, `CLAUDE.md`.
   `gh api repos/<ops repo>/issues/<a gap issue's number> --jq .user.login` prints, ending in `[bot]`; the name
   `gh issue list` shows is another one, and a wrong value skips every issue without a sign), "Allow GitHub Actions
   to create and approve pull requests", squash merge allowed.
-- `deploy/README.md`, what the labels ask. `needs-owner` has two reasons, and the pull request's comment says
+- `deploy/README.md`, what the labels ask. `needs-owner` has three reasons, and the pull request's comment says
   which. (1) An issuer's link changed: the bot already uses the new one, and the pull request only decides what the
   copy says. Merge to file the new link; close it, and its issue, to keep the old one in the file. There is at most
   one per issuer. When the comment says the old file does not validate, look at the file's history first: if it
-  was a veto, close. (2) A merge failed with nothing in doubt: re-run the job or merge. Never close a pull request
-  whose title ends in `rejected`: that is the owner's veto. `invalid`: the bot sent something the rules refuse;
-  read the run. A veto is final in the files: to lift one, delete the file and the row by hand.
+  was a veto, close. (2) A merge failed with nothing in doubt: re-run the job or merge. (3) The run
+  failed before the change was filed (the comment is on the issue when there is no pull request): re-run the job;
+  the run's log names the command that failed and why. Never close a pull request whose title ends in `rejected`:
+  that is the owner's veto, and while it is open every approved link of its issuer is closed unfiled, so merge it.
+  A `needs-owner` pull request that shows a conflict: re-run its job. `invalid`: the bot sent something the rules
+  refuse; the comment copies nothing, so read the issue's body against `scripts/learned_link_pr.py`. A veto is
+  final in the files: to lift one, delete the file and the row by hand.
 - `deploy/README.md`, "A veto that was not filed" (pressed before the deploy or while GitHub was off, or its issue
   was lost): write `learned_links/<ruc>.json` by hand, by pull request, with `state` `rejected`, `template` null,
   `proofs` 0, `last_receipt` null, `format` 1 and `changed_at` now in the file's form; show the full text.
