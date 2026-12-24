@@ -58,6 +58,9 @@ Perunio credits.
    fetchers: [qr_url, portal_registry, email_inbox, perunio, manual]
    ```
 
+   In the chain, `perunio` runs only after SUNAT answers code 1 for the receipt (D250). With the SUNAT check off it
+   never runs from the chain.
+
    Then **reload**. Store the key first: with `port: mk_sunat`, a flow that lists `perunio` and no `perunio_api_key`,
    the app does not start (`SecretMissing`).
 

@@ -74,6 +74,8 @@ on. Capture asks apiperu at validation about each receipt issued to the company,
 sends the issuer's RUC, type, series, number, issue date and total, nothing else. The plan has 100 calls a month; a
 used-up quota or a refused token alerts the admins (BR-O12). Mailbox filing, purchases and ERP receipt users do not
 check yet.
+The paid `perunio` fetcher runs from the fetch chain only after SUNAT answers code 1 for the receipt, so with the
+check off it never runs from the chain; the fetch by typed key does not check (D250).
 When the last re-check still finds no receipt, the fields read only doubtfully from the print are flagged and the
 admins are told to review it (BR-V01, D246).
 

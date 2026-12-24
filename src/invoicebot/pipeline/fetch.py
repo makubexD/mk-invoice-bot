@@ -33,6 +33,7 @@ from invoicebot.config.digest import config_digest
 from invoicebot.config.models import (
     DEFAULT_RETRY_SCHEDULE,
     EMAIL_INBOX_FETCHER,
+    PERUNIO_FETCHER,
     Config,
     Flow,
     Portal,
@@ -126,6 +127,7 @@ from invoicebot.store.invoices import (
     load_reading,
     save_reading,
     set_state,
+    sunat_answer,
 )
 
 logger = logging.getLogger(__name__)
@@ -140,6 +142,8 @@ _BROKEN_GAP_STATES = frozenset({"open", "reported"})
 RULE_ASK_PORTAL = "BR-F02"
 #: The rule id of the notice that the captcha tries are used up (BR-F23, D226).
 RULE_TRIES_RAN_OUT = "BR-F23"
+#: The SUNAT ``estadoCp`` of an accepted receipt, the only one the paid fetch runs on (D250).
+_SUNAT_ACCEPTED = 1
 #: How one fetcher's retry delays are chosen from its flow and invoice (D65, D98).
 type Schedule = Callable[[Flow, FetchInvoice], tuple[timedelta, ...]]
 
@@ -242,6 +246,9 @@ def make_fetch_handler(
                 if configured is None or flow_name is None
                 else await flow_resolver(conn, flow_name, configured)
             )
+            gate: dict[str, int | None] = {}
+            if flow is not None and PERUNIO_FETCHER in flow.fetchers:
+                gate = await _perunio_gate(conn, job.invoice_id)
         if reading is None:
             raise RuntimeError(f"invoice {job.invoice_id} has no reading")
         if flow_name is None:
@@ -249,6 +256,8 @@ def make_fetch_handler(
         if flow is None:
             raise RuntimeError(f"invoice {job.invoice_id} has unknown flow {flow_name!r}")
         registry = registries.get(flow_name, {})
+        if gate:
+            registry = {name: each for name, each in registry.items() if name != PERUNIO_FETCHER}
         if _needs_no_fetch(flow):
             await _nothing_to_fetch(pool, cfg, job)
             logger.info(
@@ -289,10 +298,18 @@ def make_fetch_handler(
                 "portal_key": outcome.portal_key,
                 "reason": outcome.reason,
                 "duration_ms": int((time.perf_counter() - started) * 1000),
+                **gate,
             },
         )
 
     return handle
+
+
+async def _perunio_gate(conn: AsyncConnection[Any], invoice_id: int) -> dict[str, int | None]:
+    """Return nothing when SUNAT accepted the receipt, else the log field of the gated fetch (D250)."""
+    answer = await sunat_answer(conn, invoice_id)
+    code = None if answer is None else answer[0]
+    return {} if code == _SUNAT_ACCEPTED else {"perunio_gated": code}
 
 
 def _needs_no_fetch(flow: Flow) -> bool:

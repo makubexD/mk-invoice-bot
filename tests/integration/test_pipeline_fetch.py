@@ -47,6 +47,7 @@ from invoicebot.pipeline.questions import (
     SEND_PDF_ACTION,
     TEACH_PORTAL_ACTION,
 )
+from invoicebot.pipeline.resume import retry_documents
 from invoicebot.pipeline.steps import CAPTCHA_TIMEOUT_STEP, DELIVER_STEP
 from invoicebot.pipeline.summary_post import save_summary_inputs
 from invoicebot.queue.jobs import Job, enqueue
@@ -74,7 +75,15 @@ from invoicebot.store import captchas, learned_portals
 from invoicebot.store.fetch_attempts import list_attempts, record_attempt
 from invoicebot.store.flow_b import load_flow_data
 from invoicebot.store.gaps import get_gap
-from invoicebot.store.invoices import create_invoice, load_reading, save_reading, set_flow, set_state
+from invoicebot.store.invoices import (
+    CpStatus,
+    create_invoice,
+    load_reading,
+    save_reading,
+    set_flow,
+    set_state,
+    set_sunat_status,
+)
 from invoicebot.sunat.fake import FakeSunat
 from invoicebot.sunat.port import DocKey, doc_key_text
 
@@ -627,6 +636,7 @@ async def test_failed_commit_keeps_the_paid_download_for_the_next_run(
     cfg = _config(("perunio",), required_docs=("pdf",))
     fetcher = PerunioFetcher(fake, frozenset({"pdf"}), cfg.limits.media.max_bytes)
     handler = make_fetch_handler(db_pool, cfg, _directory(), {FLOW: {"perunio": fetcher}}, tmp_path)
+    await _sunat_says(db_pool, invoice_id, 1)
     name = f"fail_commit_{uuid4().hex}"
     async with db_pool.connection() as conn:
         await conn.execute(
@@ -2735,3 +2745,131 @@ async def test_an_xml_naming_another_buyer_confirms_nothing(
     assert "⚠️ Revisa" in outbox[0][0]
     assert reading is not None
     assert reading.fields["serie"].source == "ocr"
+
+
+async def _sunat_says(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], invoice_id: int, code: int | None
+) -> None:
+    """Store a SUNAT answer for ``invoice_id``; None is a stored status with a null code."""
+    status = None if code is None else CpStatus(code, None, None)
+    async with pool.connection() as conn, conn.transaction():
+        await set_sunat_status(conn, invoice_id, status, 0)
+
+
+class _NoUrlFetcher:
+    """A ``qr_url`` fetcher that finds no URL; while it runs SUNAT can answer ``code_meanwhile``."""
+
+    def __init__(self) -> None:
+        self.pool: AsyncConnectionPool[AsyncConnection[Any]] | None = None
+        self.invoice_id = 0
+        self.code_meanwhile: int | None = None
+
+    async def fetch(self, invoice: FetchInvoice, out_dir: Path) -> FetchResult:
+        del invoice, out_dir
+        if self.pool is not None:
+            await _sunat_says(self.pool, self.invoice_id, self.code_meanwhile)
+        return FetchResult(FetchReason.NO_URL, (), None)
+
+
+def _gated_handler(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], data_dir: Path, qr_url: Fetcher, perunio: Fetcher
+) -> Handler:
+    """Build the fetch handler for the chain ``[qr_url, perunio, manual]``."""
+    cfg = _config(("qr_url", "perunio", "manual"), required_docs=("pdf",))
+    registry = {"qr_url": qr_url, "perunio": perunio}
+    return make_fetch_handler(pool, cfg, _directory(), {FLOW: registry}, data_dir)
+
+
+async def _drain(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], handler: Handler, invoice_id: int, job_id: int = 1
+) -> None:
+    """Run the handler on each queued fetch job until the invoice leaves ``FETCHING_DOCS``."""
+    for _ in range(4):
+        await handler(_job(invoice_id, job_id))
+        async with pool.connection() as conn:
+            if (await _invoice(conn, invoice_id))[0] != "FETCHING_DOCS":
+                return
+            job_id = await _latest_fetch_job_id(conn, invoice_id)
+
+
+def _fake_perunio() -> tuple[FakeSunat, PerunioFetcher]:
+    """Return a fake port holding the reading's PDF, and the fetcher on it."""
+    key = doc_key_text(DocKey(STORE_RUC, "01", SERIE, int(NUMERO), "recibido"))
+    fake = FakeSunat({}, {key: {"pdf": b"%PDF-1.4 synthetic"}})
+    return fake, PerunioFetcher(fake, frozenset({"pdf"}), _config().limits.media.max_bytes)
+
+
+async def test_perunio_runs_when_sunat_accepted_the_receipt(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5, D250: SUNAT code 1 lets the paid fetch run."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")
+    await _sunat_says(db_pool, invoice_id, 1)
+    fake, perunio = _fake_perunio()
+
+    await _drain(db_pool, _gated_handler(db_pool, tmp_path, _NoUrlFetcher(), perunio), invoice_id)
+
+    async with db_pool.connection() as conn:
+        attempts = await _attempts(conn, invoice_id)
+    assert [(attempt[0], attempt[3]) for attempt in attempts] == [("qr_url", "no_url"), ("perunio", "ok")]
+    assert len(fake.calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("asked", "code"),
+    [(True, 0), (True, 2), (True, 3), (True, 4), (True, None), (False, None)],
+    ids=["code-0", "code-2", "code-3", "code-4", "null-code", "never-asked"],
+)
+async def test_perunio_is_not_tried_without_sunat_code_1(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, asked: bool, code: int | None
+) -> None:
+    """R-S5, D250: any other SUNAT answer leaves perunio out, with no attempt and no paid call."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")
+    if asked:
+        await _sunat_says(db_pool, invoice_id, code)
+    fake, perunio = _fake_perunio()
+
+    await _drain(db_pool, _gated_handler(db_pool, tmp_path, _NoUrlFetcher(), perunio), invoice_id)
+
+    async with db_pool.connection() as conn:
+        attempts = await _attempts(conn, invoice_id)
+        state = (await _invoice(conn, invoice_id))[0]
+    assert [attempt[0] for attempt in attempts] == ["qr_url"]
+    assert state == "MANUAL_REQUIRED"
+    assert fake.calls == []
+
+
+async def test_retry_runs_perunio_once_sunat_accepts_the_receipt(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5, D250: a chain that ended gated runs perunio on [Reintentar] after code 1 is stored."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")
+    await _sunat_says(db_pool, invoice_id, 0)
+    fake, perunio = _fake_perunio()
+    handler = _gated_handler(db_pool, tmp_path, _NoUrlFetcher(), perunio)
+    await _drain(db_pool, handler, invoice_id)
+    assert fake.calls == []
+
+    await _sunat_says(db_pool, invoice_id, 1)
+    async with db_pool.connection() as conn, conn.transaction():
+        assert await retry_documents(conn, invoice_id, "MANUAL_REQUIRED")
+        job_id = await _latest_fetch_job_id(conn, invoice_id)
+    await _drain(db_pool, handler, invoice_id, job_id)
+
+    assert len(fake.calls) == 1
+
+
+async def test_perunio_reads_the_sunat_answer_again_on_each_job(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5, D250: code 0 while qr_url runs, then 1 before the next job: perunio runs."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")
+    await _sunat_says(db_pool, invoice_id, 0)
+    fake, perunio = _fake_perunio()
+    qr_url = _NoUrlFetcher()
+    qr_url.pool, qr_url.invoice_id, qr_url.code_meanwhile = db_pool, invoice_id, 1
+    handler = _gated_handler(db_pool, tmp_path, qr_url, perunio)
+
+    await _drain(db_pool, handler, invoice_id)
+
+    assert len(fake.calls) == 1
