@@ -1,16 +1,16 @@
-"""Rescue a bent QR that zxing located but could not check (R-2.1, D247).
+"""Rescue a bent QR that zxing located but could not check (R-2.1, D247, D252).
 
-The symbol is warped to a square from its corners, a thin-plate spline through its finder and
-alignment patterns undoes the bend, the module grid is then locked tile by tile on the edge energy,
-and each sampled clean symbol is decoded. Versions are tried, not assumed: only a text whose
-checksum holds, from a symbol of the version tried, is returned. ``cv2`` and ``zxingcpp`` live here,
-so this module runs in the helper process only.
+Each position the code was located at is tried. The symbol is warped to a square from its corners,
+a thin-plate spline through its finder and alignment patterns undoes the bend, the module grid is
+then locked tile by tile on the edge energy, and each sampled clean symbol is decoded. Versions are
+tried, not assumed: only a text whose checksum holds, from a symbol of the version tried, is
+returned. ``cv2`` and ``zxingcpp`` live here, so this module runs in the helper process only.
 """
 
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from itertools import product
 from typing import Final, cast
@@ -28,6 +28,10 @@ MIN_MODULE_PX: Final = 3.0
 MAX_MODULE_PX: Final = 12.0
 #: The version most SUNAT codes are near; versions are tried nearest first.
 TYPICAL_VERSION: Final = 12
+#: The located positions are searched this many at a time, and this many of each one's versions
+#: are tried before the others (D252).
+QUAD_GROUP: Final = 3
+LIKELY_VERSIONS: Final = 3
 #: A pattern counts when the template scores at least this. The spline needs this many, or every
 #: pattern of a version that has fewer (versions 2 to 6 have four).
 MIN_PATTERN_SCORE: Final = 0.35
@@ -64,16 +68,17 @@ class _Shifts:
 
 def rescue_qr(
     gray: np.ndarray,
-    corners: np.ndarray,
+    quads: Sequence[np.ndarray],
     *,
     deadline: float,
     clock: Callable[[], float] = time.monotonic,
 ) -> str | None:
-    """Return the text of the bent code at ``corners`` in ``gray``, or ``None``.
+    """Return the text of the bent code located at ``quads`` in ``gray``, or ``None``.
 
     Args:
-        gray: The grayscale photo the corners were found on.
-        corners: 4 x 2 float32: top left, top right, bottom right, bottom left.
+        gray: The grayscale photo the quads are on.
+        quads: The positions the code was located at, each 4 x 2 float32: top left, top right,
+            bottom right, bottom left. Positions a pixel apart can differ in what they read.
         deadline: The ``clock`` value after which the search gives up. It is checked between
             steps (a version's setup, a phase lock, the decodes of one shift), so the search
             overruns by one such step at most.
@@ -83,15 +88,37 @@ def rescue_qr(
     def is_late() -> bool:
         return clock() > deadline
 
+    # shortcut: the first text read wins, so a second bent code that is not the invoice's can be
+    # read first and end the search (D252, known limit).
+    for quad, version in _tries(quads):
+        if is_late():
+            return None
+        if (text := _attempt(gray, quad, version, is_late)) is not None:
+            return text
+    return None
+
+
+def _tries(quads: Sequence[np.ndarray]) -> Iterator[tuple[np.ndarray, int]]:
+    """Yield each ``(quad, version)`` to try, the quads in groups of ``QUAD_GROUP``.
+
+    A group's likeliest versions come first, then its other versions, then the next group. Every
+    quad first would use up the time before a small code's version, late in a quad's list, is
+    tried; one quad at a time would miss the code its neighbour reads (D252).
+    """
+    for start in range(0, len(quads), QUAD_GROUP):
+        group = [(quad, _candidate_versions(quad)) for quad in quads[start : start + QUAD_GROUP]]
+        for quad, versions in group:
+            yield from ((quad, version) for version in versions[:LIKELY_VERSIONS])
+        for quad, versions in group:
+            yield from ((quad, version) for version in versions[LIKELY_VERSIONS:])
+
+
+def _attempt(gray: np.ndarray, quad: np.ndarray, version: int, is_late: Callable[[], bool]) -> str | None:
+    """Return what one try reads; a quad OpenCV or the spline cannot work with reads nothing."""
     try:
-        for version in _candidate_versions(corners):
-            if is_late():
-                return None
-            if (text := _try_version(gray, corners, version, is_late)) is not None:
-                return text
+        return _try_version(gray, quad, version, is_late)
     except (np.linalg.LinAlgError, cv2.error, MemoryError):
         return None
-    return None
 
 
 def _candidate_versions(corners: np.ndarray) -> list[int]:

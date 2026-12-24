@@ -120,7 +120,7 @@ def _rescued(gray: np.ndarray, read: QrRead) -> QrRead:
     """
     if read.status != "checksum_failed" or read.corners is None:
         return read
-    text = rescue_qr(gray, read.corners, deadline=time.monotonic() + RESCUE_S)
+    text = rescue_qr(gray, [read.corners], deadline=time.monotonic() + RESCUE_S)
     reading = None if text is None else parse_qr_payload(text)
     if reading is None or (not reading.fields and read.hit is not None):
         return read
