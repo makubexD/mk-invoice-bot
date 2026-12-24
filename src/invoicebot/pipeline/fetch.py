@@ -502,8 +502,8 @@ def _shown_link(link: str) -> str:
 
     The link comes from a QR code, so it can hold any text: everything outside the characters
     of a URL is percent-encoded, ``@`` included, so that a name part cannot disguise the host,
-    and an inner ``://`` is encoded so that the word holds one link. The channels build no
-    preview of it.
+    and an inner ``://`` is encoded so that no second ``://`` stays live. A chat app may still
+    link a bare domain inside the word (D253, known limits). The channels ask for no preview.
     """
     printable = "".join(filter(str.isprintable, link))
     encoded = quote(printable, safe=_URL_SAFE)

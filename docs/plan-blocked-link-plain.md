@@ -48,7 +48,9 @@ Known limits, accepted:
 - A link with a name and password does not open as written (point 3). Receipt QRs do not carry one. A chat app
   might still link only one side of `%40`.
 - A bare domain inside the link (`https://a.pe/,other.pe`) is left as read; today's `[.]` broke it. It has no
-  `://` of its own and sits inside the one word.
+  `://` of its own and sits inside the one word. Finish review, 2026-12-24 (on a port of Telegram's link detection,
+  not on a live client): when a character other than a letter, a digit, `.` or `-` sits in the host part
+  (`https://known.pe,other.com/x`, or the `%40` of point 3), Telegram may link the two sides as two links.
 - The encoding cannot make a host honest: `known.pe.other.pe`, a look-alike or punycode host, and a host with
   `%2e` or another encoded character in it open what a browser makes of them. The admin reads the host before
   trusting the page, as with any link.
@@ -56,8 +58,9 @@ Known limits, accepted:
   (`taught_url_refusal`).
 - The two direct sends outside the outbox (`wiring/telegram.py`, `api/telegram_webhook.py`) carry fixed texts
   with no link and are not changed.
-- Tapping the link opens an unknown site on the admin's phone. That is the owner's choice; the bot still never
-  follows it.
+- Tapping the link opens an unknown site on the admin's phone (a `t.me` or `wa.me` link opens inside the chat app,
+  and a link to a host of the admin's own network is asked from there). That is the owner's choice; the bot still
+  never follows it.
 
 Out of scope, from the same talk: the Choza Nautica store file and host, and finding a printed link by its shape.
 

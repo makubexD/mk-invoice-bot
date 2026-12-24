@@ -2991,7 +2991,7 @@ async def test_long_blocked_qr_link_is_cut(
 async def test_blocked_qr_link_is_shown_as_one_plain_word(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, link: str, shown: str
 ) -> None:
-    """BR-F31: the link is one word that holds one link, with nothing outside a URL's characters (D253)."""
+    """BR-F31: the link is one word with one ``://`` and nothing outside a URL's characters (D253)."""
     invoice_id = await _run_qr_url(db_pool, tmp_path, FetchReason.GUARD_BLOCKED, link)
 
     async with db_pool.connection() as conn:
