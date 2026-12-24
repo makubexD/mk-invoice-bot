@@ -38,6 +38,7 @@ from invoicebot.store.invoices import (
     load_reading,
     save_reading,
     set_flow,
+    set_pending_row,
     set_state,
 )
 from invoicebot.sunat.token import ADAPTER, SECRETS
@@ -551,6 +552,36 @@ async def test_routed_invoice_queues_fetch_progress_and_no_summary(
     assert 19 <= gap <= 21
     assert outbox == []
     assert saved["rule_id"] == "BR-R02"
+
+
+@pytest.mark.parametrize(
+    ("early", "has_row", "expected"),
+    [
+        (True, False, ["file_pending", "fetch", "fetch_progress"]),
+        (False, False, ["fetch", "fetch_progress"]),
+        (False, True, ["file_pending", "fetch", "fetch_progress"]),
+    ],
+    ids=["flag-on", "flag-off", "pending-row"],
+)
+async def test_fetch_start_queues_file_pending_first(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], early: bool, has_row: bool, expected: list[str]
+) -> None:
+    """R-5.9, D251: file_pending is queued ahead of fetch for an early flow or a pending row."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    flow = cfg.flows[WORK_FLOW].model_copy(update={"deliver_without_docs": early})
+    cfg = cfg.model_copy(update={"flows": {**cfg.flows, WORK_FLOW: flow}})
+    invoice_id = await _validating_invoice(db_pool, profile_id, _reading(await _today(db_pool)))
+    if has_row:
+        async with db_pool.connection() as conn:
+            await set_pending_row(conn, invoice_id, ("key", WORK_FLOW))
+
+    await _run(db_pool, cfg, invoice_id, secrets=_secrets(), transport=_sunat_handler(1))
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT step FROM jobs WHERE invoice_id = %s ORDER BY id", (invoice_id,))
+        steps = [str(step) for (step,) in await cur.fetchall()]
+    assert steps == expected
 
 
 async def test_br_v04_line_is_saved_in_the_summary_inputs(
