@@ -503,10 +503,13 @@ def _with_views(reading: Reading, views: Sequence[Reading], qr: Reading | None) 
     """
     merged = best_of_reads(reading, views, _trusted_qr_names(qr, reading))
     # A field the QR gives is not missing, trusted or not: adding it could make the QR win over a value read.
-    lacking = merge(reading, qr).missing_required()
+    current = merge(reading, qr)
+    lacking = current.missing_required()
     names = {name for name in lacking if name not in reading.fields and name in merged.fields}
     if any(
-        name in reading.fields and not same_value(name, reading.fields[name].value, merged.fields[name].value)
+        name in current.fields
+        and name in merged.fields
+        and not same_value(name, current.fields[name].value, merged.fields[name].value)
         for name in SERIE_NUMERO
     ):
         names -= {*SERIE_NUMERO, "tipo"}
