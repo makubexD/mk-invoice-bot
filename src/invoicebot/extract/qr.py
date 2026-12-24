@@ -3,9 +3,10 @@
 zxing (QR and PDF417) tries every image variant from :func:`invoicebot.extract.image.variants`
 with both binarizers first; OpenCV's built-in detector, which adds no dependency, runs over them
 only when zxing gave neither a SUNAT payload nor a code that failed its checksum (D247). The text
-of a failed code is never read; its bent image is rescued within ``RESCUE_S``. A failure on a code
-also read on the same variant is ignored, and one on another variant counts only while no URL was
-kept.
+of a failed code is never read; its bent image is rescued within ``RESCUE_S``, from every position
+it was located at, on any variant, mapped back to the photo (D252). A failure on a code also read
+on the same variant is ignored, and one on another variant counts, and is rescued, only while no
+URL was kept.
 A code that decodes but is not a SUNAT payload is skipped; a URL is
 kept only when no variant yields a data payload (R-2.8).
 ``cv2`` and ``zxingcpp`` are imported at module top because lint forbids imports inside
@@ -16,7 +17,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Final, cast
 
 import cv2
@@ -24,7 +25,7 @@ import numpy as np
 import zxingcpp
 
 from invoicebot.extract.fields import Reading
-from invoicebot.extract.image import variants
+from invoicebot.extract.image import to_original, variants
 from invoicebot.extract.names import QrDecoder, QrStatus, QrVariant
 from invoicebot.extract.qr_payload import parse_qr_payload
 from invoicebot.extract.qr_rescue import rescue_qr
@@ -52,23 +53,27 @@ class QrHit:
 class QrRead:
     """What the search for a QR found.
 
-    ``corners`` (4 x 2 float32: top left, top right, bottom right, bottom left) locates a code
-    that failed its checksum on the original photo, else it is ``None``.
+    ``quads`` locates on the photo a code that failed its checksum: one 4 x 2 float32 (top left,
+    top right, bottom right, bottom left) per position it was located at, those of the original
+    variant first. It is empty when there is nothing to rescue.
     """
 
     hit: QrHit | None
     status: QrStatus
-    corners: np.ndarray | None
+    quads: tuple[np.ndarray, ...]
 
 
 @dataclass
 class _Search:
-    """What a search has seen so far without finding a data payload."""
+    """What a search has seen so far without finding a data payload.
+
+    ``failed_original`` and ``failed_elsewhere`` hold, as quads on the photo, the codes that failed
+    their checksum on the original variant and on the others.
+    """
 
     url_hit: QrHit | None = None
-    failed_original: bool = False
-    failed_elsewhere: bool = False
-    corners: np.ndarray | None = None
+    failed_original: list[np.ndarray] = field(default_factory=list)
+    failed_elsewhere: list[np.ndarray] = field(default_factory=list)
 
     def keep_url(self, hit: QrHit) -> None:
         """Keep the first URL hit, preferring one that carries invoice fields."""
@@ -79,24 +84,27 @@ class _Search:
         """Say whether the URL kept is a SUNAT payload, one with invoice fields."""
         return self.url_hit is not None and bool(self.url_hit.reading.fields)
 
-    def keep_failure(self, variant: QrVariant, position: zxingcpp.Position) -> None:
-        """Note a QR code that failed its checksum, and where it is on the original photo."""
-        if variant != ORIGINAL_VARIANT:
-            self.failed_elsewhere = True
-            return
-        self.failed_original = True
-        if self.corners is None:
-            self.corners = _quad(position)
+    def keep_failure(self, variant: QrVariant, position: zxingcpp.Position, shape: tuple[int, int]) -> None:
+        """Note a QR code that failed its checksum on ``variant`` of a photo of ``shape``."""
+        quad = to_original(variant, _quad(position), shape)
+        kept = self.failed_original if variant == ORIGINAL_VARIANT else self.failed_elsewhere
+        kept.append(quad)
 
     def has_failure(self) -> bool:
         """Say whether a code was located that no read accounts for."""
-        return self.failed_original or (self.failed_elsewhere and self.url_hit is None)
+        return bool(self.failed_original) or (bool(self.failed_elsewhere) and self.url_hit is None)
+
+    def quads(self) -> tuple[np.ndarray, ...]:
+        """Return where to rescue from: a failure off the original may be the kept URL's own."""
+        if self.url_hit is not None:
+            return tuple(self.failed_original)
+        return (*self.failed_original, *self.failed_elsewhere)
 
     def result(self) -> QrRead:
         """Return the read for a search that found no data payload."""
         if self.has_failure() and not self.has_payload():
-            return QrRead(self.url_hit, "checksum_failed", self.corners)
-        return QrRead(self.url_hit, "not_found" if self.url_hit is None else "decoded", None)
+            return QrRead(self.url_hit, "checksum_failed", self.quads())
+        return QrRead(self.url_hit, "not_found" if self.url_hit is None else "decoded", ())
 
 
 def read_invoice_qr(gray: np.ndarray) -> QrRead:
@@ -109,22 +117,23 @@ def read_invoice_qr(gray: np.ndarray) -> QrRead:
     if data_hit is None and not search.has_failure() and not search.has_payload():
         data_hit = _search_opencv(gray, search)
     if data_hit is not None:
-        return QrRead(data_hit, "decoded", None)
+        return QrRead(data_hit, "decoded", ())
     return _rescued(gray, search.result())
 
 
 def _rescued(gray: np.ndarray, read: QrRead) -> QrRead:
     """Return ``read``, or the hit the rescue finds for its code that failed its checksum.
 
-    A rescued URL with no invoice fields replaces nothing: a URL hit already found stays.
+    Every position shares the one ``RESCUE_S``. A rescued URL with no invoice fields replaces
+    nothing: a URL hit already found stays.
     """
-    if read.status != "checksum_failed" or read.corners is None:
+    if read.status != "checksum_failed" or not read.quads:
         return read
-    text = rescue_qr(gray, [read.corners], deadline=time.monotonic() + RESCUE_S)
+    text = rescue_qr(gray, read.quads, deadline=time.monotonic() + RESCUE_S)
     reading = None if text is None else parse_qr_payload(text)
     if reading is None or (not reading.fields and read.hit is not None):
         return read
-    return QrRead(QrHit(reading, ORIGINAL_VARIANT, RESCUE_DECODER), "decoded", None)
+    return QrRead(QrHit(reading, ORIGINAL_VARIANT, RESCUE_DECODER), "decoded", ())
 
 
 def _search_zxing(gray: np.ndarray, search: _Search) -> QrHit | None:
@@ -143,7 +152,7 @@ def _search_zxing(gray: np.ndarray, search: _Search) -> QrHit | None:
                 return hit
         for position in failed:
             if not any(_covers(other, position) for other in read):
-                search.keep_failure(variant, position)
+                search.keep_failure(variant, position, (gray.shape[0], gray.shape[1]))
     return None
 
 

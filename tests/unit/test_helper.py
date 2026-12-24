@@ -45,7 +45,7 @@ THRESHOLD = 0.6
 RATES = (Decimal("0.18"),)
 OCR_CONFIG = Ocr(engine="tesseract", lang="spa", psm=6, timeout_s=5)
 OCR_TEXT = OcrText(lines=((OcrWord(text="RUC", confidence=0.9),),))
-NO_QR = QrRead(None, "not_found", None)
+NO_QR = QrRead(None, "not_found", ())
 
 
 @pytest.fixture(scope="module")
@@ -523,7 +523,7 @@ def _fake_qr(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
         printed_url=None,
     )
     hit = QrHit(reading=reading, variant="original", decoder="zxing")
-    monkeypatch.setattr(helper, "read_invoice_qr", lambda _gray: QrRead(hit, "decoded", None))
+    monkeypatch.setattr(helper, "read_invoice_qr", lambda _gray: QrRead(hit, "decoded", ()))
 
 
 def test_photo_first_read_missing_only_what_the_qr_has_runs_no_retry(
@@ -808,7 +808,7 @@ QR_SERIE = "F001"
 
 def _qr_read_on(host: str) -> QrRead:
     """A decoded read whose URL is on ``host``."""
-    return QrRead(_qr_hit_on(host), "decoded", None)
+    return QrRead(_qr_hit_on(host), "decoded", ())
 
 
 def _qr_hit_on(host: str) -> Any:
