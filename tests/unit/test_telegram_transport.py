@@ -119,9 +119,17 @@ async def test_plain_text_sends_no_reply_markup_and_no_parse_mode() -> None:
     async with _transport() as (transport, sent):
         await transport(_row(_message(text="hola")))
 
-    assert sent == [{"chat_id": USER_ID, "text": "hola"}]
+    assert sent == [{"chat_id": USER_ID, "text": "hola", "link_preview_options": {"is_disabled": True}}]
     assert "parse_mode" not in sent[0]
     assert "reply_markup" not in sent[0]
+
+
+async def test_a_text_with_a_link_asks_for_no_preview() -> None:
+    """D253: a text that carries a link tells Telegram to build no preview of it."""
+    async with _transport() as (transport, sent):
+        await transport(_row(_message(text="ver https://portal.example.pe/doc")))
+
+    assert sent[0]["link_preview_options"] == {"is_disabled": True}
 
 
 async def test_three_buttons_become_three_one_button_rows_in_order() -> None:
@@ -207,7 +215,7 @@ async def test_a_row_with_a_template_still_sends_its_plain_text() -> None:
     async with _transport() as (transport, sent):
         await transport(_row(_message(text="hola", template="completion"), template="completion"))
 
-    assert sent == [{"chat_id": USER_ID, "text": "hola"}]
+    assert sent == [{"chat_id": USER_ID, "text": "hola", "link_preview_options": {"is_disabled": True}}]
 
 
 async def test_unknown_profile_is_permanent_and_sends_nothing() -> None:
@@ -243,7 +251,7 @@ async def test_a_text_at_the_utf16_cap_is_sent() -> None:
     async with _transport() as (transport, sent):
         assert await transport(_row(_message(text=text))) == f"{CHAT_ID}:{MESSAGE_ID}"
 
-    assert sent == [{"chat_id": USER_ID, "text": text}]
+    assert sent == [{"chat_id": USER_ID, "text": text, "link_preview_options": {"is_disabled": True}}]
 
 
 async def test_a_callback_id_over_the_cap_is_permanent_and_sends_nothing() -> None:
