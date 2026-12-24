@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from invoicebot.extract import image
-from invoicebot.extract.image import ImageUnreadable, load_gray, variants
+from invoicebot.extract.image import ImageUnreadable, load_gray, to_original, variants
 
 MAX_PX = 1000
 WIDE = (1500, 3000)  # height, width
@@ -163,3 +163,42 @@ def test_crop_receipt_uniform_gray_is_unchanged() -> None:
     gray = np.full((400, 300), 128, dtype=np.uint8)
 
     assert image.crop_receipt(gray).shape == gray.shape
+
+
+BLOCK_CENTRE = (101.5, 201.5)  # x, y: in the bottom 40 % of a 240 x 160 image
+BLOCK_IMAGE = (240, 160)  # height, width
+
+
+def _block_image() -> np.ndarray:
+    """Return a black image with one white 8 x 8 block centred at ``BLOCK_CENTRE``."""
+    gray = np.zeros(BLOCK_IMAGE, dtype=np.uint8)
+    gray[198:206, 98:106] = 255
+    return gray
+
+
+@pytest.mark.parametrize("name", VARIANT_NAMES)
+def test_to_original_maps_a_variant_point_back(name: str) -> None:
+    """R-2.1: a point found on any variant lands on the same spot of the original image."""
+    variant = dict(variants(_block_image()))[name]
+    rows, columns = np.nonzero(variant > 127)
+    centroid = np.array([[columns.mean(), rows.mean()]])
+
+    mapped = to_original(name, centroid, BLOCK_IMAGE)
+
+    assert np.abs(mapped - np.array([BLOCK_CENTRE])).max() <= 1.0
+
+
+def test_to_original_returns_float32_points() -> None:
+    """R-2.1: the four corners of a code come back as 4 x 2 float32, what the rescue takes."""
+    corners = np.array([(10, 20), (110, 20), (110, 120), (10, 120)], dtype=np.int64)
+
+    mapped = to_original("upscaled_2x", corners, BLOCK_IMAGE)
+
+    assert mapped.dtype == np.float32
+    assert mapped.shape == (4, 2)
+
+
+def test_to_original_unknown_variant_raises() -> None:
+    """R-2.1: a name ``variants`` never yields is refused, not guessed."""
+    with pytest.raises(ValueError, match="mirrored"):
+        to_original("mirrored", np.zeros((4, 2), dtype=np.float32), BLOCK_IMAGE)

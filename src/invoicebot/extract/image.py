@@ -14,6 +14,8 @@ import cv2
 import numpy as np
 
 BOTTOM_FRACTION = 0.4
+UPSCALE_FACTOR = 2.0
+BOTTOM_UPSCALE_FACTOR = 3.0
 ROTATIONS: tuple[tuple[str, int], ...] = (
     ("rotated_90", cv2.ROTATE_90_CLOCKWISE),
     ("rotated_180", cv2.ROTATE_180),
@@ -84,14 +86,45 @@ def variants(gray: np.ndarray) -> Iterator[tuple[str, np.ndarray]]:
     """Yield ``(name, image)`` decode candidates lazily, the original first.
 
     ``upscaled_3x`` enlarges the bottom 40 % of the page, where an invoice's QR usually sits.
-    A caller that decodes the first variant never pays for the rest.
+    A caller that decodes the first variant never pays for the rest. :func:`to_original` is the
+    inverse of each variant's geometry: change the two together.
     """
     yield "original", gray
-    yield "upscaled_2x", _resized(gray, 2.0)
-    yield "upscaled_3x", _resized(_bottom(gray), 3.0)
+    yield "upscaled_2x", _resized(gray, UPSCALE_FACTOR)
+    yield "upscaled_3x", _resized(_bottom(gray), BOTTOM_UPSCALE_FACTOR)
     yield "sharpened", cast(np.ndarray, cv2.filter2D(gray, -1, SHARPEN_KERNEL))
     for name, rotate_code in ROTATIONS:
         yield name, cast(np.ndarray, cv2.rotate(gray, rotate_code))
+
+
+def to_original(name: str, points: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+    """Return ``points`` found on the variant ``name`` as float32 points on the image it was made from.
+
+    Args:
+        name: A name :func:`variants` yields.
+        points: n x 2 (x, y) on that variant.
+        shape: (height, width) of the image the variants were made from.
+
+    Raises:
+        ValueError: when ``name`` is not a variant.
+    """
+    height, width = shape
+    x, y = points[:, 0], points[:, 1]
+    if name in ("original", "sharpened"):
+        mapped = (x, y)
+    elif name == "upscaled_2x":
+        mapped = (x / UPSCALE_FACTOR, y / UPSCALE_FACTOR)
+    elif name == "upscaled_3x":
+        mapped = (x / BOTTOM_UPSCALE_FACTOR, y / BOTTOM_UPSCALE_FACTOR + _bottom_start(height))
+    elif name == "rotated_90":
+        mapped = (y, height - 1 - x)
+    elif name == "rotated_180":
+        mapped = (width - 1 - x, height - 1 - y)
+    elif name == "rotated_270":
+        mapped = (width - 1 - y, x)
+    else:
+        raise ValueError(f"not an image variant: {name}")
+    return np.stack(mapped, axis=1).astype(np.float32)
 
 
 def _resized(image: np.ndarray, factor: float) -> np.ndarray:
@@ -104,5 +137,9 @@ def _resized(image: np.ndarray, factor: float) -> np.ndarray:
 
 def _bottom(image: np.ndarray) -> np.ndarray:
     """Return the bottom ``BOTTOM_FRACTION`` of ``image``."""
-    start = int(image.shape[0] * (1 - BOTTOM_FRACTION))
-    return image[start:, :]
+    return image[_bottom_start(image.shape[0]) :, :]
+
+
+def _bottom_start(height: int) -> int:
+    """Return the first row of the bottom ``BOTTOM_FRACTION`` of an image ``height`` rows tall."""
+    return int(height * (1 - BOTTOM_FRACTION))
