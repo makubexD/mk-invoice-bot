@@ -1,0 +1,436 @@
+"""Integration tests for filing a receipt's row before its PDF (R-5.9, D251, BR-D30)."""
+
+import asyncio
+import hashlib
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
+
+from invoicebot.auth.msal_cache import AuthRequired
+from invoicebot.config.loader import load_config
+from invoicebot.config.models import Config, Flow, GoogleSheetsSink
+from invoicebot.extract.fields import Field, Reading
+from invoicebot.pipeline import file_pending
+from invoicebot.pipeline.deliver_google import GoogleDeliverContext, make_google_deliver_handler
+from invoicebot.pipeline.file_pending import make_file_pending_handler
+from invoicebot.pipeline.flow_docs import FlowResolver, as_configured
+from invoicebot.pipeline.steps import DELIVER_STEP, FILE_PENDING_STEP
+from invoicebot.queue.jobs import Job
+from invoicebot.rules.messages_es import PENDING_PDF_CELL
+from invoicebot.sinks.base import DriveFile
+from invoicebot.sinks.google_api import GoogleTransient
+from invoicebot.states import CANCELLED, DELIVERING, DONE, MANUAL_REQUIRED
+from invoicebot.store.invoices import (
+    CpStatus,
+    FileKind,
+    FileRecord,
+    add_file,
+    create_invoice,
+    get_state,
+    pending_row,
+    save_reading,
+    set_flow,
+    set_state,
+    set_sunat_status,
+)
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+EXAMPLE = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
+FLOW = "personal_google"
+SAME_SHEET_FLOW = "second_google"
+OTHER_SHEET_FLOW = "personal_dni"
+STORE_RUC = "20000000001"
+
+
+class _Drive:
+    """A FolderDrive that reuses a file by name, as Google's does."""
+
+    def __init__(self) -> None:
+        self.files: dict[tuple[str, str], DriveFile] = {}
+
+    async def ensure_folder(self, parent_id: str, name: str) -> str:
+        return f"{parent_id}/{name}"
+
+    async def put_file(self, folder_id: str, name: str, data: bytes, mime: str) -> DriveFile:
+        link = f"https://drive.example.test/{name}"
+        return self.files.setdefault((folder_id, name), DriveFile(id=name, link=link))
+
+    def folder_link(self, folder_id: str) -> str:
+        return f"https://drive.example.test/{folder_id}"
+
+
+@dataclass
+class _Sheet:
+    """A RowSheet in memory; ``on_keys`` runs inside the first call of each write."""
+
+    on_keys: Callable[[], Awaitable[None]] | None = None
+    rows: list[list[str]] = field(default_factory=list)
+    appends: int = 0
+    updates: int = 0
+
+    async def keys(self, spreadsheet_id: str, tab: str) -> dict[str, int]:
+        if self.on_keys is not None:
+            await self.on_keys()
+        return {row[0]: number for number, row in enumerate(self.rows, start=2)}
+
+    async def append(self, spreadsheet_id: str, tab: str, row: list[str]) -> int:
+        self.appends += 1
+        self.rows.append(row)
+        return len(self.rows) + 1
+
+    async def update(self, spreadsheet_id: str, tab: str, row_number: int, row: list[str]) -> None:
+        self.updates += 1
+        self.rows[row_number - 2] = row
+
+    async def row_link(self, spreadsheet_id: str, tab: str, row_number: int) -> str:
+        return f"https://sheets.example.test/{row_number}"
+
+
+@dataclass
+class _World:
+    """One test's config, fake Google and local files."""
+
+    pool: AsyncConnectionPool[AsyncConnection[Any]]
+    tmp_path: Path
+    profile_id: str
+    cfg: Config
+    drive: _Drive = field(default_factory=_Drive)
+    sheet: _Sheet = field(default_factory=_Sheet)
+
+    @property
+    def context(self) -> GoogleDeliverContext:
+        return GoogleDeliverContext(
+            self.pool,
+            self.cfg,
+            {"owner": self.drive},
+            {"owner": self.sheet},
+            self.cfg.profiles,
+            self.tmp_path / "data",
+        )
+
+    def key(self, numero: str = "15160") -> str:
+        return f"{self.profile_id}|{STORE_RUC}|01|F001|{numero}"
+
+    def cell(self, header: str, row: int = 0) -> str:
+        sheets = next(s for s in self.cfg.flows[FLOW].sinks if isinstance(s, GoogleSheetsSink))
+        return self.sheet.rows[row][1 + list(sheets.columns).index(header)]
+
+    async def run(
+        self,
+        invoice_id: int,
+        *,
+        crashes: int = 0,
+        flow_resolver: FlowResolver = as_configured,
+    ) -> None:
+        handler = make_file_pending_handler(self.context, flow_resolver)
+        await handler(_job(invoice_id, FILE_PENDING_STEP, crashes))
+
+
+def _job(invoice_id: int, step: str, crashes: int = 0) -> Job:
+    return Job(
+        id=1, invoice_id=invoice_id, step=step, attempts=0, crashes=crashes, lease_until=datetime.now(UTC)
+    )
+
+
+def _world(pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, *, early: bool = True) -> _World:
+    profile_id = f"early-{uuid4().hex}"
+    cfg = load_config(EXAMPLE)
+    flow = cfg.flows[FLOW].model_copy(update={"chat_documents": [], "deliver_without_docs": early})
+    flows = {**cfg.flows, FLOW: flow, SAME_SHEET_FLOW: flow.model_copy(update={"label": "Otra"})}
+    admin = cfg.profiles["yo"].model_copy(update={"admin": True})
+    cfg = cfg.model_copy(update={"flows": flows, "profiles": {profile_id: admin}})
+    return _World(pool, tmp_path, profile_id, cfg)
+
+
+def _reading(numero: str = "15160") -> Reading:
+    values = {
+        "ruc_emisor": STORE_RUC,
+        "tipo": "01",
+        "serie": "F001",
+        "numero": numero,
+        "razon_social": "Restaurante La Lena S.A.C.",
+        "total": "51.61",
+        "fecha_emision": date(2026, 11, 5).isoformat(),
+    }
+    fields = {name: Field(value=value, source="qr", confidence=1.0) for name, value in values.items()}
+    return Reading(fields=fields, document_url=None)
+
+
+async def _add(world: _World, conn: AsyncConnection[Any], invoice_id: int, kind: FileKind) -> Path:
+    path = world.tmp_path / f"{uuid4().hex}.{kind}"
+    data = b"%PDF-1.4 synthetic\n" if kind == "pdf" else b"\xff\xd8\xff synthetic photo\n"
+    path.write_bytes(data)
+    record = FileRecord(
+        kind=kind,
+        local_path=str(path),
+        remote_ref=None,
+        sha256=hashlib.sha256(data).hexdigest(),
+        size=len(data),
+    )
+    await add_file(conn, invoice_id, record)
+    return path
+
+
+async def _invoice(
+    world: _World, *, state: str = MANUAL_REQUIRED, estado_cp: int | None = 1, pdf: bool = False
+) -> tuple[int, Path]:
+    """Create a confirmed invoice with a photo; ``estado_cp`` None means SUNAT was never asked."""
+    async with world.pool.connection() as conn, conn.transaction():
+        invoice_id = await create_invoice(conn, world.profile_id, "whatsapp")
+        await save_reading(conn, invoice_id, _reading())
+        await set_flow(conn, invoice_id, FLOW)
+        await set_state(conn, invoice_id, state, rule_id="BR-F07")
+        if estado_cp is not None:
+            await set_sunat_status(conn, invoice_id, CpStatus(estado_cp, "00", "00"), 0)
+        photo = await _add(world, conn, invoice_id, "photo")
+        if pdf:
+            await _add(world, conn, invoice_id, "pdf")
+    return invoice_id, photo
+
+
+async def _stored_row(world: _World, invoice_id: int) -> tuple[str, str] | None:
+    async with world.pool.connection() as conn:
+        return await pending_row(conn, invoice_id)
+
+
+async def _state(world: _World, invoice_id: int) -> str:
+    async with world.pool.connection() as conn:
+        found = await get_state(conn, invoice_id)
+    assert found is not None
+    return found[0]
+
+
+async def _notices(world: _World) -> list[str]:
+    async with world.pool.connection() as conn:
+        cur = await conn.execute(
+            """SELECT payload_json->>'text' FROM outbox WHERE "to" = %s ORDER BY id""", (world.profile_id,)
+        )
+        return [str(text) for (text,) in await cur.fetchall()]
+
+
+async def test_accepted_receipt_is_filed_before_its_pdf(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-5.9: a code 1 receipt gets its row marked PDF pendiente and nothing else changes."""
+    world = _world(db_pool, tmp_path)
+    invoice_id, photo = await _invoice(world)
+
+    await world.run(invoice_id)
+
+    assert world.sheet.appends == 1
+    assert world.cell("PDF") == PENDING_PDF_CELL
+    assert world.cell("Foto").startswith("https://")
+    assert await _state(world, invoice_id) == MANUAL_REQUIRED
+    assert photo.exists()
+    assert await _stored_row(world, invoice_id) == (world.key(), FLOW)
+    assert await _notices(world) == []
+
+
+async def _no_docs(_conn: AsyncConnection[Any], _name: str, flow: Flow) -> Flow:
+    return flow.model_copy(update={"required_docs": []})
+
+
+@pytest.mark.parametrize(
+    ("early", "invoice", "crashes", "resolver"),
+    [
+        (False, {}, 0, as_configured),
+        (True, {}, 0, _no_docs),
+        (True, {"estado_cp": 3}, 0, as_configured),
+        (True, {"estado_cp": None}, 0, as_configured),
+        (True, {"pdf": True}, 0, as_configured),
+        (True, {"state": DELIVERING}, 0, as_configured),
+        (True, {}, 1, as_configured),
+    ],
+    ids=["flag-off", "pdf-not-required", "code-3", "never-asked", "has-pdf", "delivering", "crashed"],
+)
+async def test_receipt_that_may_not_file_early_makes_no_google_call(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    early: bool,
+    invoice: dict[str, Any],
+    crashes: int,
+    resolver: FlowResolver,
+) -> None:
+    """R-5.9, D251: each missing condition leaves the row for the delivery."""
+    world = _world(db_pool, tmp_path, early=early)
+    invoice_id, _ = await _invoice(world, **invoice)
+
+    await world.run(invoice_id, crashes=crashes, flow_resolver=resolver)
+
+    assert (world.drive.files, world.sheet.rows) == ({}, [])
+    assert await _stored_row(world, invoice_id) is None
+
+
+async def _transient() -> None:
+    raise GoogleTransient("synthetic outage")
+
+
+async def _signed_out() -> None:
+    raise AuthRequired("owner")
+
+
+async def _hang() -> None:
+    await asyncio.sleep(5)
+
+
+@pytest.mark.parametrize("failure", [_transient, _signed_out, _hang], ids=["sheets", "auth", "hang"])
+async def test_failed_early_write_completes_the_job(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: Callable[[], Awaitable[None]],
+) -> None:
+    """R-5.9, D251: a failed or hung early write never parks or fails the invoice."""
+    monkeypatch.setattr(file_pending, "FILE_PENDING_TIMEOUT_S", 0.5)
+    world = _world(db_pool, tmp_path)
+    world.sheet.on_keys = failure
+    invoice_id, _ = await _invoice(world)
+
+    await world.run(invoice_id)
+
+    assert await _state(world, invoice_id) == MANUAL_REQUIRED
+    assert await _notices(world) == []
+
+
+async def test_failed_input_load_completes_the_job(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-5.9, D251: an unreadable input is logged, not retried."""
+
+    async def broken(*_args: object) -> None:
+        raise OSError("synthetic")
+
+    monkeypatch.setattr(file_pending, "load_inputs", broken)
+    world = _world(db_pool, tmp_path)
+    invoice_id, _ = await _invoice(world)
+
+    await world.run(invoice_id)
+
+    assert await _state(world, invoice_id) == MANUAL_REQUIRED
+
+
+async def test_row_is_recorded_before_the_sinks_run(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D251: a cancel during the Google calls still sees the pending row."""
+    world = _world(db_pool, tmp_path)
+    invoice_id, _ = await _invoice(world)
+    seen: list[tuple[str, str] | None] = []
+
+    async def look() -> None:
+        seen.append(await _stored_row(world, invoice_id))
+
+    world.sheet.on_keys = look
+
+    await world.run(invoice_id)
+
+    assert seen == [(world.key(), FLOW)]
+
+
+async def test_later_delivery_updates_the_same_row(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-5.9, R-6.3: the PDF that arrives later lands on the early row, with Foto intact."""
+    world = _world(db_pool, tmp_path)
+    invoice_id, _ = await _invoice(world)
+    await world.run(invoice_id)
+    photo_link = world.cell("Foto")
+    async with db_pool.connection() as conn, conn.transaction():
+        await _add(world, conn, invoice_id, "pdf")
+        await set_state(conn, invoice_id, DELIVERING)
+
+    await make_google_deliver_handler(world.context)(_job(invoice_id, DELIVER_STEP))
+
+    assert (world.sheet.appends, world.sheet.updates) == (1, 1)
+    assert world.cell("PDF").startswith("https://")
+    assert world.cell("Foto") == photo_link
+    assert await _state(world, invoice_id) == DONE
+
+
+async def _edit(
+    world: _World, invoice_id: int, *, numero: str | None = None, flow: str | None = None
+) -> None:
+    async with world.pool.connection() as conn, conn.transaction():
+        if numero is not None:
+            await save_reading(conn, invoice_id, _reading(numero))
+        if flow is not None:
+            await set_flow(conn, invoice_id, flow)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"numero": "99"}, {"flow": OTHER_SHEET_FLOW}],
+    ids=["key-changed", "sheet-changed"],
+)
+async def test_row_left_behind_is_reported_to_the_admins(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, change: dict[str, str]
+) -> None:
+    """BR-D30: after the key or the sheet changes, the notice names the old Clave and flow."""
+    world = _world(db_pool, tmp_path)
+    invoice_id, _ = await _invoice(world)
+    await world.run(invoice_id)
+    await _edit(world, invoice_id, **change)
+
+    await world.run(invoice_id)
+
+    [notice] = await _notices(world)
+    assert world.key() in notice
+    assert world.cfg.flows[FLOW].label in notice
+
+
+async def test_flow_change_within_the_sheet_sends_no_notice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-D30: the row still belongs to the invoice when the new flow writes to the same sheet."""
+    world = _world(db_pool, tmp_path)
+    invoice_id, _ = await _invoice(world)
+    await world.run(invoice_id)
+    await _edit(world, invoice_id, flow=SAME_SHEET_FLOW)
+
+    await world.run(invoice_id)
+
+    assert await _notices(world) == []
+    assert await _stored_row(world, invoice_id) == (world.key(), SAME_SHEET_FLOW)
+
+
+async def test_changed_key_sunat_rejects_is_reported_and_not_filed(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-D30: a new key SUNAT does not know releases the old row and files none."""
+    world = _world(db_pool, tmp_path)
+    invoice_id, _ = await _invoice(world)
+    await world.run(invoice_id)
+    await _edit(world, invoice_id, numero="99")
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_sunat_status(conn, invoice_id, CpStatus(0, None, None), 0)
+
+    await world.run(invoice_id)
+
+    assert len(await _notices(world)) == 1
+    assert world.sheet.appends == 1
+    assert await _stored_row(world, invoice_id) is None
+
+
+async def test_cancelled_invoice_is_reported_once(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-D30: a cancel after filing is reported once, with no Google call."""
+    world = _world(db_pool, tmp_path)
+    invoice_id, _ = await _invoice(world)
+    await world.run(invoice_id)
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_state(conn, invoice_id, CANCELLED, rule_id="BR-E04")
+
+    await world.run(invoice_id)
+    await world.run(invoice_id)
+
+    assert len(await _notices(world)) == 1
+    assert (world.sheet.appends, world.sheet.updates) == (1, 0)
