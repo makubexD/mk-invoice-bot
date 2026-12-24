@@ -143,6 +143,7 @@ Priority: **M** = must, in the MVP; **S** = should, in v1; **C** = could (later)
   - the browser container has egress to the internet only;
   - a failure is reported as an enum reason code (BR-F08), never as response text.
 - **R-5.9 (C)** IF the flow allows it, THE SYSTEM MAY continue delivery without the PDF/XML, marking the row "documents pending", and attach them later when they arrive.
+  - Built only for flows with `deliver_without_docs` on and SUNAT code 1: the row is filed once SUNAT confirms, its PDF cell says `PDF pendiente`, and the later PDF is attached to the same row (D251).
 
 ## R-6 · Flow A: Google Drive + Sheets
 
