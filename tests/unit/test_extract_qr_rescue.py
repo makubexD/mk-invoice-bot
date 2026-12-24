@@ -28,9 +28,9 @@ BORDER = 60
 CREASE_SEED = 6
 #: Blank paper put beside a code, wide enough for a position that covers no code.
 BLANK_WIDTH = 400
-#: A code this wide has modules of 3 px or more only up to version 8, the nearest to the typical one.
+#: A code this wide has modules of 3 px or more only up to version 8, under the typical ones.
 SMALL_SIDE = 150
-SMALL_SIDE_VERSIONS = [8, 7, 6, 5, 4, 3, 2]
+SMALL_SIDE_VERSIONS = [2, 3, 4, 5, 6, 7, 8]
 
 
 def _clean(payload: str = PAYLOAD, ec_level: str = "M") -> np.ndarray:
@@ -209,8 +209,8 @@ def test_rescue_qr_no_position_returns_none() -> None:
 def test_rescue_qr_tries_positions_in_groups_of_three(monkeypatch: pytest.MonkeyPatch) -> None:
     """R-2.1: three positions get the typical versions, then every other one, before a fourth.
 
-    A small code's version comes late in a position's list: later positions must not starve it
-    (D252).
+    Later positions must not starve a small code's version, and the other versions go smallest
+    first: a plain payload's version 5 with large modules is then tried before the 2 s end (D252).
     """
     quads = [_square(300) + offset for offset in (0, 1, 2, 3)]
     calls = _record_tries(monkeypatch, quads, lambda _index: None)
@@ -222,6 +222,7 @@ def test_rescue_qr_tries_positions_in_groups_of_three(monkeypatch: pytest.Monkey
     others = [version for index, version in rest if index == 0]
     assert len(likely) == 3
     assert others
+    assert others == sorted(others)
     assert not set(likely) & set(others)
     assert first == [(index, version) for index in (0, 1, 2) for version in likely]
     in_group = [(index, version) for index in (0, 1, 2) for version in others]

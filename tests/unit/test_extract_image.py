@@ -167,6 +167,8 @@ def test_crop_receipt_uniform_gray_is_unchanged() -> None:
 
 BLOCK_CENTRE = (101.5, 201.5)  # x, y: in the bottom 40 % of a 240 x 160 image
 BLOCK_IMAGE = (240, 160)  # height, width
+#: A rotation off by one pixel must fail; the upscales are off by a third of a pixel at most.
+MAX_MAPPING_ERROR_PX = 0.5
 
 
 def _block_image() -> np.ndarray:
@@ -185,7 +187,7 @@ def test_to_original_maps_a_variant_point_back(name: str) -> None:
 
     mapped = to_original(name, centroid, BLOCK_IMAGE)
 
-    assert np.abs(mapped - np.array([BLOCK_CENTRE])).max() <= 1.0
+    assert np.abs(mapped - np.array([BLOCK_CENTRE])).max() <= MAX_MAPPING_ERROR_PX
 
 
 def test_to_original_returns_float32_points() -> None:

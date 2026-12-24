@@ -40,6 +40,15 @@ versions 11 to 13 in the first pass it is read on try 9, in 0.7 to 0.8 s, and th
 (seeds 0 to 21) are read. A code large enough for 11 to 13 gets the same order as before, so the photo's numbers do
 not move. `LIKELY_VERSIONS` became `LIKELY_SPREAD = 1`.
 
+Finish review, 2026-12-24 (Opus, high), one High, checked with the branch's code: a version 5 code with larger
+modules (7 to 10 px, so 11 to 13 fit) was read on `main` and ran out of the 2 s here, 0 read of 5, 5 and 4 (creased,
+seeds 0 to 21): after the nine typical tries its own version came about tenth among the group's others, tried nearest
+12 first. Fix: the group's other versions go smallest first (`_candidate_versions`). All of those are read again, in
+about 1.0 s (1.3 to 1.5 s on `main`); the 5 px test code is read on try 7, in about 0.4 s; versions 8, 11 and 15
+lose nothing; the photo's 30 copies stay at 28. The numbers are in `specs/spikes/accuracy.md`. Also from the review:
+the `to_original` tolerance is 0.5 px (1.0 passed a rotation off by one pixel), R-2.1 names the kept-URL exception,
+and the kept-URL case asserts the hit.
+
 Known limit: the first text the rescue reads wins, so a second bent code that is not the invoice's can be read
 first.
 
@@ -83,7 +92,7 @@ Test cases (`uv run pytest -q tests/unit/test_extract_image.py`), docstrings sta
 
 - parametrized over the seven names `variants` yields: a black 240 x 160 (height x width) image with one white
   8 x 8 block centred at (x 101.5, y 201.5), in the bottom 40 %; the centroid of the pixels over 127 in the
-  variant, passed through `to_original`, is within 1.0 px of (101.5, 201.5);
+  variant, passed through `to_original`, is within 0.5 px of (101.5, 201.5) (first 1.0, see the finish review);
 - the result is float32 and n x 2 for n = 4 points;
 - `to_original("mirrored", ...)` raises `ValueError` matching `mirrored`.
 
@@ -114,8 +123,8 @@ starting `R-2.1:`:
 - with `_try_version` replaced by a recorder that returns `None` and four quads of the same width: the first nine
   calls are quads 0, 1 and 2, each with its three likeliest versions; then quads 0, 1 and 2 with every other
   version; only then quad 3, its three likeliest first (a small code's version is not starved by later positions);
-- (rework) two quads 150 px wide, where no version over 8 fits: every version of quad 0, 8 down to 2, then every
-  version of quad 1;
+- (rework) two quads 150 px wide, where no version over 8 fits: every version of quad 0, 2 up to 8, then every
+  version of quad 1; in the four-quad case a quad's other versions are in rising order;
 - `_try_version` raising `cv2.error` for the first quad and returning the payload for the second: the payload;
 - the deadline: with a clock already past it, `_try_version` is never called for two quads.
 

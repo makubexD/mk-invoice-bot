@@ -125,17 +125,36 @@ Synthetic codes of a plain SUNAT payload (versions 4 and 5), 60 per level, bent 
 
 2026-12-24, the rescue from any variant (D252). The photo of the live cases #104 to #106, shrunk to the 2000 px size
 cap, and 30 perturbed copies of it (seed 7: small turn, scale, brightness, noise, JPEG), read by `read_invoice_qr`
-with the 2 s rescue cap. Run on the dev machine, outside the image, once with the code of `main` and once with this
-change, on the same pixels. The times are for the whole QR search.
+with the 2 s rescue cap. Run on the dev machine, outside the image, with OpenCV on one thread as in the helper, once
+with the code of `main` and once with this change, on the same pixels. The times are for the whole QR search.
 
 | Code        | Direct | Rescued | Failed | Wrong text | Median ms | Worst ms |
 | ----------- | -----: | ------: | -----: | ---------: | --------: | -------: |
-| `main`      |      0 |      17 |     13 |          0 |       831 |     2200 |
-| This change |      0 |      28 |      2 |          0 |       851 |     2527 |
+| `main`      |      0 |      17 |     13 |          0 |       742 |     1813 |
+| This change |      0 |      28 |      2 |          0 |       750 |     2487 |
 
 None of the 17 was lost. Every failed copy ended as `checksum_failed`. A text counts as wrong when it differs from the
-one read on the photo at full size. The photo itself at the cap: `checksum_failed` in 531 ms on `main`, rescued in
-932 ms with this change.
+one read on the photo at full size. The photo itself at the cap: `checksum_failed` in 471 ms on `main`, rescued in
+752 ms with this change.
+
+Synthetic codes bent by the tests' seeded crease, 22 seeds each (0 to 21), the crease and blur scaled with the module
+size: how many the rescue read, and the median time of those reads. The rest of the 22 were read directly or failed.
+
+| Version | Module px | `main` rescued | `main` ms | This change rescued | This change ms |
+| ------: | --------: | -------------: | --------: | ------------------: | -------------: |
+|       5 |         5 |              5 |       433 |                   6 |            372 |
+|       5 |         7 |              5 |      1315 |                   5 |            973 |
+|       5 |         8 |              5 |      1483 |                   5 |           1000 |
+|       5 |        10 |              4 |      1530 |                   4 |            998 |
+|       8 |         5 |              4 |       808 |                   4 |           1106 |
+|       8 |         8 |              5 |       804 |                   5 |           1006 |
+|      11 |         5 |              7 |       202 |                   8 |            205 |
+|      11 |         8 |              7 |       242 |                   8 |            251 |
+|      15 |         5 |              8 |       493 |                   8 |            940 |
+|      15 |         7 |              8 |       569 |                   8 |           1004 |
+
+No code `main` reads is lost. Versions 8 and 15 are read later than on `main`: the typical versions of three
+positions are tried before them.
 
 ## Flow from what is read, 2026-12-23
 

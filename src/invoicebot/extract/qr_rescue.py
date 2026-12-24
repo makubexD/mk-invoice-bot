@@ -26,7 +26,7 @@ QUIET_MODULES: Final = 4
 #: Versions are tried only when their module is this many pixels on the photo.
 MIN_MODULE_PX: Final = 3.0
 MAX_MODULE_PX: Final = 12.0
-#: The version most SUNAT codes are near; versions are tried nearest first.
+#: The version most SUNAT codes are near.
 TYPICAL_VERSION: Final = 12
 #: The located positions are searched this many at a time (D252).
 QUAD_GROUP: Final = 3
@@ -103,9 +103,9 @@ def _tries(quads: Sequence[np.ndarray]) -> Iterator[tuple[np.ndarray, int]]:
     """Yield each ``(quad, version)`` to try, the quads in groups of ``QUAD_GROUP``.
 
     A group's typical versions come first, then its other versions, then the next group. Every
-    quad first would use up the time before a small code's version, late in a quad's list, is
-    tried; one quad at a time would miss the code its neighbour reads. A code too small for the
-    typical versions has none to try first, so it goes straight to its own (D252).
+    quad first would use up the time before a small code's version is tried; one quad at a time
+    would miss the code its neighbour reads. A code too small for the typical versions has none
+    to try first, so it goes straight to its own (D252).
     """
     for start in range(0, len(quads), QUAD_GROUP):
         group = [(quad, _candidate_versions(quad)) for quad in quads[start : start + QUAD_GROUP]]
@@ -128,10 +128,15 @@ def _attempt(gray: np.ndarray, quad: np.ndarray, version: int, is_late: Callable
 
 
 def _candidate_versions(corners: np.ndarray) -> list[int]:
-    """Return the versions whose module size fits the code's width, the most typical first."""
+    """Return the versions whose module size fits the code's width, in the order to try them.
+
+    The typical ones come first. The others go smallest first: a plain SUNAT payload makes a
+    small code, and a small version is quick to try (D252).
+    """
     width = float(np.linalg.norm(corners[1] - corners[0]))
     fitting = [v for v in range(2, 41) if MIN_MODULE_PX <= width / (17 + 4 * v) <= MAX_MODULE_PX]
-    return sorted(fitting, key=lambda v: abs(v - TYPICAL_VERSION))
+    typical = sorted(filter(_is_typical, fitting), key=lambda v: abs(v - TYPICAL_VERSION))
+    return [*typical, *(v for v in fitting if not _is_typical(v))]
 
 
 def _try_version(

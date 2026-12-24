@@ -376,6 +376,8 @@ def test_read_invoice_qr_code_already_read_is_not_failed(
     read = read_invoice_qr(_canvas(*CANVAS))
 
     assert (read.status, read.quads) == ("decoded", ())
+    assert read.hit is not None
+    assert read.hit.reading.document_url == URL
     assert rescues == []
 
 
