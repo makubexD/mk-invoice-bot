@@ -5,9 +5,9 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import hashlib
+import logging
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -51,6 +51,8 @@ from invoicebot.pipeline.questions import (
 from invoicebot.pipeline.resume import retry_documents
 from invoicebot.pipeline.steps import CAPTCHA_TIMEOUT_STEP, DELIVER_STEP
 from invoicebot.pipeline.summary_post import save_summary_inputs
+from invoicebot.pipeline.teach import NOT_QUESTIONS
+from invoicebot.queue import outbox
 from invoicebot.queue.jobs import Job, enqueue
 from invoicebot.queue.worker import Handler
 from invoicebot.rules.messages_es import (
@@ -2822,19 +2824,32 @@ async def test_perunio_runs_when_sunat_accepted_the_receipt(
     ids=["code-0", "code-2", "code-3", "code-4", "null-code", "never-asked"],
 )
 async def test_perunio_is_not_tried_without_sunat_code_1(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, asked: bool, code: int | None
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    asked: bool,
+    code: int | None,
 ) -> None:
     """R-S5, D250: any other SUNAT answer leaves perunio out, with no attempt and no paid call."""
     invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")
     if asked:
         await _sunat_says(db_pool, invoice_id, code)
     fake, perunio = _fake_perunio()
+    kept = tmp_path / "tmp" / str(invoice_id) / "perunio-paid" / f"{STORE_RUC}-01-{SERIE}-{int(NUMERO)}"
+    kept.mkdir(parents=True)
+    (kept / "pdf").write_bytes(b"%PDF-1.4 kept")
+    caplog.set_level(logging.INFO, logger="invoicebot.pipeline.fetch")
 
     await _drain(db_pool, _gated_handler(db_pool, tmp_path, _NoUrlFetcher(), perunio), invoice_id)
 
     async with db_pool.connection() as conn:
         attempts = await _attempts(conn, invoice_id)
         state = (await _invoice(conn, invoice_id))[0]
+        assert await _files(conn, invoice_id) == []
+    assert [record.__dict__["perunio_gated"] for record in caplog.records if record.msg == "step done"] == [
+        code,
+        code,
+    ]
     assert [attempt[0] for attempt in attempts] == ["qr_url"]
     assert state == "MANUAL_REQUIRED"
     assert fake.calls == []
@@ -2890,7 +2905,7 @@ async def _run_qr_url(
     pool: AsyncConnectionPool[AsyncConnection[Any]], data_dir: Path, reason: FetchReason, link: str
 ) -> int:
     """Run one ``qr_url`` turn ending in ``reason`` for a reading that holds ``link``."""
-    reading = replace(_reading(), document_url=link)
+    reading = dataclasses.replace(_reading(), document_url=link)
     invoice_id = await _fetching_invoice(pool, f"fetch-{uuid4().hex}", reading=reading)
     cfg = _config(("qr_url", "manual"), required_docs=("pdf",))
     registry = {"qr_url": FakeFetcher(reason)}
@@ -2973,3 +2988,34 @@ async def test_later_job_of_the_round_sends_no_second_link_notice(
     async with db_pool.connection() as conn:
         assert len(await _link_alerts(conn, invoice_id)) == 1
         assert (await _invoice(conn, invoice_id))[0] == "MANUAL_REQUIRED"
+
+
+async def test_blocked_qr_link_cannot_carry_text_a_mention_or_another_link(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F31: spaces, mentions, markup, Unicode dots and inner schemes are not shown as they are."""
+    link = "https://a.pe/ *x* @bot tg://resolve evil\u3002com"
+
+    invoice_id = await _run_qr_url(db_pool, tmp_path, FetchReason.GUARD_BLOCKED, link)
+
+    async with db_pool.connection() as conn:
+        alerts = await _link_alerts(conn, invoice_id)
+    assert alerts[0].endswith(": hxxps://a[.]pe/%20%2Ax%2A%20[@]bot%20tg[:]//resolve%20evil%E3%80%82com")
+
+
+async def test_blocked_qr_link_notice_does_not_hide_an_admins_question(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F31: the notice asks nothing, so the admin's pending captcha is still the question."""
+    link = "https://portal.example.pe/doc"
+    admin = next(name for name, profile in _config().profiles.items() if profile.admin)
+    asked_id = await _fetching_invoice(db_pool, admin)
+    async with db_pool.connection() as conn, conn.transaction():
+        await queue_message(
+            conn, Addressee("whatsapp", admin), "captcha", invoice_id=asked_id, rule_id="BR-F20"
+        )
+
+    await _run_qr_url(db_pool, tmp_path, FetchReason.GUARD_BLOCKED, link)
+
+    async with db_pool.connection() as conn:
+        assert await outbox.last_question(conn, admin, NOT_QUESTIONS) == ("BR-F20", asked_id)

@@ -23,6 +23,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from psycopg import AsyncConnection
@@ -85,6 +86,7 @@ from invoicebot.pipeline.outgoing import Addressee, outbound, queue_admin_alert,
 from invoicebot.pipeline.portal_link import portal_offer
 from invoicebot.pipeline.questions import (
     RULE_DOCS_NEEDED,
+    RULE_LINK_BLOCKED,
     RULE_REPROCESS,
     XML_SEEN_KEY,
     ask_portal_buttons,
@@ -145,10 +147,10 @@ RULE_ASK_PORTAL = "BR-F02"
 RULE_TRIES_RAN_OUT = "BR-F23"
 #: The SUNAT ``estadoCp`` of an accepted receipt, the only one the paid fetch runs on (D250).
 _SUNAT_ACCEPTED = 1
-#: The rule id of the admins' notice with a QR link ``qr_url`` did not follow (BR-F31, D250).
-RULE_LINK_BLOCKED = "BR-F31"
 #: The longest defanged link an admin notice carries (BR-F31).
 _LINK_SHOWN_MAX = 300
+#: The characters a shown link keeps as they are; ``quote`` also keeps letters, digits and ``_.-~``.
+_URL_SAFE = ":/?#[]@!$&'()+,;=%"
 #: How one fetcher's retry delays are chosen from its flow and invoice (D65, D98).
 type Schedule = Callable[[Flow, FetchInvoice], tuple[timedelta, ...]]
 
@@ -497,12 +499,16 @@ async def _report_blocked_link(conn: AsyncConnection[Any], inputs: _Inputs, read
 
 
 def _defanged(link: str) -> str:
-    """Return the untrusted ``link`` printable, cut and not tappable (BR-F31).
+    """Return the untrusted ``link`` as one cut word that is not a link, mention or markup (BR-F31).
 
-    No chat app builds a preview of it, which would fetch the page.
+    No chat app builds a preview of it, which would fetch the page. The link comes from a QR
+    code, so it can hold any text: everything outside the characters of a URL is percent-encoded.
     """
     printable = "".join(filter(str.isprintable, link))
-    safe = re.sub("http", "hxxp", printable, flags=re.IGNORECASE).replace(".", "[.]")
+    encoded = quote(printable, safe=_URL_SAFE)
+    safe = re.sub("http", "hxxp", encoded, flags=re.IGNORECASE).replace(".", "[.]").replace("@", "[@]")
+    scheme, separator, rest = safe.partition("://")
+    safe = scheme + separator + rest.replace("://", "[:]//")
     return safe if len(safe) <= _LINK_SHOWN_MAX else safe[:_LINK_SHOWN_MAX] + "…"
 
 

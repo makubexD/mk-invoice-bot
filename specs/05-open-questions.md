@@ -302,7 +302,7 @@ Until they are answered, work proceeds with the default in the last column. Q5 w
 - D250: when SUNAT does not answer at validation, no re-check is scheduled, so Perunio does not run for that receipt.
   Default: leave it; [Reintentar] does not ask SUNAT again.
 - How should the admins get an unknown QR link? Default: the whole link as soon as `qr_url` is blocked, written so it
-  cannot be tapped or previewed (`hxxps://portal[.]example[.]pe/...`). Other choices: the host only, a tappable link
+  cannot be tapped or previewed (`hxxps://portal[.]example[.]pe/...`), with any name, password or token it holds. Other choices: the host only, a tappable link
   with the preview turned off (a channel change), or only when the chain ends without the file.
 - D250: SUNAT is asked only when the buyer read is one of our RUCs, so with no buyer read and the flow picked by hand
   Perunio does not run. Default: leave it; correcting the buyer asks SUNAT.
