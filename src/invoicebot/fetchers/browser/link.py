@@ -44,8 +44,8 @@ logger = logging.getLogger(__name__)
 
 #: Outcomes a block of a navigated host turns into ``guard_blocked``.
 BLOCKABLE_OUTCOMES = frozenset({LinkOutcome.TECHNICAL, LinkOutcome.BUSY, LinkOutcome.NOTHING})
-#: The helper never reaches a plain ``http`` host and needs no images.
-_OPTIONS = BrowseOptions(http_hosts=frozenset(), allow_images=False)
+#: The helper never reaches a plain ``http`` host, needs no images and only reads links: no download.
+_OPTIONS = BrowseOptions(http_hosts=frozenset(), allow_images=False, accept_downloads=False)
 #: How often the page is read while it settles.
 _POLL_MS = 200
 #: The reads in a row with the same links that end the wait.

@@ -5,8 +5,16 @@ from __future__ import annotations
 import pytest
 
 from invoicebot.config.models import Portal
+from invoicebot.fetchers.browser import link, probe
 from invoicebot.fetchers.browser.protocol import BadRequest, parse_helper_args
-from invoicebot.fetchers.browser.session import IMAGES_OFF, LAUNCH_ARGS, launch_options, portal_options
+from invoicebot.fetchers.browser.session import (
+    IMAGES_OFF,
+    LAUNCH_ARGS,
+    BrowseOptions,
+    context_options,
+    launch_options,
+    portal_options,
+)
 
 
 def _portal(**fields: object) -> Portal:
@@ -40,6 +48,25 @@ def test_portal_options_load_images_for_a_captcha() -> None:
     portal = _portal(captcha="image")
 
     assert portal_options(portal).allow_images is True
+
+
+def test_portal_options_accept_downloads() -> None:
+    """R-5.6: a portal's helper saves the files its page downloads."""
+    assert portal_options(_portal()).accept_downloads is True
+
+
+@pytest.mark.parametrize("accept_downloads", [True, False])
+def test_context_options_pass_downloads_through_and_block_service_workers(accept_downloads: bool) -> None:
+    """D254, R-9.1: the context accepts downloads only when its run's options say so, and never
+    runs a service worker."""
+    options = BrowseOptions(http_hosts=frozenset(), allow_images=False, accept_downloads=accept_downloads)
+    assert context_options(options) == {"accept_downloads": accept_downloads, "service_workers": "block"}
+
+
+def test_link_helper_refuses_downloads_and_the_probe_accepts_them() -> None:
+    """D254, D193: the link helper only reads a page's links; the probe waits for a download."""
+    assert link._OPTIONS.accept_downloads is False
+    assert probe._OPTIONS.accept_downloads is True
 
 
 @pytest.mark.parametrize("sandbox", [True, False])
