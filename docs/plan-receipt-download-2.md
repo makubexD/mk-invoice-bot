@@ -3,9 +3,9 @@
 Roadmap: `docs/plan-receipt-download.md`. Done when: the sheet row exists before the PDF, and a PDF that arrives later
 is attached to the same row.
 
-## Questions for the owner
+## The owner's answers (2026-12-23)
 
-Each has a default, which the steps build. Change the plan before `/next` if you want another answer.
+The owner accepted every default below.
 
 1. SUNAT codes: only code 1 files early (as D250), not code 3. Default: code 1.
 2. A code 1 that arrives on a later SUNAT re-check, after validation: file then? Default: no.
@@ -41,8 +41,8 @@ Each has a default, which the steps build. Change the plan before `/next` if you
 
 Files: `specs/02-requirements.md`, `specs/05-open-questions.md`, `docs/platform-map.md`.
 
-- Add D251 (the design above; next free number is checked with `grep -oh 'D25[0-9]' specs/*.md`), the nine questions
-  with their defaults, and the known limits.
+- Add D251 (the design above; next free number is checked with `grep -oh 'D25[0-9]' specs/*.md`), the nine
+  answers, and the known limits.
 - Note under R-5.9 that it is built for flows with `deliver_without_docs` and SUNAT code 1 (D251).
 - Platform map: the early filing flow and the `file_pending` step.
 
