@@ -1,9 +1,10 @@
 """Job handler that files a confirmed receipt's row before its PDF (R-5.9, D251).
 
 :func:`make_file_pending_handler` builds the handler of the ``file_pending`` step. With the
-invoice locked it first releases a row that no longer matches the invoice (BR-D30), in its own
-transaction, and then, when the receipt may file early, records the row's key and flow. Then it runs
-the flow's Google sinks with no PDF. It never changes the invoice's state, sends the sender
+invoice locked it first releases a row that no longer matches the invoice (BR-D30), or tells the
+admins about one that SUNAT no longer confirms (BR-D31), in its own transaction. Then, when the
+receipt may file early, it records the row's key and flow and runs the flow's Google sinks with
+no PDF. It never changes the invoice's state, sends the sender
 nothing and unlinks no file, so the later delivery updates the same row (R-6.3).
 """
 
@@ -23,11 +24,12 @@ from invoicebot.pipeline.deliver import unaccepted_xml_buyer
 from invoicebot.pipeline.deliver_google import GoogleDeliverContext, flow_sinks, load_inputs, run_sinks
 from invoicebot.pipeline.flow_docs import FlowResolver, as_configured
 from invoicebot.pipeline.orphan_row import release_if_stale
+from invoicebot.pipeline.outgoing import queue_admin_alert
 from invoicebot.pipeline.route import natural_key
 from invoicebot.pipeline.steps import FILE_PENDING_STEP
 from invoicebot.queue.jobs import Job
 from invoicebot.queue.worker import Handler
-from invoicebot.rules.messages_es import PENDING_PDF_CELL
+from invoicebot.rules.messages_es import MESSAGES, PENDING_PDF_CELL
 from invoicebot.sinks.drive_files import LINK_PDF
 from invoicebot.states import CANCELLED, FETCHING_DOCS, MANUAL_REQUIRED, WAITING_CAPTCHA
 from invoicebot.store.flow_b import load_flow_data
@@ -37,6 +39,7 @@ from invoicebot.store.invoices import (
     load_invoice_head,
     load_reading,
     lock_invoice,
+    pending_row,
     set_pending_row,
     sunat_answer,
 )
@@ -46,6 +49,8 @@ logger = logging.getLogger(__name__)
 
 #: The states a receipt still waits for its PDF in.
 _EARLY_STATES = (FETCHING_DOCS, WAITING_CAPTCHA, MANUAL_REQUIRED)
+#: The admin notice for a row that stays but is no longer confirmed (BR-D31).
+_RULE_STALE_ROW = "BR-D31"
 #: The cap of the release and of the write, each far under the job lease (a hung write never fails).
 FILE_PENDING_TIMEOUT_S = 60.0
 
@@ -56,21 +61,24 @@ def make_file_pending_handler(
     """Build the handler of the early filing step (R-5.9, D251).
 
     A receipt files early when its flow has ``deliver_without_docs`` and requires a PDF,
-    SUNAT accepted it and no PDF is stored. A failed release is retried like any job. A failed
+    SUNAT accepted it and no PDF is stored. A failed release or notice is retried like any job. A failed
     write, a revoked token included, is logged and completes the job: the delivery writes the
     row later as before.
     """
 
     async def handle(job: Job) -> None:
         started = time.perf_counter()
-        # Outside the catch-all: this release may be all that sends BR-D30, so a failure is retried.
+        # Outside the catch-all: this may be all that sends BR-D30 or BR-D31, so a failure is retried.
         async with (
             asyncio.timeout(FILE_PENDING_TIMEOUT_S),
             context.pool.connection() as conn,
             conn.transaction(),
         ):
             await lock_invoice(conn, job.invoice_id)
-            await _release_stale(conn, context, job.invoice_id)
+            current = await _release_stale(conn, context, job.invoice_id)
+            # Not from _claim_row, which releases again and would send the notice twice.
+            if current is not None and current[0] in _EARLY_STATES:
+                await _warn_unconfirmed_row(conn, context, job.invoice_id)
         try:
             async with asyncio.timeout(FILE_PENDING_TIMEOUT_S):
                 filed = await _file(context, flow_resolver, job)
@@ -142,6 +150,26 @@ async def _release_stale(
     current = None if head.state == CANCELLED else (key, flow_name)
     await release_if_stale(conn, context.admins, context.cfg.flows, invoice_id, current)
     return head.state, key, flow_name
+
+
+async def _warn_unconfirmed_row(
+    conn: AsyncConnection[Any], context: GoogleDeliverContext, invoice_id: int
+) -> None:
+    """Tell the admins to check the pending row SUNAT no longer confirms (BR-D31).
+
+    The row stays, so each run that finds it so sends one notice.
+    """
+    row = await pending_row(conn, invoice_id)
+    if row is None:
+        return
+    answer = await sunat_answer(conn, invoice_id)
+    if answer is not None and accepted(answer[0]):
+        return
+    key, flow_name = row
+    # The release before this dropped any row whose flow is no longer configured.
+    label = context.cfg.flows[flow_name].label
+    text = MESSAGES[_RULE_STALE_ROW].format(clave=key, flow_label=label, id=invoice_id)
+    await queue_admin_alert(conn, context.admins, _RULE_STALE_ROW, text, invoice_id=invoice_id)
 
 
 async def _may_file(

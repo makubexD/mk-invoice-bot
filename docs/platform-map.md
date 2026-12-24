@@ -86,7 +86,8 @@ admins are told to review it (BR-V01, D246).
 code 1 is filed before its PDF: the job step `file_pending`, queued before `fetch`, uploads the photos to Drive and
 writes the Sheet row with `PDF pendiente`. The invoice keeps its state, and delivery later updates the same row by
 `Clave`. When that row stops matching a live invoice (cancel, or a changed key or sheet), the admins are told to check
-it (BR-D30); the bot does not delete it.
+it (BR-D30); the bot does not delete it. When the row still matches but SUNAT no longer answers code 1 after
+an edit, the admins are told to check it (BR-D31).
 
 **Kept cases (R-2.16, D245).** Every downloaded photo of every flow and user is copied to
 `<data_dir>/learning/<invoice id>/`, and the extract step adds a record of the reading. Delivery and housekeeping
