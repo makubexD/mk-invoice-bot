@@ -17,7 +17,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
 import httpx
 
@@ -27,7 +27,7 @@ from invoicebot.fetchers.browser.link_protocol import LinkOutcome
 from invoicebot.fetchers.link_opener import LinkOpener
 from invoicebot.fetchers.link_template import Candidate, FollowedLink, LinkTemplate, candidates
 from invoicebot.fetchers.pdf_match import names_invoice
-from invoicebot.fetchers.portal import sha256_hex, xml_reason
+from invoicebot.fetchers.portal import sha256_hex, xml_data_reason
 from invoicebot.fetchers.qr_url import (
     BodyTooLarge,
     TooManyRedirects,
@@ -265,11 +265,14 @@ class QrLinkFetcher:
         """
         deps = self._deps
         kind = classify(data)
-        if kind == "pdf" and run.pdf is None and len(data) <= deps.max_bytes.pdf:
-            if await names_invoice(deps.reader, data, run.invoice, need_issuer=True):
-                run.pdf = _written(run.out_dir / "pdf.pdf", data)
-        elif kind == "xml" and run.xml is None and len(data) <= deps.max_bytes.xml:
-            run.xml = _matching_xml(run.out_dir / "xml.xml", data, run.invoice)
+        wants_pdf = kind == "pdf" and run.pdf is None and len(data) <= deps.max_bytes.pdf
+        wants_xml = kind == "xml" and run.xml is None and len(data) <= deps.max_bytes.xml
+        if wants_pdf and await names_invoice(deps.reader, data, run.invoice, need_issuer=True):
+            run.pdf = _written("pdf", run.out_dir / "pdf.pdf", data)
+        # The thread only computes. Were it to write the file, it could do so after a timeout
+        # had removed the fetch's files; so no await between its answer and the write.
+        if wants_xml and await asyncio.to_thread(xml_data_reason, data, run.invoice) is None:
+            run.xml = _written("xml", run.out_dir / "xml.xml", data)
         return kind
 
 
@@ -314,16 +317,7 @@ def _is_on_site(url: str, site: str) -> bool:
     return host is not None and is_approved_host(host, site)
 
 
-def _written(path: Path, data: bytes) -> FetchedFile:
-    """Write the PDF and return it with the bot's own digest (R-5.6)."""
+def _written(kind: Literal["pdf", "xml"], path: Path, data: bytes) -> FetchedFile:
+    """Write a file that passed its check and return it with the bot's own digest (R-5.6)."""
     path.write_bytes(data)
-    return FetchedFile("pdf", path, len(data), sha256_hex(path))
-
-
-def _matching_xml(path: Path, data: bytes, invoice: FetchInvoice) -> FetchedFile | None:
-    """Write the XML and return it when it is ``invoice``'s; one that is not is removed (R-5.6, BR-F09)."""
-    path.write_bytes(data)
-    if xml_reason(path, invoice) is not None:
-        path.unlink(missing_ok=True)
-        return None
-    return FetchedFile("xml", path, len(data), sha256_hex(path))
+    return FetchedFile(kind, path, len(data), sha256_hex(path))

@@ -447,6 +447,14 @@ def xml_reason(xml: Path, invoice: FetchInvoice) -> FetchReason | None:
         data = xml.read_bytes()
     except OSError:
         return FetchReason.TECHNICAL
+    return xml_data_reason(data, invoice)
+
+
+def xml_data_reason(data: bytes, invoice: FetchInvoice) -> FetchReason | None:
+    """Return the failure reason of an XML's bytes, or ``None`` when they match the invoice (R-5.6, BR-F09).
+
+    It only computes, so a caller may run it in a thread.
+    """
     try:
         reading = parse_invoice_xml(data)
     except XmlRejected:
