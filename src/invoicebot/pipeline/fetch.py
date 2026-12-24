@@ -507,12 +507,15 @@ async def _record_run(
 def _link_not_followed(inputs: _Inputs, fetcher: str, ran: _Ran) -> bool:
     """Whether this run leaves the receipt's QR link followed by nothing (BR-F31, D254).
 
-    Either ``qr_url`` was just blocked and no ``qr_link`` is there to take the link, or ``qr_link``
-    ended for good without files in a round where ``qr_url`` was blocked.
+    Either ``qr_url`` was just blocked and no ``qr_link`` will take the link, or ``qr_link``
+    ended for good without files in a round where ``qr_url`` was blocked. No ``qr_link`` will
+    take it when none follows links here, or when the round already holds its attempt: the
+    flow lists it before ``qr_url``, which runs only once every earlier fetcher is used up.
     """
     result = ran.result
     if fetcher == QR_URL_FETCHER:
-        return result.reason is FetchReason.GUARD_BLOCKED and not inputs.link_follows
+        qr_link_is_over = any(attempt.fetcher == QR_LINK_FETCHER for attempt in inputs.attempts)
+        return result.reason is FetchReason.GUARD_BLOCKED and (not inputs.link_follows or qr_link_is_over)
     if fetcher != QR_LINK_FETCHER or result.ok:
         return False
     if result.reason in TECHNICAL_REASONS and ran.delay is not None:

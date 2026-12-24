@@ -3179,6 +3179,60 @@ async def test_qr_link_failure_without_a_blocked_qr_url_sends_no_notice(
     assert qr_link.calls == 1
 
 
+def _link_first_handler(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], data_dir: Path, qr_link: Fetcher, qr_url: Fetcher
+) -> Handler:
+    """Build the fetch handler for the chain ``[qr_link, qr_url, manual]``, with the given fakes."""
+    cfg = _config(("qr_link", "qr_url", "manual"), required_docs=("pdf",))
+    registry = {"qr_link": qr_link, "qr_url": qr_url}
+    return make_fetch_handler(pool, cfg, _directory(), {FLOW: registry}, data_dir)
+
+
+async def test_qr_url_blocked_after_a_qr_link_that_found_nothing_sends_the_link_notice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D254, BR-F31: in a flow that lists qr_link first, a qr_url blocked after it reports the link once."""
+    invoice_id = await _link_invoice(db_pool)
+    qr_link, qr_url = FakeFetcher(FetchReason.NOT_FOUND), FakeFetcher(FetchReason.GUARD_BLOCKED)
+
+    await _drain(db_pool, _link_first_handler(db_pool, tmp_path, qr_link, qr_url), invoice_id)
+
+    async with db_pool.connection() as conn:
+        alerts = await _link_alerts(conn, invoice_id)
+    assert (qr_link.calls, qr_url.calls) == (1, 1)
+    assert len(alerts) == _admin_count()
+    assert alerts[0].endswith(f"#{invoice_id}: {QR_LINK}")
+
+
+async def test_qr_url_not_blocked_after_qr_link_sends_no_link_notice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D254, BR-F31: in a flow that lists qr_link first, a qr_url that was not blocked reports no link."""
+    invoice_id = await _link_invoice(db_pool)
+    qr_link, qr_url = FakeFetcher(FetchReason.NOT_FOUND), FakeFetcher(FetchReason.NOT_FOUND)
+
+    await _drain(db_pool, _link_first_handler(db_pool, tmp_path, qr_link, qr_url), invoice_id)
+
+    async with db_pool.connection() as conn:
+        assert await _link_alerts(conn, invoice_id) == []
+    assert (qr_link.calls, qr_url.calls) == (1, 1)
+
+
+async def test_qr_link_first_that_finds_the_files_sends_no_link_notice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D254, BR-F31: in a flow that lists qr_link first, its files end the chain: qr_url never runs."""
+    invoice_id = await _link_invoice(db_pool)
+    qr_link, qr_url = FakeFetcher(FetchReason.OK, ("pdf",)), FakeFetcher(FetchReason.GUARD_BLOCKED)
+
+    await _drain(db_pool, _link_first_handler(db_pool, tmp_path, qr_link, qr_url), invoice_id)
+
+    async with db_pool.connection() as conn:
+        assert (await _invoice(conn, invoice_id))[0] == "DELIVERING"
+        assert await _link_alerts(conn, invoice_id) == []
+    assert (qr_link.calls, qr_url.calls) == (1, 0)
+
+
 async def test_qr_link_xml_does_not_confirm_the_reading(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:

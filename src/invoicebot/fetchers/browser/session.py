@@ -50,22 +50,25 @@ BLOCKABLE_REASONS = frozenset({FetchReason.TECHNICAL, FetchReason.TIMEOUT})
 
 @dataclass(frozen=True)
 class BrowseOptions:
-    """What one browser run takes from the site: its ``http`` hosts and whether images load."""
+    """What one browser run takes from the site: its ``http`` hosts, images and downloads."""
 
     http_hosts: frozenset[str]
     allow_images: bool
+    accept_downloads: bool
 
 
 def portal_options(portal: Portal) -> BrowseOptions:
     """The browse options a finished portal file implies (R-5.10, D193).
 
     ``http_hosts`` is the one host an ``http`` portal may reach (D76), or none; images
-    load only when the portal's captcha needs them.
+    load only when the portal's captcha needs them. Downloads are accepted: the portal
+    helpers save them.
     """
     host = urlsplit(portal.url).hostname if portal.allow_http and portal.url is not None else None
     return BrowseOptions(
         http_hosts=frozenset({host}) if host else frozenset(),
         allow_images=portal.captcha != "none",
+        accept_downloads=True,
     )
 
 
@@ -105,7 +108,8 @@ async def browse[T](
 ) -> tuple[T, GuardReason | None]:
     """Run ``work`` on one guarded page and return its result with the proxy's block (S10.1, R-9.1, R-5.10).
 
-    ``options`` supplies the one allowed ``http`` host and whether images load.
+    ``options`` supplies the one allowed ``http`` host, whether images load and whether
+    the page may download.
     ``chromium_sandbox`` runs Chromium's own sandbox (D147). Every request goes through
     the guard proxy. The returned block is the proxy's refusal of a host the page
     navigated to; the caller turns it into a result with ``guarded_result``.
@@ -123,7 +127,7 @@ async def browse[T](
             **launch_options(options.allow_images, proxy.port, chromium_sandbox=chromium_sandbox)
         )
         try:
-            context = await browser.new_context(accept_downloads=True, service_workers="block")
+            context = await browser.new_context(**context_options(options))
             context.set_default_timeout(page_timeout_ms)
             await context.route("**/*", guard.on_route)
             page = await context.new_page()
@@ -192,6 +196,11 @@ def launch_options(allow_images: bool, proxy_port: int, chromium_sandbox: bool) 
         "proxy": {"server": f"http://127.0.0.1:{proxy_port}"},
         "chromium_sandbox": chromium_sandbox,
     }
+
+
+def context_options(options: BrowseOptions) -> dict[str, Any]:
+    """The browser context's keyword arguments: downloads as the run's options say, no service worker."""
+    return {"accept_downloads": options.accept_downloads, "service_workers": "block"}
 
 
 def output(result: FetchResult) -> HelperOutput:

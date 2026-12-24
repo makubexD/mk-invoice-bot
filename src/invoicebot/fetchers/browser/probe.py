@@ -24,8 +24,8 @@ logger = logging.getLogger(__name__)
 
 #: Outcomes a block of a navigated host turns into ``guard_blocked``; a captcha keeps its own (D193).
 BLOCKABLE_OUTCOMES = frozenset({ProbeOutcome.TECHNICAL, ProbeOutcome.BUSY, ProbeOutcome.NO_DOWNLOAD})
-#: The probe never reaches a plain ``http`` host and needs no images (D193).
-_OPTIONS = BrowseOptions(http_hosts=frozenset(), allow_images=False)
+#: The probe never reaches a plain ``http`` host and needs no images; it waits for a download (D193).
+_OPTIONS = BrowseOptions(http_hosts=frozenset(), allow_images=False, accept_downloads=True)
 
 
 def guarded_report(report: ProbeReport, block: GuardReason | None) -> ProbeReport:

@@ -256,6 +256,28 @@ def check_browser_data_masked() -> None:
             shutil.rmtree(fixture, ignore_errors=True)
 
 
+def check_browser_data_masked_no_out_dir() -> None:
+    """With no ``HELPER_OUT_DIR`` the browser prefix leaves nothing of the data root readable or
+    writable: how the link helper runs (D150, D254)."""
+    photos = DATA_ROOT / "photos"
+    photos.mkdir(parents=True)
+    (photos / "x.jpg").write_bytes(b"x")
+    try:
+        script = (
+            "set -e\n"
+            f"if ls {photos}; then exit 1; fi\n"
+            f"if cat {photos}/x.jpg; then exit 1; fi\n"
+            f"if touch {DATA_ROOT}/z; then exit 1; fi\n"
+            f"if mkdir {DATA_ROOT}/d; then exit 1; fi\n"
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            done = _run([*PREFIXES.browser, "sh", "-c", script], _browser_env(tmpdir), SHORT_TIMEOUT_S)
+        if done.returncode != 0:
+            raise CheckFailed(f"sh exited {done.returncode}: {done.stderr.strip()!r}")
+    finally:
+        shutil.rmtree(photos, ignore_errors=True)
+
+
 def check_browser_out_dir_parent() -> None:
     """The browser prefix refuses an out dir with a ``..`` component (D150)."""
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -455,6 +477,7 @@ CHECKS_BY_NAME: dict[str, Callable[[], None]] = {
     "browser-config-hidden-oom": check_browser_config_hidden_oom,
     "browser-tmp-cap": check_browser_tmp_cap,
     "browser-data-masked": check_browser_data_masked,
+    "browser-data-masked-no-out-dir": check_browser_data_masked_no_out_dir,
     "browser-out-dir-parent": check_browser_out_dir_parent,
     "image-umount-refused": check_image_umount_refused,
     "browser-umount-refused": check_browser_umount_refused,

@@ -11,8 +11,10 @@ import pytest_asyncio
 from playwright.async_api import Browser, Page, Request, Route, async_playwright
 
 from invoicebot.config.models import MediaMaxBytes
+from invoicebot.fetchers.browser import link
 from invoicebot.fetchers.browser.link import read_links
 from invoicebot.fetchers.browser.link_protocol import MAX_LINK_CHARS, MAX_LINKS, LinkOutcome, LinkRequest
+from invoicebot.fetchers.browser.session import context_options
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -51,11 +53,12 @@ async def browser() -> AsyncIterator[Browser]:
 
 @pytest_asyncio.fixture(loop_scope="session")
 async def page(browser: Browser) -> AsyncIterator[Page]:
-    """A fresh page, in its own context, with a short timeout."""
-    fresh = await browser.new_page()
+    """A fresh page in a context made from the link helper's own options, with a short timeout."""
+    context = await browser.new_context(**context_options(link._OPTIONS))
+    fresh = await context.new_page()
     fresh.set_default_timeout(3000)
     yield fresh
-    await fresh.close()
+    await context.close()
 
 
 async def _serve(page: Page, pages: dict[str, str | int]) -> list[Request]:
@@ -221,6 +224,24 @@ async def test_an_answer_that_is_no_page_ends_the_read(page: Page, status: int, 
 
     assert report.outcome is outcome
     assert time.monotonic() - started < 1
+
+
+async def test_a_link_that_answers_with_a_download_is_technical(page: Page) -> None:
+    """D254: a link whose answer is a download leaves no page to read: the read ends technical."""
+
+    async def download(route: Route) -> None:
+        await route.fulfill(
+            body=b"%PDF-1.4 synthetic",
+            content_type="application/pdf",
+            headers={"Content-Disposition": 'attachment; filename="doc.pdf"'},
+        )
+
+    await page.context.route(f"{_PORTAL}/**", download)
+
+    report = await read_links(page, _request())
+
+    assert report.outcome is LinkOutcome.TECHNICAL
+    assert report.links == ()
 
 
 async def test_a_page_with_many_links_reports_the_first_twenty(page: Page) -> None:

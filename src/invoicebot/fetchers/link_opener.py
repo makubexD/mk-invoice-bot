@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Sequence
-from pathlib import Path
 from typing import Protocol
 
 from invoicebot.config.models import MediaMaxBytes
@@ -32,8 +31,8 @@ LINK_HELPER_TIMEOUT_S = 40.0
 class LinkOpener(Protocol):
     """Opens a link and reports the links its page shows (D254)."""
 
-    async def open(self, url: str, out_dir: Path) -> LinkReport:
-        """Open ``url`` once; ``out_dir`` is the fetch's folder, the one the helper's sandbox may reach.
+    async def open(self, url: str) -> LinkReport:
+        """Open ``url`` once.
 
         Every link returned is ``https`` on the default port with no user info, on the site
         of ``url``. An expected failure comes back as an outcome, never as an exception.
@@ -55,8 +54,11 @@ class BrowserLinkOpener:
         self._helper_command = helper_command
         self._timeout_s = timeout_s
 
-    async def open(self, url: str, out_dir: Path) -> LinkReport:
-        """Open ``url`` in the helper; a helper that timed out is ``BUSY``, one that failed ``TECHNICAL``."""
+    async def open(self, url: str) -> LinkReport:
+        """Open ``url`` in the helper; a helper that timed out is ``BUSY``, one that failed ``TECHNICAL``.
+
+        The helper only reads links, so its job has no fetch folder to write to.
+        """
         request = LinkRequest(
             url=url,
             max_bytes=self._max_bytes,
@@ -68,7 +70,7 @@ class BrowserLinkOpener:
             payload=request.model_dump_json().encode(),
             timeout_s=self._timeout_s,
             name=LINK_NAME,
-            out_dir=out_dir,
+            out_dir=None,
             model=LinkReport,
         )
         output = await run_browser_job(job)

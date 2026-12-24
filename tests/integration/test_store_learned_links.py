@@ -1,7 +1,8 @@
 """Integration tests for the learned links store (D254)."""
 
+import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 import pytest
@@ -23,6 +24,8 @@ from invoicebot.store.learned_links import (
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 Pool = AsyncConnectionPool[AsyncConnection[Any]]
+#: One store call on the connection it is given.
+Call = Callable[[AsyncConnection[Any]], Awaitable[Any]]
 
 #: From tests/synthetic_rucs.txt; no real RUC may appear here.
 RUC = 20000000001
@@ -63,6 +66,24 @@ A_TOTAL_AS_READ = json.dumps(
 )
 
 
+def _total_as_read(template: str) -> str:
+    """Return ``template`` with its total kept as read where it had a format."""
+    data = json.loads(template)
+    params = [
+        {"name": "total", "literal": "1,234.50", "fmt": None} if param["name"] == "total" else param
+        for param in data["params"]
+    ]
+    return json.dumps({**data, "params": params})
+
+
+#: The token of ``TOKEN_1`` in a receipt whose total is kept as read.
+TOKEN_1_TOTAL_AS_READ = _total_as_read(TOKEN_1)
+#: Another token in a receipt whose total is kept as read.
+TOKEN_2_TOTAL_AS_READ = _total_as_read(TOKEN_2)
+#: Another token under another parameter name.
+TOKEN_OTHER_NAME = _template(BASE, "total_short", codigo="bbb")
+
+
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
 async def clean_links(db_pool: Pool) -> AsyncIterator[None]:
     """Start each test from an empty learned_links table."""
@@ -81,6 +102,14 @@ async def _facts(conn: AsyncConnection[Any]) -> tuple[Any, str, int]:
     """Return the row's template as JSON, its state and its proofs."""
     row = await _row(conn)
     return (None if row.template is None else json.loads(row.template), row.state, row.proofs)
+
+
+async def _last_receipt(conn: AsyncConnection[Any]) -> str | None:
+    """Return the receipt of the row's last proof; the store's row does not carry it."""
+    cur = await conn.execute("SELECT last_receipt FROM learned_links WHERE ruc_emisor = %s", (RUC,))
+    row = await cur.fetchone()
+    assert row is not None
+    return row[0]
 
 
 async def _approved(conn: AsyncConnection[Any]) -> None:
@@ -219,6 +248,62 @@ async def test_a_token_link_is_not_learned_again_when_a_format_differs_too(db_po
     assert facts == (json.loads(TOKEN_1), WORKED, 1)
 
 
+async def _token_row(conn: AsyncConnection[Any], *, approved: bool) -> tuple[str, int, str]:
+    """Save ``TOKEN_1`` as worked or approved; return the row's state, proofs and last receipt."""
+    assert await record_proof(conn, RUC, TOKEN_1, FIRST) is Proof.LEARNED
+    if not approved:
+        return WORKED, 1, FIRST
+    assert await record_proof(conn, RUC, TOKEN_1, SECOND) is Proof.APPROVED
+    return APPROVED, 2, SECOND
+
+
+@pytest.mark.parametrize("approved", [False, True], ids=["worked", "approved"])
+async def test_a_token_link_stays_unsaved_when_another_parameter_is_now_kept_as_read(
+    db_pool: Pool, approved: bool
+) -> None:
+    """D254: another token is never the saved link, also when the receipt's total is kept as read
+    where the saved template has a format: the row stays as it was and the link is reported."""
+    async with db_pool.connection() as conn:
+        state, proofs, last = await _token_row(conn, approved=approved)
+        proof = await record_proof(conn, RUC, TOKEN_2_TOTAL_AS_READ, THIRD)
+        facts = await _facts(conn)
+        last_receipt = await _last_receipt(conn)
+
+    assert proof is Proof.OTHER
+    assert facts == (json.loads(TOKEN_1), state, proofs)
+    assert last_receipt == last
+
+
+@pytest.mark.parametrize("approved", [False, True], ids=["worked", "approved"])
+async def test_the_same_token_with_another_parameter_kept_as_read_starts_again(
+    db_pool: Pool, approved: bool
+) -> None:
+    """D254: with every shared value as read unchanged, a parameter that is now kept as read is
+    other parameters on the same address: the new template is `worked` with one proof."""
+    async with db_pool.connection() as conn:
+        await _token_row(conn, approved=approved)
+        proof = await record_proof(conn, RUC, TOKEN_1_TOTAL_AS_READ, THIRD)
+        facts = await _facts(conn)
+        last_receipt = await _last_receipt(conn)
+
+    assert proof is Proof.LEARNED
+    assert facts == (json.loads(TOKEN_1_TOTAL_AS_READ), WORKED, 1)
+    assert last_receipt == THIRD
+
+
+async def test_another_token_under_another_name_replaces_a_worked_template(db_pool: Pool) -> None:
+    """D254: parameter names are compared first, so a value under another name is another link."""
+    async with db_pool.connection() as conn:
+        await _token_row(conn, approved=False)
+        proof = await record_proof(conn, RUC, TOKEN_OTHER_NAME, SECOND)
+        facts = await _facts(conn)
+        last_receipt = await _last_receipt(conn)
+
+    assert proof is Proof.LEARNED
+    assert facts == (json.loads(TOKEN_OTHER_NAME), WORKED, 1)
+    assert last_receipt == SECOND
+
+
 @pytest.mark.parametrize("template", [TOKEN_2, TOKEN_3], ids=["same formats", "another format too"])
 async def test_an_approved_template_keeps_its_values_as_read(db_pool: Pool, template: str) -> None:
     """D254: one receipt cannot put another value kept as read into an approved template."""
@@ -299,3 +384,134 @@ async def test_reject_twice_changes_nothing_the_second_time(db_pool: Pool) -> No
         changed = await reject(conn, RUC)
 
     assert changed is False
+
+
+#: The test's own row lock, so that removing the store's ``FOR UPDATE`` does not remove this one.
+ROW_LOCK_SQL = "SELECT 1 FROM learned_links WHERE ruc_emisor = %s FOR UPDATE"
+
+
+def _proof(receipt: str) -> Call:
+    return lambda conn: record_proof(conn, RUC, A, receipt)
+
+
+async def _veto(conn: AsyncConnection[Any]) -> bool:
+    return await reject(conn, RUC)
+
+
+async def _row_lock(conn: AsyncConnection[Any]) -> None:
+    await conn.execute(ROW_LOCK_SQL, (RUC,))
+
+
+async def _worked(db_pool: Pool) -> None:
+    """Commit ``A`` as worked, proven by ``FIRST``."""
+    async with db_pool.connection() as conn:
+        assert await record_proof(conn, RUC, A, FIRST) is Proof.LEARNED
+
+
+async def _until_waiting(
+    watch: AsyncConnection[Any], waiting: AsyncConnection[Any], task: asyncio.Task[Any]
+) -> None:
+    """Return once ``waiting`` is blocked by another transaction; a task that ended did not wait."""
+    async with asyncio.timeout(5):
+        while True:
+            assert not task.done()
+            cur = await watch.execute("SELECT cardinality(pg_blocking_pids(%s))", (waiting.info.backend_pid,))
+            row = await cur.fetchone()
+            if row is not None and row[0]:
+                return
+            await asyncio.sleep(0.02)
+
+
+async def _race(
+    db_pool: Pool, first: Call, second: Call, *, then: Call | None = None, commit: bool = True
+) -> tuple[Any, Any, Any]:
+    """Run ``first`` in one transaction, see ``second`` wait for it in another, then end the first.
+
+    ``then`` runs in the first transaction while the second waits. Returns what ``first``,
+    ``then`` and ``second`` returned.
+    """
+    async with db_pool.connection() as one, db_pool.connection() as two:
+        started = await first(one)
+        task = asyncio.create_task(second(two))
+        try:
+            await _until_waiting(one, two, task)
+            after = None if then is None else await then(one)
+            await (one.commit() if commit else one.rollback())
+            async with asyncio.timeout(5):
+                return started, after, await task
+        finally:
+            if not task.done():
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
+async def _stored(db_pool: Pool) -> tuple[Any, str, int, str | None]:
+    """Return the row's template, state, proofs and last receipt, read after both transactions."""
+    async with db_pool.connection() as conn:
+        return (*await _facts(conn), await _last_receipt(conn))
+
+
+async def test_record_proof_two_first_proofs_at_once_approve_the_template(db_pool: Pool) -> None:
+    """D254: the second of two first proofs waits for the first one's insert and is its second receipt."""
+    first, _, second = await _race(db_pool, _proof(FIRST), _proof(SECOND))
+
+    assert (first, second) == (Proof.LEARNED, Proof.APPROVED)
+    assert await _stored(db_pool) == (json.loads(A), APPROVED, 2, SECOND)
+
+
+async def test_record_proof_after_a_first_proof_rolled_back_is_the_first(db_pool: Pool) -> None:
+    """D254: a first proof that is rolled back counts for nothing: the waiting one saves the row."""
+    first, _, second = await _race(db_pool, _proof(FIRST), _proof(SECOND), commit=False)
+
+    assert (first, second) == (Proof.LEARNED, Proof.LEARNED)
+    assert await _stored(db_pool) == (json.loads(A), WORKED, 1, SECOND)
+
+
+async def test_record_proof_waiting_for_an_approval_is_counted_after_it(db_pool: Pool) -> None:
+    """D254: a third receipt that waits for the approving one tells nothing and loses no proof."""
+    await _worked(db_pool)
+
+    first, _, second = await _race(db_pool, _proof(SECOND), _proof(THIRD))
+
+    assert (first, second) == (Proof.APPROVED, Proof.NONE)
+    assert await _stored(db_pool) == (json.loads(A), APPROVED, 3, THIRD)
+
+
+async def test_record_proof_waiting_for_a_veto_changes_nothing(db_pool: Pool) -> None:
+    """D254: a proof that waits for the owner's veto finds the veto and leaves the row alone."""
+    await _worked(db_pool)
+
+    first, _, second = await _race(db_pool, _veto, _proof(SECOND))
+
+    assert (first, second) == (True, Proof.NONE)
+    assert await _stored(db_pool) == (json.loads(A), REJECTED, 1, FIRST)
+
+
+async def test_reject_waiting_for_a_proof_vetoes_the_approved_template(db_pool: Pool) -> None:
+    """D254: a veto that waits for an approving proof is set after it: the veto wins."""
+    await _worked(db_pool)
+
+    first, _, second = await _race(db_pool, _proof(SECOND), _veto)
+
+    assert (first, second) == (Proof.APPROVED, True)
+    assert await _stored(db_pool) == (json.loads(A), REJECTED, 2, SECOND)
+
+
+async def test_record_proof_waiting_for_a_veto_with_no_row_saves_no_template(db_pool: Pool) -> None:
+    """D254: a first proof that waits for a veto's new row finds the veto: nothing is learned."""
+    first, _, second = await _race(db_pool, _veto, _proof(FIRST))
+
+    assert (first, second) == (True, Proof.NONE)
+    template, state, _, last_receipt = await _stored(db_pool)
+    assert (template, state, last_receipt) == (None, REJECTED, None)
+
+
+async def test_record_proof_waiting_for_the_row_lock_reads_the_row_after_it(db_pool: Pool) -> None:
+    """D254: a proof reads the row under its lock: one that waited for an approval sees it, so it
+    neither approves a second time nor loses the other receipt's proof."""
+    await _worked(db_pool)
+
+    _, approving, waiting = await _race(db_pool, _row_lock, _proof(THIRD), then=_proof(SECOND))
+
+    assert (approving, waiting) == (Proof.APPROVED, Proof.NONE)
+    assert await _stored(db_pool) == (json.loads(A), APPROVED, 3, THIRD)

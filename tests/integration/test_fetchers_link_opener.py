@@ -25,6 +25,7 @@ MEDIA_MAX_BYTES = MediaMaxBytes(image=10**7, pdf=10**7, xml=2 * 10**6, zip=2 * 1
 #: A fake link helper: it reads the request and prints the report line its mode names.
 HELPER_SCRIPT = """\
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -39,6 +40,9 @@ elif MODE == "garbage":
 elif MODE == "record":
     Path(sys.argv[2]).write_text(json.dumps(request), encoding="utf-8")
     print(json.dumps({"outcome": "nothing"}))
+elif MODE == "has_out_env":
+    Path(sys.argv[2]).write_text(str("HELPER_OUT_DIR" in os.environ), encoding="utf-8")
+    print(json.dumps({"outcome": "nothing"}))
 else:
     print(json.dumps({"outcome": MODE, "links": sys.argv[2:]}))
 """
@@ -51,7 +55,7 @@ async def _open(tmp_path: Path, mode: str, *args: str, timeout_s: float = TIMEOU
     opener = BrowserLinkOpener(
         MEDIA_MAX_BYTES, helper_command=(sys.executable, str(script), mode, *args), timeout_s=timeout_s
     )
-    return await opener.open(URL, tmp_path / "out")
+    return await opener.open(URL)
 
 
 def _recorded(path: Path) -> dict[str, Any]:
@@ -92,6 +96,14 @@ async def test_open_helper_outliving_its_timeout_is_busy(tmp_path: Path) -> None
 async def test_open_output_that_is_no_report_is_technical(tmp_path: Path) -> None:
     """D254, R-9.2: output that is not a report gives technical."""
     assert (await _open(tmp_path, "garbage")).outcome is LinkOutcome.TECHNICAL
+
+
+async def test_open_starts_the_helper_without_a_fetch_folder(tmp_path: Path) -> None:
+    """D254, R-9.2, D150: the helper's env has no HELPER_OUT_DIR, so its sandbox leaves no folder writable."""
+    record = tmp_path / "has_helper_out_dir.txt"
+    report = await _open(tmp_path, "has_out_env", str(record))
+    assert report.outcome is LinkOutcome.NOTHING
+    assert record.read_text(encoding="utf-8") == "False"
 
 
 async def test_open_sends_the_url_and_both_waits(tmp_path: Path) -> None:
