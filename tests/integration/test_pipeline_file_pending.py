@@ -27,9 +27,8 @@ from invoicebot.pipeline.extract import ROUTE_STEP
 from invoicebot.pipeline.file_pending import make_file_pending_handler
 from invoicebot.pipeline.flow_docs import FlowResolver, as_configured
 from invoicebot.pipeline.questions import XML_BUYER_KEY, XML_SEEN_KEY
-from invoicebot.pipeline.resume import retry_documents
 from invoicebot.pipeline.route import make_route_handler
-from invoicebot.pipeline.steps import DELIVER_STEP, FETCH_STEP, FILE_PENDING_STEP
+from invoicebot.pipeline.steps import DELIVER_STEP, FILE_PENDING_STEP
 from invoicebot.pipeline.validate import VALIDATE_STEP, make_validate_handler
 from invoicebot.queue.jobs import Job
 from invoicebot.routing.router import compile_rules
@@ -825,18 +824,3 @@ async def test_failed_invoice_with_a_pending_row_is_not_reported(
     await world.run(invoice_id)
 
     assert await _rule_notices(world, "BR-D31") == []
-
-
-async def test_reprocessing_a_failed_invoice_queues_the_row_check(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
-) -> None:
-    """BR-D30, BR-D31: a retry that skips validate still settles the early row."""
-    world = _world(db_pool, tmp_path)
-    invoice_id, _ = await _invoice(world)
-    await world.run(invoice_id)
-    async with db_pool.connection() as conn, conn.transaction():
-        await set_state(conn, invoice_id, FAILED, rule_id="BR-S03")
-
-        assert await retry_documents(conn, invoice_id, FAILED)
-
-    assert await _queued(world, invoice_id) == [FILE_PENDING_STEP, FETCH_STEP]

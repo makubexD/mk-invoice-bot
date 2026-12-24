@@ -6,7 +6,6 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from invoicebot.pipeline.orphan_row import queue_row_check
 from invoicebot.pipeline.deliver import DELIVER_STEP
 from invoicebot.pipeline.fetch import FETCH_STEP
 from invoicebot.pipeline.fetch_key import retry_key_fetch
@@ -38,9 +37,6 @@ async def retry_documents(conn: AsyncConnection[Any], invoice_id: int, state: st
         return False
     await set_state(conn, invoice_id, FETCHING_DOCS, expected=state)
     await start_fetch_round(conn, invoice_id)
-    # A failed route or validate never settled an edited early row (BR-D30, BR-D31).
-    if state == FAILED:
-        await queue_row_check(conn, invoice_id)
     await enqueue(conn, invoice_id, FETCH_STEP)
     return True
 
