@@ -29,9 +29,9 @@ Decision D253 (step 1), the owner asked for the plain link and the details below
 3. `@` is percent-encoded too (`%40`). A link written `https://known.pe@other.pe/` would open `other.pe` while
    showing `known.pe` first; a browser refuses `https://known.pe%40other.pe/`. In a path or a query `%40` means
    the same as `@`. So a name part cannot disguise the host.
-4. A second `://` inside the link is written `%3A//`, as today's `[:]//` did, so the word holds one link and no
-   chat app can link an inner `https://` or `tg://` on its own. A browser still opens the first host, and in a
-   query `%3A` means the same as `:`.
+4. A second `://` inside the link is written `%3A//`, as today's `[:]//` did, so no second `://` stays live: an
+   inner `https://` or `tg://` cannot be linked on its own. A browser still opens the first host, and in a query
+   `%3A` means the same as `:`.
 5. Telegram never builds a preview: every text message of the outbox goes out with
    `link_preview_options: {"is_disabled": true}`. This is meant for every text: the ones that carry a raw link
    today (BR-F14 and the other portal texts in `rules/messages_es.py`, and texts of the partner, exports and
@@ -46,7 +46,9 @@ Known limits, accepted:
 - A link over 300 characters is cut, so it opens the wrong page; the `…` shows it was cut. 300 is also the longest
   link that can be taught (`MAX_TAUGHT_URL_CHARS`).
 - A link with a name and password does not open as written (point 3). Receipt QRs do not carry one. A chat app
-  might still link only the part before `%40`.
+  might still link only one side of `%40`.
+- A bare domain inside the link (`https://a.pe/,other.pe`) is left as read; today's `[.]` broke it. It has no
+  `://` of its own and sits inside the one word.
 - The encoding cannot make a host honest: `known.pe.other.pe`, a look-alike or punycode host, and a host with
   `%2e` or another encoded character in it open what a browser makes of them. The admin reads the host before
   trusting the page, as with any link.
