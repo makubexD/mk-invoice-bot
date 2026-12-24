@@ -185,6 +185,7 @@ from invoicebot.pipeline.failed import notify_dead
 from invoicebot.pipeline.fetch import FETCH_STEP, PORTAL_FETCHER, FetchOptions, Schedule, make_fetch_handler
 from invoicebot.pipeline.fetch_key import KeyFetchSetup, KeyRetry, make_fetch_key_handler
 from invoicebot.pipeline.fetch_progress import make_fetch_progress_handler
+from invoicebot.pipeline.file_pending import make_file_pending_handler
 from invoicebot.pipeline.folder_status import make_folder_status_handler
 from invoicebot.pipeline.gaps import GapContext, daily_digest, issue_opened, writes_today
 from invoicebot.pipeline.handlers import EXTRACT_STEP, make_download_handler
@@ -212,6 +213,7 @@ from invoicebot.pipeline.steps import (
     CAPTCHA_TIMEOUT_STEP,
     FETCH_KEY_STEP,
     FETCH_PROGRESS_STEP,
+    FILE_PENDING_STEP,
     FOLDER_STATUS_STEP,
     PORTAL_CHECK_STEP,
     PORTAL_PROBE_STEP,
@@ -1564,11 +1566,12 @@ def _deliver_registry(
     status and resends stay registered as before, only when a OneDrive sink exists.
     """
     by_kind: dict[str, Handler] = {}
+    handlers: dict[str, Handler] = {}
     google = _google_deliver_handler(cfg, http, pool, tokens, data_dir)
     if google is not None:
-        by_kind[GOOGLE_DRIVE_KIND] = google
-        by_kind[GOOGLE_SHEETS_KIND] = google
-    handlers: dict[str, Handler] = {}
+        deliver_google, handlers[FILE_PENDING_STEP] = google
+        by_kind[GOOGLE_DRIVE_KIND] = deliver_google
+        by_kind[GOOGLE_SHEETS_KIND] = deliver_google
     if deliver is not None:
         by_kind[ONEDRIVE_FOLDER_KIND] = deliver.deliver
         handlers[FOLDER_STATUS_STEP] = deliver.folder_status
@@ -1737,8 +1740,10 @@ def _google_deliver_handler(
     pool: Pool,
     tokens: Mapping[str, GoogleTokens],
     data_dir: Path,
-) -> Handler | None:
-    """Build the Google flows' deliver handler, or None when no flow has a Google sink (R-6.1, D129, D144).
+) -> tuple[Handler, Handler] | None:
+    """Build the Google flows' deliver and file_pending handlers, or None with no Google sink.
+
+    Both run on one context (R-6.1, D129, D144, D251).
 
     Each sink calls Google with its own account's token provider. A Google sink without
     ``google`` config is a configuration mistake, so it fails at startup rather than on
@@ -1763,9 +1768,8 @@ def _google_deliver_handler(
         )
         for account in tokens
     }
-    return make_google_deliver_handler(
-        GoogleDeliverContext(pool, cfg, drives, sheets, cfg.profiles, data_dir)
-    )
+    context = GoogleDeliverContext(pool, cfg, drives, sheets, cfg.profiles, data_dir)
+    return make_google_deliver_handler(context), make_file_pending_handler(context, effective_flow)
 
 
 def _deliverers_by_flow(cfg: Config, by_kind: Mapping[str, Handler]) -> dict[str, Handler]:

@@ -62,7 +62,13 @@ from invoicebot.kernel.registry import TaskDegraded
 from invoicebot.kernel.wiring import ErpWiring
 from invoicebot.ops.daily import DailyTask
 from invoicebot.ops.padron_refresh import PadronRefreshError
-from invoicebot.pipeline.steps import DELIVER_STEP, PORTAL_CHECK_STEP, PORTAL_PROBE_STEP, SUNAT_RECHECK_STEP
+from invoicebot.pipeline.steps import (
+    DELIVER_STEP,
+    FILE_PENDING_STEP,
+    PORTAL_CHECK_STEP,
+    PORTAL_PROBE_STEP,
+    SUNAT_RECHECK_STEP,
+)
 from invoicebot.pipeline.sunat_recheck import skip_recheck
 from invoicebot.pipeline.validate import VALIDATE_STEP
 from invoicebot.runtime_config import ConfigRejected
@@ -519,12 +525,13 @@ def test_config_without_google_builds_no_google_clients(tmp_path: Path) -> None:
 
 
 def test_sheets_only_google_flow_gets_a_deliverer(tmp_path: Path) -> None:
-    """D144: a flow with only a google_sheets sink gets the Google deliver dispatcher."""
+    """D144, D251: a flow with only a google_sheets sink gets the deliver dispatcher and file_pending."""
     cfg = _sheets_only(tmp_path)
 
     handlers = _deliver_registry(cfg, None, cast(Any, None), cast(Any, None), {}, tmp_path)
 
     assert DELIVER_STEP in handlers
+    assert FILE_PENDING_STEP in handlers
 
 
 def test_config_without_google_sinks_builds_no_google_handler(tmp_path: Path) -> None:
@@ -534,6 +541,15 @@ def test_config_without_google_sinks_builds_no_google_handler(tmp_path: Path) ->
     handler = _google_deliver_handler(cfg, cast(Any, None), cast(Any, None), {}, tmp_path)
 
     assert handler is None
+
+
+def test_config_without_google_sinks_registers_no_file_pending(tmp_path: Path) -> None:
+    """D251: with no Google deliverer there is no early filing step."""
+    cfg = _without_google_sinks(tmp_path)
+
+    handlers = _deliver_registry(cfg, None, cast(Any, None), cast(Any, None), {}, tmp_path)
+
+    assert FILE_PENDING_STEP not in handlers
 
 
 def test_config_with_google_and_no_secret_fails_startup(tmp_path: Path) -> None:
