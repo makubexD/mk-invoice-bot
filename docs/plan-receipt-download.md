@@ -8,5 +8,8 @@ for a set of real kept photos and this one does not.
 | 1     | Perunio runs only after SUNAT code 1; flow A gets `perunio`; the owner hears of an unknown QR link | A SUNAT-confirmed receipt from a new issuer gets its file without the sender            |
 | 2     | R-5.9: a flow A receipt SUNAT confirmed is filed at once as "PDF pendiente"                        | The row exists before the PDF, and a PDF that arrives later is attached to the same row |
 
+Phase 1 is built (`docs/plan-receipt-download-1.md`, 2026-12-23, D250, BR-F31). Its "After merge" host steps, `perunio`
+in the live flow A among them, wait for the owner's GO, so row 1's "done when" is not proven yet.
+
 Phase 2 is large: today a sender's upload is accepted only in `MANUAL_REQUIRED`, the fetch job stops outside
 `FETCHING_DOCS`, and delivery deletes the local files. It gets `docs/plan-receipt-download-2.md` when it starts.
