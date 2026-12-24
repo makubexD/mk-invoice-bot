@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Literal, Protocol
 
 if TYPE_CHECKING:
     from invoicebot.fetchers.browser.protocol import CaptchaChallenge
+    from invoicebot.fetchers.link_template import FollowedLink
 
 #: A UTF-8 BOM may precede the first byte of a document.
 UTF8_BOM = b"\xef\xbb\xbf"
@@ -92,6 +93,8 @@ class FetchResult:
     portal_key: str | None
     #: The captcha the sender must answer; set only with ``CAPTCHA_ASKED`` (D209).
     challenge: CaptchaChallenge | None = None
+    #: Set by ``qr_link`` when the files came from a link on the host of the receipt's own QR link (D254).
+    link: FollowedLink | None = None
 
     @property
     def ok(self) -> bool:
