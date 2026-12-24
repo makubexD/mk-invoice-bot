@@ -70,14 +70,19 @@ the App's bot opens an issue with the label. One script validates the body and a
 | `merge`     | the file's own template                                                                          | as above                                          |
 | `in_doubt`  | another template                                                                                 | pull request left open, `needs-owner`, both shown |
 
+An approved issue over a file that does not validate says in its comment "check the file's history for a veto before
+merging": that file may have been one.
+
 The other script runs the verdict with `git` and `gh`. It keeps at most one open pull request per issuer, the latest
-change: an issue older than a waiting pull request of its issuer is `stale`, and a pull request that merges or opens
-closes the issuer's older ones with their issues. A veto closes them all.
+change. Changes are ordered by `changed_at`, then by issue number. An issue earlier than a waiting pull request of
+its issuer is `stale`, and a pull request that merges or opens closes the issuer's earlier ones with their issues. A
+veto closes them all. Two runs at once are covered by looking again after the pull request is created (step 12).
 
 **Rebuild.** `invoicebot learned-links-load <dir>`, after the nightly dump (R-9.11) is restored. It inserts the
 issuers the dump lacks, applies every file's veto (the veto is the owner's own answer and the database never lifts
-one), and leaves any other existing row as it is, naming it when its file differs. Such a row heals by itself: a link
-that no longer works is learned again from the next receipt (D254).
+one), and leaves any other existing row as it is, naming it when its file differs. A named row whose query or format
+changed is learned again from the next receipt (D254). One on another base, or with another value kept as read, is
+not (D254 leaves an approved link alone there): delete that row and run the command again to take the file's link.
 
 ## Known limits
 
@@ -87,31 +92,36 @@ that no longer works is learned again from the next receipt (D254).
 - Proofs and last receipt that grow on an approved link are not filed: the file keeps those of the last change.
 - An approved link that starts again as `worked` with another query keeps its old file until the new one is
   approved, which then waits as `needs-owner`.
-- Rows approved before the deploy, or while GitHub is off, have no file until they change.
+- Rows approved before the deploy, or while GitHub is off, have no file until they change. A veto never changes
+  again, so one pressed in that time is never filed: write its `rejected` file by hand, by pull request (the deploy
+  guide shows it).
+- A link whose file would pass the size limit (60,000 characters) is not filed.
 - A link whose value is written in two ways from one receipt to the next (a short total: `118.5`, then `118.25`)
   changes format each time: a `needs-owner` pull request, closed by itself when the first form comes back.
 - A link with an explicit `:443` in its base is followed (`qr_url.py`) and not filed.
 - GitHub's answer 4xx other than 401 and 403 (422, 429) marks the outbox row `dead`: that change is not filed, and
-  nothing sends it again before the link's next change. There is no resend command (open question in step 1).
+  nothing sends it again before the link's next change. For a veto there is none: file it by hand as above. There
+  is no resend command (open question in step 1).
 - Learned link issues share the daily write budget (20) with the gap issues and can delay them by a day.
-- Two changes of one issuer written in the same instant by two receipts can carry `changed_at` in the other order;
-  the later one is then closed as `stale` and the file waits for the next change.
+- `changed_at` is the start of the row's transaction, not the write. Two changes of one issuer whose transactions
+  overlap can carry it in the other order; the later one is then closed as `stale` and the file waits for the next
+  change. A veto is not affected: it merges whatever its time.
 - A workflow run that fails leaves the issue open: re-run the job from the Actions tab.
 
 ## Threats
 
-| Threat                                             | Control                                                                                                                                                                                           |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A hostile QR link inside a learned template        | The file is data and nothing runs it. Both validators require a plain https host and path. A restored link is filled and fetched only through `qr_link`'s own checks (R-5.10).                    |
-| A token or a person's data in a value kept as read | Only approved links are filed: their kept values were equal on two receipts, so they are the issuer's constants or this company's own data. A natural person's RUC is refused by both sides.      |
-| A forged issue by another account with repo access | The workflow runs only for the App's bot login (repo variable; unset means no run) and only on `opened`, so a later edit changes nothing. An account with write access could commit anyway.       |
-| Script injection through the issue                 | The body reaches Python through `env`; no `run:` block holds `${{`; no shell runs its text (argument lists only); the title is not read; branch, commit and titles are built from checked digits. |
-| A file that overwrites another issuer's            | The path is built from a checked 11-digit RUC equal to the marker's; the load command requires the file name to be that RUC.                                                                      |
-| The merged commit is not the judged one            | `gh pr merge --match-head-commit` with the commit the script made.                                                                                                                                |
-| A veto undone by a late issue or by a rebuild      | Over a vetoed file every other issue is `stale`; the load applies a file's veto over any row.                                                                                                     |
-| A flood of issues                                  | Only an approval, an approved link's change or a veto queues one, an approval needs two receipts SUNAT knows, the daily write budget caps them, and a run has a time limit.                       |
-| A stale or repeated message                        | `stale` and `unchanged`, ordered by `changed_at`.                                                                                                                                                 |
-| A compromised bot                                  | At most it gets validated JSON merged under `learned_links/` of the ops repo. It can already change the database those files copy.                                                                |
+| Threat                                             | Control                                                                                                                                                                                                              |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A hostile QR link inside a learned template        | The file is data and nothing runs it. Both validators require a plain https host and path. A restored link is filled and fetched only through `qr_link`'s own checks (R-5.10).                                       |
+| A token or a person's data in a value kept as read | Only approved links are filed: their kept values were equal on two receipts, so they are the issuer's constants or this company's own data. A natural person's RUC is refused by both sides.                         |
+| A forged issue by another account with repo access | The workflow runs only for the App's bot login (repo variable; unset means no run) and only on `opened`, so a later edit changes nothing. An account with write access could commit anyway.                          |
+| Script injection through the issue                 | The body reaches Python through `env`; no `run:` block holds `${{`; no shell runs its text (argument lists only); the title is not read; branch, commit and titles are built from checked digits.                    |
+| A file that overwrites another issuer's            | The path is built from a checked 11-digit RUC equal to the marker's; the load command requires the file name to be that RUC.                                                                                         |
+| The merged commit is not the judged one            | `gh pr merge --match-head-commit` with the commit the script made.                                                                                                                                                   |
+| A veto undone by a late issue or by a rebuild      | Over a vetoed file every other issue is `stale`; the load applies a file's veto over any row. Two gaps, both in Known limits and the guide: a veto that was never filed, and a vetoed file that no longer validates. |
+| A flood of issues                                  | Only an approval, an approved link's change or a veto queues one, an approval needs two receipts SUNAT knows, the daily write budget caps them, and a run has a time limit.                                          |
+| A stale or repeated message                        | `stale` and `unchanged`, ordered by `changed_at`.                                                                                                                                                                    |
+| A compromised bot                                  | At most it gets validated JSON merged under `learned_links/` of the ops repo. It can already change the database those files copy.                                                                                   |
 
 After a wipe the files are trusted: whoever can write to the ops repo decides what is restored. A new issuer's first
 file merges with no doubt; that is D254's own open question (two crafted receipts approve a link), not a new one.
@@ -132,7 +142,8 @@ Files: `specs/05-open-questions.md`, `specs/02-requirements.md`, `specs/03-desig
 - `02-requirements.md`, after R-5.10: **R-5.11 (S)** WHEN a learned link is approved, an approved link's template
   changes, or the owner vetoes an issuer's links, THE SYSTEM SHALL queue, in the same transaction, an issue in the
   ops repo holding the link's file (format, RUC, state, proofs, last receipt, time of the change, template), unless
-  it holds a natural person's RUC. The database is the home; `invoicebot learned-links-load` restores missing rows
+  GitHub is off or the file's rules refuse it (a natural person's RUC, a port in the base, over the size limit). The
+  database is the home; `invoicebot learned-links-load` restores missing rows
   and every veto from the files. This issue is not a gap issue, so R-11.12's list of fields does not apply: it
   carries the query values kept as read and the receipt number.
 - `03-design.md` §13: one bullet "Learned link files (D255)" naming `github/learned_link_file.py`, the op
@@ -192,7 +203,8 @@ Cases (RUC `20000000001`, base `https://portal.example.pe/doc`):
 - `last_receipt` ending in `"\n"`: raises.
 - base with `user@`, with `:8443`, with a backslash: raise.
 - a template without the serie, or without the number: raises.
-- 20 literal parameters of 300 characters `"\U0001F600"`: raises (over `MAX_FILE_CHARS`).
+- a `serie`, a `numero` and 18 literal parameters of 300 characters `"\U0001F600"` (64,800 characters once
+  escaped): raises, and the same with 10 such literals does not.
 - `parse_file` of a duplicate key, of `NaN`, of `"[" * 50000`, of a text over `MAX_FILE_CHARS`, of a literal written
   `"\ud800"`: None.
 
@@ -237,8 +249,8 @@ Cases:
 
 - `get` after two proofs returns the second receipt and the database's time of that proof; after a veto with nothing
   learned it returns None for the receipt.
-- `restore` into no row: True, and `get` returns a row equal to the one given (`approved`; then `rejected` with no
-  template, proofs 0).
+- `restore` into no row: True, and `get` returns the row given (`approved`; then `rejected` with no template,
+  proofs 0). The template is compared as parsed JSON: the database gives its text back with other spacing.
 - `restore` over an existing row: False, the row unchanged.
 - a restored `approved` row, then `record_proof` with another receipt and the same template: `NONE`, one more proof.
 - a restored `rejected` row, then `record_proof`: `NONE`.
@@ -322,15 +334,18 @@ Files: `src/invoicebot/learned_links_load.py` (new), `tests/integration/test_lea
   `asyncio.to_thread`, then, in one transaction, for every row: `restore`; when it did not insert, `get` the kept
   row and
   - the file is `rejected` and the row is not: `learned_links.reject` (the veto is applied);
-  - else the row's state or template is not the file's: the RUC is named;
-  - else it was already there.
+  - else the states differ, or both are `approved` and the templates differ as parsed `LinkTemplate`s (never as
+    text): the RUC is named;
+  - else it was already there. A vetoed row's leftover template is not compared: the file of a veto has none.
 - It shows `loaded: N`, `already there: M`, `vetoed from its file: V`, `invalid: K` followed by the file names, and,
   when there is one, `kept, not as in its file:` and those RUCs. A folder with no `*.json` shows
   `no learned link files in the folder`. Returns 1 for that and for any invalid file, else 0.
 
 Cases:
 
-- two files into an empty table: `loaded: 2`, both rows equal to the files (`updated_at` included), 0.
+- two files into an empty table: `loaded: 2`, both rows as the files say (`updated_at` included, templates compared
+  as parsed), 0.
+- a `rejected` file over a `rejected` row that still holds a template: `already there: 1`, nothing named.
 - one issuer already there with another template: the row unchanged, `loaded: 1`, `already there: 0`, the RUC named
   under `kept, not as in its file:`, 0.
 - a second run of the same folder: `loaded: 0`, `already there: 2`, nothing named.
@@ -370,8 +385,8 @@ Files: `deploy/ops-repo/scripts/learned_link_pr.py` (new), `tests/unit/test_lear
 `.github/workflows/ci.yml`.
 
 Standard library only: it cannot import the bot. Its one job: read an issue body and decide; it runs nothing. The
-test loads it by path as `tests/unit/test_check_fixtures.py` does, and also sets `sys.modules[spec.name] = module`
-before `exec_module` (a dataclass in a module loaded by path needs it). In `ci.yml` add `deploy/ops-repo` to the two
+test loads it by path as `tests/unit/test_check_fixtures.py` does, under the name `learned_link_pr`, and also sets
+`sys.modules[spec.name] = module` before `exec_module` (a dataclass in a module loaded by path needs it). In `ci.yml` add `deploy/ops-repo` to the two
 `ruff` commands. `mypy` does not check this folder (it is outside `src`); annotate every signature all the same.
 
 - Constants, the bot's limits again: `FORMAT_VERSION`, `STATES`, `FORMATS` (the 13 `LinkFormat` values),
@@ -393,8 +408,9 @@ before `exec_module` (a dataclass in a module loaded by path needs it). In `ci.y
   new file) and `comment`; the last five are None for `invalid`. The order is the Design table's, top to bottom.
   "The file already says this" is `existing == text`; "the file's own template" is equal `template` values.
 - Comments are fixed sentences; the veto's `stale` says "the veto stands". `in_doubt` adds two `json` blocks, "in
-  the file" and "in this issue", of the two `template` values, and the two `changed_at` (a file that does not
-  validate is named, not copied). `invalid` copies nothing from the issue.
+  the file" and "in this issue", of the two `template` values, and the two `changed_at`. A file that does not
+  validate is named, not copied, and the comment says "check the file's history for a veto before merging".
+  `invalid` copies nothing from the issue.
 
 Cases (file `approved`, 2 proofs, `changed_at` T1; T0 < T1 < T2):
 
@@ -406,7 +422,8 @@ Cases (file `approved`, 2 proofs, `changed_at` T1; T0 < T1 < T2):
 - `rejected` at T2 and at T0 over the `approved` file: `merge`, `template` null.
 - `approved` at T2 over a `rejected` file: `stale`, and the comment says the veto stands.
 - `rejected` at T2 over a `rejected` file of T1: `merge`.
-- an existing file that is not JSON, `approved` in the issue: `in_doubt`; `rejected` in the issue: `merge`.
+- an existing file that is not JSON, `approved` in the issue: `in_doubt`, and the comment tells to check the
+  history for a veto; `rejected` in the issue: `merge`.
 - body with no block, two blocks, no marker, a marker of another RUC, over the size limit, a bad file, state
   `worked`: `invalid`, `text` None, and the comment holds nothing of the body.
 - a CRLF body: read as its LF form.
@@ -431,8 +448,8 @@ case asserts both. Where they disagree, fix the validator, not the table.
   `rejected` with one; base `http`, with a query, a fragment, user info, a port, a backslash, a non-ASCII
   character, 301 characters; no serie; no number; a parameter with both, with neither, without the `literal` key,
   with an unknown `fmt`; 21 parameters; a name of 81 characters; a literal of 301; a control character in a
-  literal; a literal written `"\ud800"`; 20 literals of 300 `\U0001F600`; `NaN`; a text over `MAX_FILE_CHARS`;
-  `"[" * 50000`.
+  literal; a literal written `"\ud800"`; a `serie`, a `numero` and 18 literals of 300 `\U0001F600` (the same with
+  10 literals is in the accepted list); `NaN`; a text over `MAX_FILE_CHARS`; `"[" * 50000`.
 
 And:
 
@@ -449,37 +466,52 @@ Files: `deploy/ops-repo/scripts/learned_link_run.py` (new), `tests/unit/test_lea
 
 Standard library only. Its one job: carry out a verdict with `git` and `gh`. Python and not a shell block: every
 command is an argument list, and the tests see each one. It imports `learned_link_pr` from its own folder (the
-workflow runs it as a file, so that folder is on the path).
+workflow runs it as a file, so that folder is on the path; the test loads `learned_link_pr` first, as step 10 does,
+so the import finds it in `sys.modules`). It prints nothing: what happened is in the comments it leaves.
 
 - Constants: `MERGE_TRIES = 3`, `RETRY_WAIT_S = 10`, `OWNER_LABEL = "needs-owner"`, `INVALID_LABEL = "invalid"`,
   `GIT_AUTHOR = ("github-actions[bot]", "41898282+github-actions[bot]@users.noreply.github.com")` (a runner has no
   git identity, so every commit passes both as `-c user.name=` and `-c user.email=`).
 - `Run = Callable[[list[str]], subprocess.CompletedProcess[str]]`: never a shell, output captured, no exception on
-  a non-zero exit.
+  a non-zero exit. `main` passes a wrapper of `subprocess.run`: the file's one `# noqa: S603`, with its reason on the
+  line (argument lists of fixed words and checked digits).
 - `branch_of(decision, issue) -> str`: `learned-link/<ruc>/<the 20 digits of changed_at>-<issue>`.
-- `handle(body: str, issue: int, repo: Path, run: Run, sleep: Callable[[float], None]) -> int`. Up to
-  `MERGE_TRIES` times:
-  1. `invalid` (known before any `git`): comment on the issue, add `INVALID_LABEL`; return 0.
-  2. `git fetch origin main`, `git checkout -B <branch> origin/main`, read `learned_links/<ruc>.json` if it is
-     there, `decide`.
-  3. `merge` or `in_doubt`, and not a veto: list the open pull requests
-     (`gh pr list --state open --limit 200 --json number,headRefName`) and keep those whose branch fullmatches
-     `learned-link/<this ruc>/[0-9]{20}-[0-9]+`, this issue's own aside. One with later digits: the verdict becomes
-     `stale` with the comment "a later change of this issuer waits in a pull request".
-  4. `unchanged` or `stale`: close this issue's own pull request if an earlier try opened one (`--delete-branch`),
-     comment, close the issue; return 0.
-  5. `merge` or `in_doubt`: write the file, `git add learned_links/<ruc>.json`, commit with the title
-     `learned link <ruc>: <state>`, `git push --force origin HEAD:refs/heads/<branch>`, keep `git rev-parse HEAD`,
-     and create the pull request unless one is open for the branch (base `main`, body `Closes #<issue>`).
+- `issuer_pulls(run, ruc) -> list[Pull] | None`: `gh pr list --state open --limit 200 --json number,headRefName`,
+  kept when the branch fullmatches `learned-link/<ruc>/([0-9]{20})-([0-9]+)`. A `Pull` (frozen dataclass) is the
+  number, the branch, the issue ending the branch and `order = (digits, issue as int)`. This issue's own pull
+  request is left out. None when the command fails.
+- `handle(body: str, issue: int, repo: Path, run: Run, sleep: Callable[[float], None]) -> int`. An `invalid` body
+  is known before any `git`: comment on the issue, add `INVALID_LABEL`, return 0. Otherwise up to `MERGE_TRIES`
+  tries. A try that fails calls `sleep(RETRY_WAIT_S)` and the next one starts at point 1. A command that exits
+  non-zero fails the try at once, before any merge, unless the point says it is ignored. "Earlier" and "later"
+  compare `order` with this issue's `(digits, issue)`.
+  1. `git fetch origin main`, keep `git rev-parse origin/main`, `git checkout -B <branch> origin/main`, read
+     `learned_links/<ruc>.json` if it is there, `decide`.
+  2. `unchanged` or `stale`: settle (below).
+  3. Not a veto: `issuer_pulls`. A later one: settle, with the comment "a later change of this issuer waits in a
+     pull request".
+  4. Write the file, `git add learned_links/<ruc>.json`, commit with the title `learned link <ruc>: <state>`,
+     `git push --force origin HEAD:refs/heads/<branch>`, keep `git rev-parse HEAD`, and create the pull request
+     unless one is open for the branch (base `main`, body `Closes #<issue>`).
+  5. Not a veto, look again, since two runs at once can both pass point 3: `issuer_pulls`; a later one: settle with
+     that comment. For `in_doubt` also `git fetch origin main` and
+     `git diff --quiet <the commit kept in point 1> origin/main -- learned_links/<ruc>.json`: anything but 0 (the
+     file changed meanwhile) fails the try.
   6. `in_doubt`: add `OWNER_LABEL` to the pull request (every time, also when an earlier try created it), comment
-     on it and on the issue, close the issuer's other pull requests of point 3 and their issues (the number ending
-     the branch name) with "superseded by #<issue>"; return 0.
-  7. `merge`: `gh pr merge <branch> --squash --delete-branch --match-head-commit <that commit>`. On success:
-     comment, close the issue, close the issuer's other pull requests and their issues as in point 6 (for a veto:
-     all of them); return 0. On failure: `sleep(RETRY_WAIT_S)` and start again at point 2.
-     After the last failure: add `OWNER_LABEL` to the pull request, comment on it and the issue, return 1.
+     on it and on the issue, close the issuer's earlier pull requests; return 0.
+  7. `merge`: `gh pr merge <branch> --squash --delete-branch --match-head-commit <the commit of point 4>`;
+     non-zero fails the try. On success: comment, close the issue, then `issuer_pulls` again and close the earlier
+     ones, for a veto every one; return 0.
+  - Settle: close this issue's own pull request (`gh pr close <branch> --delete-branch`, non-zero ignored: there
+    may be none). For `unchanged`, also close the issuer's earlier pull requests, for a veto every one: an earlier
+    try may have merged and stopped before closing them. Comment on the issue, close it, return 0.
+  - Closing another pull request: `gh pr close <number> --delete-branch --comment "superseded by #<issue>"` and
+    `gh issue close <its issue>` with the same comment; non-zero ignored (another run may have closed it).
+  - After the last failed try: add `OWNER_LABEL` to the branch's pull request (non-zero ignored: there may be
+    none) and comment on it and on the issue. For a `merge` verdict the comment is "nothing is in doubt: the merge
+    failed. Re-run the job, or merge this pull request. Do not close it". Return 1.
 - `main() -> int`: `ISSUE_BODY` and `ISSUE_NUMBER` from the environment; returns 2, running nothing, when the
-  number is not 1 to 12 digits; else `handle` with the current folder, `subprocess.run` and `time.sleep`.
+  number is not 1 to 12 digits; else `handle` with the current folder, the wrapper and `time.sleep`.
 
 Cases, with a `run` that records every argument list and answers from a script (the repo folder is a `tmp_path`
 that holds the existing file or not):
@@ -495,11 +527,23 @@ that holds the existing file or not):
   One of another issuer with later digits, and a branch `learned-link/20000000001/x`: ignored.
 - an open pull request of this issuer with earlier digits, issue 5: after the merge, `pr close` on it with
   `--delete-branch` and issue 5 closed.
-- a veto while a pull request of the issuer with later digits is open: merged, and that pull request closed.
+- the same number of digits and a later issue number: it counts as later.
+- `in_doubt`, and the second listing shows a later pull request the first did not: the own one is closed, the
+  issue closed with the "later change" comment, no label; 0.
+- `in_doubt`, and the second listing shows an earlier one the first did not: that one and its issue are closed, the
+  own one stays and gets the label.
+- `in_doubt`, and `git diff --quiet` answers 1 after the push: no label in that try; the next try decides again
+  (scripted `stale`): the own pull request closed, the issue closed; 0.
+- a veto while pull requests of the issuer with later and with earlier digits are open: merged without listing
+  first, and both are closed with their issues after the merge.
 - the merge fails once: a second fetch and decision, a second `pr merge`; `sleep` called once with 10; 0.
-- the merge fails once and the second decision is `unchanged`: the own pull request closed, the issue closed, one
-  `pr merge` in all.
-- the merge fails three times: exactly three `pr merge`, the label `needs-owner`, 1.
+- `gh pr merge` answers non-zero although it merged, and the second decision is `unchanged`: the own pull request
+  closed, the issuer's earlier one closed with its issue, the issue closed, one `pr merge` in all; 0.
+- the merge fails three times: exactly three `pr merge`, the label `needs-owner`, the comment says nothing is in
+  doubt and not to close it; 1.
+- `git fetch` fails every time: no push, no `pr create`, no `pr merge`; three tries; 1.
+- `gh pr list` fails at point 3: no push, no `pr merge` in that try.
+- `git push` fails: no `pr create`, no `pr merge` in that try.
 - over all the cases above, `pr merge` is among the commands only when the verdict was `merge`.
 - `main` with `ISSUE_NUMBER="7; rm"`: 2, no command.
 - with real `git` (a bare `origin` with a `main`, a clone, `GIT_CONFIG_GLOBAL` set to an empty file and
@@ -514,8 +558,12 @@ Files: `deploy/ops-repo/.github/workflows/learned-link.yml` (new), `tests/unit/t
 
 - `on: issues: types: [opened]`. No other trigger.
 - `permissions:` exactly `contents: write`, `pull-requests: write`, `issues: write`.
-- One job, `if: contains(github.event.issue.labels.*.name, 'learned-link') && github.event.issue.user.login ==
-vars.LEARNED_LINK_BOT`; `runs-on: ubuntu-latest`; `timeout-minutes: 10`.
+- One job, `runs-on: ubuntu-latest`, `timeout-minutes: 10`, and this `if`, on one line:
+
+  ```yaml
+  if: contains(github.event.issue.labels.*.name, 'learned-link') && github.event.issue.user.login == vars.LEARNED_LINK_BOT
+  ```
+
 - No `concurrency` group: GitHub keeps only one pending run per group and would drop issues. The runner's tries are
   what lets two issues run at once.
 - Steps: `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1` (the pin of `ci.yml`), then one step,
@@ -545,15 +593,22 @@ Files: `docs/platform-map.md`, `deploy/README.md`, `CLAUDE.md`.
   `gh api repos/<ops repo>/issues/<a gap issue's number> --jq .user.login` prints, ending in `[bot]`; the name
   `gh issue list` shows is another one, and a wrong value skips every issue without a sign), "Allow GitHub Actions
   to create and approve pull requests", squash merge allowed.
-- `deploy/README.md`, what the labels ask. `needs-owner`: an issuer's link changed; the bot already uses the new
-  one, and the pull request only decides what the copy says. Merge to file the new link, close to keep the old one
-  in the file. There is at most one per issuer. `invalid`: the bot sent something the rules refuse; read the run.
-  A veto is final in the files: to lift one, delete the file and the row by hand.
+- `deploy/README.md`, what the labels ask. `needs-owner` has two reasons, and the pull request's comment says
+  which. (1) An issuer's link changed: the bot already uses the new one, and the pull request only decides what the
+  copy says. Merge to file the new link; close it, and its issue, to keep the old one in the file. There is at most
+  one per issuer. When the comment says the old file does not validate, look at the file's history first: if it
+  was a veto, close. (2) A merge failed with nothing in doubt: re-run the job or merge. Never close a pull request
+  whose title ends in `rejected`: that is the owner's veto. `invalid`: the bot sent something the rules refuse;
+  read the run. A veto is final in the files: to lift one, delete the file and the row by hand.
+- `deploy/README.md`, "A veto that was not filed" (pressed before the deploy or while GitHub was off, or its issue
+  was lost): write `learned_links/<ruc>.json` by hand, by pull request, with `state` `rejected`, `template` null,
+  `proofs` 0, `last_receipt` null, `format` 1 and `changed_at` now in the file's form; show the full text.
 - `deploy/README.md`, "Rebuild the learned links": restore the nightly dump first; then, before the next receipt,
   clone the ops repo, `podman cp <clone>/learned_links invoicebot-live-app-1:/tmp/learned_links`,
-  `podman exec invoicebot-live-app-1 invoicebot learned-links-load /tmp/learned_links`; read the counts; an issuer
-  under `kept, not as in its file` needs nothing (a link that no longer works is learned again); delete the copy and
-  the clone.
+  `podman exec invoicebot-live-app-1 invoicebot learned-links-load /tmp/learned_links`; read the counts. An issuer
+  under `kept, not as in its file` whose query or format changed needs nothing (it is learned again). For one on
+  another base or with another kept value, delete its row and run the command again. Delete the copy and the
+  clone.
 - `CLAUDE.md`, Commands: add `deploy/ops-repo` to the two `ruff` paths.
 
 Test: `npx prettier --check docs/platform-map.md deploy/README.md CLAUDE.md && uv run pytest -q tests/unit/test_docs.py`
