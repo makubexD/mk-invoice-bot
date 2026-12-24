@@ -15,10 +15,26 @@ Measured in the deployed image on that photo, resized to 1280 to 4000 px (notes 
   1800, 2000, 2200, 2400, 2560 and 4000 px within 2 s (at most 9 tries of about 0.12 s). 3000 px needs 18 tries
   and 1280 px is never read. Today only 1600, 1800, 2400 and 2560 decode.
 
+Plan review, 2026-12-24 (Opus, high), checked with a prototype of this plan on the dev machine (scripts outside
+the repo, `../reports/ocr-scripts-1224/`):
+
+- zxing reports a failure once per variant and binarizer, at positions a pixel or two apart: 2 to 17 positions a
+  photo, 10 to 15 on the tests' creased codes. Exact copies are rare, so none is dropped.
+- "Three likeliest versions on every position first" spends the 2 s before a small code's version is tried: of the
+  tests' small creased codes (seeds 0 to 21), the five read today were all lost. In groups of three positions all
+  five are read (13 tries at most), and one more.
+- 30 perturbed copies of the photo at the 2000 px cap (small turn, scale, brightness, noise, JPEG): 17 rescued
+  today, 28 in groups of three, none of the 17 lost, the same text every time. The photo itself decodes in 3 tries
+  at 1600 to 2560 px and in 6 at 4000; 3000 px and 1280 px are still not read.
+
 Decision D252 (step 1): a code that fails its checksum on any variant is rescued; its position is mapped to the
-original image and the rescue runs there. The rescue takes every position, tries the three likeliest versions on
-each one first, then the other versions, inside the same 2 s (D247 unchanged otherwise). No config key, no new
-dependency, no migration. The reader's size cap is not changed.
+original image and the rescue runs there. The rescue takes every position, in the order found, in groups of three:
+the three likeliest versions on each position of the group, then the group's other versions, then the next group,
+inside the same 2 s (D247 unchanged otherwise). While a URL was kept, only a failure on the original variant is
+rescued, as today. No config key, no new dependency, no migration. The reader's size cap is not changed.
+
+Known limit: the first text the rescue reads wins, so a second bent code that is not the invoice's can be read
+first.
 
 Out of scope, noted for later: searching the QR on the photo before the size cap; the OCR misreading one digit of
 the buyer RUC (it read 20612752161).
@@ -32,10 +48,11 @@ The worker is off: every step is inline.
 
 Files: `specs/05-open-questions.md`, `specs/03-design.md`, `specs/02-requirements.md`.
 
-- `05-open-questions.md`: add row D252 after D251, with the decision above, the measurement in one sentence and
-  "amends D247: the rescue is no longer limited to a failure on the original variant".
+- `05-open-questions.md`: add row D252 after D251, with the decision above, the known limit, the measurement in
+  one or two sentences and "amends D247: the rescue is no longer limited to a failure on the original variant".
 - `03-design.md` section 5, the Rescue item: "straighten it from each position the failed code was located at, on
-  any variant, mapped to the original image; the three likeliest versions on every position first; at most 2 s".
+  any variant, mapped to the original image; positions in groups of three, the three likeliest versions of a group
+  first; at most 2 s". Item 1 of the cascade: the corners are kept from every variant, mapped to the original.
 - `02-requirements.md` R-2.1: after "its bent image is then rescued for at most 2 s (D247)" add "from every
   position it was located at, on any variant (D252)".
 
@@ -70,9 +87,13 @@ Files: `src/invoicebot/extract/qr_rescue.py`, `src/invoicebot/extract/qr.py`,
 
 - `rescue_qr(gray, quads: Sequence[np.ndarray], *, deadline, clock=time.monotonic) -> str | None`. Each quad is
   4 x 2 float32 on `gray`.
-- `LIKELY_VERSIONS: Final = 3`. Order of tries: for every quad, its first `LIKELY_VERSIONS` candidate versions
-  (`_candidate_versions(quad)`); then for every quad, its other versions. The deadline is checked before each
-  try, as today. The first text wins. No quads: `None`. The `except` stays around the whole search.
+- `LIKELY_VERSIONS: Final = 3` and `QUAD_GROUP: Final = 3`. Order of tries, from one generator: the quads are
+  taken in groups of `QUAD_GROUP`, in the order given; for each group, every quad's first `LIKELY_VERSIONS`
+  candidate versions (`_candidate_versions(quad)`), then every quad's other versions; then the next group. The
+  deadline is checked before each try, as today. The first text wins (a `shortcut:` comment names the known
+  limit). No quads: `None`.
+- The `except` moves around one try, in a small helper: a quad that raises `cv2.error`, `LinAlgError` or
+  `MemoryError` reads nothing and the search goes on.
 - `qr.py` only passes `[read.corners]` in this step, so behavior is unchanged.
 
 Test cases (`uv run pytest -q tests/unit/test_extract_qr_rescue.py tests/unit/test_extract_qr.py`), docstrings
@@ -82,9 +103,10 @@ starting `R-2.1:`:
 - `[quad on a blank area, the creased code's failed corners]` returns the payload (a first position that reads
   nothing does not stop the search);
 - `[]` returns `None`;
-- with `_try_version` replaced by a recorder that returns `None` and two quads of the same width: the first six
-  calls are quad 0 with its three likeliest versions, then quad 1 with the same three, and every later call has a
-  version outside those three;
+- with `_try_version` replaced by a recorder that returns `None` and four quads of the same width: the first nine
+  calls are quads 0, 1 and 2, each with its three likeliest versions; then quads 0, 1 and 2 with every other
+  version; only then quad 3, its three likeliest first (a small code's version is not starved by later positions);
+- `_try_version` raising `cv2.error` for the first quad and returning the payload for the second: the payload;
 - the deadline: with a clock already past it, `_try_version` is never called for two quads.
 
 ## Step 4: keep the failures of every variant `[worker]`
@@ -94,27 +116,48 @@ Files: `src/invoicebot/extract/qr.py`, `tests/unit/test_extract_qr.py`, `tests/u
 - `QrRead.corners` becomes `quads: tuple[np.ndarray, ...]`, each 4 x 2 float32 on the original photo, empty when
   nothing is to be rescued. Update the docstrings (module, `QrRead`, `_Search`).
 - `_Search.keep_failure(variant, position, shape)` appends `to_original(variant, _quad(position), shape)` for any
-  variant, in the order found, so a failure on `original` comes first. `failed_original`, `failed_elsewhere`,
-  `has_failure` and the status rules stay as they are: when a URL was kept, a failure on another variant alone
-  still gives `decoded`, and no rescue.
+  variant, in the order found, so a failure on `original` comes first (`_search_zxing` passes `gray.shape[:2]`).
+  `failed_original`, `failed_elsewhere`, `has_failure` and the status rules stay as they are: when a URL was kept,
+  a failure on another variant alone still gives `decoded`, and no rescue.
+- `result()` gives the quads of every variant while no URL was kept, and only those of `original` once one was
+  (the code that failed elsewhere may be the URL's own).
 - `_rescued` runs when the status is `checksum_failed` and there are quads, and passes them all with the one
   `RESCUE_S` deadline. The rescued hit stays variant `original`, decoder `rescue`.
-- `test_helper.py`: the three `QrRead(..., None)` become `QrRead(..., ())`.
+- `test_helper.py`: the three `QrRead(..., None)` become `QrRead(..., ())`; so does `FAILED_READ` in
+  `test_extract_qr.py`.
 
 Test cases (`uv run pytest -q tests/unit/test_extract_qr.py tests/unit/test_helper.py
 tests/unit/test_extract_qr_rescue.py`), docstrings starting `R-2.1:`:
+
+zxing is asked once per binarizer, so a fake that fails on a variant gives two quads. Where a case counts quads,
+its fake fails for `LocalAverage` only. The 800 x 800 canvas has the same shape on `original`, `sharpened` and the
+rotations: the `rotated_180` case tells them apart by a mark on the canvas (a grey pixel in one corner).
 
 - `test_read_invoice_qr_without_corners_is_not_rescued` is replaced (D252 reverses it): a failure located only on
   `upscaled_2x` at corners C, rescue faked to return the payload: status `decoded`, decoder `rescue`, variant
   `original`, the rescue called once with one quad equal to C / 2;
 - a failure on `original` at C and another on `rotated_180` at C: the rescue gets two quads, C first, then each
   point of C as `(width - 1 - x, height - 1 - y)`;
-- a failure only on `upscaled_2x` and the rescue returns `None`: `checksum_failed`, no hit, and `quads` has one
-  entry;
+- `test_read_invoice_qr_failure_off_the_original_has_no_corners` is replaced too: a failure only on `upscaled_2x`
+  and the rescue returns `None`: `checksum_failed`, no hit, and `quads` has one entry;
 - a bare URL read and a failure only on another variant: `decoded` with the URL hit, the rescue not called
   (unchanged rule);
-- the existing corner assertions read `quads` (one quad equal to `CORNERS`; `()` when decoded or not found);
+- a bare URL read, a second code failing on `original` at `OTHER_CORNERS` and on `upscaled_2x`: the rescue gets
+  only the quad at `OTHER_CORNERS`;
+- `test_read_invoice_qr_failed_checksum_is_never_parsed` (its fake fails on every image): the first quad equals
+  `CORNERS`, and every quad is 4 x 2 float32; `quads` is `()` when decoded or not found;
 - `_fake_rescue` records the list of quads it was given; the time-budget case still holds.
+
+## Step 5: the measured numbers `[inline: runs on the private photo]`
+
+Files: `specs/spikes/accuracy.md`.
+
+With the branch's code (not the prototype), on the dev machine: the 30 perturbed copies of the photo at the
+2000 px cap (seed 7, as in `../reports/ocr-scripts-1224/`), read by `read_invoice_qr`. Add them under "QR rescue"
+as a dated paragraph and one table row: direct, rescued, failed, wrong text, median and worst ms, next to the
+same run on `main`. Counts and times only, no payload text. If fewer are rescued than on `main`, stop and say so.
+
+Test: `npx prettier --check specs/spikes/accuracy.md`.
 
 ## Check before the PR (private case, nothing committed)
 
