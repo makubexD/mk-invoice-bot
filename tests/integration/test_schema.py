@@ -104,6 +104,7 @@ EXPECTED_TABLES = {
     "mail_jobs",
     "messages",
     "ops_state",
+    "learned_links",
     "learned_portals",
     "outbox",
     "payment_proposals",
