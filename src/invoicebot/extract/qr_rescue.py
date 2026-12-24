@@ -1,16 +1,16 @@
-"""Rescue a bent QR that zxing located but could not check (R-2.1, D247).
+"""Rescue a bent QR that zxing located but could not check (R-2.1, D247, D252).
 
-The symbol is warped to a square from its corners, a thin-plate spline through its finder and
-alignment patterns undoes the bend, the module grid is then locked tile by tile on the edge energy,
-and each sampled clean symbol is decoded. Versions are tried, not assumed: only a text whose
-checksum holds, from a symbol of the version tried, is returned. ``cv2`` and ``zxingcpp`` live here,
-so this module runs in the helper process only.
+Each position the code was located at is tried. The symbol is warped to a square from its corners,
+a thin-plate spline through its finder and alignment patterns undoes the bend, the module grid is
+then locked tile by tile on the edge energy, and each sampled clean symbol is decoded. Versions are
+tried, not assumed: only a text whose checksum holds, from a symbol of the version tried, is
+returned. ``cv2`` and ``zxingcpp`` live here, so this module runs in the helper process only.
 """
 
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from itertools import product
 from typing import Final, cast
@@ -26,8 +26,13 @@ QUIET_MODULES: Final = 4
 #: Versions are tried only when their module is this many pixels on the photo.
 MIN_MODULE_PX: Final = 3.0
 MAX_MODULE_PX: Final = 12.0
-#: The version most SUNAT codes are near; versions are tried nearest first.
+#: The version most SUNAT codes are near.
 TYPICAL_VERSION: Final = 12
+#: The located positions are searched this many at a time (D252).
+QUAD_GROUP: Final = 3
+#: Versions this near the typical one are tried on every position of a group before its other
+#: versions (D252).
+LIKELY_SPREAD: Final = 1
 #: A pattern counts when the template scores at least this. The spline needs this many, or every
 #: pattern of a version that has fewer (versions 2 to 6 have four).
 MIN_PATTERN_SCORE: Final = 0.35
@@ -64,16 +69,17 @@ class _Shifts:
 
 def rescue_qr(
     gray: np.ndarray,
-    corners: np.ndarray,
+    quads: Sequence[np.ndarray],
     *,
     deadline: float,
     clock: Callable[[], float] = time.monotonic,
 ) -> str | None:
-    """Return the text of the bent code at ``corners`` in ``gray``, or ``None``.
+    """Return the text of the bent code located at ``quads`` in ``gray``, or ``None``.
 
     Args:
-        gray: The grayscale photo the corners were found on.
-        corners: 4 x 2 float32: top left, top right, bottom right, bottom left.
+        gray: The grayscale photo the quads are on.
+        quads: The positions the code was located at, each 4 x 2 float32: top left, top right,
+            bottom right, bottom left. Positions a pixel apart can differ in what they read.
         deadline: The ``clock`` value after which the search gives up. It is checked between
             steps (a version's setup, a phase lock, the decodes of one shift), so the search
             overruns by one such step at most.
@@ -83,22 +89,54 @@ def rescue_qr(
     def is_late() -> bool:
         return clock() > deadline
 
-    try:
-        for version in _candidate_versions(corners):
-            if is_late():
-                return None
-            if (text := _try_version(gray, corners, version, is_late)) is not None:
-                return text
-    except (np.linalg.LinAlgError, cv2.error, MemoryError):
-        return None
+    # shortcut: the first text read wins, so a second bent code that is not the invoice's can be
+    # read first and end the search (D252, known limit).
+    for quad, version in _tries(quads):
+        if is_late():
+            return None
+        if (text := _attempt(gray, quad, version, is_late)) is not None:
+            return text
     return None
 
 
+def _tries(quads: Sequence[np.ndarray]) -> Iterator[tuple[np.ndarray, int]]:
+    """Yield each ``(quad, version)`` to try, the quads in groups of ``QUAD_GROUP``.
+
+    A group's typical versions come first, then its other versions, then the next group. Every
+    quad first would use up the time before a small code's version is tried; one quad at a time
+    would miss the code its neighbour reads. A code too small for the typical versions has none
+    to try first, so it goes straight to its own (D252).
+    """
+    for start in range(0, len(quads), QUAD_GROUP):
+        group = [(quad, _candidate_versions(quad)) for quad in quads[start : start + QUAD_GROUP]]
+        for typical in (True, False):
+            for quad, versions in group:
+                yield from ((quad, version) for version in versions if _is_typical(version) is typical)
+
+
+def _is_typical(version: int) -> bool:
+    """Say whether ``version`` is one most SUNAT codes have."""
+    return abs(version - TYPICAL_VERSION) <= LIKELY_SPREAD
+
+
+def _attempt(gray: np.ndarray, quad: np.ndarray, version: int, is_late: Callable[[], bool]) -> str | None:
+    """Return what one try reads; a quad OpenCV or the spline cannot work with reads nothing."""
+    try:
+        return _try_version(gray, quad, version, is_late)
+    except (np.linalg.LinAlgError, cv2.error, MemoryError):
+        return None
+
+
 def _candidate_versions(corners: np.ndarray) -> list[int]:
-    """Return the versions whose module size fits the code's width, the most typical first."""
+    """Return the versions whose module size fits the code's width, in the order to try them.
+
+    The typical ones come first. The others go smallest first: a plain SUNAT payload makes a
+    small code, and a small version is quick to try (D252).
+    """
     width = float(np.linalg.norm(corners[1] - corners[0]))
     fitting = [v for v in range(2, 41) if MIN_MODULE_PX <= width / (17 + 4 * v) <= MAX_MODULE_PX]
-    return sorted(fitting, key=lambda v: abs(v - TYPICAL_VERSION))
+    typical = sorted(filter(_is_typical, fitting), key=lambda v: abs(v - TYPICAL_VERSION))
+    return [*typical, *(v for v in fitting if not _is_typical(v))]
 
 
 def _try_version(

@@ -6,7 +6,7 @@ import io
 import json
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from types import SimpleNamespace
 from typing import get_args
 
@@ -33,6 +33,7 @@ URL = "https://example.com/menu"
 NOT_A_PAYLOAD = "Mesa 12"
 WHITE = 255
 CANVAS = (800, 800)  # height, width
+MARK = 128
 LARGE_CANVAS = 2000
 SMALL_SCALE = 3
 QR_SCALE = 6
@@ -228,6 +229,20 @@ def _is_upscaled_2x(image: np.ndarray) -> bool:
     return image.shape == (CANVAS[0] * 2, CANVAS[1] * 2)
 
 
+def _fails_on_upscaled_2x(image: np.ndarray, binarizer: zxingcpp.Binarizer) -> list[SimpleNamespace]:
+    """Locate a failed code at ``CORNERS`` of the 2x variant only, once: one binarizer answers."""
+    if _is_upscaled_2x(image) and binarizer == zxingcpp.Binarizer.LocalAverage:
+        return [_result(PAYLOAD, valid=False)]
+    return []
+
+
+def _marked_canvas() -> np.ndarray:
+    """Return the canvas with a grey top left pixel: its turned and sharpened copies differ there."""
+    canvas = _canvas(*CANVAS)
+    canvas[0, 0] = MARK
+    return canvas
+
+
 def test_read_invoice_qr_clean_code_skips_opencv(monkeypatch: pytest.MonkeyPatch) -> None:
     """R-2.1: a code zxing reads is decoded without the OpenCV pass."""
     calls = _opencv_calls(monkeypatch)
@@ -249,25 +264,22 @@ def test_read_invoice_qr_failed_checksum_is_never_parsed(monkeypatch: pytest.Mon
 
     assert read.hit is None
     assert read.status == "checksum_failed"
-    assert read.corners is not None
-    assert read.corners.dtype == np.float32
-    assert read.corners.tolist() == [list(point) for point in CORNERS]
+    assert read.quads[0].tolist() == [list(point) for point in CORNERS]
+    assert {(quad.dtype, quad.shape) for quad in read.quads} == {(np.dtype(np.float32), (4, 2))}
     assert calls == []
 
 
-def test_read_invoice_qr_failure_off_the_original_has_no_corners(
+def test_read_invoice_qr_failure_off_the_original_keeps_its_position(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """R-2.1: a position on another variant is in other coordinates, so it is dropped."""
-    _fake_zxing(
-        monkeypatch,
-        lambda image, _binarizer: [_result(PAYLOAD, valid=False)] if _is_upscaled_2x(image) else [],
-    )
+    """R-2.1: a code located on another variant only is kept at its place on the photo (D252)."""
+    _fake_zxing(monkeypatch, _fails_on_upscaled_2x)
+    _fake_rescue(monkeypatch, None)
 
     read = read_invoice_qr(_canvas(*CANVAS))
 
-    assert read.status == "checksum_failed"
-    assert read.corners is None
+    assert (read.hit, read.status) == (None, "checksum_failed")
+    assert [quad.tolist() for quad in read.quads] == [[[x / 2, y / 2] for x, y in CORNERS]]
 
 
 def test_read_invoice_qr_failed_pdf417_is_not_a_failed_qr(
@@ -341,7 +353,7 @@ def test_read_invoice_qr_bare_url_beside_a_failed_code(monkeypatch: pytest.Monke
     assert read.hit is not None
     assert read.hit.reading.document_url == URL
     assert read.status == "checksum_failed"
-    assert read.corners is not None
+    assert read.quads
     assert calls == []
 
 
@@ -363,7 +375,9 @@ def test_read_invoice_qr_code_already_read_is_not_failed(
 
     read = read_invoice_qr(_canvas(*CANVAS))
 
-    assert (read.status, read.corners) == ("decoded", None)
+    assert (read.status, read.quads) == ("decoded", ())
+    assert read.hit is not None
+    assert read.hit.reading.document_url == URL
     assert rescues == []
 
 
@@ -502,7 +516,7 @@ def test_unknown_variant_or_decoder_name_is_rejected(type_: object) -> None:
         TypeAdapter(type_).validate_python("other")
 
 
-FAILED_READ = QrRead(None, "checksum_failed", None)
+FAILED_READ = QrRead(None, "checksum_failed", ())
 
 
 def _run_helper(
@@ -633,12 +647,12 @@ FIELDS_URL = (
 
 def _fake_rescue(
     monkeypatch: pytest.MonkeyPatch, text: str | None, deadlines: list[float] | None = None
-) -> list[np.ndarray]:
-    """Make the rescue answer ``text``; record the corners (and deadline) it was called with."""
-    calls: list[np.ndarray] = []
+) -> list[list[list[list[float]]]]:
+    """Make the rescue answer ``text``; record the quads (and deadline) of each call."""
+    calls: list[list[list[list[float]]]] = []
 
-    def rescue(_gray: np.ndarray, corners: np.ndarray, *, deadline: float) -> str | None:
-        calls.append(corners)
+    def rescue(_gray: np.ndarray, quads: Sequence[np.ndarray], *, deadline: float) -> str | None:
+        calls.append([quad.tolist() for quad in quads])
         if deadlines is not None:
             deadlines.append(deadline)
         return text
@@ -728,18 +742,59 @@ def test_read_invoice_qr_rescue_is_not_called(
     assert calls == []
 
 
-def test_read_invoice_qr_without_corners_is_not_rescued(monkeypatch: pytest.MonkeyPatch) -> None:
-    """R-2.1: a failure located on another variant only has no corners to rescue from."""
-    _fake_zxing(
-        monkeypatch,
-        lambda image, _binarizer: [_result(PAYLOAD, valid=False)] if _is_upscaled_2x(image) else [],
-    )
+def test_read_invoice_qr_failure_off_the_original_is_rescued(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R-2.1: a code located on another variant only is rescued from its place on the photo (D252)."""
+    _fake_zxing(monkeypatch, _fails_on_upscaled_2x)
     calls = _fake_rescue(monkeypatch, PAYLOAD)
 
     read = read_invoice_qr(_canvas(*CANVAS))
 
-    assert read.status == "checksum_failed"
-    assert calls == []
+    assert read.status == "decoded"
+    assert read.hit is not None
+    assert (read.hit.reading, read.hit.decoder, read.hit.variant) == (EXPECTED, "rescue", "original")
+    assert calls == [[[[x / 2, y / 2] for x, y in CORNERS]]]
+
+
+def test_read_invoice_qr_rescue_gets_every_position_original_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R-2.1: each variant's failure reaches the rescue as a position on the photo (D252)."""
+
+    def answer(image: np.ndarray, binarizer: zxingcpp.Binarizer) -> list[SimpleNamespace]:
+        upright, turned = image[0, 0] == MARK, image[-1, -1] == MARK
+        if (upright or turned) and binarizer == zxingcpp.Binarizer.LocalAverage:
+            return [_result(PAYLOAD, valid=False)]
+        return []
+
+    _fake_zxing(monkeypatch, answer)
+    calls = _fake_rescue(monkeypatch, PAYLOAD)
+
+    read_invoice_qr(_marked_canvas())
+
+    height, width = CANVAS
+    on_rotated_180 = [[width - 1 - x, height - 1 - y] for x, y in CORNERS]
+    assert calls == [[[list(point) for point in CORNERS], on_rotated_180]]
+
+
+def test_read_invoice_qr_kept_url_limits_the_rescue_to_the_original(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R-2.1, R-2.8: once a URL was kept, a failure on another variant may be the URL's own (D252)."""
+
+    def answer(image: np.ndarray, binarizer: zxingcpp.Binarizer) -> list[SimpleNamespace]:
+        if binarizer != zxingcpp.Binarizer.LocalAverage:
+            return []
+        failed = _result(PAYLOAD, valid=False, corners=OTHER_CORNERS)
+        if _is_upscaled_2x(image):
+            return [failed]
+        return [_result(URL), failed] if image[0, 0] == MARK else []
+
+    _fake_zxing(monkeypatch, answer)
+    calls = _fake_rescue(monkeypatch, PAYLOAD)
+
+    read_invoice_qr(_marked_canvas())
+
+    assert calls == [[[list(point) for point in OTHER_CORNERS]]]
 
 
 def test_read_invoice_qr_rescued_payload_replaces_a_bare_url(

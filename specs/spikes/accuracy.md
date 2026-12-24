@@ -123,6 +123,39 @@ Synthetic codes of a plain SUNAT payload (versions 4 and 5), 60 per level, bent 
   No field rate fell. Private set `wrong_but_sure` stays 1, as at the baseline. Its right-but-doubtful count is 13
   against the baseline's 12, before this phase as well as after.
 
+2026-12-24, the rescue from any variant (D252). The photo of the live cases #104 to #106, shrunk to the 2000 px size
+cap, and 30 perturbed copies of it (seed 7: small turn, scale, brightness, noise, JPEG), read by `read_invoice_qr`
+with the 2 s rescue cap. Run on the dev machine, outside the image, with OpenCV on one thread as in the helper, once
+with the code of `main` and once with this change, on the same pixels. The times are for the whole QR search.
+
+| Code        | Direct | Rescued | Failed | Wrong text | Median ms | Worst ms |
+| ----------- | -----: | ------: | -----: | ---------: | --------: | -------: |
+| `main`      |      0 |      17 |     13 |          0 |       742 |     1813 |
+| This change |      0 |      28 |      2 |          0 |       750 |     2487 |
+
+None of the 17 was lost. Every failed copy ended as `checksum_failed`. A text counts as wrong when it differs from the
+one read on the photo at full size. The photo itself at the cap: `checksum_failed` in 471 ms on `main`, rescued in
+752 ms with this change.
+
+Synthetic codes bent by the tests' seeded crease, 22 seeds each (0 to 21), the crease and blur scaled with the module
+size: how many the rescue read, and the median time of those reads. The rest of the 22 were read directly or failed.
+
+| Version | Module px | `main` rescued | `main` ms | This change rescued | This change ms |
+| ------: | --------: | -------------: | --------: | ------------------: | -------------: |
+|       5 |         5 |              5 |       433 |                   6 |            372 |
+|       5 |         7 |              5 |      1315 |                   5 |            973 |
+|       5 |         8 |              5 |      1483 |                   5 |           1000 |
+|       5 |        10 |              4 |      1530 |                   4 |            998 |
+|       8 |         5 |              4 |       808 |                   4 |           1106 |
+|       8 |         8 |              5 |       804 |                   5 |           1006 |
+|      11 |         5 |              7 |       202 |                   8 |            205 |
+|      11 |         8 |              7 |       242 |                   8 |            251 |
+|      15 |         5 |              8 |       493 |                   8 |            940 |
+|      15 |         7 |              8 |       569 |                   8 |           1004 |
+
+No code `main` reads is lost. Versions 8 and 15 are read later than on `main`: the typical versions of three
+positions are tried before them.
+
 ## Flow from what is read, 2026-12-23
 
 - The failed live receipt, run with the live config: no question. Its buyer comes from the rescued QR and is exactly
@@ -134,14 +167,14 @@ Synthetic codes of a plain SUNAT payload (versions 4 and 5), 60 per level, bent 
 The same 9 photos, with the padrón file, both own RUCs and the DNI, in throwaway containers of the live app image with
 no network: the image's own code against the same image with the phase 5 `src/` mounted. One run each.
 
-| measure                  | before | with the tilted views |
-| ------------------------ | ------ | --------------------- |
-| `serie` right            | 8/9    | 9/9                   |
-| `numero` right           | 8/9    | 9/9                   |
-| QR rate                  | 87.5%  | 100.0%                |
-| OCR-only required rate   | 83.3%  | 83.3%                 |
-| right-but-doubtful       | 13     | 14                    |
-| wrong-but-sure           | 1      | 1 (`service_charge`)  |
+| measure                | before | with the tilted views |
+| ---------------------- | ------ | --------------------- |
+| `serie` right          | 8/9    | 9/9                   |
+| `numero` right         | 8/9    | 9/9                   |
+| QR rate                | 87.5%  | 100.0%                |
+| OCR-only required rate | 83.3%  | 83.3%                 |
+| right-but-doubtful     | 13     | 14                    |
+| wrong-but-sure         | 1      | 1 (`service_charge`)  |
 
 No other per-field rate changed. The new doubtful fields are `serie` and `numero` on the photo that now reads them,
 where `tipo` is no longer doubtful. Still not right: `fecha_emision` on one photo (missing), `base` on one, and

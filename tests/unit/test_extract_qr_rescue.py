@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from itertools import count
 from types import SimpleNamespace
 
@@ -25,6 +26,11 @@ SCALE = 5
 BORDER = 60
 # A crease this seed makes is one zxing fails and the rescue reads.
 CREASE_SEED = 6
+#: Blank paper put beside a code, wide enough for a position that covers no code.
+BLANK_WIDTH = 400
+#: A code this wide has modules of 3 px or more only up to version 8, under the typical ones.
+SMALL_SIDE = 150
+SMALL_SIDE_VERSIONS = [2, 3, 4, 5, 6, 7, 8]
 
 
 def _clean(payload: str = PAYLOAD, ec_level: str = "M") -> np.ndarray:
@@ -73,7 +79,22 @@ def _square(side: float) -> np.ndarray:
 
 
 def _rescue(image: np.ndarray, corners: np.ndarray) -> str | None:
-    return rescue_qr(image, corners, deadline=1.0, clock=lambda: 0.0)
+    return rescue_qr(image, [corners], deadline=1.0, clock=lambda: 0.0)
+
+
+def _record_tries(
+    monkeypatch: pytest.MonkeyPatch, quads: list[np.ndarray], answer: Callable[[int], str | None]
+) -> list[tuple[int, int]]:
+    """Record each try as ``(index of its quad, version)``; ``answer(index)`` is what it reads."""
+    calls: list[tuple[int, int]] = []
+
+    def try_version(_gray: np.ndarray, quad: np.ndarray, version: int, _is_late: object) -> str | None:
+        index = next(i for i, known in enumerate(quads) if np.array_equal(known, quad))
+        calls.append((index, version))
+        return answer(index)
+
+    monkeypatch.setattr(qr_rescue, "_try_version", try_version)
+    return calls
 
 
 def test_rescue_qr_bent_code_returns_the_payload() -> None:
@@ -122,7 +143,7 @@ def test_rescue_qr_past_the_deadline_decodes_nothing(monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr(zxingcpp, "read_barcodes", fail)
 
-    assert rescue_qr(_clean(), _square(300), deadline=1.0, clock=lambda: 2.0) is None
+    assert rescue_qr(_clean(), [_square(300)], deadline=1.0, clock=lambda: 2.0) is None
 
 
 def test_rescue_qr_module_under_three_pixels_returns_none() -> None:
@@ -165,5 +186,83 @@ def test_rescue_qr_deadline_stops_inside_a_version(
     monkeypatch.setattr(qr_rescue, "TYPICAL_VERSION", int(VERSION))
     ticks = count()
 
-    assert rescue_qr(image, corners, deadline=deadline, clock=lambda: next(ticks)) is None
+    assert rescue_qr(image, [corners], deadline=deadline, clock=lambda: next(ticks)) is None
     assert len(calls) == decodes
+
+
+def test_rescue_qr_position_that_reads_nothing_does_not_stop_the_search() -> None:
+    """R-2.1: a first position on blank paper is passed over and the next one is read (D252)."""
+    image = _creased()
+    blank = np.full((image.shape[0], BLANK_WIDTH), 255, np.uint8)
+    corners = _failed_corners(image) + np.array([BLANK_WIDTH, 0], np.float32)
+
+    text = rescue_qr(np.hstack([blank, image]), [_square(300), corners], deadline=1.0, clock=lambda: 0.0)
+
+    assert text == PAYLOAD
+
+
+def test_rescue_qr_no_position_returns_none() -> None:
+    """R-2.1: with no position to start from there is nothing to rescue."""
+    assert rescue_qr(_clean(), [], deadline=1.0, clock=lambda: 0.0) is None
+
+
+def test_rescue_qr_tries_positions_in_groups_of_three(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R-2.1: three positions get the typical versions, then every other one, before a fourth.
+
+    Later positions must not starve a small code's version, and the other versions go smallest
+    first: a plain payload's version 5 with large modules is then tried before the 2 s end (D252).
+    """
+    quads = [_square(300) + offset for offset in (0, 1, 2, 3)]
+    calls = _record_tries(monkeypatch, quads, lambda _index: None)
+
+    assert rescue_qr(_clean(), quads, deadline=1.0, clock=lambda: 0.0) is None
+
+    first, rest = calls[:9], calls[9:]
+    likely = [version for index, version in first if index == 0]
+    others = [version for index, version in rest if index == 0]
+    assert len(likely) == 3
+    assert others
+    assert others == sorted(others)
+    assert not set(likely) & set(others)
+    assert first == [(index, version) for index in (0, 1, 2) for version in likely]
+    in_group = [(index, version) for index in (0, 1, 2) for version in others]
+    assert rest[: len(in_group)] == in_group
+    assert rest[len(in_group) :] == [(3, version) for version in (*likely, *others)]
+
+
+def test_rescue_qr_small_code_skips_the_typical_versions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R-2.1: a code too small for the typical versions goes straight to its own, a position at a time.
+
+    No try is spent on its neighbours before the first position's versions are done (D252).
+    """
+    quads = [_square(SMALL_SIDE), _square(SMALL_SIDE) + 1]
+    calls = _record_tries(monkeypatch, quads, lambda _index: None)
+
+    assert rescue_qr(_clean(), quads, deadline=1.0, clock=lambda: 0.0) is None
+
+    assert calls == [(index, version) for index in (0, 1) for version in SMALL_SIDE_VERSIONS]
+
+
+def test_rescue_qr_position_that_raises_does_not_stop_the_search(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R-2.1: a position OpenCV cannot work with reads nothing, and the next one is tried."""
+    quads = [_square(300), _square(300) + 1]
+
+    def answer(index: int) -> str | None:
+        if index == 0:
+            raise cv2.error("boom")
+        return PAYLOAD
+
+    _record_tries(monkeypatch, quads, answer)
+
+    assert rescue_qr(_clean(), quads, deadline=1.0, clock=lambda: 0.0) == PAYLOAD
+
+
+def test_rescue_qr_past_the_deadline_tries_no_position(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R-2.1: with no time left, no version is tried on any of the positions."""
+    quads = [_square(300), _square(300) + 1]
+    calls = _record_tries(monkeypatch, quads, lambda _index: PAYLOAD)
+
+    assert rescue_qr(_clean(), quads, deadline=1.0, clock=lambda: 2.0) is None
+    assert calls == []
