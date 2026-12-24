@@ -214,6 +214,15 @@ async def _state(world: _World, invoice_id: int) -> str:
 async def _notices(world: _World) -> list[str]:
     async with world.pool.connection() as conn:
         cur = await conn.execute(
+            """SELECT payload_json->>'text' FROM outbox WHERE "to" = %s ORDER BY id""", (world.profile_id,)
+        )
+        return [str(text) for (text,) in await cur.fetchall()]
+
+
+async def _orphan_notices(world: _World) -> list[str]:
+    """The BR-D30 texts only, for tests whose sender also gets replies in the same outbox."""
+    async with world.pool.connection() as conn:
+        cur = await conn.execute(
             """SELECT payload_json->>'text' FROM outbox
             WHERE "to" = %s AND payload_json->>'rule_id' = 'BR-D30' ORDER BY id""",
             (world.profile_id,),
@@ -480,7 +489,7 @@ async def test_cancel_of_a_filed_invoice_queues_the_check_and_reports_the_row(
     assert await _queued(world, invoice_id) == [FILE_PENDING_STEP]
     await world.run(invoice_id)
 
-    [notice] = await _notices(world)
+    [notice] = await _orphan_notices(world)
     assert world.key() in notice
 
 
@@ -511,7 +520,7 @@ async def test_delivery_settles_the_early_row(
 
     await make_google_deliver_handler(world.context)(_job(invoice_id, DELIVER_STEP))
 
-    sent = await _notices(world)
+    sent = await _orphan_notices(world)
     assert len(sent) == notices
     assert all(world.key() in notice for notice in sent)
     assert await _stored_row(world, invoice_id) is None
@@ -531,11 +540,11 @@ async def test_resend_takes_the_row_over_then_reports_it_once_when_cancelled(
 
     await world.run(first)
 
-    assert await _notices(world) == []
+    assert await _orphan_notices(world) == []
     assert await _stored_row(world, second) == (world.key(), FLOW)
     await _cancel_by_sender(world, second)
     await world.run(second)
-    assert len(await _notices(world)) == 1
+    assert len(await _orphan_notices(world)) == 1
 
 
 async def test_edited_key_the_sender_accepts_releases_the_old_row_and_files_none(
@@ -556,3 +565,26 @@ async def test_edited_key_the_sender_accepts_releases_the_old_row_and_files_none
     assert world.key() in notice
     assert world.sheet.appends == 1
     assert await _stored_row(world, invoice_id) is None
+
+
+async def test_delivery_of_a_resend_after_a_cancel_sends_no_notice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-D30: the resend takes the row over and its delivery completes it."""
+    world = _world(db_pool, tmp_path)
+    first, _ = await _invoice(world)
+    async with db_pool.connection() as conn, conn.transaction():
+        assert await claim_natural_key(conn, first, world.key()) is None
+    await world.run(first)
+    await _cancel_by_sender(world, first)
+    second = await _resend(world)
+    await world.run(first)
+    async with db_pool.connection() as conn, conn.transaction():
+        await _add(world, conn, second, "pdf")
+        await set_state(conn, second, DELIVERING)
+
+    await make_google_deliver_handler(world.context)(_job(second, DELIVER_STEP))
+
+    assert await _orphan_notices(world) == []
+    assert await _stored_row(world, second) is None
+    assert (world.sheet.appends, world.sheet.updates) == (1, 1)
