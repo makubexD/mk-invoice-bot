@@ -2,8 +2,8 @@
 
 The link is trusted only as far as the receipt itself points at it, and a file only by its
 own content. The fetcher tries the issuer's learned link and the receipt's link, written a
-few ways. Each try first asks for the link itself, in case it is the file; unless a PDF came,
-kept or not, the link helper opens it and the links its page shows on the same site are
+few ways. Each try first asks for the link itself, in case it is the file; unless a file was
+kept or a PDF came, the link helper opens it and the links its page shows on the same site are
 downloaded through the guarded client. A PDF is kept when its text names the receipt and its issuer, an XML
 when it matches the receipt. Logs carry outcome names, counts and exception class names:
 never a link, a host or a receipt value (R-9.16).

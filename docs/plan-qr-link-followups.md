@@ -285,3 +285,20 @@ Test: `npx prettier --check specs/05-open-questions.md docs/platform-map.md docs
    the journal for a clean start.
 3. The live proof is the one D254 still waits for: the owner's resend of the Choza Nautica receipt. A `qr_link`
    attempt `ok` there also proves the helper starts with no fetch folder. A `technical` one names this plan first.
+
+## Changed by the finish review
+
+Full tier (`py-code-reviewer` and `py-security-auditor`, Opus, high): no Critical, High or Medium. Its Lows, fixed in
+`7887aeb2` and re-reviewed once at medium:
+
+- The token rule holds on the saved template's address: `record_proof`'s docstring, the `LITERALS` comment and D254's
+  row now say so. The code already compared the address first.
+- A PDF link is not "never" opened: a download that failed or passed the size cap gives no body to judge, so that
+  link is still opened. D254's row and `qr_link.py`'s docstrings say so, and it is a known limit.
+- New test: `browse` takes a download only when its options accept them (real Chromium,
+  `tests/integration/test_browser_helper.py`).
+- New deploy check `browser-data-masked-no-out-dir`: with no `HELPER_OUT_DIR` nothing of the data root is readable
+  or writable.
+
+Left as it is: BR-F31 can still go twice in a round when SUNAT's answer arrives during it (also on main, a known
+limit of D254).
