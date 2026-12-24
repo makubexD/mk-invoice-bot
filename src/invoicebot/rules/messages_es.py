@@ -342,6 +342,21 @@ MESSAGES: dict[str, str] = {
         "decide en el aviso más reciente."
     ),
     "BR-S06_decided": "Ese enlace de RUC {ruc_emisor} ya no espera una decisión; no cambié nada.",
+    "BR-S12": (
+        "🔗 Seguí por mi cuenta el enlace del QR de {razon_social} (RUC {ruc_emisor}) y con él "
+        "encontré los archivos del comprobante #{id}. Guardé cómo consultar {host}: si me sirve "
+        "con otro comprobante, lo apruebo solo."
+    ),
+    "BR-S12_approved": (
+        "✅ El enlace de {razon_social} (RUC {ruc_emisor}) en {host} también sirvió para el "
+        "comprobante #{id}. Queda aprobado: lo usaré para sus comprobantes, tengan QR o no."
+    ),
+    "BR-S12_found": (
+        "🔗 Seguí por mi cuenta el enlace del QR de {razon_social} (RUC {ruc_emisor}) y encontré "
+        "los archivos del comprobante #{id} en {host}. No guardé ese enlace."
+    ),
+    "BR-S12_rejected": ("Listo: no vuelvo a seguir por mi cuenta los enlaces del QR de RUC {ruc_emisor}."),
+    "BR-S12_decided": ("Los enlaces del QR de RUC {ruc_emisor} ya estaban rechazados; no cambié nada."),
     "BR-S07": "No encontré el comprobante #{id}.",
     "BR-S08": (
         "Dejé el comprobante #{id} en pendientes porque no tuve respuesta. "
@@ -692,9 +707,10 @@ STORE_FALLBACK = "el comercio"
 STORE_FALLBACK_OF = "del comercio"
 #: BR-F07's ``{portal}`` for a known store: its comercio, never the portal's host (D208).
 STORE_OF = "de {comercio}"
-#: es-PE names of the fetchers, used in BR-F07's bullets.
+#: es-PE names of the fetchers, used in BR-F07's and BR-F13's bullets.
 FETCHER_DESC: dict[str, str] = {
     "qr_url": "Enlace del QR",
+    "qr_link": "Página del QR",
     "portal_registry": "Portal del comercio",
     "sunat_sol": "SUNAT",
     "email_inbox": "Correo",

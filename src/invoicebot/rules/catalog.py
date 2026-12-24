@@ -139,6 +139,7 @@ RULES: dict[str, Rule] = {
     "BR-S09": Rule("BR-S09", "RECEIVED", "BR-S09"),
     "BR-S10": Rule("BR-S10", "CONFIRMING", "BR-S10"),
     "BR-S11": Rule("BR-S11", None, "BR-S11"),
+    "BR-S12": Rule("BR-S12", None, "BR-S12"),
     "BR-O01": Rule("BR-O01", None, "BR-O01"),
     "BR-O02": Rule("BR-O02", None, "BR-O02"),
     "BR-O03": Rule("BR-O03", None, "BR-O03"),
