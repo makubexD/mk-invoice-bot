@@ -18,8 +18,14 @@ company is not filed and offers no flow, only [Corregir cliente] and [Cancelar] 
 only inferred is asked about before anything is refused on it (BR-R04, BR-R12). If the stored XML names another buyer,
 delivery asks first (BR-F30).
 
-**A QR link not followed (BR-F31).** When `qr_url` is blocked, the admins get the link as plain text, to tap or
-copy, with no preview asked for (D253). The sender's messages do not change.
+**An unknown QR link (D254).** After SUNAT code 1, `qr_link` opens the link in the sandboxed browser, as read and then
+with one value written another way (6 tries), downloads the files the page lists and keeps the ones that match. What
+worked is saved per issuer and approved by itself after two receipts, and from then on serves that issuer's receipts
+with or without a QR. The admins are told every time and the owner can reject it (BR-S12).
+
+**A QR link not followed (BR-F31).** When nothing followed the link (`qr_url` blocked it and `qr_link` did not run or
+found nothing), the admins get the link as plain text, to tap or copy, with no preview asked for (D253). The sender's
+messages do not change.
 
 **Trusted buyers (D248).** A QR that names exactly our own RUC, and the owner's DNI on a boleta, route with no question.
 
@@ -210,9 +216,6 @@ only canonical messages (`channels/base.py`); wiring is in `src/invoicebot/wirin
 
 ## 5. Gaps: where the code does not match the picture
 
-- **Following an unknown QR link (D254).** Specified, not built: `docs/plan-qr-link-autolearn.md`. Until it is, a QR
-  link on a host the bot does not know is only reported to the admins (BR-F31), and `specs/02-requirements.md`
-  (R-5.2, R-5.6) describes `qr_link` ahead of the code.
 - **Places that still need an XML (D242).** Purchases' SUNAT download (`purchases/screens_invoice.py` `_pair`) asks
   for PDF and XML, because the XML is the only source of the invoice's lines; a PDF sent by hand is filed without one
   (E-D297). The `/admin` docs screen can also set any flow with fetchers to require XML.
