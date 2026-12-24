@@ -91,6 +91,7 @@ from invoicebot.store.invoices import (
     record_upload_rejection,
     save_reading,
     set_flow,
+    set_pending_row,
     set_state,
 )
 from invoicebot.store.mail_jobs import add_mail_job
@@ -3404,3 +3405,25 @@ async def test_an_edit_drops_later_uploads_only_when_the_key_changes(
         assert (await get_file_path(conn, invoice_id, "xml") is not None) is kept
         rejected = await record_upload_rejection(conn, invoice_id, "upload", "BR-F30")
     assert rejected is kept
+
+
+async def test_invalid_ok_on_a_filed_invoice_checks_the_row_before_the_fetch(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-D30: the early row is settled before the accepted comprobante is fetched."""
+    profile_id = _profile()
+    invoice_id = await _confirm_invalid_invoice(db_pool, profile_id, RULE_ANNULLED)
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_pending_row(conn, invoice_id, ("key", "flow"))
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            _press(invoice_id, INVALID_OK_ACTION, profile_id),
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+        )
+        jobs = await _jobs(conn, invoice_id)
+
+    assert jobs == ["file_pending", "fetch"]

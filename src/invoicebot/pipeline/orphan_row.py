@@ -7,6 +7,8 @@ from psycopg import AsyncConnection
 
 from invoicebot.config.models import Flow, GoogleSheetsSink, Profile
 from invoicebot.pipeline.outgoing import queue_admin_alert
+from invoicebot.pipeline.steps import FILE_PENDING_STEP
+from invoicebot.queue.jobs import enqueue
 from invoicebot.rules.messages_es import MESSAGES
 from invoicebot.store.invoices import live_key_holder, pending_row, set_pending_row
 
@@ -49,3 +51,34 @@ async def release_orphan_row(
         return
     text = MESSAGES[RULE_ORPHAN_ROW].format(clave=key, flow_label=flow_label)
     await queue_admin_alert(conn, profiles, RULE_ORPHAN_ROW, text, invoice_id=invoice_id)
+
+
+async def queue_row_check(conn: AsyncConnection[Any], invoice_id: int) -> None:
+    """Queue the step that settles invoice_id's pending row, when it has one (R-5.9, D251).
+
+    Called in the transaction that cancels the invoice or queues its next fetch. Does not commit.
+    """
+    if await pending_row(conn, invoice_id) is not None:
+        await enqueue(conn, invoice_id, FILE_PENDING_STEP)
+
+
+async def release_if_stale(
+    conn: AsyncConnection[Any],
+    profiles: Mapping[str, Profile],
+    flows: Mapping[str, Flow],
+    invoice_id: int,
+    current: tuple[str | None, str | None] | None,
+) -> None:
+    """Release the pending row that no longer matches its invoice (BR-D30).
+
+    ``current`` is the invoice's (key, flow name), or None once it is cancelled. The row stays
+    while the key is the same and the flow writes to the same sheet. Does not commit.
+    """
+    row = await pending_row(conn, invoice_id)
+    if row is None:
+        return
+    stored_key, stored_flow = row
+    if current is not None and current[0] == stored_key and same_sheet(flows, current[1], stored_flow):
+        return
+    label = flows[stored_flow].label if stored_flow in flows else stored_flow
+    await release_orphan_row(conn, profiles, flows, invoice_id, row, label)

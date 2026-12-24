@@ -37,6 +37,7 @@ from invoicebot.fetchers.perunio import FILE_MODE, keep_paid, keep_paid_through_
 from invoicebot.logging import error_where
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
 from invoicebot.pipeline.key_data import KEY_DATA, REMOTE_REF_PREFIX, awaiting_key, key_of
+from invoicebot.pipeline.orphan_row import queue_row_check
 from invoicebot.pipeline.outgoing import Addressee, queue_message, queue_stale
 from invoicebot.pipeline.questions import RULE_DOCS_NEEDED, RULE_REPROCESS, STATUS_ACTION
 from invoicebot.pipeline.route import NATURAL_KEY_FIELDS, RULE_DUPLICATE, natural_key
@@ -619,6 +620,7 @@ async def correct_key(
     holder = None if claimed is None else await claim_natural_key(conn, invoice_id, claimed)
     if holder is not None:
         await set_state(conn, invoice_id, CANCELLED, rule_id=RULE_DUPLICATE, expected=MANUAL_REQUIRED)
+        await queue_row_check(conn, invoice_id)
         await _answer_duplicate(
             conn,
             Addressee(msg.channel, msg.profile_id),

@@ -44,6 +44,7 @@ from invoicebot.pipeline.field_ask import (
 )
 from invoicebot.pipeline.gaps import GapContext, GapSighting, raise_gap
 from invoicebot.pipeline.key_data import awaiting_key, has_official_pdf
+from invoicebot.pipeline.orphan_row import queue_row_check
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.questions import (
     PRINTED_SOURCES,
@@ -568,6 +569,7 @@ async def _cancel_waiting_key(conn: AsyncConnection[Any], holder_id: int) -> boo
     if await awaiting_key(conn, holder_id) is None:
         return False
     await set_state(conn, holder_id, CANCELLED, rule_id=RULE_DUPLICATE)
+    await queue_row_check(conn, holder_id)
     return True
 
 
@@ -599,6 +601,7 @@ async def _cancel_duplicate(
         title=BUTTON_STATUS.format(id=duplicate.invoice_id),
     )
     await set_state(conn, invoice_id, CANCELLED, rule_id=RULE_DUPLICATE, expected=ROUTING)
+    await queue_row_check(conn, invoice_id)
     await _reply(conn, invoice, invoice_id, RULE_DUPLICATE, text, [status])
 
 
@@ -613,6 +616,7 @@ async def _write(
         await set_flow(conn, invoice_id, cast(str, step.flow_id))
     if step.kind == "cancel":
         await set_state(conn, invoice_id, CANCELLED, rule_id=step.rule_id, expected=ROUTING)
+        await queue_row_check(conn, invoice_id)
         await _reply(conn, invoice, invoice_id, step.rule_id, step.text)
     elif step.kind == "route":
         await _routed(conn, invoice_id, step.rule_id)

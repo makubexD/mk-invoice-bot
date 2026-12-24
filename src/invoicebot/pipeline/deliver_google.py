@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from psycopg import AsyncConnection
+
 from invoicebot.auth.msal_cache import AuthRequired
 from invoicebot.channels.base import Button
 from invoicebot.channels.buttons import button_id
@@ -35,6 +37,7 @@ from invoicebot.extract.ubl import parse_invoice_xml
 from invoicebot.pipeline.chat_docs import keep_documents
 from invoicebot.pipeline.deliver import TEMPLATE_INVALID, asked_xml_buyer
 from invoicebot.pipeline.gaps import close_if_fixed
+from invoicebot.pipeline.orphan_row import release_if_stale
 from invoicebot.pipeline.outgoing import Addressee, outbound, queue_outbound, safe_links
 from invoicebot.pipeline.pending_auth import GOOGLE, park_for_auth
 from invoicebot.pipeline.questions import DOCS_ACTION
@@ -59,6 +62,7 @@ from invoicebot.store.invoices import (
     load_reading,
     load_sunat_status,
     photo_paths,
+    set_pending_row,
     set_state,
 )
 
@@ -285,6 +289,7 @@ async def _complete(
     )
     async with context.pool.connection() as conn, conn.transaction():
         await set_state(conn, invoice.job.invoice_id, DONE, rule_id=rule, expected=DELIVERING)
+        await _settle_pending_row(conn, context, invoice)
         await queue_outbound(conn, message, invoice_id=invoice.job.invoice_id)
         # The invoice got past the delivery step, so its fixed template gap closes (R-11.9).
         await close_if_fixed(conn, invoice.job.invoice_id, TEMPLATE_INVALID, context.cfg.gaps.github.repo)
@@ -294,6 +299,16 @@ async def _complete(
     documents = [path for path in (invoice.pdf_path, invoice.xml_path) if path is not None]
     for path in [*photos, *documents]:
         await asyncio.to_thread(path.unlink, missing_ok=True)
+
+
+async def _settle_pending_row(
+    conn: AsyncConnection[Any], context: GoogleDeliverContext, invoice: _Invoice
+) -> None:
+    """Clear the early row's record; one this delivery did not overwrite is released (BR-D30)."""
+    invoice_id = invoice.job.invoice_id
+    current = (natural_key(invoice.head.profile_id, invoice.reading), await load_flow(conn, invoice_id))
+    await release_if_stale(conn, context.admins, context.cfg.flows, invoice_id, current)
+    await set_pending_row(conn, invoice_id, None)
 
 
 async def _keep_chat_documents(

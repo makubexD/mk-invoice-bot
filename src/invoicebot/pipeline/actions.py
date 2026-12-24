@@ -52,6 +52,7 @@ from invoicebot.pipeline.field_ask import (
     picker,
 )
 from invoicebot.pipeline.flow_docs import FlowResolver, as_configured
+from invoicebot.pipeline.orphan_row import queue_row_check
 from invoicebot.pipeline.outgoing import (
     RULE_STALE_BUTTON,
     Addressee,
@@ -571,6 +572,7 @@ async def _invalid_ok(
     await set_state(conn, invoice_id, FETCHING_DOCS, rule_id=rule_id, expected=CONFIRM_INVALID)
     await release_summary_inputs(conn, invoice_id)
     await start_fetch_round(conn, invoice_id)
+    await queue_row_check(conn, invoice_id)  # before the fetch: the key may have changed (D251)
     await enqueue(conn, invoice_id, FETCH_STEP)
     if progress_after_s is not None:
         progress_at = await db_now_plus(conn, seconds=progress_after_s)
@@ -591,6 +593,7 @@ async def cancel_invoice(
     # shortcut: spec 06 has no sender-cancel rule, so a cancel outside BR-D06 still records
     # BR-D06; it needs its own catalogued rule before reports read rule_id.
     await set_state(conn, invoice_id, CANCELLED, rule_id=RULE_CAP, expected=expected)
+    await queue_row_check(conn, invoice_id)
     await _reply(conn, msg, invoice_id, None, CANCELLED_BY_USER.format(id=invoice_id))
 
 

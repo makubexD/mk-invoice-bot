@@ -45,6 +45,7 @@ from invoicebot.store.invoices import (
     editing_field,
     load_reading,
     save_reading,
+    set_pending_row,
     set_state,
 )
 
@@ -2200,3 +2201,28 @@ async def test_a_boleta_with_no_buyer_is_always_asked(
         {"id": button_id(invoice_id, "pick", 1, 0), "title": "Boletas a mi DNI"},
         {"id": button_id(invoice_id, "cancel"), "title": "Cancelar"},
     ]
+
+
+@pytest.mark.parametrize("refusal", ["duplicate", "boleta"])
+async def test_a_routing_cancel_after_filing_queues_the_row_check(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], refusal: str
+) -> None:
+    """BR-D30: a BR-E04 or routing refusal of an invoice with an early row queues the check."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    today = await _today(db_pool)
+    reading = _reading(today, tipo=BOLETA) if refusal == "boleta" else _reading(today)
+    if refusal == "duplicate":
+        first = await _routing_invoice(db_pool, profile_id, reading)
+        await _run(db_pool, cfg, first)
+    invoice_id = await _routing_invoice(db_pool, profile_id, reading)
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_pending_row(conn, invoice_id, ("key", OWNER_FLOW))
+
+    await _run(db_pool, cfg, invoice_id)
+
+    async with db_pool.connection() as conn:
+        row = await _invoice(conn, invoice_id)
+        jobs = await _jobs(conn, invoice_id)
+    assert row[0] == "CANCELLED"
+    assert jobs == ["file_pending"]

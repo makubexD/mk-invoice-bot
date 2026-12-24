@@ -19,7 +19,7 @@ from psycopg import AsyncConnection
 from invoicebot.logging import error_where
 from invoicebot.pipeline.deliver_google import GoogleDeliverContext, flow_sinks, load_inputs, run_sinks
 from invoicebot.pipeline.flow_docs import FlowResolver, as_configured
-from invoicebot.pipeline.orphan_row import release_orphan_row, same_sheet
+from invoicebot.pipeline.orphan_row import release_if_stale
 from invoicebot.pipeline.route import natural_key
 from invoicebot.pipeline.steps import FILE_PENDING_STEP
 from invoicebot.queue.jobs import Job
@@ -33,7 +33,6 @@ from invoicebot.store.invoices import (
     load_invoice_head,
     load_reading,
     lock_invoice,
-    pending_row,
     set_pending_row,
     sunat_answer,
 )
@@ -110,7 +109,8 @@ async def _claim_row(
     reading = await load_reading(conn, job.invoice_id)
     flow_name = await load_flow(conn, job.invoice_id)
     key = None if reading is None else natural_key(head.profile_id, reading)
-    await _release_if_stale(conn, context, job.invoice_id, head.state, key, flow_name)
+    current = None if head.state == CANCELLED else (key, flow_name)
+    await release_if_stale(conn, context.admins, context.cfg.flows, job.invoice_id, current)
     # A crashed run may have been cut mid-write, so it is not repeated.
     if job.crashes or head.state not in _EARLY_STATES or key is None or flow_name is None:
         return False
@@ -118,26 +118,6 @@ async def _claim_row(
         return False
     await set_pending_row(conn, job.invoice_id, (key, flow_name))
     return True
-
-
-async def _release_if_stale(
-    conn: AsyncConnection[Any],
-    context: GoogleDeliverContext,
-    invoice_id: int,
-    state: str,
-    key: str | None,
-    flow_name: str | None,
-) -> None:
-    """Release the pending row when its invoice is cancelled, or its key or sheet differs (BR-D30)."""
-    row = await pending_row(conn, invoice_id)
-    if row is None:
-        return
-    flows = context.cfg.flows
-    stored_key, stored_flow = row
-    if state != CANCELLED and key == stored_key and same_sheet(flows, flow_name, stored_flow):
-        return
-    label = flows[stored_flow].label if stored_flow in flows else stored_flow
-    await release_orphan_row(conn, context.admins, flows, invoice_id, row, label)
 
 
 async def _may_file(

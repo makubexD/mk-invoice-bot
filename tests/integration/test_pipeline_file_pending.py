@@ -14,10 +14,12 @@ from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.auth.msal_cache import AuthRequired
+from invoicebot.channels.base import InboundMessage
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, Flow, GoogleSheetsSink
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.pipeline import file_pending
+from invoicebot.pipeline.actions import cancel_invoice
 from invoicebot.pipeline.deliver_google import GoogleDeliverContext, make_google_deliver_handler
 from invoicebot.pipeline.file_pending import make_file_pending_handler
 from invoicebot.pipeline.flow_docs import FlowResolver, as_configured
@@ -26,12 +28,13 @@ from invoicebot.queue.jobs import Job
 from invoicebot.rules.messages_es import PENDING_PDF_CELL
 from invoicebot.sinks.base import DriveFile
 from invoicebot.sinks.google_api import GoogleTransient
-from invoicebot.states import CANCELLED, DELIVERING, DONE, MANUAL_REQUIRED
+from invoicebot.states import CANCELLED, DELIVERING, DONE, FETCHING_DOCS, MANUAL_REQUIRED
 from invoicebot.store.invoices import (
     CpStatus,
     FileKind,
     FileRecord,
     add_file,
+    claim_natural_key,
     create_invoice,
     get_state,
     pending_row,
@@ -211,7 +214,9 @@ async def _state(world: _World, invoice_id: int) -> str:
 async def _notices(world: _World) -> list[str]:
     async with world.pool.connection() as conn:
         cur = await conn.execute(
-            """SELECT payload_json->>'text' FROM outbox WHERE "to" = %s ORDER BY id""", (world.profile_id,)
+            """SELECT payload_json->>'text' FROM outbox
+            WHERE "to" = %s AND payload_json->>'rule_id' = 'BR-D30' ORDER BY id""",
+            (world.profile_id,),
         )
         return [str(text) for (text,) in await cur.fetchall()]
 
@@ -434,3 +439,120 @@ async def test_cancelled_invoice_is_reported_once(
 
     assert len(await _notices(world)) == 1
     assert (world.sheet.appends, world.sheet.updates) == (1, 0)
+
+
+async def _cancel_by_sender(world: _World, invoice_id: int) -> None:
+    msg = InboundMessage(
+        channel="whatsapp",
+        external_id=f"ext-{uuid4().hex}",
+        profile_id=world.profile_id,
+        sender_role="owner",
+        text="/cancelar",
+        received_at=datetime.now(UTC),
+    )
+    async with world.pool.connection() as conn, conn.transaction():
+        await cancel_invoice(conn, invoice_id, msg, expected=MANUAL_REQUIRED)
+
+
+async def _queued(world: _World, invoice_id: int) -> list[str]:
+    async with world.pool.connection() as conn:
+        cur = await conn.execute("SELECT step FROM jobs WHERE invoice_id = %s ORDER BY id", (invoice_id,))
+        return [str(step) for (step,) in await cur.fetchall()]
+
+
+async def _resend(world: _World) -> int:
+    """File a second invoice under the key a cancelled one left free."""
+    invoice_id, _ = await _invoice(world)
+    async with world.pool.connection() as conn, conn.transaction():
+        assert await claim_natural_key(conn, invoice_id, world.key()) is None
+    return invoice_id
+
+
+async def test_cancel_of_a_filed_invoice_queues_the_check_and_reports_the_row(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-D30: the sender's cancel queues the step, and running it tells the admins."""
+    world = _world(db_pool, tmp_path)
+    invoice_id, _ = await _invoice(world)
+    await world.run(invoice_id)
+
+    await _cancel_by_sender(world, invoice_id)
+    assert await _queued(world, invoice_id) == [FILE_PENDING_STEP]
+    await world.run(invoice_id)
+
+    [notice] = await _notices(world)
+    assert world.key() in notice
+
+
+async def test_cancel_of_an_unfiled_invoice_queues_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-D30: with no early row there is nothing to check."""
+    world = _world(db_pool, tmp_path)
+    invoice_id, _ = await _invoice(world)
+
+    await _cancel_by_sender(world, invoice_id)
+
+    assert await _queued(world, invoice_id) == []
+
+
+@pytest.mark.parametrize(("numero", "notices"), [("99", 1), (None, 0)], ids=["key-changed", "same-key"])
+async def test_delivery_settles_the_early_row(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, numero: str | None, notices: int
+) -> None:
+    """BR-D30: a delivery under another key reports the old row; either way the record is cleared."""
+    world = _world(db_pool, tmp_path)
+    invoice_id, _ = await _invoice(world)
+    await world.run(invoice_id)
+    await _edit(world, invoice_id, numero=numero)
+    async with db_pool.connection() as conn, conn.transaction():
+        await _add(world, conn, invoice_id, "pdf")
+        await set_state(conn, invoice_id, DELIVERING)
+
+    await make_google_deliver_handler(world.context)(_job(invoice_id, DELIVER_STEP))
+
+    sent = await _notices(world)
+    assert len(sent) == notices
+    assert all(world.key() in notice for notice in sent)
+    assert await _stored_row(world, invoice_id) is None
+
+
+async def test_resend_takes_the_row_over_then_reports_it_once_when_cancelled(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-D30: no notice while a resend holds the key; its own cancel sends one."""
+    world = _world(db_pool, tmp_path)
+    first, _ = await _invoice(world)
+    async with db_pool.connection() as conn, conn.transaction():
+        assert await claim_natural_key(conn, first, world.key()) is None
+    await world.run(first)
+    await _cancel_by_sender(world, first)
+    second = await _resend(world)
+
+    await world.run(first)
+
+    assert await _notices(world) == []
+    assert await _stored_row(world, second) == (world.key(), FLOW)
+    await _cancel_by_sender(world, second)
+    await world.run(second)
+    assert len(await _notices(world)) == 1
+
+
+async def test_edited_key_the_sender_accepts_releases_the_old_row_and_files_none(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-D30, BR-V02: an accepted annulled key is never filed early; the old row is reported."""
+    world = _world(db_pool, tmp_path)
+    invoice_id, _ = await _invoice(world)
+    await world.run(invoice_id)
+    await _edit(world, invoice_id, numero="99")
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_sunat_status(conn, invoice_id, CpStatus(2, None, None), 0)
+        await set_state(conn, invoice_id, FETCHING_DOCS, rule_id="BR-V02")
+
+    await world.run(invoice_id)
+
+    [notice] = await _notices(world)
+    assert world.key() in notice
+    assert world.sheet.appends == 1
+    assert await _stored_row(world, invoice_id) is None
