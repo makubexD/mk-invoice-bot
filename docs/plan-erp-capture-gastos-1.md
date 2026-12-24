@@ -22,10 +22,15 @@ line linked to that row.
   The folder is not `expenses/staging`, whose orphan sweep (`drive._remove_orphans`) would delete it.
 - **The number.** Every Gastos document is `serie-numero` without leading zeros (`reading.doc_from_text`,
   `changes.number_taken` compares exactly). `FF02-00002830` from capture is `FF02-2830` everywhere here.
-- **Rollback.** The new column `expenses_expenses.tip` is expand-only and passes the health check of the previous
-  image, but that image reads expenses with `SELECT *` into a dataclass without the field, so its Gastos screens
-  fail. The same happened with `0033`. Roll forward instead of back.
-- **Ids.** Rules R-G57 to R-G61, decisions E-D838 to E-D848, texts GA-612 to GA-626, migration `0090`. They were free
+- **Rollback.** The tip is kept in its own table, `expenses_tips`, and not in a column of `expenses_expenses`: the
+  previous image reads expenses with `SELECT *` into a dataclass, and one more column would break its Gastos screens
+  after `0090` (as `0033` did). With a new table the previous image runs on the new schema, as the project rule asks.
+- **Capture's id.** The column that holds capture's invoice id is `capture_id`, not `invoice_id`: a guard test
+  (`tests/integration/test_store_reset.py`) asks every table with a column named `invoice_id` to be in one of
+  `store/forget.py`'s lists, and none fits (a primary key cannot be emptied, and the purged list is the tables with
+  a foreign key to `invoices`). So `invoice forget` and `reset` leave these rows; phase 2's task removes the ones
+  not yet opened when their invoice is gone.
+- **Ids.** Rules R-G57 to R-G61, decisions E-D838 to E-D848, texts GA-612 to GA-627, migration `0090`. They were free
   on 2026-12-24, here and on every `origin` branch; check again before step 1.
 
 ## Step 1: spec rules and decisions `[inline: spec wording]`
@@ -38,7 +43,9 @@ it:
 
 - **R-G57** Which receipts. Once a minute Gastos takes each delivered factura or boleta whose buyer RUC is the
   company's and that arrived after the task first ran, once per capture invoice id. It leaves without a message: a
-  document a claim holds (any state but `rejected`; matched by issuer RUC, type, series and number); a document
+  receipt that has a claim of its own, in any state (a refused claim files nothing, R-U14, and neither does its
+  receipt here); a document a claim of another receipt holds (any state but `rejected`; matched by issuer RUC, type,
+  series and number); a document
   already taken under another invoice (the oldest wins); one already in Gastos, that is, a not cancelled expense of
   that vendor with that number, or a book row not `gone` that cites the number (zeros ignored) with money out from the
   total to the tip ceiling. While an expense of the vendor waits for its invoice, paid nothing or about that total, no
@@ -51,22 +58,26 @@ it:
   most `expenses.tip_limit_percent` (default 15), is total plus tip.
 - **R-G59** A confirmed tip is kept on the expense. Its rows end ` [+{tip} DE PROPINA]` (a whole amount without
   decimals, else two) in every concept form, and it does not count towards "pagado de más".
-- **R-G60** Opening. With no question only when: the vendor is in the catalog with a last used category still listed;
+- **R-G60** Opening. With no question only when: the vendor is in the catalog as a supplier or a vendor, not hidden,
+  with a last used category still listed;
   the currency was read; exactly one line has the exact total within 3 days, unanswered or answered "expense"; no other
-  receipt that is waiting, asked or ready fits that line; and the statements of the receipt's month are in for every
-  active account of the currency. Otherwise one message asks (GA-612, or GA-613 with a tip), with "Registrar" or "Sí,
+  receipt that is waiting, asked or ready fits that line; and the statements are in, for every active account of the
+  currency, of each month the payment window touches (the 3 days before and after the receipt's date: a receipt of
+  the 31st can be paid on the 2nd). Otherwise one message asks (GA-612, or GA-613 with a tip), with "Registrar" or "Sí,
   con propina", "No es ese pago" and "Después". After the tap only the missing category (R-G6's list) and a new
   vendor's short name are asked. A refused line is never proposed again for that receipt. One open question per
   person, oldest receipt first. The sender is asked and told when they hold `gastos`, else the owner. GA-617 (GA-618
   with no PDF) names the payment linked, once the row is on the sheet; an expense whose row the owner removed or that
   is held closes with no message. A tap that ends with nothing registered is answered. No container question.
-- **R-G61** Waiting. With no candidate and the statement of the receipt's month not in for every active account of
-  the currency, GA-623 once; once in, GA-615 once. A waiting receipt is looked at again each run. Gastos keeps its own
-  copy of the PDF from when it takes the receipt until the receipt is done or its invoice is forgotten.
+- **R-G61** Waiting. With no candidate and the statements of R-G60's months not in for every active account of the
+  currency, GA-623 once; once in, GA-615 once, or GA-627 in its place when the book already has a row of money out
+  that could be this payment (the total within 3 days, or total plus a tip on the receipt's date): the person is
+  not sent to `/gastos` to write it a second time. A waiting receipt is looked at again each run. Gastos keeps its
+  own copy of the PDF from when it takes the receipt until the receipt is done or its invoice is forgotten.
 
 In R-G14 add "(a confirmed tip is left out, R-G59)". In R-G27 add `tip_limit_percent`. In section 3 add the tables
-`expenses_captured` and `expenses_captured_start` and the column `tip` of `expenses_expenses` (step 2 gives the
-columns). In section 5 add:
+`expenses_captured`, `expenses_captured_start` and `expenses_tips` (step 2 gives the columns), and say that
+`invoice forget` and `reset` leave the rows of `expenses_captured`. In section 5 add:
 
 - E-D838 (2026-12-24, owner): captured company receipts open their expense; chosen by buyer RUC, not by flow; start
   marker on the invoice's `created_at`, set at the task's first run.
@@ -77,8 +88,10 @@ columns). In section 5 add:
 - E-D842: the PDF is Gastos's own copy of the one capture keeps for "Ver documentos"; without it the invoice stays
   missing.
 - E-D843: claimed documents, documents already on an expense or a book row, and a vendor's expense waiting for its
-  invoice are left alone.
-- E-D844: the tip is a column of the expense; the previous image cannot read expenses after `0090` (as `0033`).
+  invoice are left alone. A receipt's own claim counts in every state, `rejected` too (refused, or its expense
+  annulled); another receipt's claim on the same document counts in every state but `rejected`.
+- E-D844: the tip is a row of `expenses_tips`, not a column of the expense, so the previous image still reads
+  expenses after `0090`.
 - E-D845: the person asked is the sender with `gastos`, else the owner.
 - E-D846: capture stores no currency; it is read from the PDF. Unknown: every account, always asked, never PEN by
   default.
@@ -87,19 +100,19 @@ columns). In section 5 add:
 
 Test: `npx prettier --check specs/erp/mvp4a/spec.md`
 
-## Step 2: migration `0090` and the tip field `[worker]`
+## Step 2: migration `0090` `[worker]`
 
-Files: `migrations/versions/0090_captured_receipts.py`, `src/invoicebot/modules/expenses/records.py`,
-`tests/integration/test_expenses_schema.py`, `tests/integration/expenses_db.py`.
+Files: `migrations/versions/0090_captured_receipts.py`, `tests/integration/test_expenses_schema.py`,
+`tests/integration/expenses_db.py`.
 
-Migration, `down_revision = "0089"`, plain SQL through `op.execute`:
+Migration, `down_revision = "0089"`, plain SQL through `op.execute`. `upgrade`:
 
 ```sql
 CREATE TABLE expenses_captured_start (
     id boolean PRIMARY KEY DEFAULT true CHECK (id),
     since timestamptz NOT NULL DEFAULT now());
 CREATE TABLE expenses_captured (
-    invoice_id bigint PRIMARY KEY,  -- capture's invoice id, no foreign key
+    capture_id bigint PRIMARY KEY,  -- capture's invoice id, no foreign key; not named invoice_id (design notes)
     state text NOT NULL CHECK (state IN ('waiting','asked','ready','opened','done','known')),
     sender text NOT NULL,
     ruc text NOT NULL,
@@ -111,30 +124,44 @@ CREATE TABLE expenses_captured (
     issued_on date NOT NULL,
     person text,
     account_code text, year integer, month integer, nn integer,  -- the proposed bank line
+    CHECK (num_nulls(account_code, year, month, nn) IN (0, 4)),  -- a whole line or none
     refused text[] NOT NULL DEFAULT '{}',  -- CODE:YYYY-MM:NN the person said no to
     category_id bigint,
     expense_id bigint REFERENCES expenses_expenses (id),
     tapped boolean NOT NULL DEFAULT false,  -- a person's tap still waits for its answer
-    told text,  -- id of the last waiting text sent, NULL for none
-    updated_at timestamptz NOT NULL DEFAULT now());
+    told text);  -- id of the last waiting text sent, NULL for none
 CREATE INDEX expenses_captured_document ON expenses_captured (ruc, kind, doc);
-ALTER TABLE expenses_expenses ADD COLUMN tip numeric(12, 2) CHECK (tip > 0);
+CREATE TABLE expenses_tips (
+    expense_id bigint PRIMARY KEY REFERENCES expenses_expenses (id),
+    tip numeric(12, 2) NOT NULL CHECK (tip > 0));
 ```
 
-`Expense` gets `tip: Decimal | None = None` after `folder_suffixed` (the code reads expenses with `SELECT *`, so the
-column and the field arrive together). `_EXPENSES_TABLES` in `expenses_db.py` gets `expenses_captured` (before
-`expenses_expenses`) and `expenses_captured_start`.
+`downgrade` (the schema test of this file downgrades to `0027` and upgrades again):
+
+```sql
+DROP TABLE expenses_tips;
+DROP TABLE expenses_captured;
+DROP TABLE expenses_captured_start;
+```
+
+`_EXPENSES_TABLES` in `expenses_db.py` gets `expenses_tips` and `expenses_captured` (both before
+`expenses_expenses`) and `expenses_captured_start`. `test_clear_expenses_empties_every_expenses_table` also fills and
+checks the three new tables.
 
 Cases:
 
 - R-G57: `expenses_captured` refuses state `"x"`, kind `"nota"`, total 0 and currency `"EUR"` (`CheckViolation`);
   accepts each of the six states and a NULL currency.
 - R-G57: a row with only the required columns has `refused` empty, `tapped` false and `told` NULL.
+- R-G58: a row with an `account_code` and no `year`, `month` or `nn` is refused (`CheckViolation`); all four set, and
+  all four NULL, are accepted.
 - R-G57: `expenses_captured_start` accepts one row; a second raises `UniqueViolation`; `since` is filled by the
   database.
-- R-G59: an expense with `tip = 0` is refused; `NULL` and `3.00` are accepted and `expenses.get` returns them on `tip`.
+- R-G59: `expenses_tips` refuses `tip = 0` (`CheckViolation`), a second row of one expense (`UniqueViolation`) and
+  an expense id that does not exist (`ForeignKeyViolation`); accepts `3.00`.
+- R-G57: the downgrade and upgrade test of the file still passes (it now crosses `0090`).
 
-Test: `uv run pytest -q tests/integration/test_expenses_schema.py tests/unit/test_migrations_single_head.py`
+Test: `uv run pytest -q tests/integration/test_expenses_schema.py tests/unit/test_migrations_single_head.py tests/integration/test_store_reset.py tests/integration/test_store_forget.py`
 
 ## Step 3: the tip mark in a concept `[worker]`
 
@@ -164,7 +191,7 @@ Files: `src/invoicebot/modules/expenses/names.py`, `src/invoicebot/modules/expen
 `tests/unit/test_expenses_names.py`.
 
 Move `sheet_compare._doc_key` to `names.doc_key(doc: str) -> str`, body unchanged, and import it in
-`sheet_compare.py`. Step 17 is its second user.
+`sheet_compare.py`. Step 19 is its second user.
 
 Cases (R-G57): `F001-000123` gives `F001-123`; `F001-0` and `F001-000` give `F001-0`; `ABC` stays `ABC`.
 
@@ -173,17 +200,28 @@ Test: `uv run pytest -q tests/unit/test_expenses_names.py tests/unit/test_sheet_
 ## Step 5: a payment carries its tip `[worker]`
 
 Files: `src/invoicebot/modules/expenses/records.py`, `src/invoicebot/modules/expenses/expenses.py`,
-`tests/integration/test_expenses_open.py`.
+`src/invoicebot/modules/expenses/queries.py`, `tests/integration/test_expenses_open.py`.
 
-`NewPayment` gets `tip: Decimal | None = None` after `direction`. In `expenses.py`, `_insert_expense` writes
-`expenses_expenses.tip` from `new.payment.tip` (NULL with no payment), and `_insert_book_row` passes `expense.tip`
-to `names.concept`. No signature of `create_expense` or `open_expense` changes.
+In `records.py`, `NewPayment` gets `tip: Decimal | None = None` after `direction`, and `Expense` gets
+`tip: Decimal | None = None` after `folder_suffixed`: it is not a column of `expenses_expenses`, each query below
+supplies it.
+
+In `expenses.py` add the constant
+`EXPENSE_COLUMNS = "e.*, (SELECT t.tip FROM expenses_tips t WHERE t.expense_id = e.id) AS tip"`. `get` and
+`by_number` select `EXPENSE_COLUMNS` from `expenses_expenses e` in place of `*`, and `queries._expenses` selects it in
+place of `e.*`: these are the three reads into `class_row(Expense)`. `_insert_expense`, when `new.payment` has a
+tip, also inserts `(expense id, tip)` into `expenses_tips` and returns `dataclasses.replace(expense, tip=tip)`; with
+no payment or no tip it writes no row there. `_insert_book_row` passes `expense.tip` to `names.concept`. No
+signature of `create_expense` or `open_expense` changes.
 
 Cases (R-G59):
 
-- open with a payment of 115.80 and tip 3.00: the expense's `tip` is 3.00, the pending row's `out_pen` is 115.80 and
-  its concept is `(NN_name) -- FACTURA PENDIENTE [+3 DE PROPINA]`.
-- open with a payment and no tip, and with no payment: `tip` is NULL and the concept is as today.
+- open with a payment of 115.80 and tip 3.00: the returned expense's `tip` is 3.00, and so is that of
+  `expenses.get`, of `expenses.by_number` and of the one a query through `queries._expenses` returns (call
+  `queries.of_parties` for its party when that returns expenses, else `_expenses` itself); the pending
+  row's `out_pen` is 115.80 and its concept is `(NN_name) -- FACTURA PENDIENTE [+3 DE PROPINA]`.
+- open with a payment and no tip, and with no payment: `tip` is None on all four, `expenses_tips` has no row and
+  the concept is as today.
 
 Test: `uv run pytest -q tests/integration/test_expenses_open.py`
 
@@ -272,13 +310,17 @@ async def existing(conn, ids: Collection[int]) -> frozenset[int]   # the ids sti
 
 `company_receipts` is one `SELECT` over `invoices i LEFT JOIN padron p ON p.ruc = i.ruc_emisor`, ordered by `i.id`:
 `state` DONE, `tipo` in 01 and 03, `ruc_adq = query.ruc`, `created_at >= query.since`, `id` not in `query.skip`,
-`ruc_emisor`, `serie`, `numero`, `fecha` not NULL, `total > 0`, and no claim on the document:
+`ruc_emisor`, `serie`, `numero`, `fecha` not NULL, `total > 0`, and no claim: none of its own in any state (a
+refused claim files nothing, R-U14), and none of another receipt on the same document unless it is `rejected`:
 
 ```sql
-NOT EXISTS (SELECT 1 FROM receipts_claims c WHERE c.state <> 'rejected' AND (c.invoice_id = i.id
-    OR (c.ruc = i.ruc_emisor::text AND c.tipo = i.tipo AND upper(c.serie) = upper(i.serie)
-        AND ltrim(c.numero, '0') = ltrim(i.numero, '0'))))
+NOT EXISTS (SELECT 1 FROM receipts_claims c WHERE c.invoice_id = i.id
+    OR (c.state <> 'rejected' AND c.ruc = i.ruc_emisor::text AND c.tipo = i.tipo
+        AND upper(c.serie) = upper(i.serie) AND ltrim(c.numero, '0') = ltrim(i.numero, '0')))
 ```
+
+`invoice forget` empties a claim's `invoice_id`, so a receipt forgotten and sent again is a new invoice with no
+claim of its own, and a `rejected` claim of the old one does not hold it.
 
 The issuer name is `COALESCE(i.razon_social, p.razon_social, i.fields_json #>> '{fields,razon_social,value}',
 i.fields_json #>> '{fields,nombre_emisor,value}', '')`. A `numero` of digits goes through
@@ -290,14 +332,19 @@ already names it.
 Cases (R-G57), synthetic RUCs, rows built with `create_invoice` and `save_reading` and then set to DONE, never a
 hand-written `moneda`:
 
-- a factura and a boleta of the company with a kept PDF are both returned; numero `00002830` of series `FF02` is
-  `FF02-2830`; `currency` is None; `pdf_path` is the kept file.
+- a factura and a boleta of the company with a kept PDF are both returned; numero `2830` of series `FF02` (capture
+  stores numbers without leading zeros) is `FF02-2830`; `currency` is None; `pdf_path` is the kept file.
+- defensive, a form capture does not write today: numero `00002830` is also `FF02-2830`.
 - the name: from `padron` when the reading has none, from the reading's `nombre_emisor` when `padron` has no row, `""`
   when neither has it.
 - left out, one case each: another buyer RUC, state not DONE, tipo 07, `created_at` before `since`, id in `skip`,
   total NULL.
-- a claim in `asking`, `pending`, `approved` or `closed` leaves it out; a `rejected` one does not.
-- a claim of another invoice id with the same document, numero written `2830` against `00002830`, leaves it out.
+- its own claim (`invoice_id` is the receipt's) in `asking`, `pending`, `approved` or `closed` leaves it out.
+- its own claim `rejected` by the approver leaves it out; its own claim `rejected` because its expense was annulled
+  leaves it out.
+- a claim of another invoice id with the same document, numero written `2830` against `00002830`, leaves it out;
+  the same claim `rejected`: the receipt is returned.
+- a `rejected` claim whose `invoice_id` is NULL (its invoice was forgotten) with the same document: returned.
 - no docs folder, and a folder with only a photo: returned with `pdf_path` None.
 - `existing` returns the ids that are there and not a deleted one.
 
@@ -308,9 +355,13 @@ Test: `uv run pytest -q tests/integration/test_kernel_capture_lookup.py`
 Files: `src/invoicebot/modules/catalog/api.py`, `tests/integration/test_catalog_vendor.py`.
 
 Add `async def vendor_by_ruc(conn, areas, ruc: str) -> parties.Party | None`: `require(areas, "add_vendor")`, then
-`parties.party_by_ruc(conn, ruc)`. It returns what `create_vendor` would answer as `VendorExisting`.
+`parties.party_by_ruc(conn, ruc)`. It returns what `create_vendor` would answer as `VendorExisting`: the party with
+that RUC of any kind (a customer too), hidden or not. Its docstring says so, and that the caller decides what a kind
+other than `supplier` or `vendor`, or a hidden party, means (phase 2: it is the payee, as it is when `/gastos` is
+given that RUC, but the receipt is never opened without a question).
 
-Cases (R-G60): a vendor with that RUC is returned; an unknown RUC gives None; areas without the right raise
+Cases (R-G60): a vendor with that RUC is returned; a customer with that RUC is returned with `kind` `customer`; a
+hidden vendor is returned with its `hidden_at`; an unknown RUC gives None; areas without the right raise
 `CatalogDenied`; no row is written and the SUNAT port is not used.
 
 Test: `uv run pytest -q tests/integration/test_catalog_vendor.py`
@@ -372,48 +423,62 @@ Cases (R-G61):
 
 Test: `uv run pytest -q tests/integration/test_ops_forget.py tests/integration/test_ops_reset.py`
 
-## Step 14: two shared helpers `[worker:low]`
+## Step 14: one home for the shown folder path `[worker:low]`
 
-Files: `src/invoicebot/modules/expenses/drive.py`, `src/invoicebot/modules/expenses/screens_new.py`,
-`src/invoicebot/modules/expenses/rights.py`, `src/invoicebot/modules/expenses/invoices.py`.
+Files: `src/invoicebot/modules/expenses/drive.py`, `src/invoicebot/modules/expenses/screens_new.py`.
 
 No behavior changes. Move the path text of `screens_new._confirm` to `drive.shown_path(expense) -> str`
-(`Facturas/{month}/{MONTH_FOLDER}/{folder_name_to_show(expense)}`) and use it there. Move `_OWNER_AREAS` of
-`invoices.py` to `rights.OWNER_AREAS` and use it there. Phase 2 and step 17 are their second users.
+(`Facturas/{month}/{MONTH_FOLDER}/{folder_name_to_show(expense)}`) and use it there. Phase 2 is its second user.
 
-Cases (R-G57): the existing tests of the two files pass unchanged.
+Cases (R-G57): the existing tests of the file pass unchanged.
 
-Test: `uv run pytest -q tests/integration/test_expenses_new_channels.py tests/integration/test_expenses_invoices.py`
+Test: `uv run pytest -q tests/integration/test_expenses_new_channels.py`
 
-## Step 15: the currency of a kept PDF `[worker]`
+## Step 15: one home for the owner's areas `[worker:low]`
+
+Files: `src/invoicebot/modules/expenses/rights.py`, `src/invoicebot/modules/expenses/invoices.py`.
+
+No behavior changes. Move `_OWNER_AREAS` of `invoices.py` to `rights.OWNER_AREAS` and use it there. Step 19 and
+phase 2 are its second users.
+
+Cases (R-G57): the existing tests of the file pass unchanged.
+
+Test: `uv run pytest -q tests/integration/test_expenses_invoices.py`
+
+## Step 16: the currency of a kept PDF `[worker]`
 
 Files: `src/invoicebot/modules/expenses/candidates.py`, `tests/unit/test_expenses_first_pdf.py`.
 
 Add, reusing the module's reader path (`_read`, then `_from_text` in `asyncio.to_thread`); no second reader:
 
 ```python
-async def pdf_currency(
-    reader: FileReader | None, data: bytes, ruc: str, total: Decimal, company: Company | None
+async def pdf_currency(  # six arguments, the lint limit
+    reader: FileReader | None, data: bytes, ruc: str, doc: str, total: Decimal, company: Company | None
 ) -> str | None
 ```
 
-It builds `MediaFile(data, "application/pdf", "factura.pdf")`, and returns the candidate's currency only when the
-text is read for issuer `ruc` and company `company` and its total equals `total`. Otherwise None.
+It builds `file = MediaFile(data, "application/pdf", "factura.pdf")` and returns None unless `_is_pdf(file)` (the
+`%PDF-` check `first_pdf` makes). It returns the candidate's currency only when the text is read for issuer `ruc`
+and company `company`, and the candidate's `doc` equals `doc` (`"FF02-2830"`) and its `total` equals `total`: a
+kept file of another receipt must not name this one's currency. Otherwise None.
 
 Cases (R-G58), with the file's `FakeReader`:
 
-- a text with `Importe Total: S/ 30.00` and total 30.00 gives `PEN`; the same in dollars gives `USD`.
-- total 31.00, another issuer RUC, a text that does not name the company, an empty text, `reader` None and `company`
-  None each give None.
+- a text of factura `F001-123` with `Importe Total: S/ 30.00`, asked for `F001-123` and total 30.00, gives `PEN`;
+  the same in dollars gives `USD`.
+- total 31.00, another document number (`F001-124`), another issuer RUC, a text that does not name the company, an
+  empty text, data that does not start with `%PDF-`, `reader` None and `company` None each give None.
 
 Test: `uv run pytest -q tests/unit/test_expenses_first_pdf.py`
 
-## Step 16: the pure rules `[worker]`
+## Step 17: the pure rules `[worker]`
 
-Files: `src/invoicebot/modules/expenses/capture_pick.py` (new), `tests/unit/test_expenses_capture_pick.py` (new).
+Files: `src/invoicebot/modules/expenses/capture_pick.py` (new), `src/invoicebot/modules/expenses/matching.py`,
+`tests/unit/test_expenses_capture_pick.py` (new).
 
-No database, no clock. `bank_api.OpenLine` has `code`, `year`, `month`, `line` (`nn`, `day`, `description`,
-`direction`, `amount`), `answer`, `asked` and `difference_row`.
+No database, no clock. In `matching.py` only rename the constant `_MAX_DAYS` to `MAX_DAYS` (its uses there too):
+`covered` below is its second user. `bank_api.OpenLine` has `code`, `year`, `month`, `line` (`nn`, `day`,
+`description`, `direction`, `amount`), `answer`, `asked` and `difference_row`.
 
 ```python
 @dataclass(frozen=True)
@@ -436,7 +501,18 @@ def silent_line(pick: Pick, lines: Sequence[bank_api.OpenLine], rivals: Sequence
                 limit_percent: int) -> bool
 def total_text(total: Decimal, currency: str | None) -> str     # names.money, else f"{total:,.2f}"
 def proposed_name(legal_name: str) -> str | None
+def codes_for(accounts: Iterable[Account], currency: str | None) -> frozenset[str]
+def covered(issued_on: date, codes: Collection[str], months_in: Collection[tuple[str, int, int]]) -> bool
 ```
+
+`codes_for` (`Account` is `settings.Account`): the codes of the active accounts of `currency`, or of every active
+account when it is None. It is the one place that says which accounts may have paid a receipt.
+
+`covered`: true when, for every code and for the `(year, month)` of every day from `issued_on - MAX_DAYS` to
+`issued_on + MAX_DAYS` (`matching.MAX_DAYS`), `(code, year, month)` is in `months_in`. The caller passes the months
+whose statement is matched or that were closed without one. A line counts as the payment up to `MAX_DAYS` away, so a
+receipt of the 31st needs the next month too before "there is exactly one line" or "there is no line" is true. No
+codes: true.
 
 `fits`: the line's code is in `wanted.codes`, direction `out`, `difference_row` None, `answer` in (None, `later`,
 `expense`) and `matching.kind_of` is `other` (build a `matching.Line` from the statement line). Then 0 when the amount
@@ -468,10 +544,18 @@ Cases (R-G58, R-G60):
 - `proposed_name`: `RESTAURANTE EL BUEN SABOR S.A.C.` gives `Restaurante El Buen Sabor`; `Bodega Ana E.I.R.L.`
   gives `Bodega Ana`; `INVERSIONES (LIMA) SRL` gives `Inversiones`; a 60-character name is cut to 40; `""` and
   `S.A.C.` give None.
+- `codes_for`, with an active soles account, an active dollar one and an inactive soles one: `PEN` gives the first;
+  `USD` the second; None the two active ones; the inactive one is never in it.
+- `covered`, one code, receipt of 15/10/2026: true with `(code, 2026, 10)` in; false with only September.
+- `covered`, receipt of 31/10/2026: false with October only (the window reaches 03/11); true with October and
+  November.
+- `covered`, receipt of 01/10/2026: false with October only (the window starts 28/09); true with September and
+  October. Receipt of 01/01/2027: needs `(code, 2026, 12)` and `(code, 2027, 1)`.
+- `covered`, two codes and the month in for one only: false. No codes: true.
 
-Test: `uv run pytest -q tests/unit/test_expenses_capture_pick.py`
+Test: `uv run pytest -q tests/unit/test_expenses_capture_pick.py tests/unit/test_expenses_matching.py`
 
-## Step 17: the expenses side of the store `[worker]`
+## Step 18: the store of captured receipts `[worker]`
 
 Files: `src/invoicebot/modules/expenses/capture_store.py` (new),
 `tests/integration/test_expenses_capture_store.py` (new).
@@ -479,7 +563,7 @@ Files: `src/invoicebot/modules/expenses/capture_store.py` (new),
 ```python
 @dataclass(frozen=True)
 class Captured:
-    invoice_id: int
+    invoice_id: int                           # the column capture_id
     state: str
     sender: str
     ruc: str
@@ -499,15 +583,43 @@ class Captured:
 
 async def since(conn) -> datetime                       # inserts the marker once, returns it
 async def get(conn, invoice_id, *, lock=False) -> Captured | None
-async def save(conn, row: Captured) -> None             # upsert every column, updated_at = now()
+async def save(conn, row: Captured) -> None             # upsert every column
 async def delete(conn, invoice_id) -> None
 async def ids(conn) -> list[int]
-async def open_rows(conn) -> list[Captured]             # waiting, asked, ready, opened; by invoice_id
+async def open_rows(conn) -> list[Captured]             # waiting, asked, ready, opened; by capture_id
 async def same_document(conn, ruc: str, kind: str, doc: str) -> bool
 async def held_lines(conn) -> frozenset[bank_api.LineKey]        # of asked and ready rows
+async def release_document(conn, ruc: str, kind: str, doc: str) -> None
+```
+
+No function commits. The table's key column is `capture_id`; `Captured.invoice_id` is its name in the code.
+`release_document` deletes the `known` rows of that document unless a row of it is `opened` or `done`: when the
+receipt that made them duplicates is gone, they are taken again (phase 2 step 4).
+
+Cases (R-G57, R-G58):
+
+- `since` called twice returns the same moment.
+- `save` then `get` round-trips every field, with and without a line and with two refused keys; a second `save`
+  replaces it; `delete` removes it; `ids` and `open_rows` list what their names say.
+- `same_document`: true for the same RUC, kind and doc in any state; false for another kind.
+- `held_lines`: the lines of `asked` and `ready` rows only.
+- `release_document`: of a `waiting` and a `known` row of one document, only the `known` one is deleted; with an
+  `opened` row of the document, and with a `done` one, the `known` row stays; a `known` row of another document
+  stays.
+
+Test: `uv run pytest -q tests/integration/test_expenses_capture_store.py`
+
+## Step 19: what Gastos already has `[worker]`
+
+Files: `src/invoicebot/modules/expenses/capture_store.py`, `tests/integration/test_expenses_capture_store.py`.
+
+Add to the module of step 18:
+
+```python
 async def awaiting_invoice(conn, ruc, currency: str | None, total, ceiling) -> str | None
 async def in_gastos(conn, ruc, doc, currency: str | None, total, ceiling) -> bool
 async def unwritten_lines(conn, accounts: Mapping[str, Account]) -> list[bank_api.OpenLine]
+async def book_payment(conn, currency: str | None, total, ceiling, issued_on: date) -> BookRow | None
 ```
 
 No function commits.
@@ -522,14 +634,15 @@ No function commits.
 - `unwritten_lines`: `bank_api.open_lines` of those accounts, without the lines for which
   `matching.offer(line, rows_of(conn, account, year, month, linked)[0], 3)` finds a row (`reconcile.rows_of`,
   `linked = bank_api.linked_rows(conn)`): that money is already in the book.
+- `book_payment`: the oldest row of `expenses_book_rows` with `state <> 'gone'` and `expense_id IS NULL` (a row
+  written by hand, of no expense the bot knows) whose money out (`out_pen` for PEN, `out_usd` for USD, either for
+  None) equals `total` with `row_date` within `matching.MAX_DAYS` days of `issued_on`, or is above `total` and at
+  most `ceiling` with `row_date = issued_on`: the amounts and days `capture_pick.fits` takes for a bank line. Such
+  a row is linked to its bank line, or hides it from `unwritten_lines`, so the receipt finds no payment; phase 2
+  then says GA-627 and not GA-615.
 
-Cases (R-G57, R-G58):
+Cases (R-G57, R-G58, R-G61):
 
-- `since` called twice returns the same moment.
-- `save` then `get` round-trips every field, with and without a line and with two refused keys; a second `save`
-  replaces it; `delete` removes it; `ids` and `open_rows` list what their names say.
-- `same_document`: true for the same RUC, kind and doc in any state; false for another kind.
-- `held_lines`: the lines of `asked` and `ready` rows only.
 - `awaiting_invoice`: the number with no payment, with 112.80 and with 115.80 paid (total 112.80, ceiling 129.72);
   None with 50.00 paid, with the invoice filed, cancelled, or another vendor; currency None counts a USD payment.
 - `in_gastos`: true for an expense of the vendor with `FF02-2830`; false for another RUC, series or a cancelled one.
@@ -537,5 +650,19 @@ Cases (R-G57, R-G58):
   50.00, when it is `gone`, or when it is money in.
 - `unwritten_lines`: a line with an unlinked row of the same account and amount 2 days away is left out; 4 days away,
   another account or a linked row keeps it.
+- `book_payment` (total 112.80, ceiling 129.72, receipt of 29/10/2026, PEN): a hand row of soles out 112.80 dated
+  31/10 is returned, and so is one of 115.80 dated 29/10; None for 112.80 dated 02/11 (4 days), 115.80 dated 30/10
+  (a tip only on the date), 130.00 on the date, a `gone` row, money in, a dollar row, and a row with an
+  `expense_id`. Currency None: the dollar row of 112.80 is returned. Two rows fit: the older.
 
 Test: `uv run pytest -q tests/integration/test_expenses_capture_store.py`
+
+## Step 20: the platform map says what forget and reset remove `[inline: doc wording]`
+
+Files: `docs/platform-map.md`.
+
+Step 13 changed what `invoice forget --purge` and `reset` remove. Where the map lists that, add Gastos's copies of
+captured receipts' PDFs (`data_dir/expenses/captured`), and that the rows of `expenses_captured` are left. Nothing
+else: the flow itself is drawn in phase 2, when it exists.
+
+Test: `npx prettier --check docs/platform-map.md`

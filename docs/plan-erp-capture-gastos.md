@@ -9,7 +9,7 @@ no foreign key points to a capture table.
 The book is the owner's real book. A wrong row or a wrongly linked bank line is the worst outcome; one question too
 many is cheap.
 
-Spec: `specs/erp/mvp4a/spec.md`, rules R-G57 to R-G61, decisions E-D838 to E-D848 and texts GA-612 to GA-626.
+Spec: `specs/erp/mvp4a/spec.md`, rules R-G57 to R-G61, decisions E-D838 to E-D848 and texts GA-612 to GA-627.
 
 ## Phases
 
@@ -31,11 +31,13 @@ Phases 1 and 2 have their plan files. Each later phase gets one when it starts.
 2. Each receipt is handled once, in `expenses_captured`, keyed by capture's invoice id. Receipts that arrived before
    the task first ran are never taken. One document delivered as two invoices is handled once.
 3. The expense takes the month of its payment date. R-G8 is unchanged for `/gastos`.
-4. A confirmed tip is kept on the expense, ends the row's concept and is not "pagado de más".
+4. A confirmed tip is kept with the expense (its own table, so a rolled-back image still reads expenses), ends the
+   row's concept and is not "pagado de más".
 5. The document is written as every Gastos document is, `FF02-2830`, without leading zeros.
 6. Capture stores no currency. Gastos reads it from the receipt's PDF. Unknown means every account is looked at, a
    person confirms, and the expense takes the line's currency. It is never assumed to be soles.
-7. A receipt is left alone when a claim holds its document (every state but `rejected`), when an expense or a book
+7. A receipt is left alone when it has a claim of its own (every state, a refused one too: a refusal files
+   nothing), when another receipt's claim holds its document (every state but `rejected`), when an expense or a book
    row already has it, or while an expense of its vendor waits for an invoice.
 8. Gastos keeps its own copy of the PDF from the moment it takes the receipt until it is done, because capture's copy
    lasts 30 days. `invoice forget` and `reset` remove it.
@@ -46,18 +48,23 @@ Phases 1 and 2 have their plan files. Each later phase gets one when it starts.
 
 Each has a default that phases 1 and 2 build.
 
-1. **Open with no question?** Default yes, only when all of this holds: the vendor is in the catalog and its last
-   category still listed; the currency was read from the PDF; exactly one outgoing line has the exact total within 3
-   days; that line is unanswered or answered "Es un gasto"; no other waiting receipt fits it; the statements of the
-   receipt's month are in for every account of that currency. The risk that stays: a receipt really paid in cash, whose
+1. **Open with no question?** Default yes, only when all of this holds: the vendor is in the catalog (a supplier or
+   vendor, not hidden) and its last category still listed; the currency was read from the PDF; exactly one outgoing
+   line has the exact total within 3 days; that line is unanswered or answered "Es un gasto"; no other waiting
+   receipt fits it; the statements are in, for every account of that currency, of each month those 3 days before
+   and after touch (a receipt of the 29th to the 31st also waits for the next month's statement, one of the 1st to
+   the 3rd also needs the month before). The risk that stays: a receipt really paid in cash, whose
    amount equals an unrelated unlinked payment, or a second equal receipt that arrives after the first was opened, links
    the wrong line. The bot cannot undo an expense that has a payment; it is fixed by hand. GA-617 names the payment so
    that it is seen. Answering "no" means every receipt takes one tap.
 2. **An expense of the vendor already waits for its invoice.** Default: no second one is opened. With nothing paid on
    it, this stops every receipt of that vendor; with about the receipt's total paid, only receipts of that amount. The
    bot says which expense once and waits.
-3. **A receipt someone claimed for reimbursement** is left to the claim, in every claim state but `rejected`. A claim
-   made after Gastos took the receipt does not stop Gastos; approving it is then refused as already filed.
+3. **A receipt someone claimed for reimbursement** is left to the claim. Its own claim counts in every state: a
+   claim you refused, or whose expense was annulled, does not send the receipt to Gastos by another door (use
+   `/gastos` if it is a company expense after all). The same document claimed from another photo counts in every
+   state but `rejected`. A claim made after Gastos took the receipt does not stop Gastos; approving it is then
+   refused as already filed.
 4. **Tip.** Default: accepted up to 15% above the total (setting `tip_limit_percent`).
 5. **A question that is ignored** is not repeated, and it holds back that person's later receipt questions until it is
    answered, refused with "No es ese pago", or the receipt reaches Gastos another way. "Después" does not release it.
@@ -75,8 +82,12 @@ Each has a default that phases 1 and 2 build.
 10. **A PDF with no readable currency** (a scanned one, or none kept) is always asked, never opened alone. Default: yes.
 11. **When a statement arrives** the unknown-line question may be asked about the payment before the receipt's
     question. Answer "Es un gasto" and the receipt question follows. Default: keep that order.
+12. **The payment is already in the book, typed by hand.** A row of that amount near the receipt's date, written by
+    hand and not citing the receipt, takes the bank line, so the bot finds no payment. Default: it says so (GA-627,
+    naming the row) and does not tell the person to use `/gastos`, which would write the payment twice. It does not
+    attach the receipt to that row: a hand row has no expense folder.
 
 ## After phase 2 merges (host steps)
 
 The session operator runs these with the owner's GO. They are in the phase 2 plan. Phase 1 needs no host step of its
-own, but deploying it runs `0090`, so its deploy note (rollback) is the same.
+own: deploying it runs `0090`, which only adds tables, so a rolled-back image still works.
