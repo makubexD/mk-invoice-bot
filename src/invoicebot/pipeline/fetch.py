@@ -499,7 +499,7 @@ async def _report_blocked_link(conn: AsyncConnection[Any], inputs: _Inputs, read
 
 
 def _defanged(link: str) -> str:
-    """Return the untrusted ``link`` as one cut word that is not a link, mention or markup (BR-F31).
+    """Return the untrusted ``link`` as one cut word that is not a link or a mention (BR-F31).
 
     No chat app builds a preview of it, which would fetch the page. The link comes from a QR
     code, so it can hold any text: everything outside the characters of a URL is percent-encoded.
