@@ -258,7 +258,7 @@ class QrLinkFetcher:
             if await names_invoice(deps.reader, data, run.invoice, need_issuer=True):
                 run.pdf = _written(run.out_dir / "pdf.pdf", data)
         elif kind == "xml" and run.xml is None and len(data) <= deps.max_bytes.xml:
-            run.xml = await asyncio.to_thread(_matching_xml, run.out_dir / "xml.xml", data, run.invoice)
+            run.xml = _matching_xml(run.out_dir / "xml.xml", data, run.invoice)
 
 
 def _own_link(url: str | None, known_hosts: frozenset[str]) -> str | None:

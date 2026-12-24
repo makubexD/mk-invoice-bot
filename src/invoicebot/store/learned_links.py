@@ -86,12 +86,12 @@ async def record_proof(conn: AsyncConnection[Any], ruc_emisor: int, template: st
     """Record that ``template`` got the files of ``receipt`` from the receipt's own link (D254).
 
     ``template`` is JSON text and ``receipt`` the caller's ``tipo-serie-numero``.
-    A second receipt with the same template approves it. A template that
-    differs from the saved one only in values kept as read, such as a token
+    A second receipt with the same template approves it. A template with the
+    saved one's parameters and another value kept as read, such as a token
     per receipt, changes nothing and is reported. Any other template replaces
-    a ``worked`` one. An ``approved`` one stays approved when only a format
-    differs, starts again as ``worked`` on another query of the same base, and
-    is left alone on another base. A veto is never changed. Does not commit.
+    a ``worked`` one. An ``approved`` one stays approved when only formats
+    differ, starts again as ``worked`` with other parameters on the same base,
+    and is left alone on another base. A veto is never changed. Does not commit.
     """
     cur = await conn.execute(INSERT_SQL, (ruc_emisor, template, WORKED, receipt))
     if cur.rowcount == 1:
@@ -116,12 +116,12 @@ class _Differs(Enum):
     """What a receipt's template has that the saved one has not."""
 
     NOTHING = auto()
-    #: The same parameters, one receipt value written another way: both can be the portal's link.
+    #: The same parameters and values as read, with another format in a parameter that had one.
     FORMATS = auto()
-    #: The same parameters, another value kept as read: a token per receipt cannot be told
-    #: from a constant that changed, so it is never taken for the saved one.
+    #: The same parameters with another value kept as read, whatever the formats: a token per
+    #: receipt cannot be told from a constant that changed, so it is never taken for the saved one.
     LITERALS = auto()
-    #: Another query on the same base.
+    #: Other parameters on the same base: a name, the order, or which ones are kept as read.
     QUERY = auto()
     BASE = auto()
 
@@ -133,19 +133,17 @@ def _difference(saved: str, template: str) -> _Differs:
         return _Differs.NOTHING
     if old["base"] != new["base"]:
         return _Differs.BASE
-    if _params_without(old, "fmt") == _params_without(new, "fmt"):
-        return _Differs.FORMATS
-    if _params_without(old, "literal") == _params_without(new, "literal"):
-        return _Differs.LITERALS
-    return _Differs.QUERY
+    old_params, new_params = _params(old), _params(new)
+    if [(name, literal is None) for name, literal in old_params] != [
+        (name, literal is None) for name, literal in new_params
+    ]:
+        return _Differs.QUERY
+    return _Differs.FORMATS if old_params == new_params else _Differs.LITERALS
 
 
-def _params_without(template: dict[str, Any], key: str) -> list[dict[str, Any]]:
-    """Return the template's parameters without ``key``; a null is read as a missing key."""
-    return [
-        {name: value for name, value in param.items() if name != key and value is not None}
-        for param in template["params"]
-    ]
+def _params(template: dict[str, Any]) -> list[tuple[str, str | None]]:
+    """Return each parameter's name and its value kept as read, None for one with a format."""
+    return [(param["name"], param.get("literal")) for param in template["params"]]
 
 
 def _change(state: str, proofs: int, differs: _Differs) -> tuple[Proof, str, int] | None:

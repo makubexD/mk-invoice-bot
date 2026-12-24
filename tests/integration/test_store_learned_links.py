@@ -50,6 +50,8 @@ B = _template(OTHER_BASE, "total_short")
 #: The same link with a value that is new in every receipt.
 TOKEN_1 = _template(BASE, "total_short", ticket="aaa")
 TOKEN_2 = _template(BASE, "total_short", ticket="bbb")
+#: Another token in a receipt whose total also reads as another format.
+TOKEN_3 = _template(BASE, "total_2", ticket="ccc")
 #: The same base with another parameter.
 A_OTHER_QUERY = _template(BASE, "total_short", empresa="7")
 
@@ -196,12 +198,24 @@ async def test_a_link_with_a_token_per_receipt_is_never_approved(db_pool: Pool) 
     assert facts == (json.loads(TOKEN_1), WORKED, 1)
 
 
-async def test_an_approved_template_keeps_its_values_as_read(db_pool: Pool) -> None:
+async def test_a_token_link_is_not_learned_again_when_a_format_differs_too(db_pool: Pool) -> None:
+    """D254: another token stays "not saved" when the receipt's total also reads as another format."""
+    async with db_pool.connection() as conn:
+        await record_proof(conn, RUC, TOKEN_1, FIRST)
+        proof = await record_proof(conn, RUC, TOKEN_3, SECOND)
+        facts = await _facts(conn)
+
+    assert proof is Proof.OTHER
+    assert facts == (json.loads(TOKEN_1), WORKED, 1)
+
+
+@pytest.mark.parametrize("template", [TOKEN_2, TOKEN_3], ids=["same formats", "another format too"])
+async def test_an_approved_template_keeps_its_values_as_read(db_pool: Pool, template: str) -> None:
     """D254: one receipt cannot put another value kept as read into an approved template."""
     async with db_pool.connection() as conn:
         assert await record_proof(conn, RUC, TOKEN_1, FIRST) is Proof.LEARNED
         assert await record_proof(conn, RUC, TOKEN_1, SECOND) is Proof.APPROVED
-        proof = await record_proof(conn, RUC, TOKEN_2, THIRD)
+        proof = await record_proof(conn, RUC, template, THIRD)
         facts = await _facts(conn)
 
     assert proof is Proof.OTHER
