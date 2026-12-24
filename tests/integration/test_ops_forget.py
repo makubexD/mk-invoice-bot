@@ -16,6 +16,7 @@ from invoicebot.ops.forget import HELD_LINE, ForgetRefused, ForgetRequest, forge
 from invoicebot.pipeline.actions import SEND_ACTION, handle_press
 from invoicebot.pipeline.edits import answer_field
 from invoicebot.sinks.onedrive import GraphError
+from invoicebot.store.invoices import pending_row, set_pending_row
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -464,3 +465,69 @@ async def test_purge_is_refused_while_a_job_runs(
 
     async with db_pool.connection() as conn:
         await conn.execute("DELETE FROM jobs WHERE invoice_id = %s", (invoice_id,))
+
+
+async def _file_early_row(pool: AsyncConnectionPool[AsyncConnection[Any]], invoice_id: int) -> str:
+    """Record a row filed before the PDF and return the report line a purge prints for it."""
+    key = f"early-{uuid4().hex}"
+    async with pool.connection() as conn:
+        await set_pending_row(conn, invoice_id, (key, "personal_google"))
+    return (
+        f"sheet: the early row with Clave {key} in flow personal_google stays; "
+        "remove it and its Drive files by hand"
+    )
+
+
+@pytest.mark.parametrize("apply", [False, True], ids=["dry-run", "apply"])
+async def test_purge_names_the_early_row_it_leaves(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, apply: bool
+) -> None:
+    """D251: the purge report names the Sheet row the operator has to remove by hand."""
+    invoice_id, _, _ = await _seed(db_pool, tmp_path)
+    line = await _file_early_row(db_pool, invoice_id)
+
+    lines = await forget(db_pool, tmp_path, None, ForgetRequest(invoice_id, False, True, apply))
+
+    assert line in lines
+
+
+async def test_purge_with_no_early_row_names_none(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D251: no pending row, no line."""
+    invoice_id, _, _ = await _seed(db_pool, tmp_path)
+
+    lines = await forget(db_pool, tmp_path, None, ForgetRequest(invoice_id, False, True, True))
+
+    assert not any(line.startswith("sheet:") for line in lines)
+
+
+async def test_key_release_keeps_the_early_row_and_says_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D251: without --purge the record of the row stays, so no line is due."""
+    invoice_id, _, _ = await _seed(db_pool, tmp_path)
+    await _file_early_row(db_pool, invoice_id)
+
+    lines = await forget(db_pool, tmp_path, None, ForgetRequest(invoice_id, False, False, True))
+
+    assert not any(line.startswith("sheet:") for line in lines)
+    async with db_pool.connection() as conn:
+        assert await pending_row(conn, invoice_id) is not None
+
+
+async def test_purge_of_a_resent_receipt_warns_off_the_new_row(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D251: the row a live resend now owns is never offered for removal."""
+    invoice_id, _, _ = await _seed(db_pool, tmp_path, state="FAILED")
+    await _file_early_row(db_pool, invoice_id)
+    resend, resend_key, _ = await _seed(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        await set_pending_row(conn, invoice_id, (resend_key, "personal_google"))
+
+    lines = await forget(db_pool, tmp_path, None, ForgetRequest(invoice_id, False, True, False))
+
+    [line] = [line for line in lines if line.startswith("sheet:")]
+    assert line.startswith(f"sheet: invoice {resend} now holds Clave {resend_key}")
+    assert "remove it" not in line

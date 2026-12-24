@@ -6,7 +6,7 @@ from typing import Any
 from psycopg import AsyncConnection, sql
 
 from invoicebot.states import BATCHED, CANCELLED
-from invoicebot.store.invoices import set_state
+from invoicebot.store.invoices import live_key_holder, pending_row, set_state
 
 #: Tables whose ``invoice_id`` references ``invoices(id)``; purge deletes the invoice's rows from each.
 #: A new referencing table is one line here (a guard test fails until it is added).
@@ -76,6 +76,10 @@ class ForgetTarget:
     paid: bool
     held: bool
     local_paths: tuple[str, ...]
+    #: (key, flow) of the row filed before the PDF, which a purge cannot remove (D251).
+    pending_row: tuple[str, str] | None
+    #: The live invoice that now holds that row's key, such as a resend, or None.
+    row_holder: int | None
 
 
 async def has_leased_job(conn: AsyncConnection[Any], invoice_id: int) -> bool:
@@ -98,6 +102,8 @@ async def lock_target(conn: AsyncConnection[Any], invoice_id: int) -> ForgetTarg
     if row is None:
         return None
     paths = await conn.execute(_LOCAL_PATHS, (invoice_id,))
+    early = await pending_row(conn, invoice_id)
+    holder = None if early is None else await live_key_holder(conn, early[0], excluding=invoice_id)
     return ForgetTarget(
         invoice_id=invoice_id,
         state=row[0],
@@ -108,6 +114,8 @@ async def lock_target(conn: AsyncConnection[Any], invoice_id: int) -> ForgetTarg
         paid=bool(row[5]),
         held=bool(row[6]),
         local_paths=tuple(str(p[0]) for p in await paths.fetchall()),
+        pending_row=early,
+        row_holder=None if holder is None else holder[0],
     )
 
 

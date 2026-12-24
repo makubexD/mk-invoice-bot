@@ -49,6 +49,8 @@ async def release_orphan_row(
         held = await pending_row(conn, holder[0])
         if held is None:
             await set_pending_row(conn, holder[0], row)
+            # Its own run may be over, so nothing else would look at the row it now holds.
+            await queue_row_check(conn, holder[0])
             return
         if held[0] == key and same_sheet(flows, held[1], flow):
             return

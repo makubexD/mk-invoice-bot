@@ -15,4 +15,5 @@ Phase 2 is large: today a sender's upload is accepted only in `MANUAL_REQUIRED`,
 `FETCHING_DOCS`, and delivery deletes the local files. Its plan is `docs/plan-receipt-download-2.md`.
 
 Phase 2 is built (`docs/plan-receipt-download-2.md`, 2026-12-23, D251, BR-D30), with `deliver_without_docs` off. Turning
-it on in the live flow A waits for the owner's GO and for the decision on a same-`Clave` edit (D251, known limits).
+it on in the live flow A got the owner's GO on 2026-12-23; the follow-ups (BR-D31, the purge report) are built
+(`docs/plan-early-row-followups.md`), and its host steps turn the switch on after the merge.

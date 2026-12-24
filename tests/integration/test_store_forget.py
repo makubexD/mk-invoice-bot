@@ -153,6 +153,7 @@ async def test_lock_target_returns_invoice_facts(db_pool: AsyncConnectionPool[As
             assert target.paid is False
             assert target.held is False
             assert target.local_paths == ("tmp/a.jpg",)
+            assert target.pending_row is None
         finally:
             await conn.rollback()
 

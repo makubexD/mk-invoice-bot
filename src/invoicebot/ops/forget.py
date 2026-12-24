@@ -202,6 +202,21 @@ def _head(target: ForgetTarget) -> str:
     return f"invoice {target.invoice_id} ({number}, {target.state}, flow {target.flow_id})"
 
 
+def _pending_row_lines(target: ForgetTarget) -> list[str]:
+    """Return the report line for an early Sheet row a purge leaves behind (D251)."""
+    if target.pending_row is None:
+        return []
+    key, flow = target.pending_row
+    if target.row_holder is not None:
+        return [
+            f"sheet: invoice {target.row_holder} now holds Clave {key}; the early row in flow {flow} "
+            "may be its row, so check before removing anything"
+        ]
+    return [
+        f"sheet: the early row with Clave {key} in flow {flow} stays; remove it and its Drive files by hand"
+    ]
+
+
 def _plan_lines(target: ForgetTarget, files: _Files, scan: _Scan, request: ForgetRequest) -> list[str]:
     """Return the report of what an apply would do."""
     lines = [_head(target)]
@@ -211,6 +226,7 @@ def _plan_lines(target: ForgetTarget, files: _Files, scan: _Scan, request: Forge
     lines.append(f"files: would remove {scan.count}" if request.purge else "files: kept")
     if request.purge:
         lines.extend(_skipped_lines(files, scan))
+        lines.extend(_pending_row_lines(target))
     lines.append("database: would purge" if request.purge else "database: would release key")
     lines.append("dry run: nothing changed")
     return lines
@@ -258,6 +274,7 @@ async def _finish(pool: Pool, data_dir: Path, request: ForgetRequest, drive_line
         *lines,
         f"files: removed {removed}",
         *_skipped_lines(files, scan),
+        *_pending_row_lines(target),
         f"database: purged ({_counts_text(counts)})",
     ]
 
