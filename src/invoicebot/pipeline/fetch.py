@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import re
 import shutil
 import time
 import uuid
@@ -144,6 +145,10 @@ RULE_ASK_PORTAL = "BR-F02"
 RULE_TRIES_RAN_OUT = "BR-F23"
 #: The SUNAT ``estadoCp`` of an accepted receipt, the only one the paid fetch runs on (D250).
 _SUNAT_ACCEPTED = 1
+#: The rule id of the admins' notice with a QR link ``qr_url`` did not follow (BR-F31, D250).
+RULE_LINK_BLOCKED = "BR-F31"
+#: The longest defanged link an admin notice carries (BR-F31).
+_LINK_SHOWN_MAX = 300
 #: How one fetcher's retry delays are chosen from its flow and invoice (D65, D98).
 type Schedule = Callable[[Flow, FetchInvoice], tuple[timedelta, ...]]
 
@@ -467,6 +472,8 @@ async def _record_run(
     await record_attempt(
         conn, invoice_id, call.fetcher, result.portal_key, result.reason.value, ran.duration_ms
     )
+    if call.fetcher == QR_URL_FETCHER and result.reason is FetchReason.GUARD_BLOCKED:
+        await _report_blocked_link(conn, inputs, reading)
     if call.answered is not None:
         # Before a new ask's put, so a resume that asks again keeps the new row.
         await captchas.delete(conn, invoice_id)
@@ -478,6 +485,25 @@ async def _record_run(
         # handle sees the open gap, so decide agrees with this at-once enqueue.
         delay = None
     await _record_result(conn, inputs, reading, call.fetcher, result, delay)
+
+
+async def _report_blocked_link(conn: AsyncConnection[Any], inputs: _Inputs, reading: Reading) -> None:
+    """Send the admins the QR link that was not followed, in a form nothing can open (BR-F31)."""
+    if not reading.document_url:
+        return
+    invoice_id = inputs.job.invoice_id
+    text = MESSAGES[RULE_LINK_BLOCKED].format(id=invoice_id, link=_defanged(reading.document_url))
+    await queue_admin_alert(conn, inputs.cfg.profiles, RULE_LINK_BLOCKED, text, invoice_id=invoice_id)
+
+
+def _defanged(link: str) -> str:
+    """Return the untrusted ``link`` printable, cut and not tappable (BR-F31).
+
+    No chat app builds a preview of it, which would fetch the page.
+    """
+    printable = "".join(filter(str.isprintable, link))
+    safe = re.sub("http", "hxxp", printable, flags=re.IGNORECASE).replace(".", "[.]")
+    return safe if len(safe) <= _LINK_SHOWN_MAX else safe[:_LINK_SHOWN_MAX] + "…"
 
 
 async def _remember_buyer(conn: AsyncConnection[Any], invoice_id: int, buyer: str) -> None:

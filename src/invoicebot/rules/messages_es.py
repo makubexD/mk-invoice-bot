@@ -217,6 +217,7 @@ MESSAGES: dict[str, str] = {
     "BR-F30": (
         "⚠️ El XML está a nombre {buyer_desc}, no del cliente registrado. No archivo nada. ¿Lo registro igual?"
     ),
+    "BR-F31": "🔗 No se pudo seguir el enlace del comprobante #{id}: {link}",
     "BR-F07": (
         "❗ No pude obtener {manual_docs_desc} de {serie}-{numero}. Intenté:\n"
         "{fetcher_lines}\n"

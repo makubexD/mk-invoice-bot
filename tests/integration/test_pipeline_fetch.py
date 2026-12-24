@@ -7,6 +7,7 @@ import dataclasses
 import hashlib
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -2873,3 +2874,102 @@ async def test_perunio_reads_the_sunat_answer_again_on_each_job(
     await _drain(db_pool, handler, invoice_id)
 
     assert len(fake.calls) == 1
+
+
+async def _link_alerts(conn: AsyncConnection[Any], invoice_id: int) -> list[str]:
+    """Return the texts of the invoice's BR-F31 outbox rows, oldest first."""
+    cur = await conn.execute(
+        "SELECT payload_json->>'text' FROM outbox"
+        " WHERE invoice_id = %s AND payload_json->>'rule_id' = 'BR-F31' ORDER BY id",
+        (invoice_id,),
+    )
+    return [row[0] for row in await cur.fetchall()]
+
+
+async def _run_qr_url(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], data_dir: Path, reason: FetchReason, link: str
+) -> int:
+    """Run one ``qr_url`` turn ending in ``reason`` for a reading that holds ``link``."""
+    reading = replace(_reading(), document_url=link)
+    invoice_id = await _fetching_invoice(pool, f"fetch-{uuid4().hex}", reading=reading)
+    cfg = _config(("qr_url", "manual"), required_docs=("pdf",))
+    registry = {"qr_url": FakeFetcher(reason)}
+    handler = make_fetch_handler(pool, cfg, _directory(), {FLOW: registry}, data_dir)
+    await handler(_job(invoice_id))
+    return invoice_id
+
+
+async def test_blocked_qr_link_reaches_each_admin_defanged(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F31: a link qr_url did not follow reaches each admin, not tappable, before the chain ends."""
+    link = "HTTPS://portal.example.pe/doc?id=1"
+
+    invoice_id = await _run_qr_url(db_pool, tmp_path, FetchReason.GUARD_BLOCKED, link)
+
+    async with db_pool.connection() as conn:
+        alerts = await _link_alerts(conn, invoice_id)
+        state = (await _invoice(conn, invoice_id))[0]
+    admins = [profile for profile in _config().profiles.values() if profile.admin]
+    assert len(alerts) == len(admins)
+    assert f"#{invoice_id}: hxxpS://portal[.]example[.]pe/doc?id=1" in alerts[0]
+    assert state == "FETCHING_DOCS"
+
+
+async def test_qr_link_that_was_not_blocked_sends_no_notice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F31: only a blocked qr_url attempt is reported."""
+    link = "https://portal.example.pe/doc"
+
+    invoice_id = await _run_qr_url(db_pool, tmp_path, FetchReason.NOT_FOUND, link)
+
+    async with db_pool.connection() as conn:
+        assert await _link_alerts(conn, invoice_id) == []
+
+
+async def test_long_blocked_qr_link_is_cut(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F31: a long link is cut and ends with an ellipsis."""
+    link = "https://portal.example.pe/" + "a" * 1000
+
+    invoice_id = await _run_qr_url(db_pool, tmp_path, FetchReason.GUARD_BLOCKED, link)
+
+    async with db_pool.connection() as conn:
+        alerts = await _link_alerts(conn, invoice_id)
+    shown = alerts[0].partition(": ")[2]
+    assert shown.endswith("a…")
+    assert len(shown) == 301
+
+
+async def test_blocked_qr_link_loses_its_control_characters(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F31: a line break and a right-to-left override are removed from the link."""
+    link = "https://portal.example.pe/a\nb\u202ec"
+
+    invoice_id = await _run_qr_url(db_pool, tmp_path, FetchReason.GUARD_BLOCKED, link)
+
+    async with db_pool.connection() as conn:
+        alerts = await _link_alerts(conn, invoice_id)
+    assert alerts[0].endswith("hxxps://portal[.]example[.]pe/abc")
+
+
+async def test_later_job_of_the_round_sends_no_second_link_notice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F31: one notice per fetch round."""
+    link = "https://portal.example.pe/doc"
+    invoice_id = await _run_qr_url(db_pool, tmp_path, FetchReason.GUARD_BLOCKED, link)
+    cfg = _config(("qr_url", "manual"), required_docs=("pdf",))
+    registry = {"qr_url": FakeFetcher(FetchReason.GUARD_BLOCKED)}
+    handler = make_fetch_handler(db_pool, cfg, _directory(), {FLOW: registry}, tmp_path)
+    async with db_pool.connection() as conn:
+        next_job_id = await _latest_fetch_job_id(conn, invoice_id)
+
+    await handler(_job(invoice_id, next_job_id))
+
+    async with db_pool.connection() as conn:
+        assert len(await _link_alerts(conn, invoice_id)) == 1
+        assert (await _invoice(conn, invoice_id))[0] == "MANUAL_REQUIRED"
