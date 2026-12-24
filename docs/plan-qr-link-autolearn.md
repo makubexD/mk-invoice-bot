@@ -691,7 +691,8 @@ The steps above are as they were built. The review changed four points, and D254
 Left open, all Low: no test with two connections for `record_proof` and `reject`; the followed link's XML is parsed
 on the event loop; a flow that lists `qr_link` before `qr_url` can lose BR-F31; a QR link that is itself an
 unreadable PDF may end `technical`; the link helper gets a writable out directory and a browser context that accepts
-downloads, and needs neither.
+downloads, and needs neither; a token link is still learned again when one of its parameters also changes between a
+format and a value kept as read.
 
 ## After merge (host steps)
 

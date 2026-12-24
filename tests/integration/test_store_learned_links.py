@@ -54,6 +54,13 @@ TOKEN_2 = _template(BASE, "total_short", ticket="bbb")
 TOKEN_3 = _template(BASE, "total_2", ticket="ccc")
 #: The same base with another parameter.
 A_OTHER_QUERY = _template(BASE, "total_short", empresa="7")
+#: The same parameter names, with the total kept as read where ``A`` has a format.
+A_TOTAL_AS_READ = json.dumps(
+    {
+        **json.loads(A),
+        "params": [*json.loads(A)["params"][:2], {"name": "total", "literal": "1,234.50", "fmt": None}],
+    }
+)
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -173,16 +180,19 @@ async def test_an_approved_template_takes_another_format_and_tells(db_pool: Pool
     assert facts == (json.loads(A2), APPROVED, 2)
 
 
-async def test_an_approved_template_starts_again_on_another_query(db_pool: Pool) -> None:
-    """D254: one receipt with another query on the same address does not stay approved: the new
+@pytest.mark.parametrize(
+    "template", [A_OTHER_QUERY, A_TOTAL_AS_READ], ids=["one more parameter", "a format now kept as read"]
+)
+async def test_an_approved_template_starts_again_on_other_parameters(db_pool: Pool, template: str) -> None:
+    """D254: one receipt with other parameters on the same address does not stay approved: the new
     template is `worked` with one proof until a second receipt proves it."""
     async with db_pool.connection() as conn:
         await _approved(conn)
-        proof = await record_proof(conn, RUC, A_OTHER_QUERY, THIRD)
+        proof = await record_proof(conn, RUC, template, THIRD)
         facts = await _facts(conn)
 
     assert proof is Proof.LEARNED
-    assert facts == (json.loads(A_OTHER_QUERY), WORKED, 1)
+    assert facts == (json.loads(template), WORKED, 1)
 
 
 async def test_a_link_with_a_token_per_receipt_is_never_approved(db_pool: Pool) -> None:
