@@ -6,6 +6,7 @@ import json
 import sys
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from decimal import Decimal
 from functools import partial
 from itertools import chain, repeat
@@ -975,7 +976,7 @@ def test_photo_field_only_a_tilted_read_gives_is_filled(
     assert payload["reading"]["fields"]["fecha_emision"]["value"] == "fecha_emision"
 
 
-@pytest.mark.parametrize("name", ["total", "base", "service_charge", "num_doc_adq"])
+@pytest.mark.parametrize("name", ["total", "base", "service_charge"])
 def test_photo_surer_tilted_read_replaces_no_value(
     monkeypatch: pytest.MonkeyPatch, rules: ParsingRules, name: str
 ) -> None:
@@ -994,8 +995,13 @@ def test_photo_complete_tilted_read_fills_only_and_keeps_the_strip_image(
     monkeypatch: pytest.MonkeyPatch, rules: ParsingRules
 ) -> None:
     """D249: a tilted read with every field fills the gap, and the strip still gets the untilted photo."""
-    missing = _without("serie", "numero")
-    spy = _Spy(monkeypatch, [*[missing] * 6, _reading_with(FULL_FIELDS)], crop_shape=SMALL)
+    buyer = Field(value="first-buyer", source="ocr", confidence=0.8)
+    other = Field(value="tilted-buyer", source="ocr", confidence=0.99)
+    missing = replace(
+        _reading_with({**_without("serie", "numero").fields, "num_doc_adq": buyer}), printed_url="first-url"
+    )
+    tilted = replace(_reading_with({**FULL_FIELDS, "num_doc_adq": other}), printed_url="tilted-url")
+    spy = _Spy(monkeypatch, [*[missing] * 6, tilted], crop_shape=SMALL)
     strip_images: list[np.ndarray] = []
 
     def fake_strip(image: np.ndarray, *_args: object) -> str:
@@ -1008,8 +1014,10 @@ def test_photo_complete_tilted_read_fills_only_and_keeps_the_strip_image(
 
     fields = payload["reading"]["fields"]
     assert (fields["serie"]["value"], fields["total"]["value"]) == ("x", "total")
+    assert fields["num_doc_adq"]["value"] == "first-buyer"
+    assert payload["reading"]["printed_url"] == "first-url"
     assert len(spy.calls) == 7
-    assert [image is spy.calls[1][0] for image in strip_images] == [True]  # the plain deskewed photo
+    assert strip_images == []  # the first read printed its URL, and no tilted read replaces that
 
 
 @pytest.mark.parametrize(
@@ -1023,7 +1031,7 @@ def test_tilted_serie_and_numero_come_as_a_pair(read: tuple[str, ...], taken: se
     """D212, D249: half a pair from a tilted read is not taken."""
     reading = _without("serie", "numero")
 
-    filled = helper._with_missing(reading, _fields(*read))
+    filled = helper._with_views(reading, [_fields(*read)], None)
 
     assert set(filled.fields) - set(reading.fields) == taken
 
@@ -1034,7 +1042,7 @@ def test_tilted_pair_that_contradicts_a_read_half_is_not_taken() -> None:
     other = Field(value="other-serie", source="ocr", confidence=0.99)
     read = _reading_with({**_fields("numero", "tipo").fields, "serie": other})
 
-    assert helper._with_missing(reading, read) == reading
+    assert helper._with_views(reading, [read], None) == reading
 
 
 def _with(name: str, value: str, confidence: float) -> Reading:
@@ -1095,3 +1103,43 @@ def test_photo_budget_spent_after_the_crop_reads_no_tilted_view(
     helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
     assert len(spy.calls) == 6
+
+
+@pytest.mark.parametrize(
+    ("reading", "view", "added"),
+    [
+        (_without("tipo"), _fields("tipo"), set()),
+        (_without("tipo"), _fields("tipo", "serie", "numero"), {"tipo"}),
+        (
+            _reading_with({**_without("ruc_emisor").fields, "num_doc_adq": _fields("tipo").fields["tipo"]}),
+            _reading_with({"ruc_emisor": _fields("tipo").fields["tipo"]}),
+            set(),
+        ),
+    ],
+    ids=["tipo-without-serie", "tipo-with-serie", "issuer-is-the-buyer"],
+)
+def test_tilted_field_passes_the_merge_guards(reading: Reading, view: Reading, added: set[str]) -> None:
+    """D199, D227, D249: a tilted read's ``tipo`` or issuer is taken only as another retry's would be."""
+    filled = helper._with_views(reading, [view], None)
+
+    assert set(filled.fields) - set(reading.fields) == added
+
+
+def test_tilted_views_that_disagree_flag_the_value_they_filled() -> None:
+    """D216, D249: two views giving different totals leave the filled ``total`` flagged."""
+    reading = _without("total", "fecha_emision")
+    views = [_with("total", "80.00", 0.9), _with("total", "50.00", 0.8)]
+
+    total = helper._with_views(reading, views, None).fields["total"]
+
+    assert (total.value, total.flag) == ("80.00", "conflict")
+
+
+def test_tilted_read_adds_no_field_a_trusted_qr_gives() -> None:
+    """D217, D249: a QR that gives ``total`` keeps deciding it."""
+    reading = _without("total", "serie", "numero")
+    qr = _reading_with({"total": Field(value="50.00", source="qr", confidence=1.0)})
+
+    filled = helper._with_views(reading, [_with("total", "80.00", 0.99)], qr)
+
+    assert "total" not in filled.fields

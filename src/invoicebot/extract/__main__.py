@@ -495,24 +495,20 @@ def _filled(best: Reading | None, reads: list[Reading], qr: Reading | None) -> R
     return best_of_reads(best, [read for read in reads if read is not best], _trusted_qr_names(qr, best))
 
 
-def _with_missing(reading: Reading, read: Reading) -> Reading:
-    """Return ``reading`` with each required field it lacks taken from ``read``, changing none (D249).
+def _with_views(reading: Reading, views: Sequence[Reading], qr: Reading | None) -> Reading:
+    """Return ``reading`` with the required fields it lacks, as ``best_of_reads`` takes them from ``views``.
 
-    ``serie`` and ``numero`` come only from a read that gives both, and neither they nor ``tipo`` from a
-    read that gives another value for one of them (D212, D227).
+    No value ``reading`` holds changes. Neither ``serie``, ``numero`` nor ``tipo`` is added when the
+    views would give another ``serie`` or ``numero`` than one already read (D199, D227, D249).
     """
-    names = {name for name in REQUIRED if name not in reading.fields and name in read.fields}
-    contradicts = any(
-        name in reading.fields
-        and name in read.fields
-        and not same_value(name, reading.fields[name].value, read.fields[name].value)
+    merged = best_of_reads(reading, views, _trusted_qr_names(qr, reading))
+    names = {name for name in REQUIRED if name not in reading.fields and name in merged.fields}
+    if any(
+        name in reading.fields and not same_value(name, reading.fields[name].value, merged.fields[name].value)
         for name in SERIE_NUMERO
-    )
-    if contradicts:
+    ):
         names -= {*SERIE_NUMERO, "tipo"}
-    elif not all(name in read.fields for name in SERIE_NUMERO):
-        names -= set(SERIE_NUMERO)
-    return replace(reading, fields={**reading.fields, **{name: read.fields[name] for name in names}})
+    return replace(reading, fields={**reading.fields, **{name: merged.fields[name] for name in names}})
 
 
 def _fill_from_tilted(
@@ -530,15 +526,18 @@ def _fill_from_tilted(
     if reading is None:
         return None
     views = _tilted_candidates(straight)
-    while _missing_count(reading, qr_reading) > 0 and _left(deadline) >= MIN_RETRY_S:
+    reads: list[Reading] = []
+    filled = reading
+    while _missing_count(filled, qr_reading) > 0 and _left(deadline) >= MIN_RETRY_S:
         view = next(views, None)
         left = _left(deadline)
         if view is None or left < MIN_RETRY_S:
             break
         read = read_image(view[0], left, view[2])
         if read is not None and read[1] is not None:
-            reading = _with_missing(reading, read[1])
-    return reading
+            reads.append(read[1])
+            filled = _with_views(reading, reads, qr_reading)
+    return filled
 
 
 def _with_url_strip(
