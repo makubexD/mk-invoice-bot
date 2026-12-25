@@ -35,6 +35,7 @@ from invoicebot.config.models import (
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.fetchers.base import FetchedFile, Fetcher, FetchInvoice, FetchReason, FetchResult
 from invoicebot.fetchers.browser.protocol import CaptchaForm
+from invoicebot.fetchers.link_template import FollowedLink, LinkFormat, LinkParam, LinkTemplate
 from invoicebot.fetchers.perunio import PerunioFetcher
 from invoicebot.gaps.kinds import fingerprint
 from invoicebot.pipeline.captcha_timeout import make_captcha_timeout_handler
@@ -3040,14 +3041,29 @@ QR_LINK = "https://portal.example.pe/doc?id=1"
 
 
 async def _link_invoice(
-    pool: AsyncConnectionPool[AsyncConnection[Any]], *, link: str | None = QR_LINK, sunat_code: int | None = 1
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    *,
+    link: str | None = QR_LINK,
+    sunat_code: int | None = 1,
+    numero: str = NUMERO,
 ) -> int:
-    """Create a fetching invoice whose reading holds ``link``; SUNAT answered ``sunat_code``, or never."""
-    reading = dataclasses.replace(_reading(), document_url=link)
+    """Create a fetching invoice whose reading holds ``link`` and ``numero``.
+
+    SUNAT answered ``sunat_code``, or never.
+    """
+    fields = {**_reading().fields, "numero": _field(numero)}
+    reading = Reading(fields=fields, document_url=link)
     invoice_id = await _fetching_invoice(pool, f"fetch-{uuid4().hex}", reading=reading)
     if sunat_code is not None:
         await _sunat_says(pool, invoice_id, sunat_code)
     return invoice_id
+
+
+def _link_config(*, github_enabled: bool = True) -> Config:
+    """Return the config of the chain ``[qr_url, qr_link, manual]``, with GitHub on or off."""
+    cfg = _config(("qr_url", "qr_link", "manual"), required_docs=("pdf",))
+    github = cfg.gaps.github.model_copy(update={"enabled": github_enabled})
+    return cfg.model_copy(update={"gaps": cfg.gaps.model_copy(update={"github": github})})
 
 
 def _link_handler(
@@ -3055,11 +3071,45 @@ def _link_handler(
     data_dir: Path,
     qr_link: Fetcher,
     qr_url_reason: FetchReason = FetchReason.GUARD_BLOCKED,
+    cfg: Config | None = None,
 ) -> Handler:
     """Build the fetch handler for the chain ``[qr_url, qr_link, manual]``, with a fake of each."""
-    cfg = _config(("qr_url", "qr_link", "manual"), required_docs=("pdf",))
     registry = {"qr_url": FakeFetcher(qr_url_reason), "qr_link": qr_link}
-    return make_fetch_handler(pool, cfg, _directory(), {FLOW: registry}, data_dir)
+    return make_fetch_handler(pool, cfg or _link_config(), _directory(), {FLOW: registry}, data_dir)
+
+
+class FollowingFetcher(FakeFetcher):
+    """An ok ``qr_link`` that says it followed the receipt's own link, with a learnable template."""
+
+    def __init__(self) -> None:
+        super().__init__(FetchReason.OK, ("pdf",))
+
+    async def fetch(self, invoice: FetchInvoice, out_dir: Path) -> FetchResult:
+        result = await super().fetch(invoice, out_dir)
+        link = urlsplit(QR_LINK)
+        params = (
+            LinkParam(name="doc_serie", fmt=LinkFormat.SERIE),
+            LinkParam(name="doc_number", fmt=LinkFormat.NUMERO_8),
+        )
+        template = LinkTemplate(base=f"{link.scheme}://{link.netloc}{link.path}", params=params)
+        return dataclasses.replace(result, link=FollowedLink(host=link.netloc, template=template))
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def _no_learned_links(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> AsyncIterator[None]:
+    """Start a test from no learned link and nothing queued for GitHub, so its proofs are its own."""
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM learned_links")
+        await conn.execute("DELETE FROM outbox WHERE channel = 'github'")
+    yield
+
+
+async def _github_rows(conn: AsyncConnection[Any]) -> list[tuple[str, str]]:
+    """Return ``(repo, op)`` of each outbox row for GitHub, oldest first."""
+    cur = await conn.execute(
+        """SELECT "to", payload_json->>'op' FROM outbox WHERE channel = 'github' ORDER BY id"""
+    )
+    return [(str(repo), str(op)) for repo, op in await cur.fetchall()]
 
 
 def _admin_count() -> int:
@@ -3115,6 +3165,29 @@ async def test_qr_link_that_finds_the_files_sends_no_link_notice(
         assert (await _invoice(conn, invoice_id))[0] == "DELIVERING"
         assert await _link_alerts(conn, invoice_id) == []
     assert qr_link.calls == 1
+
+
+@pytest.mark.usefixtures("_no_learned_links")
+@pytest.mark.parametrize("github_enabled", [True, False])
+async def test_followed_link_approved_by_its_second_receipt_is_queued_for_the_ops_repo(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, github_enabled: bool
+) -> None:
+    """R-5.11, D255: the second receipt's fetch queues the approved link for the ops repo, if GitHub is on."""
+    cfg = _link_config(github_enabled=github_enabled)
+    handler = _link_handler(db_pool, tmp_path, FollowingFetcher(), cfg=cfg)
+    first = await _link_invoice(db_pool)
+    second = await _link_invoice(db_pool, numero="15161")
+
+    await _drain(db_pool, handler, first)
+    async with db_pool.connection() as conn:
+        after_first = await _github_rows(conn)
+    await _drain(db_pool, handler, second)
+
+    async with db_pool.connection() as conn:
+        assert (await _invoice(conn, second))[0] == "DELIVERING"
+        queued = await _github_rows(conn)
+    assert after_first == []
+    assert queued == ([(cfg.gaps.github.repo, "learned_link")] if github_enabled else [])
 
 
 @pytest.mark.parametrize("reason", [FetchReason.NOT_FOUND, FetchReason.NO_URL])

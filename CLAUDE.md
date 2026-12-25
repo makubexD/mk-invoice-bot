@@ -21,7 +21,7 @@ Everything runs through `uv`. Never call `pytest`, `ruff` or `mypy` bare, and ne
 ```bash
 podman compose -f deploy/docker-compose.yml up -d postgres   # integration tests need it
 uv run pytest -q tests/unit/test_x.py                        # one file while working
-uv run ruff check src tests scripts migrations && uv run ruff format --check src tests scripts migrations
+uv run ruff check src tests scripts migrations deploy/ops-repo && uv run ruff format --check src tests scripts migrations deploy/ops-repo
 uv run mypy src && uv run lint-imports
 uv run pytest -q --cov                                       # full suite with branch coverage (floor 90%): once, before a PR
 ```

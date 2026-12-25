@@ -12,6 +12,7 @@ from invoicebot.pipeline.commands import PaymentFlow
 from invoicebot.pipeline.field_ask import own_rucs_of
 from invoicebot.pipeline.flow_docs import FlowResolver, as_configured
 from invoicebot.pipeline.intake import IntakeRoles, IntakeSettings
+from invoicebot.pipeline.link_learning import mirror_repo
 from invoicebot.pipeline.teach import TeachSetup
 
 #: The adapter and mail mode that hands the mail to the laptop agent (R-7.14, D108).
@@ -98,5 +99,6 @@ def intake_settings(cfg: Config, flow_resolver: FlowResolver = as_configured) ->
             field_ask=field_ask_setup(cfg, flow_resolver),
             fetch_progress_after_s=cfg.limits.fetch_progress_after_s,
             owner_profile=cfg.owner.profile,
+            mirror_repo=mirror_repo(cfg.gaps),
         ),
     )

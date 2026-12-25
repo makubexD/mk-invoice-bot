@@ -44,7 +44,7 @@ from invoicebot.rules.messages_es import (
     UNKNOWN_ISSUER,
     state_desc,
 )
-from invoicebot.store import captchas, portal_candidates, taught_links
+from invoicebot.store import captchas, learned_links, portal_candidates, taught_links
 from invoicebot.store.fetch_attempts import list_attempts, record_attempt
 from invoicebot.store.flow_b import merge_flow_data
 from invoicebot.store.invoices import (
@@ -56,6 +56,7 @@ from invoicebot.store.invoices import (
     save_reading,
     set_state,
 )
+from invoicebot.store.learned_links import REJECTED
 from invoicebot.store.messages import link_message_to_invoice, store_inbound
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -2758,6 +2759,43 @@ async def test_a_late_captcha_answer_behind_a_newer_question_gets_br_f19(
 
     async with db_pool.connection() as conn:
         assert [rule for _, rule in await _replies(conn, profile_id)] == ["BR-F05", "BR-F07", "BR-F19"]
+
+
+async def test_owners_link_veto_is_queued_for_the_ops_repo(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-5.11, D255: the owner's veto press rejects the issuer's links and queues the file for the repo."""
+    repo = f"owner/ops-{uuid4().hex}"
+    owner = _profile()  # its own profile: a shared one would leave an open WhatsApp window for other tests
+    roles = replace(NO_ROLES, owner_profile=owner, mirror_repo=repo)
+    press = InboundMessage(
+        channel="whatsapp",
+        external_id=_external_id(),
+        profile_id=owner,
+        sender_role="owner",
+        button_id=f"q{OWNER_RUC}:no",
+        received_at=datetime.now(UTC),
+    )
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM learned_links WHERE ruc_emisor = %s", (int(OWNER_RUC),))
+
+        await handle_inbound(
+            conn,
+            press,
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+            roles=roles,
+        )
+
+        row = await learned_links.get(conn, int(OWNER_RUC))
+        cur = await conn.execute(
+            """SELECT payload_json->>'op' FROM outbox WHERE channel = 'github' AND "to" = %s""", (repo,)
+        )
+        queued = [op for (op,) in await cur.fetchall()]
+    assert row is not None
+    assert row.state == REJECTED
+    assert queued == ["learned_link"]
 
 
 async def _handle(conn: AsyncConnection[Any], msg: InboundMessage) -> IntakeResult:

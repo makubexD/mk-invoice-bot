@@ -140,7 +140,8 @@ class IntakeRoles:
     ``key_downloads`` is False when no document can be downloaded by its key (BR-K07, E-D660).
     ``fetch_progress_after_s`` is when [Sí] queues BR-F17's note, None for a caller without
     config (D206). ``owner_profile`` is the owner's profile, for presses only the owner may
-    make (BR-S12); None for a caller without config.
+    make (BR-S12); None for a caller without config. ``mirror_repo`` is the ops repo that
+    keeps the learned links as files, None when GitHub is off (R-5.11).
     """
 
     reprocess_min_interval_s: int
@@ -156,6 +157,7 @@ class IntakeRoles:
     key_downloads: bool = True
     fetch_progress_after_s: int | None = None
     owner_profile: str | None = None
+    mirror_repo: str | None = None
 
 
 #: No admins, no payment flow, no laptop flows and no /reprocesar wait: what a caller without config passes.
@@ -253,7 +255,7 @@ async def _handle_press(
         await handle_teach_press(conn, msg, roles.teach)
         return None
     if is_link_press(button_id):
-        await handle_link_press(conn, msg, roles.owner_profile)
+        await handle_link_press(conn, msg, roles.owner_profile, roles.mirror_repo)
         return None
     if button_id.startswith(OFFER_BUTTON_PREFIX) and roles.teach is not None:
         await handle_offer_press(conn, msg, roles.teach)

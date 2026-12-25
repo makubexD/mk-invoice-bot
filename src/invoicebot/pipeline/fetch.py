@@ -75,7 +75,7 @@ from invoicebot.pipeline.docs_help import asked_portal
 from invoicebot.pipeline.flow_docs import FlowResolver, as_configured
 from invoicebot.pipeline.gaps import GapContext, GapSighting, close_if_fixed, raise_gap
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
-from invoicebot.pipeline.link_learning import FoundByLink, record_found
+from invoicebot.pipeline.link_learning import FoundByLink, mirror_repo, record_found
 from invoicebot.pipeline.manual_message import PORTAL_FETCHER as PORTAL_FETCHER
 from invoicebot.pipeline.manual_message import (
     RULE_EXHAUSTED,
@@ -711,7 +711,8 @@ async def _prove_followed_link(
 ) -> None:
     """Count the receipt as a proof of the QR link that got its files, and tell the admins (BR-S12, D254).
 
-    The caller owns the transaction.
+    A proof that approves the link is also queued for the ops repo, when GitHub
+    is on (R-5.11). The caller owns the transaction.
     """
     invoice = inputs.invoice
     numero = invoice.numero.lstrip("0") or "0"
@@ -722,7 +723,7 @@ async def _prove_followed_link(
         receipt=f"{invoice.tipo}-{invoice.serie}-{numero}",
         link=link,
     )
-    await record_found(conn, inputs.cfg.profiles, found)
+    await record_found(conn, inputs.cfg.profiles, found, mirror_repo(inputs.cfg.gaps))
 
 
 async def _prove_learned_entry(conn: AsyncConnection[Any], portal_key: str | None) -> None:
