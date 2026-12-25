@@ -211,6 +211,7 @@ plain words. Task failure lines hold only the error class and place (`where`). A
     Gmail on purpose; it is not an error, and the person who pressed send is told in chat.
   - `inbox: N held mail(s) cleared`: a filing from the Correo screen was cut off (a restart). The list shows its mail
     again after ten minutes; the inbox task (every ten minutes) clears the leftover `linking` state after half an hour.
+  - `learned links load:` (the `learned-links-load` command after a restore, D255): one line of counts, a warning when a file is invalid or a row differs from its file, or the folder holds no file. It names no issuer; the terminal report does. A learned link's issue that never reached the ops repo is a dead `github` outbox row (`is dead` above, BR-O01); a failed run of the ops repo's workflow shows in that repo's Actions tab.
   - (also) `mail history is gone`, `serving /health only` and the fail-closed channel or SUNAT secret errors at start: the first is
     a mail search since the last check, the others mean no background task runs while `/health` still answers 200 (check the journal after a restart that changed config or secrets).
   - `exports mail ...: N of M offers kept, unverified`: an unverified forwarder's mail raised more offers than the
