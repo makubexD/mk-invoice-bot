@@ -408,13 +408,15 @@ Test: `uv run pytest -q tests/integration/test_expenses_drive.py`
 
 ## Step 13: forget and reset remove the copy `[worker]`
 
-Files: `src/invoicebot/ops/forget.py`, `src/invoicebot/ops/reset.py`, `tests/integration/test_ops_forget.py`,
-`tests/integration/test_ops_reset.py`.
+Files: `src/invoicebot/ops/forget.py`, `src/invoicebot/ops/reset.py`, `src/invoicebot/kernel/capture_lookup.py`,
+`tests/integration/test_ops_forget.py`, `tests/integration/test_ops_reset.py`.
 
 In `ops/forget.py`, `_plan_files` adds `data_dir / CAPTURED_DIRECTORY / f"{id}.pdf"` to the derived candidates, next
 to the `DOCS_DIRECTORY` one, so the dry run counts it and `--purge` removes it. In `ops/reset.py`, `HOST_FOLDERS`
-gets `CAPTURED_DIRECTORY`. Both import it from `kernel.capture_lookup` (`.importlinter` allows `ops` to import the
-kernel). `_seed_host` in `test_ops_reset.py` needs `mkdir(parents=True)` for the nested folder.
+gets `CAPTURED_DIRECTORY`. Amended while running the plan (2026-12-25): `.importlinter` forbids `ops` to import the
+kernel (`ops-below-kernel`), so the constant moves from `kernel/capture_lookup.py` to `ops/forget.py`, `ops/reset.py`
+imports it from there, and `kernel.capture_lookup` re-exports it for the modules, as `kernel.registry` does with
+`DailyTime` (R-C2). `_seed_host` in `test_ops_reset.py` needs `mkdir(parents=True)` for the nested folder.
 
 Cases (R-G61):
 
