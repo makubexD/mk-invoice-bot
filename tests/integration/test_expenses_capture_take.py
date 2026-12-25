@@ -103,7 +103,14 @@ class _World:
         """Set the start marker, so the receipts created from here on are taken."""
         await self.take()
 
-    async def receipt(self, numero: str = "2830", *, sender: str = SENDER, pdf: bytes | None = None) -> int:
+    async def receipt(
+        self,
+        numero: str = "2830",
+        *,
+        sender: str = SENDER,
+        pdf: bytes | None = None,
+        issuer_name: str = ISSUER_NAME,
+    ) -> int:
         """Create a delivered factura FF02-``numero`` made out to the company, with ``pdf`` kept for it."""
         values = {
             "ruc_emisor": ISSUER,
@@ -113,7 +120,7 @@ class _World:
             "fecha_emision": ISSUED.isoformat(),
             "total": str(TOTAL),
             "num_doc_adq": BUYER,
-            "nombre_emisor": ISSUER_NAME,
+            "nombre_emisor": issuer_name,
         }
         fields = {name: Field(value=value, source="qr", confidence=1.0) for name, value in values.items()}
         async with self.pool.connection() as conn:
@@ -237,6 +244,18 @@ async def test_a_new_receipt_waits_with_its_facts_its_currency_and_a_copy(world:
         issued_on=ISSUED,
     )
     assert world.copy(invoice_id) == PDF_SOLES
+
+
+async def test_the_issuer_s_name_is_saved_as_one_short_line(world: _World) -> None:
+    """R-G60: the name a file gave is cut and loses its line breaks before any message can carry it."""
+    await world.started()
+    invoice_id = await world.receipt(issuer_name="RESTAURANTE\nEJEMPLO " + "A" * 900)
+
+    await world.take()
+
+    row = await world.row(invoice_id)
+    assert row is not None
+    assert row.issuer_name == "RESTAURANTE EJEMPLO " + "A" * 100
 
 
 @pytest.mark.parametrize(

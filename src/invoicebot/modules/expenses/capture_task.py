@@ -16,7 +16,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.kernel.registry import TaskContext, TaskDegraded
 from invoicebot.kernel.report_format import shown_date
-from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.logging import error_where
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog
 from invoicebot.modules.expenses import (
@@ -95,8 +95,8 @@ async def run(env: ExpensesEnv, task: TaskContext) -> None:
     stops the others.
 
     Raises:
-        TaskDegraded: at the end, when Drive, the sheet or a bank line taken meanwhile left a receipt
-            for the next run.
+        TaskDegraded: at the end, when a receipt was left for the next run: by Drive, the sheet, a
+            bank line taken meanwhile, or an error nobody expected.
     """
     if not env.company_ruc:
         return
@@ -108,8 +108,8 @@ async def run(env: ExpensesEnv, task: TaskContext) -> None:
     for invoice_id in to_open:
         try:
             await capture_open.open_ready(env, task, invoice_id)
-        except (StorageUnavailable, capture_open.LineTaken) as err:
-            left.append(f"{invoice_id} ({type(err).__name__})")
+        except Exception as err:  # one receipt that fails, whatever the reason, must not starve the next
+            left.append(f"{invoice_id} ({type(err).__name__} at {error_where(err)})")
     if left:
         logger.warning("captured receipts left for the next run: %s", ", ".join(left))
         raise TaskDegraded(f"{len(left)} captured receipt(s) left for the next run")
@@ -314,7 +314,8 @@ async def _category_to_open_alone(env: ExpensesEnv, conn: Conn, proposal: _Propo
     """Return the category to open the receipt with when no question is needed, else None (R-G60).
 
     That needs a known currency, a line nothing else could claim, every statement the payment could
-    be in, and a vendor whose usual category is still listed.
+    be in, no book row that could already be the payment (E-D849), and a vendor whose usual category
+    is still listed.
     """
     row = proposal.row
     rivals = [_wanted(env, other) for other in proposal.others if other.state in _SEEKING]
@@ -323,6 +324,9 @@ async def _category_to_open_alone(env: ExpensesEnv, conn: Conn, proposal: _Propo
     ):
         return None
     if not capture_pick.covered(row.issued_on, proposal.wanted.codes, await _months_in(conn)):
+        return None
+    # The purchase may be in the book already, typed by hand on another line: the person decides.
+    if await capture_store.book_payment(conn, row.currency, row.total, _ceiling(env, row), row.issued_on):
         return None
     return await _usual_category(conn, row.ruc)
 

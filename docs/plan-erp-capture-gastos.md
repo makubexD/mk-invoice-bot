@@ -9,7 +9,7 @@ no foreign key points to a capture table.
 The book is the owner's real book. A wrong row or a wrongly linked bank line is the worst outcome; one question too
 many is cheap.
 
-Spec: `specs/erp/mvp4a/spec.md`, rules R-G57 to R-G61, decisions E-D838 to E-D848 and texts GA-612 to GA-627.
+Spec: `specs/erp/mvp4a/spec.md`, rules R-G57 to R-G61, decisions E-D838 to E-D849 and texts GA-612 to GA-627.
 
 ## Phases
 

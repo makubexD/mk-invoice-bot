@@ -11,6 +11,7 @@ import pytest
 from invoicebot.modules.expenses.names import (
     InvoiceState,
     ParsedConcept,
+    clean_issuer_name,
     clean_label,
     clean_short_name,
     concept,
@@ -165,6 +166,13 @@ def test_month_of_uses_the_local_month() -> None:
 def test_clean_short_name(text: str, expected: str | None) -> None:
     """R-G17, D10: control characters and spaces cleaned, 40 characters at most, no parentheses."""
     assert clean_short_name(text) == expected
+
+
+def test_clean_issuer_name_is_one_short_line_with_nothing_hidden() -> None:
+    """R-G60: an issuer's name read from a file never breaks a message's lines or pushes its end out."""
+    assert clean_issuer_name("RESTAURANTE\nEJEMPLO\u200b  SAC\x07") == "RESTAURANTE EJEMPLO SAC"
+    assert len(clean_issuer_name("A" * 900)) == 120
+    assert clean_issuer_name(" \n ") == ""
 
 
 def test_clean_label_cuts_to_twenty_characters() -> None:

@@ -506,6 +506,50 @@ async def test_later_keeps_the_question_open(db_pool: Pool, tmp_path: Path, chan
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize("at_name", [False, True], ids=["category", "name"])
+async def test_later_inside_the_question_ends_the_draft(
+    db_pool: Pool, tmp_path: Path, channel: Channel, at_name: bool
+) -> None:
+    """R-G60: after "Después" at the category or the name, text is not read as the vendor's name."""
+    world = _world(db_pool, tmp_path, channel)
+    await world.statement()
+    invoice_id = await world.asked()
+    asked = await world.chat.press(_cap(invoice_id))
+    if at_name:
+        asked = await world.chat.press(_first_category(asked))
+
+    later = await world.chat.press(_button(asked, "Después"))
+    step = await world.focus_step()
+    await world.chat.send("gracias")
+
+    assert (_rules(later), step) == (["GA-601"], None)
+    assert await world.vendor_names() == []
+    assert await world.count("expenses_expenses") == 0
+    assert (await world.row(invoice_id)).state == "asked"
+    assert _rules(await world.chat.press(_cap(invoice_id))) == ["GA-007"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_question_that_went_to_someone_else_is_not_answered(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G60: a category picked after the question was asked again to the owner changes nothing."""
+    world = _world(db_pool, tmp_path, channel, sender=DB_CHATTER)
+    await world.statement()
+    invoice_id = await world.asked()
+    category = await world.chat.press(_cap(invoice_id))
+    async with db_pool.connection() as conn:
+        await capture_store.save(conn, replace(await world.row(invoice_id), person=OWNER))
+
+    replies = await world.chat.press(_first_category(category))
+
+    assert _rules(replies) == ["GA-001"]
+    row = await world.row(invoice_id)
+    assert (row.state, row.person, row.category_id) == ("asked", OWNER, None)
+    assert await world.count("expenses_expenses") == 0
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
 async def test_a_tap_that_asks_nothing_leaves_another_flow_open(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:

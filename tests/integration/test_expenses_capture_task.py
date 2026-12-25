@@ -397,6 +397,24 @@ async def test_a_known_vendor_is_still_asked_when_one_condition_fails(
     assert await world.expenses() == 0
 
 
+async def test_a_book_row_that_could_be_the_payment_turns_the_opening_into_a_question(world: _World) -> None:
+    """R-G60, E-D849: the purchase may be in the book by hand on another line, so the free line is asked."""
+    next_day = date(2026, 10, 16)
+    await world.statement([_line(), _line(day=next_day)])
+    await _vendor(world)
+    row_id = await _hand_row(world, day=next_day)
+    async with world.pool.connection() as conn:
+        assert await bank_api.link_line(conn, ("BA-PEN", 2026, 10, 2), row_id)
+    invoice_id = await world.receipt()
+
+    sent = await world.run()
+
+    assert (_rules(sent), _body(sent[0])) == (["GA-612"], ASKS)
+    row = await world.row(invoice_id)
+    assert (row.state, row.line) == ("asked", LINE_KEY)
+    assert await world.expenses() == 0
+
+
 @pytest.mark.parametrize(
     ("november_in", "rules", "state"), [(False, ["GA-612"], "asked"), (True, ["GA-617"], "done")]
 )
@@ -605,20 +623,23 @@ async def test_drive_down_for_one_receipt_does_not_stop_the_next(world: _World) 
     assert _rules(world.sent) == ["GA-618"]
 
 
-async def test_a_line_taken_inside_one_opening_does_not_stop_the_next(
-    world: _World, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("unexpected", [False, True], ids=["line-taken", "unexpected-error"])
+async def test_a_failure_inside_one_opening_does_not_stop_the_next(
+    world: _World, monkeypatch: pytest.MonkeyPatch, unexpected: bool
 ) -> None:
-    """R-G60: LineTaken leaves the first ready, the second is opened, and the run is degraded."""
+    """R-G60: LineTaken, or any error, leaves the first ready; the second is opened, the run degraded."""
     first, second = await _two_to_open(world)
     real = bank_api.link_line
     calls = 0
 
-    async def refuse_once(conn: Any, key: bank_api.LineKey, row_id: int) -> bool:
+    async def fail_once(conn: Any, key: bank_api.LineKey, row_id: int) -> bool:
         nonlocal calls
         calls += 1
+        if calls == 1 and unexpected:
+            raise RuntimeError("an error the task does not know")
         return calls > 1 and await real(conn, key, row_id)
 
-    monkeypatch.setattr(bank_api, "link_line", refuse_once)
+    monkeypatch.setattr(bank_api, "link_line", fail_once)
 
     with pytest.raises(TaskDegraded):
         await world.run()

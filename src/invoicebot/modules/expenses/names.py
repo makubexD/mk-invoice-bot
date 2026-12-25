@@ -21,6 +21,8 @@ _NN_PREFIX: Final = re.compile(r"^(\d{1,3})_")
 _OVERSIZED_NN_PREFIX: Final = re.compile(r"^\d{4,}_")
 _SHORT_NAME_MAX: Final = 40
 _LABEL_MAX: Final = 20
+#: A legal name longer than this would push the rest of a message past the channel's limit.
+_ISSUER_NAME_MAX: Final = 120
 _CONCEPT: Final = re.compile(r"^\s*\((\d{1,3})_([^)]+)\)\s*(?:--\s*(.*))?$")
 #: The tip mark that ends a concept, with the spaces before it (R-G59).
 _TIP_MARK: Final = re.compile(r"\s*\[\+\d+(?:\.\d{2})?\s+DE\s+PROPINA\]\s*$", re.IGNORECASE)
@@ -101,6 +103,14 @@ def clean_short_name(text: str) -> str | None:
     if not cleaned or "(" in cleaned or ")" in cleaned:
         return None
     return cleaned
+
+
+def clean_issuer_name(text: str) -> str:
+    """Return a receipt's issuer name as a message may carry it: one line, cut, maybe empty (R-G60).
+
+    The name comes from a photo, a link or an XML, so it is never shown as it was read.
+    """
+    return _clean(" ".join(text.split()), _ISSUER_NAME_MAX)  # a line break parts two words
 
 
 def clean_label(text: str) -> str:

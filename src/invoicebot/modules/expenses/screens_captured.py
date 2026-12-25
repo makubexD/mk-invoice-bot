@@ -29,7 +29,7 @@ from invoicebot.modules.expenses import (
 from invoicebot.modules.expenses.after import Job
 from invoicebot.modules.expenses.capture_store import Captured
 from invoicebot.modules.expenses.records import ExpensesEnv
-from invoicebot.modules.expenses.screens import SCREENS, Seams, ask_at, choice, later_button, screen, step
+from invoicebot.modules.expenses.screens import SCREENS, Seams, ask_at, button, choice, screen, step
 from invoicebot.modules.expenses.screens_new import categories, category_page
 from invoicebot.modules.expenses.screens_proof import REASK, Draft, draft_of, new_draft, pressed, stale
 from invoicebot.modules.expenses.texts_es import PIECES
@@ -129,7 +129,26 @@ async def _ask_category(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None
 
 
 async def _category_rows(ctx: ModuleContext, start: int, draft: Draft) -> tuple[Button, ...]:
-    return await category_page(ctx, start, draft["ask"], "capcat", "capcats", root=later_button(ctx.texts))
+    return await category_page(ctx, start, draft["ask"], "capcat", "capcats", root=_later_button(ctx))
+
+
+# --- "Después" once the payment is confirmed ---
+
+
+def _later_button(ctx: ModuleContext) -> Button:
+    """The "Después" of the category and the name: unlike the shared one, it ends the draft."""
+    return button("caplater", ctx.texts[PIECES["later"]])
+
+
+@screen("caplater")
+async def _later(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, _arg: str) -> None:
+    """GA-601, and text written next is no longer read as the vendor's name (R-G60).
+
+    The receipt stays asked: the buttons of its first message start the questions again.
+    """
+    if _flow_receipt(ctx) is not None:
+        await ctx.close_focus()
+    await ctx.reply("GA-601")
 
 
 @step(_CATEGORY_STEP)
@@ -165,7 +184,7 @@ async def _picked_category(ctx: ModuleContext, seams: Seams, msg: InboundMessage
 async def _ask_name(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
     """Ask the short name: GA-614 with a button for the one proposed, else GA-028; "Después" is last."""
     await ask_at(ctx, _NAME_STEP, draft)
-    later = later_button(ctx.texts)
+    later = _later_button(ctx)
     if draft["name"] is None:
         await ctx.reply("GA-028", buttons=(later,))
         return
@@ -194,19 +213,26 @@ async def _typed_name(ctx: ModuleContext, seams: Seams, msg: InboundMessage, tex
 
 
 async def _add_vendor(ctx: ModuleContext, seams: Seams, msg: InboundMessage, draft: Draft, name: str) -> None:
-    """Add the issuer to the catalog as ``name`` and finish; a RUC SUNAT refuses ends it with GA-619."""
-    row = await _still_asked(ctx, seams, msg, draft)
-    if row is None:
+    """Add the issuer to the catalog as ``name`` and finish; a RUC SUNAT refuses ends it with GA-619.
+
+    The receipt's row is locked only after SUNAT answered: the periodic run waits for that lock while
+    it holds the module's own, so a slow lookup would stop every other task of Gastos.
+    """
+    seen = await _still_asked(ctx, seams, msg, draft, lock=False)
+    if seen is None:
         return
     async with seams.slots.hold():
         result = await catalog.create_vendor(
             ctx.conn,
             ctx.areas,
             seams.sunat,
-            catalog.VendorRequest(name, row.ruc),
+            catalog.VendorRequest(name, seen.ruc),
             actor=ctx.person,
             now=ctx.now,
         )
+    row = await _still_asked(ctx, seams, msg, draft)
+    if row is None:
+        return
     if isinstance(result, catalog.VendorCreated | catalog.VendorExisting):
         await _finish(ctx, seams, row, draft["category_id"])
         return
@@ -222,21 +248,26 @@ REASK[_NAME_STEP] = _ask_name
 
 
 async def _still_asked(
-    ctx: ModuleContext, seams: Seams, msg: InboundMessage, draft: Draft
+    ctx: ModuleContext, seams: Seams, msg: InboundMessage, draft: Draft, *, lock: bool = True
 ) -> Captured | None:
-    """Return the draft's receipt, its row locked, while it is still asked with the draft's line.
+    """Return the draft's receipt, its row locked, while this person is still asked the draft's line.
 
     Else the question is over and None is returned: GA-625 when the receipt looks for another payment,
-    GA-626 when Gastos has it, and the home when the receipt itself is gone.
+    GA-626 when Gastos has it, and the home when the receipt is gone or is now asked to someone else.
     """
-    row = await capture_store.get(ctx.conn, draft["invoice_id"], lock=True)
+    row = await capture_store.get(ctx.conn, draft["invoice_id"], lock=lock)
     if row is None:
         await SCREENS[HOME](ctx, seams, msg, "")
         return None
-    if row.state == "asked" and row.line is not None and _line_text(row) == draft["line"]:
+    asked = row.state == "asked" and row.line is not None and _line_text(row) == draft["line"]
+    # The same right as the first buttons: the question may have gone to another person meanwhile.
+    if asked and rights.allowed(ctx.areas, "change", person=ctx.person, created_by=row.person):
         return row
     await ctx.close_focus()
-    await ctx.reply(_TAKEN if row.state in _SEEKING else _ALREADY, kind=row.kind, doc=row.doc)
+    if asked:
+        await SCREENS[HOME](ctx, seams, msg, "")
+    else:
+        await ctx.reply(_TAKEN if row.state in _SEEKING else _ALREADY, kind=row.kind, doc=row.doc)
     return None
 
 
@@ -275,11 +306,17 @@ async def _wait(ctx: ModuleContext, row: Captured, text_id: str) -> None:
 
 async def _close_flow(ctx: ModuleContext, invoice_id: int) -> None:
     """Close the person's focus when it is this receipt's question; another flow of theirs stays open."""
-    focus = ctx.focus
-    if focus is None or focus.module != ctx.module.name:
-        return
-    if focus.state.get("flow") == _FLOW and focus.state.get("invoice_id") == invoice_id:
+    if _flow_receipt(ctx) == invoice_id:
         await ctx.close_focus()
+
+
+def _flow_receipt(ctx: ModuleContext) -> int | None:
+    """Return the receipt whose category or name the person's focus is asking, or None."""
+    focus = ctx.focus
+    if focus is None or focus.module != ctx.module.name or focus.state.get("flow") != _FLOW:
+        return None
+    found = focus.state.get("invoice_id")
+    return found if isinstance(found, int) else None
 
 
 def _line_text(row: Captured) -> str:

@@ -15,7 +15,7 @@ from psycopg import AsyncConnection
 from invoicebot.kernel import capture_lookup
 from invoicebot.kernel.capture_lookup import CompanyQuery, CompanyReceipt
 from invoicebot.kernel.registry import TaskContext
-from invoicebot.modules.expenses import candidates, capture_pick, capture_store, drive
+from invoicebot.modules.expenses import candidates, capture_pick, capture_store, drive, names
 from invoicebot.modules.expenses.capture_store import Captured
 from invoicebot.modules.expenses.records import ExpensesEnv
 
@@ -107,7 +107,7 @@ def _row(receipt: CompanyReceipt, state: str, currency: str | None) -> Captured:
         state=state,
         sender=receipt.sender,
         ruc=receipt.issuer_ruc,
-        issuer_name=receipt.issuer_name,
+        issuer_name=names.clean_issuer_name(receipt.issuer_name),
         kind=receipt.kind,
         doc=receipt.doc,
         total=receipt.total,
