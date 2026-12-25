@@ -323,10 +323,14 @@ Until they are answered, work proceeds with the default in the last column. Q5 w
 - D254: should `qr_url` also check a PDF's own text? Today the PDF behind a QR link on a known host is accepted on
   the strength of the URL (R-5.6). Default: unchanged.
 
-## Open (2026-12-25)
+## Answered on 2026-12-25
 
 - D255: a value kept as read can still hold a person's name or phone number, which no rule can tell from an
   issuer's constant. It is filed when the same person is the buyer on the two receipts that approve a link and the
-  issuer's link carries that name or phone; the file then stays in the ops repo's history. A person's RUC, a DNI and a mail address are refused in a value kept as read; in the path of the base only a person's RUC is. Should a link be filed at all when the receipt that approves it has a person as
-  buyer, not a company? Default: filed (the ops repo is private, and the buyer on this bot's receipts is the company
-  or the owner). To be answered before D255 is deployed.
+  issuer's link carries that name or phone; the file then stays in the ops repo's history. A person's RUC, a DNI and
+  a mail address are refused in a value kept as read; in the path of the base only a person's RUC is. Should a link
+  be filed at all when the receipt that approves it has a person as buyer, not a company?
+  **Answer: filed (the default, no code change).** The owner left the choice to the session operator on 2026-12-25
+  ("choose the best options to match our original goal"). That goal is D255's own: a lost database is rebuilt from
+  the files, so a link that is not filed is a link a rebuild loses. The ops repo is private, and the buyer on this
+  bot's receipts is the company or the owner.
