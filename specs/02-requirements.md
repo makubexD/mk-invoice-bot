@@ -142,6 +142,9 @@ Priority: **M** = must, in the MVP; **S** = should, in v1; **C** = could (later)
   - every redirect is re-checked;
   - the browser container has egress to the internet only;
   - a failure is reported as an enum reason code (BR-F08), never as response text.
+- **R-5.11 (S)** WHEN a learned link is approved, an approved link's template changes, or the owner vetoes an issuer's links, THE SYSTEM SHALL queue, in the same transaction, an issue in the ops repo holding the link's file (format, RUC, state, proofs, last receipt, time of the change, template), unless GitHub is off or the file's rules refuse it (a natural person's RUC, a port in the base, over the size limit) (D255).
+  - The database is the home; `invoicebot learned-links-load` restores missing rows and every veto from the files.
+  - This issue is not a gap issue, so R-11.12's list of fields does not apply: it carries the query values kept as read and the receipt number.
 - **R-5.9 (C)** IF the flow allows it, THE SYSTEM MAY continue delivery without the PDF/XML, marking the row "documents pending", and attach them later when they arrive.
   - Built only for flows with `deliver_without_docs` on and SUNAT code 1: the row is filed once SUNAT confirms, its PDF cell says `PDF pendiente`, and the later PDF is attached to the same row (D251).
 

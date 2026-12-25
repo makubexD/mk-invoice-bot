@@ -14,8 +14,8 @@ This plan builds it. The spec text of the rules (BR-F31, BR-S12) lands in step 1
 
 1. Follow a QR link on an unknown host once SUNAT answers code 1.
 2. Two receipts prove a link; then it is approved by itself. The owner keeps a veto.
-3. The database is the home. A repo file by pull request is wanted too; who opens it is open, so it is not in this
-   plan (`specs/05-open-questions.md`, "Open (2026-12-24)").
+3. The database is the home. A repo file by pull request is wanted too; it is not in this plan but in
+   `docs/plan-qr-link-repo-file.md` (D255).
 4. At most 6 tries per receipt, one change at a time.
 5. What is learned serves every receipt of the issuer, with or without a QR.
 
@@ -81,9 +81,9 @@ time.
 - **BR-F31** is sent only when nothing followed the link: `qr_url` was blocked and `qr_link` is not registered for
   the job, or `qr_link` ended for good without files in a round where `qr_url` was blocked.
 
-Not in this plan: the repo file and its pull request (answer 3); a PDF text check for `qr_url` itself; the hidden
-submit button that stops the form probe on this portal; undoing a veto from the chat; a cap of tries per host or
-per day.
+Not in this plan: the repo file and its pull request (answer 3, `docs/plan-qr-link-repo-file.md`); a PDF text check
+for `qr_url` itself; the hidden submit button that stops the form probe on this portal; undoing a veto from the
+chat; a cap of tries per host or per day.
 
 Known limits, accepted (D254):
 
