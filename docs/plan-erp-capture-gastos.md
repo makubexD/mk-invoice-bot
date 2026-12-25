@@ -24,8 +24,7 @@ Spec: `specs/erp/mvp4a/spec.md`, rules R-G57 to R-G63, decisions E-D838 to E-D85
 
 Phases 1 to 3 are built (2026-12-25); each plan's last section says what its finish review changed. Phase 2's
 "Done when" waits for its host steps and the owner's photo. Phase 3 is built on its plan's proposed texts and
-defaults: the owner's read of the texts table and of the plan's eight questions is still open, and its "Done when"
-waits for that read and its host steps. Phase 3 replaces the answer to question 8 below: a receipt paid in cash no
+defaults, which the owner accepted on 2026-12-25 (below); its "Done when" waits for its host steps. Phase 3 replaces the answer to question 8 below: a receipt paid in cash no
 longer needs `/gastos`, it has a button (R-G62).
 
 For phase 4's plan, left by phase 3:
@@ -101,6 +100,23 @@ defaults. The Spanish texts GA-612 to GA-627 were read and accepted the same day
     hand and not citing the receipt, takes the bank line, so the bot finds no payment. Default: it says so (GA-627,
     naming the row) and does not tell the person to use `/gastos`, which would write the payment twice. It does not
     attach the receipt to that row: a hand row has no expense folder.
+
+### Phase 3 (2026-12-25)
+
+The owner read the texts GA-615, GA-623, GA-627 and GA-628 to GA-635 and accepted them as built ("Yes"). For the
+plan's eight questions (`plan-erp-capture-gastos-3.md`, "Questions for the owner") the owner asked for the
+recommended answer to be taken for each, so every default stands:
+
+1. The cash button is on the first notice too (GA-623), before the statement arrives.
+2. A cash payment is the receipt's total on the receipt's date; a cash tip is not written.
+3. After "No es ese pago", GA-615 with the cash button follows once the statements are in.
+4. "Sí, adjuntarla" on an expense paid above the total files the invoice; the difference shows as paid over and is
+   not written as a tip.
+5. Cash only: there is no "which account paid" answer (E-D851).
+6. GA-627 names a book row and GA-616 an expense number to a sender who holds `gastos`, also when another person
+   wrote them. GA-631 goes to the sender only when they created the expense, else to the owner (R-G23).
+7. Told (E-D849): a receipt is asked, never opened alone, while the book has a row that could be its payment.
+8. Told: GA-615 no longer sends a cash receipt to `/gastos`.
 
 ## After phase 2 merges (host steps)
 
