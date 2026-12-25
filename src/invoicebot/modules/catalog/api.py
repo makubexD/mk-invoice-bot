@@ -170,6 +170,7 @@ __all__ = [
     "set_net_weight",
     "similar_products",
     "suppliers_for_product",
+    "vendor_by_ruc",
 ]
 
 NAME: Final = "catalog"
@@ -945,6 +946,20 @@ async def create_vendor(
         case _:
             assert_never(outcome)
     return VendorCreated(await parties.add_vendor(conn, new, actor=actor, now=now))
+
+
+async def vendor_by_ruc(conn: AsyncConnection[Any], areas: AbstractSet[str], ruc: str) -> Party | None:
+    """Return the party that holds ``ruc``, or None; nothing is written and SUNAT is not asked (R-G60).
+
+    It is the party ``create_vendor`` would answer as ``VendorExisting``: of any kind, a customer
+    too, hidden or not. The caller decides what a kind other than ``supplier`` or ``vendor``, or a
+    hidden party, means.
+
+    Raises:
+        CatalogDenied: the areas may not add vendors.
+    """
+    require(areas, "add_vendor")
+    return await parties.party_by_ruc(conn, ruc)
 
 
 async def categories(
