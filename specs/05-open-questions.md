@@ -327,7 +327,6 @@ Until they are answered, work proceeds with the default in the last column. Q5 w
 
 - D255: a value kept as read can still hold a person's name or phone number, which no rule can tell from an
   issuer's constant. It is filed when the same person is the buyer on the two receipts that approve a link and the
-  issuer's link carries that name or phone; the file then stays in the ops repo's history. A person's RUC, a DNI
-  and a mail address are refused. Should a link be filed at all when the receipt that approves it has a person as
+  issuer's link carries that name or phone; the file then stays in the ops repo's history. A person's RUC, a DNI and a mail address are refused in a value kept as read; in the path of the base only a person's RUC is. Should a link be filed at all when the receipt that approves it has a person as
   buyer, not a company? Default: filed (the ops repo is private, and the buyer on this bot's receipts is the company
   or the owner). To be answered before D255 is deployed.

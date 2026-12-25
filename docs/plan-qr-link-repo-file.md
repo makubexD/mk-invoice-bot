@@ -89,8 +89,7 @@ not (D254 leaves an approved link alone there): delete that row and run the comm
 - An issuer whose RUC starts with `10` (a natural person), or a link holding such a RUC, is not filed: database
   only.
 - A link with a value kept as read that holds a run of exactly 8 digits (it can be a buyer's DNI, D233) or an `@`
-  (a mail address) is not filed: database only. These and a person's RUC are also looked for percent-decoded
-  (finish review, 2026-12-25).
+  (a mail address) is not filed: database only. These and a person's RUC are also looked for percent-decoded (finish review, 2026-12-25). A DNI or a mail address in the path of the base or in a parameter's name is not detected: only a person's RUC is looked for there.
 - A person's name or phone number in a value kept as read is not detected. It is filed when the same person is the
   buyer on both receipts that approve a link whose address carries it. Open for the owner (`05`, "Open
   (2026-12-25)"), to be answered before the deploy.
@@ -700,8 +699,7 @@ Test: `npx prettier --check docs/platform-map.md deploy/README.md CLAUDE.md && u
 
 Full tier, `py-code-reviewer` and `py-security-auditor`: 0 Critical, 0 High.
 
-- Both validators refuse a value kept as read that holds a run of exactly 8 digits or an `@`, and look for these
-  and for a person's RUC in the percent-decoded base, names and values too. Before, a buyer's DNI or mail address
+- Both validators refuse a value kept as read that, percent-decoded, holds a run of exactly 8 digits or an `@`. A person's RUC is also looked for in the percent-decoded base, names and values. Before, a buyer's DNI or mail address
   equal on two receipts could be filed, and `%31%30…` hid a person's RUC.
 - The parity table has the split form of a person's RUC, the delete character and the new rule's cases. The
   runner has tests for an issue that does not close after a merge, the earlier pull request closed after a third

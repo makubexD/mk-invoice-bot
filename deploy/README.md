@@ -652,7 +652,7 @@ SELECT state, template FROM learned_links WHERE ruc_emisor = <ruc>;
 - **The row is `rejected` and the file is not.** Never delete this row: it is
   the owner's veto, and the veto was not filed. Deleting it would restore the
   link the owner refused. Write the veto's file by hand (the section above).
-- **The query or a format changed.** Nothing to do: the link is learned again
+- **The row is `worked` with the file's link, or the query or a format changed.** Nothing to do: the link is learned again
   from the issuer's next receipt (D254).
 - **Another base, or another value kept as read.** Delete the row
   (`DELETE FROM learned_links WHERE ruc_emisor = <ruc>`) and run the command
