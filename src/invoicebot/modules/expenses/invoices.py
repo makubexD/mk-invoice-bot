@@ -30,6 +30,7 @@ from invoicebot.modules.expenses import (
     api,
     book,
     candidates,
+    capture_store,
     changes,
     expenses,
     mail_origin,
@@ -145,7 +146,7 @@ async def _from_mail(env: ExpensesEnv, ruc: str, since: date, now: datetime) -> 
 
 
 async def _search(env: ExpensesEnv, task: TaskContext, expense: _Waiting, mail: Sequence[Mailed]) -> None:
-    found = await _found(env, task, expense, mail)
+    found = await _not_asked(task, expense, await _found(env, task, expense, mail))
     if not found:
         return
     if len(found) == 1 and await file_candidate(env, task, expense.expense_id, found[0], only_if=certain):
@@ -164,6 +165,19 @@ async def _found(
             candidates.captured(delivered), [m.candidate for m in mail if m.received >= since]
         )
         return [c for c in merged if not await changes.number_taken(conn, expense.party_id, c.doc)]
+
+
+async def _not_asked(task: TaskContext, expense: _Waiting, found: list[Candidate]) -> list[Candidate]:
+    """Leave out what the capture flow asked about for ``expense`` or a person refused for it (R-G63).
+
+    Only the daily search steps aside, captured and mailed copies alike: a GA-020 already sent keeps
+    listing and filing the document.
+    """
+    if not found:
+        return found
+    async with task.transaction() as conn:
+        asked = await capture_store.asked_docs(conn, expense.ruc, expense.expense_id)
+    return [candidate for candidate in found if candidate.doc not in asked]
 
 
 async def _again(

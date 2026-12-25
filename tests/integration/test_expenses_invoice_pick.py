@@ -23,11 +23,12 @@ from integration.expenses_db import add_party, category_id, clear_expenses
 from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeReader, FakeSheet
 from integration.test_expenses_after import ACCOUNT, NOW, Pool
 from integration.test_expenses_channels import FACTORIES
-from integration.test_expenses_invoices import _ARRIVED, _Mail
+from integration.test_expenses_invoices import _ARRIVED, _Mail, hold_receipt
 from integration.test_kernel_capture_lookup import _RUC
 from invoicebot.channels.base import Channel, OutboundMessage
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.expenses import api, expenses
+from invoicebot.modules.expenses.capture_store import EXPENSE_QUESTION
 from invoicebot.modules.expenses.records import Expense, ExpensesEnv, NewPayment
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -324,3 +325,18 @@ async def test_a_press_on_an_expense_filed_meanwhile_shows_its_card(
 
     assert [r.rule_id for r in sent] == ["GA-009"]
     assert asked.expense.number in sent[0].text
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_pick_files_a_number_the_capture_flow_asked_about_later(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G20, R-G63: GA-020 was sent before GA-631 asked about the expense; its button still files."""
+    asked = await _asked(db_pool, tmp_path, channel)
+    asked.mail.deliver()
+    await hold_receipt(db_pool, told=EXPENSE_QUESTION, asked=asked.expense.id)
+
+    sent = await asked.chat.press(asked.button())
+
+    assert _rules(list(sent)) == ["GA-019"]
+    assert (await asked.get()).invoice_doc == "F001-5"

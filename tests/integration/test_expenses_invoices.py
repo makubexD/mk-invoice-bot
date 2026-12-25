@@ -27,7 +27,8 @@ from invoicebot.kernel.files import FileText, MediaFile
 from invoicebot.kernel.mail import MailMessage
 from invoicebot.kernel.registry import TaskContext
 from invoicebot.kernel.storage import StorageUnavailable
-from invoicebot.modules.expenses import api, changes, drive, expenses, invoices, sync
+from invoicebot.modules.expenses import api, capture_store, changes, drive, expenses, invoices, sync
+from invoicebot.modules.expenses.capture_store import EXPENSE_QUESTION, Captured
 from invoicebot.modules.expenses.records import Expense, ExpensesEnv, NewPayment
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -163,6 +164,38 @@ async def search(db_pool: Pool, tmp_path: Path) -> _Search:
 
 def _rules(sent: list[OutboundMessage]) -> list[str | None]:
     return [message.rule_id for message in sent]
+
+
+async def hold_receipt(
+    pool: Pool,
+    state: str = "waiting",
+    *,
+    told: str | None = None,
+    asked: int | None = None,
+    refused: tuple[int, ...] = (),
+    total: str = "1200.00",
+) -> None:
+    """Have Gastos hold the receipt of the vendor's ``F001-5``, as the capture flow left it (R-G63).
+
+    ``asked`` is the expense GA-631 asked about and ``refused`` the expenses a person said it is not of.
+    """
+    receipt = Captured(
+        invoice_id=1,
+        state=state,
+        sender=OWNER,
+        ruc=_RUC,
+        issuer_name="Grifo Sur",
+        kind="factura",
+        doc="F001-5",
+        total=Decimal(total),
+        currency="PEN",
+        issued_on=_ARRIVED,
+        told=told,
+        asked_expense=asked,
+        refused_expenses=refused,
+    )
+    async with pool.connection() as conn:
+        await capture_store.save(conn, receipt)
 
 
 async def test_one_equal_candidate_is_filed_and_the_row_rewritten(search: _Search) -> None:
@@ -547,3 +580,71 @@ async def test_expenses_left_by_an_unavailable_store_are_logged_once_with_a_coun
 
     [line] = [r.getMessage() for r in caplog.records if "left for the next run" in r.getMessage()]
     assert re.search(r"2 invoice\(s\) left for the next run \(StorageUnavailable at \w+\.py:\d+", line)
+
+
+@pytest.mark.parametrize("mailed_too", [False, True], ids=["captured", "captured-and-mailed"])
+async def test_a_receipt_asked_about_the_expense_is_left_to_that_question(
+    search: _Search, mailed_too: bool
+) -> None:
+    """R-G20, R-G63: GA-631 asked about this expense, so no GA-020 and no filing, from capture or the mail."""
+    expense = await search.expense()
+    await search.capture()
+    if mailed_too:
+        search.mail.deliver()
+    await hold_receipt(search.world.pool, told=EXPENSE_QUESTION, asked=expense.id)
+
+    assert await search.run_in() == []
+    assert (await search.get(expense)).invoice_state == "missing"
+
+
+async def test_a_receipt_asked_about_another_expense_is_offered_for_this_one(search: _Search) -> None:
+    """R-G20, R-G63: the question names one expense; the vendor's other one is asked as today."""
+    first, second = await search.expense(), await search.expense()
+    await search.capture()
+    await hold_receipt(search.world.pool, told=EXPENSE_QUESTION, asked=first.id)
+
+    sent = await search.run_in()
+
+    assert _rules(sent) == ["GA-020"]
+    assert sent[0].buttons[0].id.endswith(f"_{second.id}_F001-5")
+    assert [(await search.get(e)).invoice_state for e in (first, second)] == ["missing", "missing"]
+
+
+async def test_a_receipt_refused_for_the_expense_is_not_offered_for_it(search: _Search) -> None:
+    """R-G63: "No, es otro gasto" stands whatever the receipt does next, here asked about a bank line."""
+    expense = await search.expense()
+    await search.capture()
+    await hold_receipt(search.world.pool, "asked", refused=(expense.id,))
+
+    assert await search.run_in() == []
+    assert (await search.get(expense)).invoice_state == "missing"
+
+
+@pytest.mark.parametrize(
+    ("state", "told"),
+    [("waiting", "GA-616"), ("known", EXPENSE_QUESTION), ("done", EXPENSE_QUESTION), (None, None)],
+    ids=["told-to-attach-by-hand", "known", "done", "no-receipt"],
+)
+async def test_a_receipt_with_no_question_open_is_filed_as_today(
+    search: _Search, state: str | None, told: str | None
+) -> None:
+    """R-G20, R-G63: only a waiting receipt told GA-631 holds the document back; none at all holds nothing."""
+    expense = await search.expense()
+    await search.capture()
+    if state is not None:
+        await hold_receipt(search.world.pool, state, told=told, asked=expense.id)
+
+    assert _rules(await search.run_in()) == ["GA-019"]
+    assert (await search.get(expense)).invoice_doc == "F001-5"
+
+
+async def test_a_receipt_waiting_for_its_statement_is_offered_for_a_part_payment(search: _Search) -> None:
+    """R-G20, R-G63: 50.00 paid of 112.80 is not the capture flow's to ask; GA-020 as today."""
+    expense = await search.expense(amount="50.00")
+    await search.capture(total="112.80")
+    await hold_receipt(search.world.pool, told="GA-623", total="112.80")
+
+    sent = await search.run_in()
+
+    assert _rules(sent) == ["GA-020"]
+    assert sent[0].buttons[0].id.endswith(f"_{expense.id}_F001-5")

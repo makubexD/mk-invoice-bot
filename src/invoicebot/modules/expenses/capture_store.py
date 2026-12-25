@@ -1,4 +1,4 @@
-"""The receipts Gastos took from capture, and what Gastos already has of them (R-G57, R-G58, R-G61).
+"""The receipts Gastos took from capture, and what Gastos already has of them (R-G57, R-G58, R-G61, R-G63).
 
 One row of ``expenses_captured`` per capture invoice id; the readers below it say whether a receipt's
 expense, book row or payment is already there. No function commits: the caller owns the transaction.
@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Final
 
 from psycopg import AsyncConnection
 from psycopg.rows import class_row
@@ -23,6 +23,9 @@ from invoicebot.modules.expenses.records import BookRow
 from invoicebot.modules.expenses.settings import Account
 
 Conn = AsyncConnection[Any]
+
+#: The text that asks whether a receipt is the invoice of an expense that waits for one (R-G63).
+EXPENSE_QUESTION: Final = "GA-631"
 
 _COLUMNS = (
     "capture_id, state, sender, ruc, issuer_name, kind, doc, total, currency, issued_on, person, "
@@ -70,6 +73,13 @@ _AWAITING = """
             BETWEEN %(total)s AND %(ceiling)s
     ORDER BY e.id
     LIMIT 1
+"""
+#: The documents of a vendor that one expense was asked about and still waits for, or was refused for.
+_ASKED_DOCS = """
+    SELECT doc FROM expenses_captured
+    WHERE ruc = %(ruc)s
+      AND ((state = 'waiting' AND told = %(question)s AND asked_expense = %(expense_id)s)
+        OR %(expense_id)s = ANY (refused_expenses))
 """
 #: The standing book rows with the money out ``m.paid`` of each, in the receipt's currency when it is known.
 _ROWS_PAID = """
@@ -239,6 +249,18 @@ async def awaiting_invoice(
     )
     row = await cur.fetchone()
     return str(row[0]) if row else None
+
+
+async def asked_docs(conn: Conn, ruc: str, expense_id: int) -> frozenset[str]:
+    """Return the documents of ``ruc`` that are not to be offered for that expense again (R-G63).
+
+    Those of a receipt that waits for the answer to ``EXPENSE_QUESTION`` about the expense, and those of
+    a receipt, in any state, that a person said is not that expense's invoice.
+    """
+    cur = await conn.execute(
+        _ASKED_DOCS, {"ruc": ruc, "question": EXPENSE_QUESTION, "expense_id": expense_id}
+    )
+    return frozenset(row[0] for row in await cur.fetchall())
 
 
 async def in_gastos(
