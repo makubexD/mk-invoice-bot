@@ -22,7 +22,8 @@ Spec: `specs/erp/mvp4a/spec.md`, rules R-G57 to R-G61, decisions E-D838 to E-D84
 | 5     | `plan-erp-capture-gastos-5.md` | A receipt in dollars paid from a soles account, or the reverse                                                                                                                                                                             | A USD factura paid in soles is linked, and the invoice and payment amounts both show                                                                                                   |
 | 6     | `plan-erp-capture-gastos-6.md` | "No es un gasto de la empresa": a button that drops one receipt, remembered per vendor when the owner asks for it                                                                                                                          | A dropped receipt is never asked again                                                                                                                                                 |
 
-Phases 1 and 2 have their plan files. Each later phase gets one when it starts.
+Phase 1 is built (2026-12-25): nothing calls it yet, and its plan's last section says what the finish review
+changed. Phase 2 has its plan file and is next. Each later phase gets one when it starts.
 
 ## Decisions taken (phase 1 writes them into the spec)
 
