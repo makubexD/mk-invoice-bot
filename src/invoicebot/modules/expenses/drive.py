@@ -107,6 +107,11 @@ def folder_name_to_show(expense: Expense) -> str:
     return names.pending_folder_name(expense.folder_name) if lacks_invoice(expense) else expense.folder_name
 
 
+def shown_path(expense: Expense) -> str:
+    """Return where the expense's folder is, as a message tells the person (R-G9)."""
+    return "/".join(("Facturas", *month_path(expense.year, expense.month), folder_name_to_show(expense)))
+
+
 async def _drop_suffix(tx: Tx, env: ExpensesEnv, expense_id: int) -> None:
     """Give a folder the bot suffixed its plain name once no invoice is awaited (R-G16, E-D144).
 
