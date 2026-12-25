@@ -5,7 +5,9 @@ reuses the issue whose body carries the row fingerprint's hidden marker, so a
 lost database row does not open a second issue. Otherwise it renders the typed
 issue text and creates one. A ``comment`` row posts a taught portal link to an
 existing issue. A ``probe_report`` row posts a portal probe's field table and draft
-YAML the same way (D193). A ``close_issue`` row comments on the issue and closes it. The
+YAML the same way (D193). A ``close_issue`` row comments on the issue and closes it. A
+``learned_link`` row opens the issue that carries a learned link's file, with no
+search first: the ops repo's workflow closes a repeated one (D255, R-5.11). The
 daily write budget, a token failure (BR-D05), a 5xx, a timeout and a rejected
 token reschedule the row with :class:`SendLater`; only a 4xx that a retry cannot
 fix, or a payload that can never be sent, raises :class:`PermanentSendError`.
@@ -34,6 +36,7 @@ from invoicebot.github.issue_text import (
     render_hint_comment,
     render_issue,
 )
+from invoicebot.github.learned_link_file import LEARNED_LINK_LABEL, LinkFile, parse_file, render_link_issue
 from invoicebot.github.probe_text import render_probe
 from invoicebot.queue.outbox import OutboxRow, PermanentSendError, SendLater, Transport
 
@@ -103,7 +106,10 @@ def make_github_transport(
     budget: int,
     hooks: GitHubHooks,
 ) -> Transport:
-    """Build the outbox transport that writes one gap issue, comment or close per row (R-11.5, D117)."""
+    """Build the outbox transport that writes one issue, comment or close per row (R-11.5, D117).
+
+    The issue is a gap's, or the one that carries a learned link's file (D255).
+    """
     client = _Client(app, http, repo, tuple(labels), budget, hooks)
 
     async def transport(row: OutboxRow) -> str | None:
@@ -113,13 +119,16 @@ def make_github_transport(
 
 
 async def _transport(client: _Client, row: OutboxRow) -> str | None:
-    """Send one row: a create-issue write, a comment, or a close on an existing issue."""
+    """Send one row: a create-issue write, a comment, a close, or a learned link's issue."""
     op = row.payload.get("op")
-    if op not in ("create_issue", "comment", "probe_report", "close_issue"):
+    if op not in ("create_issue", "comment", "probe_report", "close_issue", "learned_link"):
         raise PermanentSendError(f"unknown github op: {op!r}")
     writes = 2 if op == "close_issue" else 1  # a close also comments (R-11.10)
     if await client.hooks.writes_today() + writes > client.budget:
         raise SendLater(BUDGET_DELAY, "budget")
+    if op == "learned_link":
+        link = _link_file(row.payload)
+        return await _create_link_issue(client, await _access_token(client), link)
     if op == "create_issue":
         fingerprint = _payload_text(row.payload, "fingerprint")
         fields = _issue_fields(row.payload.get("fields"))
@@ -155,6 +164,14 @@ def _probe_body(payload: dict[str, Any]) -> str:
     if body is None:
         raise PermanentSendError("github probe report fails R-11.12")
     return body
+
+
+def _link_file(payload: dict[str, Any]) -> LinkFile:
+    """Read a learned_link payload's file, failing permanently when it can never be sent (D255)."""
+    link = parse_file(_payload_text(payload, "file"))
+    if link is None:
+        raise PermanentSendError("github learned link file is invalid")
+    return link
 
 
 async def _comment_issue_url(client: _Client, fingerprint: str, payload: dict[str, Any]) -> str:
@@ -254,22 +271,35 @@ async def _create_issue(
     title, body = render_issue(fields)
     if row_marker is not None:
         body = f"{body}\n\n{row_marker}"
+    html_url = await _post_issue(client, token, title, body, [*client.labels, f"gap:{fields.kind}"])
+    number = _issue_number(html_url)
+    await client.hooks.on_issue(fingerprint, html_url)
+    return number
+
+
+async def _create_link_issue(client: _Client, token: str, link: LinkFile) -> str:
+    """Open the issue that carries ``link`` and return its number (R-5.11).
+
+    It has its own label and none of the gap labels. Nothing is searched first and
+    no gap is told: the ops repo's workflow closes a repeated issue as unchanged.
+    """
+    title, body = render_link_issue(link)
+    return _issue_number(await _post_issue(client, token, title, body, [LEARNED_LINK_LABEL]))
+
+
+async def _post_issue(client: _Client, token: str, title: str, body: str, labels: list[str]) -> str:
+    """Create an issue and return its html_url, a missing one waiting for a retry."""
     response = await _send(
         client,
         token,
         _Request(
-            "POST",
-            f"{_api_url(client)}/issues",
-            json_body={"title": title, "body": body, "labels": [*client.labels, f"gap:{fields.kind}"]},
+            "POST", f"{_api_url(client)}/issues", json_body={"title": title, "body": body, "labels": labels}
         ),
     )
-    created = _json_object(response)
-    html_url = created.get("html_url")
+    html_url = _json_object(response).get("html_url")
     if not isinstance(html_url, str):
         raise SendLater(RETRY_DELAY, "github issue created without html_url")
-    number = _issue_number(html_url)
-    await client.hooks.on_issue(fingerprint, html_url)
-    return number
+    return html_url
 
 
 async def _comment(client: _Client, token: str, issue_url: str, hint_url: str) -> None:
