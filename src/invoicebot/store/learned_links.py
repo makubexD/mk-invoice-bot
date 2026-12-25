@@ -6,6 +6,7 @@ The store imports no fetcher: a template crosses this boundary as its JSON text,
 
 import json
 from dataclasses import dataclass
+from datetime import datetime
 from enum import Enum, StrEnum, auto
 from typing import Any
 
@@ -20,7 +21,10 @@ REJECTED = "rejected"
 #: The receipts, each another serie-número, that approve a template.
 PROOFS_TO_APPROVE = 2
 
-GET_SQL = "SELECT ruc_emisor, template::text, state, proofs FROM learned_links WHERE ruc_emisor = %s"
+GET_SQL = """
+    SELECT ruc_emisor, template::text, state, proofs, last_receipt, updated_at
+    FROM learned_links WHERE ruc_emisor = %s
+"""
 
 #: A ``FOR UPDATE`` locks nothing when there is no row, so the first proof is an insert.
 INSERT_SQL = """
@@ -48,15 +52,27 @@ REJECT_SQL = """
     WHERE learned_links.state <> EXCLUDED.state
 """
 
+#: A row that exists is left alone: the database is the home, a file only fills what it lacks (D255).
+RESTORE_SQL = """
+    INSERT INTO learned_links (ruc_emisor, template, state, proofs, last_receipt, updated_at)
+    VALUES (%s, %s::jsonb, %s, %s, %s, %s)
+    ON CONFLICT (ruc_emisor) DO NOTHING
+"""
+
 
 @dataclass(frozen=True)
 class LearnedLinkRow:
-    """One row of ``learned_links``; ``template`` is JSON text, None for a veto with nothing learned."""
+    """One row of ``learned_links``; ``template`` is JSON text, None for a veto with nothing learned.
+
+    ``last_receipt`` is the receipt of the last proof and ``updated_at`` the time of the last change.
+    """
 
     ruc_emisor: int
     template: str | None
     state: str
     proofs: int
+    last_receipt: str | None
+    updated_at: datetime
 
 
 class Proof(StrEnum):
@@ -173,4 +189,16 @@ async def reject(conn: AsyncConnection[Any], ruc_emisor: int) -> bool:
     Does not commit.
     """
     cur = await conn.execute(REJECT_SQL, (ruc_emisor, REJECTED))
+    return cur.rowcount == 1
+
+
+async def restore(conn: AsyncConnection[Any], row: LearnedLinkRow) -> bool:
+    """Insert ``row`` as it is given, its time included; True unless the issuer already has a row (D255).
+
+    Does not commit.
+    """
+    cur = await conn.execute(
+        RESTORE_SQL,
+        (row.ruc_emisor, row.template, row.state, row.proofs, row.last_receipt, row.updated_at),
+    )
     return cur.rowcount == 1
