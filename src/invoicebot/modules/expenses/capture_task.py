@@ -14,9 +14,9 @@ from typing import Any, Final, TypedDict, Unpack
 
 from psycopg import AsyncConnection
 
+from invoicebot.kernel.log import error_where
 from invoicebot.kernel.registry import TaskContext, TaskDegraded
 from invoicebot.kernel.report_format import shown_date
-from invoicebot.logging import error_where
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog
 from invoicebot.modules.expenses import (
