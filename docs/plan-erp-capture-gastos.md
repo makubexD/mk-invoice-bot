@@ -44,9 +44,10 @@ Phases 1 and 2 have their plan files. Each later phase gets one when it starts.
 9. The receipt's sender is asked and told when they hold `gastos`, else the owner. One open question per person.
 10. These expenses do not ask the container question in this phase.
 
-## Open questions for the owner
+## Questions the owner answered
 
-Each has a default that phases 1 and 2 build.
+The owner answered all twelve on 2026-12-24, each as the default written below. Phases 1 and 2 build these
+defaults. The Spanish texts GA-612 to GA-627 were read and accepted the same day.
 
 1. **Open with no question?** Default yes, only when all of this holds: the vendor is in the catalog (a supplier or
    vendor, not hidden) and its last category still listed; the currency was read from the PDF; exactly one outgoing
