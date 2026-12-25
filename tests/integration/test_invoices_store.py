@@ -560,12 +560,6 @@ async def test_touch_window_keeps_the_newest_time(
         assert await window_open(conn, CHANNEL, lapsed) is False
         assert await window_open(conn, CHANNEL, unknown) is False
 
-        # Leave no windows for the config profiles: later tests read them per profile.
-        await conn.execute(
-            "DELETE FROM channel_windows WHERE channel = %s AND recipient = ANY(%s)",
-            (CHANNEL, ["yo", "asistente", "desconocido"]),
-        )
-
 
 async def test_reading_round_trips_through_fields_json(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
