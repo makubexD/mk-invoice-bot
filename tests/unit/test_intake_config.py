@@ -3,6 +3,8 @@
 from pathlib import Path
 from typing import Literal
 
+import pytest
+
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MailerSink
 from invoicebot.pipeline.intake_config import field_ask_setup, intake_settings, review_flow_ids
@@ -17,6 +19,19 @@ def test_intake_settings_carry_the_reprocess_interval() -> None:
     settings = intake_settings(cfg)
 
     assert settings.roles.reprocess_min_interval_s == cfg.limits.reprocess_min_interval_s == 600
+
+
+@pytest.mark.parametrize("github_enabled", [True, False])
+def test_intake_settings_carry_the_ops_repo_only_with_github_on(github_enabled: bool) -> None:
+    """R-5.11, D255: the veto's roles name the ops repo of the learned links, None when GitHub is off."""
+    cfg = load_config(EXAMPLE)
+    github = cfg.gaps.github.model_copy(update={"enabled": github_enabled})
+    cfg = cfg.model_copy(update={"gaps": cfg.gaps.model_copy(update={"github": github})})
+
+    roles = intake_settings(cfg).roles
+
+    assert roles.mirror_repo == (cfg.gaps.github.repo if github_enabled else None)
+    assert cfg.gaps.github.repo
 
 
 def test_review_flow_ids_name_the_flows_whose_mailer_waits_for_review() -> None:
