@@ -30,6 +30,7 @@ from invoicebot.modules.expenses import (
     book_owner,
     capture_pick,
     capture_store,
+    capture_tip,
     drive,
     expenses,
     names,
@@ -433,7 +434,10 @@ async def _row_left(conn: Conn, rows: list[BookRow]) -> bool:
 async def _told(
     env: ExpensesEnv, task: TaskContext, conn: Conn, row: Captured, expense: Expense, book_row: BookRow
 ) -> bool:
-    """Send GA-617, or GA-618 without the invoice, once the folder and the sheet row exist; say if sent."""
+    """Send GA-617, or GA-618 without the invoice, once the folder and the sheet row exist; say if sent.
+
+    An expense paid above its invoice, as a payment named by hand may be, is then offered its tip (R-G66).
+    """
     if expense.folder_id is None or book_row.state != "present":
         return False
     payment = (await expenses.payments(conn, expense.id))[0]
@@ -455,6 +459,7 @@ async def _told(
         folder_url=drive_links.folder_url(expense.folder_id),
         book_url=drive_links.spreadsheet_url(book_row.spreadsheet_id or env.settings.book.spreadsheet_id),
     )
+    await capture_tip.offer(task, conn, expense.id, _person(task, row))
     return True
 
 

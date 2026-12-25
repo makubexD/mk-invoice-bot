@@ -760,12 +760,17 @@ async def test_a_cash_receipt_whose_one_exact_line_it_refused_opens_in_cash(worl
     assert await world.linked_row() is None
 
 
-@pytest.mark.parametrize("amount", ["130.00", "80.00"], ids=["more-than-the-total", "less-than-the-total"])
+@pytest.mark.parametrize(
+    ("amount", "told"),
+    [("130.00", ["GA-617", "GA-643"]), ("80.00", ["GA-617"])],
+    ids=["more-than-the-total", "less-than-the-total"],
+)
 async def test_a_line_named_by_hand_pays_with_its_own_amount_on_its_own_day(
-    world: _World, amount: str
+    world: _World, amount: str, told: list[str]
 ) -> None:
-    """R-G65: a line that does not fit, named by hand: the expense of the line's month with one payment
-    of the line's amount on its day, no tip, and the line linked."""
+    """R-G65, R-G66: a line that does not fit, named by hand: the expense of the line's month with one
+    payment of the line's amount on its day, no tip, and the line linked. Only the one paid above the
+    receipt's total is then offered its tip."""
     await _ready(world, paid=_hand_line(amount), line=HAND_KEY, by_hand=True)
 
     sent = await world.open()
@@ -777,9 +782,36 @@ async def test_a_line_named_by_hand_pays_with_its_own_amount_on_its_own_day(
     [row] = await world.bot_rows()
     assert (row.out_pen, row.row_date) == (Decimal(amount), HAND_DAY)
     assert await world.linked_row(HAND_KEY) == row.id
-    assert _rules(sent) == ["GA-617"]
+    assert _rules(sent) == told
     receipt = await world.receipt()
     assert (receipt.state, receipt.by_hand, receipt.line) == ("done", True, HAND_KEY)
+
+
+async def test_a_by_hand_opening_above_the_total_offers_the_tip_to_who_tapped(world: _World) -> None:
+    """R-G66: 130.00 named by hand for 112.80: after GA-617, GA-643 names the 17.20 with "Es propina"."""
+    await _ready(world, paid=_hand_line("130.00"), line=HAND_KEY, by_hand=True)
+
+    _, offer = await world.open()
+
+    [expense] = await world.expenses()
+    assert (offer.rule_id, offer.profile_id) == ("GA-643", OWNER)
+    assert offer.text == (
+        f"Gastos\nEl gasto G-2026-11-01 tiene pagado S/ 130.00 y su factura {DOC} es de S/ 112.80. "
+        "Si los S/ 17.20 de más son propina, toca el botón."
+    )
+    assert [(button.id, button.title) for button in offer.buttons] == [
+        (f"gas_captip_{expense.id}_1720", "Es propina")
+    ]
+
+
+@pytest.mark.parametrize("amount", ["115.80", "112.80"], ids=["a-confirmed-tip", "the-exact-total"])
+async def test_an_opening_with_its_tip_or_the_exact_total_offers_no_tip(world: _World, amount: str) -> None:
+    """R-G66: an expense opened with its confirmed tip, or paid the receipt's total, gets no GA-643."""
+    await _ready(world, paid=Line(PAID_ON, "COMPRA POS RESTAURANTE", "out", Decimal(amount)))
+
+    sent = await world.open()
+
+    assert _rules(sent) == ["GA-617"]
 
 
 @pytest.mark.parametrize(

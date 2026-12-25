@@ -840,7 +840,8 @@ async def _asked_about(
 async def test_si_adjuntarla_files_the_receipt_on_the_expense_that_waits(
     db_pool: Pool, tmp_path: Path
 ) -> None:
-    """R-G63: nothing paid, one tap: the invoice is on that expense, GA-019 to who tapped and its creator."""
+    """R-G63, R-G66: nothing paid, one tap: the invoice is on that expense, GA-019 to who tapped and its
+    creator, and no tip is offered."""
     company = _Company(db_pool, tmp_path)
     # Another holder of the area created the expense: the owner is asked, and both are told.
     creator = await company.chat_of(DB_CHATTER).ready()
@@ -852,6 +853,7 @@ async def test_si_adjuntarla_files_the_receipt_on_the_expense_that_waits(
     assert [button.title for button in asked[0].buttons] == [ATTACH, OTHER]
     assert set(_rules(filed)) == {"GA-019"}
     assert sorted(await company.sent_to("GA-019")) == sorted([OWNER, creator])
+    assert await company.sent_to("GA-643") == []
     expense = await company.expense(expense_id)
     assert (expense.invoice_state, expense.invoice_doc) == ("filed", DOC)
     row = await company.captured(invoice_id)
@@ -893,16 +895,24 @@ async def test_a_number_filed_on_another_expense_meanwhile_is_not_filed_twice(
     assert (await company.captured(invoice_id)).state == "waiting"
 
 
-async def test_an_expense_paid_above_the_total_gets_the_invoice_and_no_tip(
+async def test_an_expense_paid_above_the_total_gets_the_invoice_and_its_tip_is_offered(
     db_pool: Pool, tmp_path: Path
 ) -> None:
-    """R-G63: 115.80 paid for a receipt of 112.80: filed, and the difference is not written as a tip."""
+    """R-G63, R-G66: 115.80 paid for a receipt of 112.80: filed, the difference is not written as a tip,
+    and who tapped is then offered the 3.00 as one, GA-643."""
     company = _Company(db_pool, tmp_path)
     expense_id, invoice_id, asked = await _asked_about(company, PAID)
 
     filed = await company.chat.press(_button(asked, ATTACH))
 
-    assert (_rules(asked), set(_rules(filed))) == (["GA-631"], {"GA-019"})
+    assert (_rules(asked), _rules(filed)) == (["GA-631"], ["GA-019", "GA-643"])
+    offer = filed[-1]
+    assert await company.sent_to("GA-643") == [OWNER]
+    assert "tiene pagado S/ 115.80" in offer.text
+    assert "Si los S/ 3.00 de más son propina" in offer.text
+    assert [(button.id, button.title) for button in offer.buttons] == [
+        (f"gas_captip_{expense_id}_300", "Es propina")
+    ]
     expense = await company.expense(expense_id)
     assert (expense.invoice_state, expense.invoice_doc, expense.tip) == ("filed", DOC, None)
     assert (await company.captured(invoice_id)).state == "done"
@@ -1148,7 +1158,8 @@ async def _factura_arrives(company: _Company) -> tuple[int, list[OutboundMessage
 async def test_an_expense_paid_the_total_with_gastos_gets_its_factura_with_no_question(
     db_pool: Pool, tmp_path: Path
 ) -> None:
-    """R-G63, R-G20: only GA-019; the expense has the invoice, and the daily search then sends nothing."""
+    """R-G63, R-G20, R-G66: only GA-019, with no tip offered for equal amounts; the expense has the
+    invoice, and the daily search then sends nothing."""
     company = _Company(db_pool, tmp_path)
     written = await _written_with_gastos(company, paid=True)
 
@@ -1156,6 +1167,7 @@ async def test_an_expense_paid_the_total_with_gastos_gets_its_factura_with_no_qu
     daily = await company.task("daily")
 
     assert (_rules(filed), filed[0].profile_id, filed[0].buttons) == (["GA-019"], OWNER, [])
+    assert await company.sent_to("GA-643") == []
     assert f"({written.folder_name}) -- {DOC}" in filed[0].text
     expense = await company.expense(written.id)
     assert (expense.invoice_state, expense.invoice_doc, expense.tip) == ("filed", DOC, None)

@@ -27,6 +27,7 @@ from invoicebot.modules.expenses import (
     capture_pick,
     capture_store,
     capture_task,
+    capture_tip,
     expenses,
     names,
     queries,
@@ -223,12 +224,15 @@ async def _attach_to_expense(ctx: ModuleContext, seams: Seams, msg: InboundMessa
 def _attach_job(env: ExpensesEnv, row: Captured, awaited: Awaited, person: str) -> Job:
     """Return the after-commit job that files ``row`` on the awaited expense and tells ``person`` a failure.
 
-    Drive failing leaves the receipt waiting, told GA-631: GA-635 says to tap again.
+    Drive failing leaves the receipt waiting, told GA-631: GA-635 says to tap again. Once filed, an
+    expense paid above the receipt's total is offered its tip, in a transaction of its own (R-G66).
     """
 
     async def job(task: TaskContext) -> None:
         try:
             if await capture_attach.attach(env, task, row.invoice_id, awaited.expense_id, person=person):
+                async with task.transaction() as conn:
+                    await capture_tip.offer(task, conn, awaited.expense_id, person)
                 return
             unavailable = False
         except StorageUnavailable:
