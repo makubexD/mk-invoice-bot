@@ -118,6 +118,8 @@ async def test_save_then_get_returns_every_field(conn: Conn) -> None:
         cash=True,
         refused_expenses=(7, 9),
         asked_expense=7,
+        offered=("BCP:2026-10:14", "BCP:2026-10:15"),
+        by_hand=True,
     )
 
     await capture_store.save(conn, full)
@@ -157,6 +159,57 @@ async def test_refused_expenses_and_the_asked_one_read_back(conn: Conn) -> None:
     assert second is not None
     assert (first.refused_expenses, first.asked_expense) == ((7, 9), 7)
     assert (second.refused_expenses, second.asked_expense) == ((), None)
+
+
+async def test_offered_lines_read_back(conn: Conn) -> None:
+    """R-G64: the lines a list showed read back in their order; a receipt saved without them has none."""
+    offered = ("BCP:2026-10:14", "BCP:2026-10:15")
+    await _save(conn, 1, "waiting", offered=offered, told="GA-636")
+    await _save(conn, 2, "waiting")
+
+    first, second = await capture_store.get(conn, 1), await capture_store.get(conn, 2)
+
+    assert first is not None
+    assert second is not None
+    assert (first.offered, second.offered) == (offered, ())
+
+
+async def test_by_hand_is_kept_on_a_ready_row_with_its_line(conn: Conn) -> None:
+    """R-G65: a ready receipt whose line a person named by hand reads back as by hand, with the line."""
+    await _save(conn, 1, "ready", line=LINE, by_hand=True)
+
+    row = await capture_store.get(conn, 1)
+
+    assert row is not None
+    assert (row.by_hand, row.line) == (True, LINE)
+
+
+@pytest.mark.parametrize("state", ["waiting", "asked"])
+async def test_by_hand_is_not_kept_on_a_row_without_its_payment(conn: Conn, state: str) -> None:
+    """R-G65: a receipt that waits or is asked again has no payment a person named by hand."""
+    await _save(conn, 1, state, by_hand=True)
+
+    row = await capture_store.get(conn, 1)
+
+    assert row is not None
+    assert row.by_hand is False
+
+
+async def test_by_hand_left_by_the_previous_image_reads_false(conn: Conn) -> None:
+    """R-G65: a row set waiting without its ``by_hand`` column reads false, and stays so when ready again."""
+    await _save(conn, 1, "ready", line=LINE, by_hand=True)
+    await conn.execute(
+        "UPDATE expenses_captured SET state = 'waiting', account_code = NULL, year = NULL, "
+        "month = NULL, nn = NULL WHERE capture_id = 1"
+    )
+
+    waiting = await capture_store.get(conn, 1)
+    assert waiting is not None
+    await capture_store.save(conn, replace(waiting, state="ready", line=LINE))
+    ready = await capture_store.get(conn, 1)
+
+    assert ready is not None
+    assert (waiting.by_hand, ready.by_hand) == (False, False)
 
 
 async def test_second_save_replaces_the_row(conn: Conn) -> None:

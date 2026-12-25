@@ -1,7 +1,7 @@
 """Integration tests for the expenses schema.
 
-Migration 0028 (expenses tables, the gastos area, the vendor party kind), 0090 (captured receipts, tips)
-and 0091 (a captured receipt's cash mark and refused expenses).
+Migration 0028 (expenses tables, the gastos area, the vendor party kind), 0090 (captured receipts, tips),
+0091 (a captured receipt's cash mark and refused expenses) and 0092 (its offered lines, a line by hand).
 """
 
 import asyncio
@@ -366,6 +366,22 @@ async def test_captured_receipt_with_only_required_columns_gets_its_defaults(db_
         columns = await nullable.fetchall()
     assert row == ([], False, None, False, [], None)
     assert columns == [("asked_expense", "YES"), ("cash", "NO"), ("refused_expenses", "NO")]
+
+
+async def test_captured_receipt_gets_no_offered_lines_and_is_not_by_hand(db_pool: Pool) -> None:
+    """R-G64, R-G65: a new captured receipt was offered no lines and has no payment named by hand."""
+    async with db_pool.connection() as conn:
+        await _captured(conn)
+        cur = await conn.execute("SELECT offered, by_hand FROM expenses_captured")
+        row = await cur.fetchone()
+        described = await conn.execute(
+            "SELECT column_name, is_nullable, column_default FROM information_schema.columns "
+            "WHERE table_name = 'expenses_captured' "
+            "AND column_name IN ('offered', 'by_hand') ORDER BY column_name"
+        )
+        columns = await described.fetchall()
+    assert row == ([], False)
+    assert columns == [("by_hand", "NO", "false"), ("offered", "NO", "'{}'::text[]")]
 
 
 async def test_captured_receipt_proposes_a_whole_bank_line_or_none(db_pool: Pool) -> None:
