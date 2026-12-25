@@ -26,14 +26,18 @@ Conn = AsyncConnection[Any]
 
 _COLUMNS = (
     "capture_id, state, sender, ruc, issuer_name, kind, doc, total, currency, issued_on, person, "
-    "account_code, year, month, nn, refused, category_id, expense_id, tapped, told"
+    "account_code, year, month, nn, refused, category_id, expense_id, tapped, told, "
+    "cash, refused_expenses, asked_expense"
 )
+#: The states in which a receipt has its payment, so the word "cash" stands (R-G62).
+_CASH_STATES = frozenset({"ready", "opened", "done"})
 _SELECT = "SELECT " + _COLUMNS + " FROM expenses_captured"  # noqa: S608  # nosec B608  # fixed text above
 _SAVE = """
     INSERT INTO expenses_captured (
         capture_id, state, sender, ruc, issuer_name, kind, doc, total, currency, issued_on, person,
-        account_code, year, month, nn, refused, category_id, expense_id, tapped, told)
-    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        account_code, year, month, nn, refused, category_id, expense_id, tapped, told,
+        cash, refused_expenses, asked_expense)
+    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
     ON CONFLICT (capture_id) DO UPDATE SET
         state = EXCLUDED.state, sender = EXCLUDED.sender, ruc = EXCLUDED.ruc,
         issuer_name = EXCLUDED.issuer_name, kind = EXCLUDED.kind, doc = EXCLUDED.doc,
@@ -41,7 +45,8 @@ _SAVE = """
         person = EXCLUDED.person, account_code = EXCLUDED.account_code, year = EXCLUDED.year,
         month = EXCLUDED.month, nn = EXCLUDED.nn, refused = EXCLUDED.refused,
         category_id = EXCLUDED.category_id, expense_id = EXCLUDED.expense_id, tapped = EXCLUDED.tapped,
-        told = EXCLUDED.told
+        told = EXCLUDED.told, cash = EXCLUDED.cash, refused_expenses = EXCLUDED.refused_expenses,
+        asked_expense = EXCLUDED.asked_expense
 """
 #: Deletes the ``known`` rows of a document unless a row of it made, or is making, an expense.
 _RELEASE = """
@@ -93,7 +98,9 @@ class Captured:
     """One receipt taken from capture; ``invoice_id`` is capture's invoice id (the column ``capture_id``).
 
     ``line`` is the bank line proposed as its payment and ``refused`` the ``reconcile.line_key`` of the
-    lines a person said no to.
+    lines a person said no to. ``cash`` is a person's word that it was paid in cash (R-G62).
+    ``refused_expenses`` are the ids of the expenses a person said it is not the invoice of, and
+    ``asked_expense`` the expense GA-631 last asked about, read only while ``told`` is GA-631 (R-G63).
     """
 
     invoice_id: int
@@ -113,6 +120,9 @@ class Captured:
     expense_id: int | None = None
     tapped: bool = False
     told: str | None = None
+    cash: bool = False
+    refused_expenses: tuple[int, ...] = ()
+    asked_expense: int | None = None
 
 
 async def since(conn: Conn) -> datetime:
@@ -135,7 +145,11 @@ async def get(conn: Conn, invoice_id: int, *, lock: bool = False) -> Captured | 
 
 
 async def save(conn: Conn, row: Captured) -> None:
-    """Insert the receipt, or replace every column of the one with its invoice id."""
+    """Insert the receipt, or replace every column of the one with its invoice id.
+
+    ``cash`` is kept only on a row that is ``ready``, ``opened`` or ``done``: a receipt that waits or is
+    asked again has no payment yet, and a bank line may still be found for it (R-G62).
+    """
     account_code, year, month, nn = row.line or (None, None, None, None)
     await conn.execute(
         _SAVE,
@@ -160,6 +174,9 @@ async def save(conn: Conn, row: Captured) -> None:
             row.expense_id,
             row.tapped,
             row.told,
+            row.cash and row.state in _CASH_STATES,
+            list(row.refused_expenses),
+            row.asked_expense,
         ),
     )
 
@@ -298,7 +315,8 @@ def _citation(doc: str) -> re.Pattern[str]:
 
 def _captured(values: tuple[Any, ...]) -> Captured:
     (invoice_id, state, sender, ruc, issuer_name, kind, doc, total, currency, issued_on, person) = values[:11]
-    (account_code, year, month, nn, refused, category_id, expense_id, tapped, told) = values[11:]
+    (account_code, year, month, nn, refused, category_id, expense_id, tapped, told) = values[11:20]
+    (cash, refused_expenses, asked_expense) = values[20:]
     return Captured(
         invoice_id=invoice_id,
         state=state,
@@ -317,4 +335,7 @@ def _captured(values: tuple[Any, ...]) -> Captured:
         expense_id=expense_id,
         tapped=tapped,
         told=told,
+        cash=cash,
+        refused_expenses=tuple(refused_expenses),
+        asked_expense=asked_expense,
     )

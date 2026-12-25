@@ -115,11 +115,48 @@ async def test_save_then_get_returns_every_field(conn: Conn) -> None:
         expense_id=expense,
         tapped=True,
         told="GA-619",
+        cash=True,
+        refused_expenses=(7, 9),
+        asked_expense=7,
     )
 
     await capture_store.save(conn, full)
 
     assert await capture_store.get(conn, 1, lock=True) == full
+
+
+async def test_cash_is_kept_on_a_ready_row_with_no_line(conn: Conn) -> None:
+    """R-G62: a ready receipt a person said was paid in cash reads back as cash, with no line."""
+    await _save(conn, 1, "ready", cash=True)
+
+    row = await capture_store.get(conn, 1)
+
+    assert row is not None
+    assert (row.cash, row.line) == (True, None)
+
+
+@pytest.mark.parametrize("state", ["waiting", "asked"])
+async def test_cash_is_not_kept_on_a_row_without_its_payment(conn: Conn, state: str) -> None:
+    """R-G62: a receipt that waits or is asked again is no longer cash: a bank line may still pay it."""
+    await _save(conn, 1, state, cash=True)
+
+    row = await capture_store.get(conn, 1)
+
+    assert row is not None
+    assert row.cash is False
+
+
+async def test_refused_expenses_and_the_asked_one_read_back(conn: Conn) -> None:
+    """R-G63: the expenses a person refused and the one GA-631 asked about read back; none by default."""
+    await _save(conn, 1, "waiting", refused_expenses=(7, 9), asked_expense=7, told="GA-631")
+    await _save(conn, 2, "waiting")
+
+    first, second = await capture_store.get(conn, 1), await capture_store.get(conn, 2)
+
+    assert first is not None
+    assert second is not None
+    assert (first.refused_expenses, first.asked_expense) == ((7, 9), 7)
+    assert (second.refused_expenses, second.asked_expense) == ((), None)
 
 
 async def test_second_save_replaces_the_row(conn: Conn) -> None:
