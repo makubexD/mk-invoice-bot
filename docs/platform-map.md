@@ -100,7 +100,9 @@ an edit, the admins are told to check it (BR-D31).
 
 **Kept cases (R-2.16, D245).** Every downloaded photo of every flow and user is copied to
 `<data_dir>/learning/<invoice id>/`, and the extract step adds a record of the reading. Delivery and housekeeping
-leave them; `invoice forget --purge` and a data reset remove them. They never leave the host.
+leave them; `invoice forget --purge` and a data reset remove them. They never leave the host. The same two
+commands remove Gastos's copy of a captured receipt's PDF (`<data_dir>/expenses/captured/<invoice id>.pdf`, R-G61);
+the rows of `expenses_captured` are left.
 
 **Switches.** There is no per-flow enable flag. A flow is live when it is under `flows:` in `config/example.yaml`
 (shape in `src/invoicebot/config/models.py`, `flows.<name>`), a rule in `routing.rules` points at it, and the
