@@ -350,3 +350,23 @@ def test_a_sale_offer_days_out_of_range_is_refused(days: int) -> None:
     """E-D824: sale_offer_days below 1 or above 31 is refused."""
     with pytest.raises(ValidationError):
         ExpenseSettings.from_erp(_erp({"expenses": {**SECTION, "sale_offer_days": days}}))
+
+
+def test_tip_limit_percent_defaults_to_fifteen() -> None:
+    """R-G58: without tip_limit_percent a payment may exceed its receipt's total by 15%."""
+    assert ExpenseSettings.from_erp(_erp({"expenses": SECTION})).tip_limit_percent == 15
+
+
+@pytest.mark.parametrize("percent", [0, 100], ids=["zero", "hundred"])
+def test_tip_limit_percent_accepts_its_bounds(percent: int) -> None:
+    """R-G58: tip_limit_percent takes a whole number from 0 to 100."""
+    settings = ExpenseSettings.from_erp(_erp({"expenses": {**SECTION, "tip_limit_percent": percent}}))
+
+    assert settings.tip_limit_percent == percent
+
+
+@pytest.mark.parametrize("percent", [-1, 101], ids=["negative", "over-hundred"])
+def test_a_tip_limit_percent_out_of_range_is_refused(percent: int) -> None:
+    """R-G58: tip_limit_percent below 0 or above 100 is refused."""
+    with pytest.raises(ValidationError):
+        ExpenseSettings.from_erp(_erp({"expenses": {**SECTION, "tip_limit_percent": percent}}))
