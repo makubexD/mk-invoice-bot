@@ -10,8 +10,10 @@ from typing import Any
 import httpx
 import pytest
 
+from invoicebot.fetchers.link_template import LinkFormat, LinkParam, LinkTemplate
 from invoicebot.github.app_token import GitHubTokenError
 from invoicebot.github.issue_text import CLOSE_COMMENT
+from invoicebot.github.learned_link_file import LinkFile, file_text, render_link_issue
 from invoicebot.github.transport import GitHubHooks, make_github_transport
 from invoicebot.queue.outbox import OutboxRow, PermanentSendError, SendLater
 
@@ -576,3 +578,84 @@ async def test_probe_report_that_can_never_be_sent_is_permanent(payload: dict[st
 
     with pytest.raises(PermanentSendError):
         await _run(handler, payload, Recorder(issue_url=f"{ISSUE_URL}/42"))
+
+
+def _link() -> LinkFile:
+    """Return an approved learned link of a synthetic issuer (tests/synthetic_rucs.txt)."""
+    template = LinkTemplate(
+        base="https://portal.example.pe/doc",
+        params=(LinkParam(name="s", fmt=LinkFormat.SERIE), LinkParam(name="n", fmt=LinkFormat.NUMERO)),
+    )
+    return LinkFile(
+        format=1,
+        ruc="20000000001",
+        state="approved",
+        proofs=2,
+        last_receipt="01-F001-119",
+        changed_at="2026-12-24T22:20:00.123456Z",
+        template=template,
+    )
+
+
+def _link_payload() -> dict[str, Any]:
+    return {"op": "learned_link", "file": file_text(_link())}
+
+
+async def test_learned_link_opens_one_issue_with_its_own_label() -> None:
+    """R-5.11: a learned_link row opens one issue with the file and its own label, and tells no gap."""
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(201, json={"html_url": f"{ISSUE_URL}/9", "number": 9})
+
+    recorder = Recorder()
+    result = await _run(handler, _link_payload(), recorder)
+
+    title, body = render_link_issue(_link())
+    assert result == "9"
+    assert [(request.method, str(request.url)) for request in requests] == [("POST", ISSUES_URL)]
+    assert json.loads(requests[0].content) == {"title": title, "body": body, "labels": ["learned-link"]}
+    assert recorder.issues == []
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [{"op": "learned_link", "file": "{}"}, {"op": "learned_link"}],
+    ids=["invalid-file", "no-file"],
+)
+async def test_learned_link_that_can_never_be_sent_is_permanent(payload: dict[str, Any]) -> None:
+    """R-5.11: a file the rules refuse, or no file, is permanent before any token or request."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("an invalid file makes no request")
+
+    tokens = FakeTokenSource()
+    with pytest.raises(PermanentSendError):
+        await _run(handler, payload, Recorder(), tokens=tokens)
+
+    assert tokens.calls == 0
+
+
+async def test_learned_link_over_the_budget_waits_without_a_request() -> None:
+    """R-5.11, R-11.10: a learned link's issue counts in the daily budget and waits when it is spent."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("no request may be sent over budget")
+
+    with pytest.raises(SendLater) as raised:
+        await _run(handler, _link_payload(), Recorder(writes_today=BUDGET))
+
+    assert raised.value.reason == "budget"
+
+
+async def test_learned_link_issue_without_an_html_url_waits_for_a_retry() -> None:
+    """R-5.11: an answer that names no issue reschedules the row."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(201, json={})
+
+    with pytest.raises(SendLater) as raised:
+        await _run(handler, _link_payload(), Recorder())
+
+    assert raised.value.reason == "github issue created without html_url"

@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
-from psycopg import AsyncConnection
+from psycopg import AsyncConnection, Rollback
 from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.channels.base import InboundMessage
@@ -18,6 +18,7 @@ from invoicebot.config.models import Config, Profile, StoreDirectory
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.fetchers.base import FetchedFile, FetchInvoice, FetchReason, FetchResult
 from invoicebot.fetchers.link_template import FollowedLink, LinkFormat, LinkParam, LinkTemplate
+from invoicebot.github.learned_link_file import LinkFile, changed_at_text, parse_file
 from invoicebot.pipeline.fetch import FETCH_STEP, make_fetch_handler
 from invoicebot.pipeline.intake import NO_ROLES, IntakeRoles, handle_inbound
 from invoicebot.pipeline.intake_config import intake_settings
@@ -75,6 +76,10 @@ FLOW = "work_microsoft"
 PDF_BYTES = b"%PDF-1.4 synthetic invoice\n"
 #: SUNAT's answer for a receipt it accepted: only then is ``qr_link`` tried.
 SUNAT_ACCEPTED = 1
+#: The ops repo that keeps the learned links as files (D255).
+REPO = "owner/ops"
+#: A natural person's RUC, from tests/synthetic_rucs.txt.
+PERSON_RUC = 10000000006
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -114,18 +119,26 @@ async def _found(
     *,
     template: LinkTemplate | None,
     razon_social: str | None = RAZON_SOCIAL,
+    ruc_emisor: int = ISSUER_RUC,
 ) -> FoundByLink:
     """Return ``receipt`` found by its own link, under a new invoice."""
     invoice_id = await create_invoice(conn, OWNER, "whatsapp")
     link = FollowedLink(host=HOST, template=template)
-    return FoundByLink(invoice_id, ISSUER_RUC, razon_social, receipt, link)
+    return FoundByLink(invoice_id, ruc_emisor, razon_social, receipt, link)
 
 
-async def _record(pool: Pool, receipt: str, *, template: LinkTemplate | None) -> FoundByLink:
+async def _record(
+    pool: Pool,
+    receipt: str,
+    *,
+    template: LinkTemplate | None,
+    repo: str | None = None,
+    ruc_emisor: int = ISSUER_RUC,
+) -> FoundByLink:
     """Record one receipt found by its own link, in its own transaction."""
     async with pool.connection() as conn, conn.transaction():
-        found = await _found(conn, receipt, template=template)
-        await record_found(conn, _profiles(), found)
+        found = await _found(conn, receipt, template=template, ruc_emisor=ruc_emisor)
+        await record_found(conn, _profiles(), found, repo)
     return found
 
 
@@ -177,10 +190,23 @@ def _press(profile_id: str, button_id: str = VETO_ID) -> InboundMessage:
     )
 
 
-async def _pressed(pool: Pool, msg: InboundMessage) -> None:
+async def _pressed(pool: Pool, msg: InboundMessage, repo: str | None = None) -> None:
     """Handle one press with OWNER as the owner, in its own transaction."""
     async with pool.connection() as conn, conn.transaction():
-        await handle_press(conn, msg, OWNER)
+        await handle_press(conn, msg, OWNER, repo)
+
+
+async def _mirrored(pool: Pool) -> list[LinkFile]:
+    """Return the file of each learned link queued for the ops repo, oldest first."""
+    async with pool.connection() as conn:
+        cur = await conn.execute(
+            """SELECT "to", payload_json FROM outbox WHERE channel = 'github' ORDER BY id"""
+        )
+        rows = await cur.fetchall()
+    files = [parse_file(payload["file"]) for _, payload in rows]
+    assert all(to == REPO and payload["op"] == "learned_link" for to, payload in rows)
+    assert None not in files
+    return cast(list[LinkFile], files)
 
 
 async def test_first_proof_saves_the_link_and_tells_each_admin(db_pool: Pool) -> None:
@@ -387,6 +413,131 @@ async def test_notice_does_not_hide_the_owners_question(db_pool: Pool) -> None:
 
     async with db_pool.connection() as conn:
         assert await outbox.last_question(conn, OWNER, NOT_QUESTIONS) == ("BR-F20", asked_id)
+
+
+async def test_second_receipt_queues_the_approved_link_for_the_ops_repo(db_pool: Pool) -> None:
+    """R-5.11: the approval queues one issue for the repo, with the link's file as the row has it."""
+    await _record(db_pool, FIRST, template=_template(), repo=REPO)
+    assert await _mirrored(db_pool) == []
+
+    await _record(db_pool, SECOND, template=_template(), repo=REPO)
+
+    (link,) = await _mirrored(db_pool)
+    async with db_pool.connection() as conn:
+        row = await learned_links.get(conn, ISSUER_RUC)
+    assert row is not None
+    assert (link.ruc, link.state, link.proofs, link.last_receipt) == (str(ISSUER_RUC), APPROVED, 2, SECOND)
+    assert link.changed_at == changed_at_text(row.updated_at)
+    assert link.template == _template()
+
+
+@pytest.mark.parametrize(
+    ("receipts", "queued"),
+    [
+        ([(FIRST, _template()), (SECOND, _template()), (THIRD, _template())], 1),
+        ([(FIRST, _template()), (FIRST, _template())], 0),
+        ([(FIRST, _template(once="aaa")), (SECOND, _template(once="bbb"))], 0),
+        ([(FIRST, None)], 0),
+        ([(FIRST, _template()), (SECOND, _template()), (THIRD, _template(once="aaa"))], 1),
+    ],
+    ids=["third-receipt", "same-receipt-again", "token-link", "no-template", "another-query"],
+)
+async def test_a_receipt_that_approves_nothing_queues_nothing_for_the_ops_repo(
+    db_pool: Pool, receipts: list[tuple[str, LinkTemplate | None]], queued: int
+) -> None:
+    """R-5.11: only an approval is filed: a later proof, a repeat, a token link, a link with no
+    template and an approved link that starts again as worked add no issue."""
+    for receipt, template in receipts:
+        await _record(db_pool, receipt, template=template, repo=REPO)
+
+    assert len(await _mirrored(db_pool)) == queued
+
+
+async def test_approved_link_written_another_way_is_queued_again(db_pool: Pool) -> None:
+    """R-5.11: an approved link whose format changed is filed again, approved, with the new template."""
+    other_format = _template(total=LinkFormat.TOTAL_2)
+    await _record(db_pool, FIRST, template=_template(), repo=REPO)
+    await _record(db_pool, SECOND, template=_template(), repo=REPO)
+
+    await _record(db_pool, THIRD, template=other_format, repo=REPO)
+
+    _, link = await _mirrored(db_pool)
+    assert (link.state, link.template) == (APPROVED, other_format)
+
+
+async def test_veto_after_a_learn_is_queued_without_the_template(db_pool: Pool) -> None:
+    """R-5.11: the owner's veto is filed as rejected with no template; proofs and receipt are kept."""
+    await _record(db_pool, FIRST, template=_template(), repo=REPO)
+
+    await _pressed(db_pool, _press(OWNER), REPO)
+
+    (link,) = await _mirrored(db_pool)
+    assert (link.state, link.template, link.proofs, link.last_receipt) == (REJECTED, None, 1, FIRST)
+
+
+async def test_veto_with_nothing_learned_is_queued(db_pool: Pool) -> None:
+    """R-5.11: a veto before anything was learned is filed with no proof and no receipt."""
+    await _pressed(db_pool, _press(OWNER), REPO)
+
+    (link,) = await _mirrored(db_pool)
+    assert (link.state, link.template, link.proofs, link.last_receipt) == (REJECTED, None, 0, None)
+
+
+@pytest.mark.parametrize(("profiles", "queued"), [((OWNER, OWNER), 1), ((OTHER_ADMIN,), 0)])
+async def test_a_press_that_sets_no_veto_queues_nothing(
+    db_pool: Pool, profiles: tuple[str, ...], queued: int
+) -> None:
+    """R-5.11: a second veto and another profile's press add no issue."""
+    for profile in profiles:
+        await _pressed(db_pool, _press(profile), REPO)
+
+    assert len(await _mirrored(db_pool)) == queued
+
+
+async def test_a_natural_persons_link_is_approved_and_not_queued(
+    db_pool: Pool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-5.11: a natural person's link is approved and told in the chat, and stays out of the repo."""
+    caplog.set_level("WARNING", logger="invoicebot.pipeline.link_learning")
+    await _record(db_pool, FIRST, template=_template(), repo=REPO, ruc_emisor=PERSON_RUC)
+
+    found = await _record(db_pool, SECOND, template=_template(), repo=REPO, ruc_emisor=PERSON_RUC)
+
+    approved = MESSAGES[MESSAGE_APPROVED].format(
+        razon_social=RAZON_SOCIAL, ruc_emisor=PERSON_RUC, id=found.invoice_id, host=HOST
+    )
+    async with db_pool.connection() as conn:
+        assert await _state(conn, PERSON_RUC) == APPROVED
+        assert (await _sent(conn, OWNER))[-1][0] == approved
+    assert await _mirrored(db_pool) == []
+    assert [(record.message, record.__dict__["error_class"]) for record in caplog.records] == [
+        ("learned link not mirrored", "ValidationError")
+    ]
+    assert str(PERSON_RUC) not in caplog.text
+
+
+async def test_without_a_repo_nothing_is_queued_for_github(db_pool: Pool) -> None:
+    """R-5.11: with GitHub off an approval and a veto queue no issue."""
+    await _record(db_pool, FIRST, template=_template())
+    await _record(db_pool, SECOND, template=_template())
+    await _pressed(db_pool, _press(OWNER))
+
+    assert await _mirrored(db_pool) == []
+
+
+async def test_a_rolled_back_approval_leaves_no_row_and_no_issue(db_pool: Pool) -> None:
+    """R-5.11: the issue is queued in the caller's transaction, so a rollback keeps neither."""
+    first = await _record(db_pool, FIRST, template=_template(), repo=REPO)
+
+    async with db_pool.connection() as conn, conn.transaction():
+        found = await _found(conn, SECOND, template=_template())
+        await record_found(conn, _profiles(), found, REPO)
+        raise Rollback
+
+    async with db_pool.connection() as conn:
+        assert await _state(conn) == WORKED
+        assert await _sent(conn, OWNER) == [_notice(RULE_LINK_LEARNED, first)]
+    assert await _mirrored(db_pool) == []
 
 
 class LinkFetcher:

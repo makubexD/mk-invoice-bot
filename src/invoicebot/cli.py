@@ -143,6 +143,7 @@ from invoicebot.kernel.setting_store import StoredSetting, stored_settings
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.kernel.text_store import stored_texts
 from invoicebot.kernel.wiring import ModuleDeps, erp_registry
+from invoicebot.learned_links_load import run_load as run_learned_links_load
 from invoicebot.logging import configure_logging
 from invoicebot.module_switch import SwitchRequest, switch_module
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
@@ -291,6 +292,7 @@ def main(
         "invoice",
         "reset",
         "catalog-import",
+        "learned-links-load",
         "module",
         "reconcile-history",
         "reconcile-month-done",
@@ -321,7 +323,7 @@ def _add_whatsapp_parser(subparsers: argparse._SubParsersAction[argparse.Argumen
 
 
 def _add_load_parsers(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    """Add the data load commands: ``catalog-load``, ``catalog-import`` and ``reconcile-inventory``."""
+    """Add the data load commands, such as ``catalog-load``, ``catalog-import`` and ``learned-links-load``."""
     load = subparsers.add_parser(
         "catalog-load",
         help="load the catalog from the configured Drive folders and mailbox (first load)",
@@ -337,6 +339,11 @@ def _add_load_parsers(subparsers: argparse._SubParsersAction[argparse.ArgumentPa
     seed.add_argument(
         "--dry-run", action="store_true", help="count everything, but save nothing and tell no one"
     )
+    links = subparsers.add_parser(
+        "learned-links-load",
+        help="load learned links from the ops repo's files: missing rows and every veto (D255)",
+    )
+    links.add_argument("folder", type=Path, help="the ops repo's learned_links folder")
     _add_reconcile_parser(subparsers)
     _add_reconcile_compare_parser(subparsers)
     _add_reconcile_exceptions_parser(subparsers)
@@ -617,13 +624,15 @@ def _database_command(
 ) -> int:
     """Dispatch the commands that work on the live database.
 
-    The commands are ``rehearse``, ``invoice``, ``catalog-import``, ``reconcile-history``,
-    ``reconcile-month-done``, ``reset`` and ``module``.
+    The commands are ``rehearse``, ``invoice``, ``catalog-import``, ``learned-links-load``,
+    ``reconcile-history``, ``reconcile-month-done``, ``reset`` and ``module``.
     """
     if args.command == "rehearse":
         status = _rehearse(parser, settings, cfg, args)
     elif args.command == "catalog-import":
         status = _catalog_import(parser, settings, cfg, args, show)
+    elif args.command == "learned-links-load":
+        status = _learned_links_load(parser, settings, args, show)
     elif args.command == "reconcile-history":
         status = _reconcile_history(parser, settings, args, show)
     elif args.command == "reconcile-month-done":
@@ -635,6 +644,20 @@ def _database_command(
     else:
         status = _invoice_forget(parser, settings, cfg, args, transport)
     return status
+
+
+def _learned_links_load(
+    parser: argparse.ArgumentParser,
+    settings: Settings,
+    args: argparse.Namespace,
+    show: Callable[[str], None],
+) -> int:
+    """Run ``learned-links-load`` (D255): exit 2 when ``DATABASE_URL`` is not set or the folder is not one."""
+    if settings.database_url is None:
+        parser.error("DATABASE_URL must be set to load the learned links")
+    if not args.folder.is_dir():
+        parser.error(f"{args.folder} is not a folder")
+    return asyncio.run(run_learned_links_load(settings.database_url, args.folder, show))
 
 
 def _reconcile_history(

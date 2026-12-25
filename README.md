@@ -79,6 +79,7 @@ The `invoicebot` command (inside the container, or `uv run invoicebot`):
 | `invoicebot reconcile-exceptions`                     | Lists sheet/file/database exceptions and missing bank statements for `--from` to `--to`; CSV to `--csv-folder <id>` |
 | `invoicebot reconcile-month-done`                     | Read-only four-line pass/fail check that `--month` is done (counts only); exit 0 when all pass                       |
 | `invoicebot reconcile-history`                        | Imports old quotations and shipments from the historic inventory; changes nothing without `--apply`                 |
+| `invoicebot learned-links-load <dir>`                 | Loads learned links from the ops repo's files: missing rows and every veto (D255)                                   |
 | `invoicebot mailbox-dry-run`                          | Reports read-only what expenses filing would do with mail since `--since`; CSV to `--csv-folder <id>`, no writes    |
 | `invoicebot mailbox-file --run-id <uuid> --batch <f>` | Files an approved dry-run batch into Drive and the book; dry run unless `--apply`                                   |
 | `invoicebot mailbox-unfile --batch-id <uuid>`         | Undoes one applied filing batch from the log; dry run unless `--apply`                                              |

@@ -3,6 +3,8 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import replace
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -19,6 +21,7 @@ from invoicebot.store.learned_links import (
     get,
     record_proof,
     reject,
+    restore,
 )
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -105,11 +108,8 @@ async def _facts(conn: AsyncConnection[Any]) -> tuple[Any, str, int]:
 
 
 async def _last_receipt(conn: AsyncConnection[Any]) -> str | None:
-    """Return the receipt of the row's last proof; the store's row does not carry it."""
-    cur = await conn.execute("SELECT last_receipt FROM learned_links WHERE ruc_emisor = %s", (RUC,))
-    row = await cur.fetchone()
-    assert row is not None
-    return row[0]
+    """Return the receipt of the row's last proof."""
+    return (await _row(conn)).last_receipt
 
 
 async def _approved(conn: AsyncConnection[Any]) -> None:
@@ -515,3 +515,94 @@ async def test_record_proof_waiting_for_the_row_lock_reads_the_row_after_it(db_p
 
     assert (approving, waiting) == (Proof.APPROVED, Proof.NONE)
     assert await _stored(db_pool) == (json.loads(A), APPROVED, 3, THIRD)
+
+
+async def test_get_gives_the_last_receipt_and_the_time_of_the_last_proof(db_pool: Pool) -> None:
+    """R-5.11: the row carries the second receipt and the database's time of that proof."""
+    async with db_pool.connection() as conn:
+        await record_proof(conn, RUC, A, FIRST)
+    async with db_pool.connection() as conn:
+        await record_proof(conn, RUC, A, SECOND)
+        cur = await conn.execute("SELECT now()")
+        clock = await cur.fetchone()
+        row = await _row(conn)
+
+    assert row.last_receipt == SECOND
+    assert clock is not None
+    assert row.updated_at == clock[0]
+    assert row.updated_at.utcoffset() is not None
+
+
+async def test_get_after_a_veto_with_nothing_learned_has_no_receipt(db_pool: Pool) -> None:
+    """R-5.11: a veto before anything was learned has no last receipt."""
+    async with db_pool.connection() as conn:
+        await reject(conn, RUC)
+        row = await _row(conn)
+
+    assert row.last_receipt is None
+
+
+RESTORED_AT = datetime(2026, 12, 24, 22, 20, 0, 123456, tzinfo=UTC)
+RESTORED_APPROVED = LearnedLinkRow(RUC, A, APPROVED, 2, SECOND, RESTORED_AT)
+RESTORED_VETO = LearnedLinkRow(RUC, None, REJECTED, 0, None, RESTORED_AT)
+
+
+def _parsed(row: LearnedLinkRow) -> LearnedLinkRow:
+    """Return ``row`` with its template parsed: the database gives the text back with other spacing."""
+    return replace(row, template=None if row.template is None else json.loads(row.template))
+
+
+@pytest.mark.parametrize("given", [RESTORED_APPROVED, RESTORED_VETO], ids=["approved", "veto"])
+async def test_restore_into_no_row_inserts_the_row_as_given(db_pool: Pool, given: LearnedLinkRow) -> None:
+    """R-5.11: a restored row keeps its template, state, proofs, receipt and time."""
+    async with db_pool.connection() as conn:
+        inserted = await restore(conn, given)
+        row = await _row(conn)
+
+    assert inserted is True
+    assert _parsed(row) == _parsed(given)
+
+
+async def test_restore_over_an_existing_row_changes_nothing(db_pool: Pool) -> None:
+    """R-5.11: the database is the home, so a file never replaces a row that exists."""
+    async with db_pool.connection() as conn:
+        await record_proof(conn, RUC, B, FIRST)
+        before = await _row(conn)
+        inserted = await restore(conn, RESTORED_APPROVED)
+        after = await _row(conn)
+
+    assert inserted is False
+    assert after == before
+
+
+async def test_a_restored_approved_row_counts_another_receipt(db_pool: Pool) -> None:
+    """R-5.11: a restored approved link takes a later receipt as an approved one does."""
+    async with db_pool.connection() as conn:
+        await restore(conn, RESTORED_APPROVED)
+        proof = await record_proof(conn, RUC, A, THIRD)
+        facts = await _facts(conn)
+
+    assert proof is Proof.NONE
+    assert facts == (json.loads(A), APPROVED, 3)
+
+
+async def test_a_restored_veto_learns_nothing(db_pool: Pool) -> None:
+    """R-5.11: a restored veto stops a proof as the owner's press does."""
+    async with db_pool.connection() as conn:
+        await restore(conn, RESTORED_VETO)
+        proof = await record_proof(conn, RUC, A, FIRST)
+        facts = await _facts(conn)
+
+    assert proof is Proof.NONE
+    assert facts == (None, REJECTED, 0)
+
+
+async def test_a_restored_approved_row_can_be_vetoed(db_pool: Pool) -> None:
+    """R-5.11: the owner's veto holds over a restored approved link."""
+    async with db_pool.connection() as conn:
+        await restore(conn, RESTORED_APPROVED)
+        vetoed = await reject(conn, RUC)
+        row = await _row(conn)
+
+    assert vetoed is True
+    assert row.state == REJECTED
