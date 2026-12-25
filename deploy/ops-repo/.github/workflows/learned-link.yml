@@ -1,0 +1,38 @@
+# Files a learned link from the issue the bot opened (D255, R-5.11).
+#
+# This file is the source of what runs in the ops repo; copy it there with
+# scripts/. It runs only when the bot's own account opens an issue with the
+# label: LEARNED_LINK_BOT is a repo variable, and unset means no run. A later
+# edit of the issue starts nothing.
+#
+# The issue's body is untrusted text. It reaches the script only as an
+# environment variable, never inside a command.
+name: Learned link
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+# No concurrency group: GitHub keeps one pending run per group and would drop
+# issues. The script's own tries let two issues run at once.
+jobs:
+  file:
+    name: File the learned link
+    if: contains(github.event.issue.labels.*.name, 'learned-link') && github.event.issue.user.login == vars.LEARNED_LINK_BOT
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Carry out the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: python3 -E -s scripts/learned_link_run.py
