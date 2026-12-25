@@ -1,7 +1,12 @@
-"""Integration tests for migration 0028: expenses tables, the gastos area and the vendor party kind."""
+"""Integration tests for the expenses schema.
+
+Migration 0028 (expenses tables, the gastos area, the vendor party kind) and 0090 (captured receipts, tips).
+"""
 
 import asyncio
 from collections.abc import AsyncIterator
+from datetime import date
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -37,6 +42,21 @@ INSERT_STATEMENT = (
     "INSERT INTO bank_statements (account_code, year, month, file_id, file_name, filed_by, filed_at) "
     "VALUES ('BCP', 2026, 11, 'f1', 'nov.pdf', 'owner', now())"
 )
+INSERT_TIP = "INSERT INTO expenses_tips (expense_id, tip) VALUES (%s, %s)"
+INSERT_START = "INSERT INTO expenses_captured_start DEFAULT VALUES"
+CAPTURED_STATES = ("waiting", "asked", "ready", "opened", "done", "known")
+CAPTURED_REQUIRED: dict[str, Any] = {
+    "capture_id": 1,
+    "state": "waiting",
+    "sender": "sender-1",
+    "ruc": "20000000001",
+    "issuer_name": "Restaurante Ejemplo SAC",
+    "kind": "factura",
+    "doc": "FF02-2830",
+    "total": Decimal("112.80"),
+    "issued_on": date(2026, 10, 29),
+}
+BANK_LINE: dict[str, Any] = {"account_code": "BCP", "year": 2026, "month": 10, "nn": 4}
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -65,6 +85,17 @@ async def _expense(
     conn: AsyncConnection[Any], refs: tuple[int, int], number: str = "G-2026-11-14", nn: int = 14
 ) -> int:
     return int(await _scalar(conn, INSERT_EXPENSE, (number, 2026, 11, nn, *refs)))
+
+
+async def _captured(conn: AsyncConnection[Any], **changes: Any) -> None:
+    """Insert a captured receipt with only the required columns, plus ``changes``."""
+    row = CAPTURED_REQUIRED | changes
+    names = ", ".join(row)
+    marks = ", ".join(["%s"] * len(row))
+    await conn.execute(
+        f"INSERT INTO expenses_captured ({names}) VALUES ({marks})",  # noqa: S608  fixed names above
+        tuple(row.values()),
+    )
 
 
 async def test_vendor_party_without_ruc_inserts_and_other_kind_is_refused(db_pool: Pool) -> None:
@@ -276,6 +307,9 @@ async def test_clear_expenses_empties_every_expenses_table(db_pool: Pool) -> Non
             "INSERT INTO expenses_checks (year, month, ran_at, result) VALUES (2026, 11, now(), '{}')"
         )
         await conn.execute("INSERT INTO expenses_months (year, month, last_nn) VALUES (2026, 11, 1)")
+        await conn.execute(INSERT_TIP, (expense, Decimal("3.00")))
+        await _captured(conn, expense_id=expense)
+        await conn.execute(INSERT_START)
         await clear_expenses(conn)
         counts = [
             await _scalar(conn, f"SELECT count(*) FROM {table}")  # noqa: S608  fixed table names below
@@ -288,6 +322,79 @@ async def test_clear_expenses_empties_every_expenses_table(db_pool: Pool) -> Non
                 "expenses_months",
                 "bank_lines",
                 "bank_statements",
+                "expenses_tips",
+                "expenses_captured",
+                "expenses_captured_start",
             )
         ]
-    assert counts == [0] * 8
+    assert counts == [0] * 11
+
+
+@pytest.mark.parametrize("change", [{"state": "x"}, {"kind": "nota"}, {"total": 0}, {"currency": "EUR"}])
+async def test_captured_receipt_with_unknown_value_is_refused(db_pool: Pool, change: dict[str, Any]) -> None:
+    """R-G57: a captured receipt refuses an unknown state, kind or currency and a total of zero."""
+    with pytest.raises(errors.CheckViolation):
+        async with db_pool.connection() as conn:
+            await _captured(conn, **change)
+
+
+async def test_captured_receipt_accepts_each_state_and_no_currency(db_pool: Pool) -> None:
+    """R-G57: each of the six states is accepted, and so is a currency that is not known."""
+    async with db_pool.connection() as conn:
+        for capture_id, state in enumerate(CAPTURED_STATES, start=1):
+            await _captured(conn, capture_id=capture_id, state=state, currency=None)
+        without_currency = await _scalar(
+            conn, "SELECT count(*) FROM expenses_captured WHERE currency IS NULL"
+        )
+    assert without_currency == len(CAPTURED_STATES)
+
+
+async def test_captured_receipt_with_only_required_columns_gets_its_defaults(db_pool: Pool) -> None:
+    """R-G57: a new captured receipt has no refused line, no waiting tap and no text sent."""
+    async with db_pool.connection() as conn:
+        await _captured(conn)
+        cur = await conn.execute("SELECT refused, tapped, told FROM expenses_captured")
+        row = await cur.fetchone()
+    assert row == ([], False, None)
+
+
+async def test_captured_receipt_proposes_a_whole_bank_line_or_none(db_pool: Pool) -> None:
+    """R-G58: the proposed line is its four columns together or none of them."""
+    with pytest.raises(errors.CheckViolation):
+        async with db_pool.connection() as conn:
+            await _captured(conn, account_code="BCP")
+    async with db_pool.connection() as conn:
+        await _captured(conn, capture_id=1, **BANK_LINE)
+        await _captured(conn, capture_id=2)
+        with_line = await _scalar(conn, "SELECT count(*) FROM expenses_captured WHERE nn IS NOT NULL")
+    assert with_line == 1
+
+
+async def test_captured_start_holds_one_row_dated_by_the_database(db_pool: Pool) -> None:
+    """R-G57: the start marker is a single row whose time the database fills."""
+    async with db_pool.connection() as conn:
+        await conn.execute(INSERT_START)
+        recent = await _scalar(
+            conn, "SELECT since BETWEEN now() - interval '1 minute' AND now() FROM expenses_captured_start"
+        )
+    with pytest.raises(errors.UniqueViolation):
+        async with db_pool.connection() as conn:
+            await conn.execute(INSERT_START)
+    assert recent is True
+
+
+async def test_tip_is_positive_one_per_expense_and_of_a_real_expense(db_pool: Pool) -> None:
+    """R-G59: a tip is above zero, an expense has at most one and it belongs to an existing expense."""
+    async with db_pool.connection() as conn:
+        expense = await _expense(conn, await _party_and_category(conn))
+    with pytest.raises(errors.CheckViolation):
+        async with db_pool.connection() as conn:
+            await conn.execute(INSERT_TIP, (expense, 0))
+    async with db_pool.connection() as conn:
+        await conn.execute(INSERT_TIP, (expense, Decimal("3.00")))
+    with pytest.raises(errors.UniqueViolation):
+        async with db_pool.connection() as conn:
+            await conn.execute(INSERT_TIP, (expense, Decimal("3.00")))
+    with pytest.raises(errors.ForeignKeyViolation):
+        async with db_pool.connection() as conn:
+            await conn.execute(INSERT_TIP, (-1, Decimal("3.00")))
