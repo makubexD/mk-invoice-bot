@@ -27,7 +27,7 @@ from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.bank import store as bank_store
 from invoicebot.modules.bank.lines import Line, Read
-from invoicebot.modules.expenses import module, reconcile, sync, unknown
+from invoicebot.modules.expenses import capture_store, module, reconcile, sync, unknown
 from invoicebot.modules.expenses.records import ExpensesEnv
 from invoicebot.modules.expenses.settings import ExpenseSettings
 
@@ -689,3 +689,77 @@ async def test_the_pass_links_a_new_row_to_a_line_whose_difference_row_left_the_
 
     assert await _sent(db_pool, before) == []
     assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == ("gone", False, new_row, old_row)
+
+
+async def _capture_row(db_pool: Any, key: bank_api.LineKey, state: str) -> None:
+    """Store a captured receipt in ``state`` whose proposed payment is the line ``key``."""
+    row = capture_store.Captured(
+        invoice_id=1,
+        state=state,
+        sender=OWNER,
+        ruc="20000000001",
+        issuer_name="Restaurante Ejemplo S.A.C.",
+        kind="factura",
+        doc="F001-45",
+        total=Decimal("100.00"),
+        currency="PEN",
+        issued_on=DAY,
+        person=OWNER,
+        line=key,
+    )
+    async with db_pool.connection() as conn:
+        await capture_store.save(conn, row)
+        await conn.commit()
+
+
+_TWO_LINES = (
+    Line(DAY, "TRANSFERENCIA UNO", "out", Decimal("100.00")),
+    Line(DAY, "TRANSFERENCIA DOS", "out", Decimal("200.00")),
+)
+
+
+@pytest.mark.parametrize("state", ["asked", "ready"])
+async def test_a_line_held_by_a_receipt_is_not_asked_and_the_next_one_is(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext, state: str
+) -> None:
+    """R-G58, R-G45: a line an asked or ready receipt holds is left to it; the next line is asked."""
+    await _matched(db_pool, "BA-PEN", 2026, 11, _TWO_LINES)
+    await _capture_row(db_pool, ("BA-PEN", 2026, 11, 1), state)
+    before = await _max_outbox(db_pool)
+
+    await unknown.ask_next(env, task)
+
+    [question] = await _sent(db_pool, before)
+    assert question.buttons[0].id == "gas_lin_x:BA-PEN:2026-11:2"
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == (None, False, None, None)
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 2)) == (None, True, None, None)
+
+
+@pytest.mark.parametrize("state", ["waiting", "done"])
+async def test_a_waiting_or_done_receipt_holds_no_line(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext, state: str
+) -> None:
+    """R-G58, R-G45: only an asked or ready receipt holds its line; any other state leaves it asked."""
+    await _matched(db_pool, "BA-PEN", 2026, 11, _TWO_LINES)
+    await _capture_row(db_pool, ("BA-PEN", 2026, 11, 1), state)
+    before = await _max_outbox(db_pool)
+
+    await unknown.ask_next(env, task)
+
+    [question] = await _sent(db_pool, before)
+    assert question.buttons[0].id == "gas_lin_x:BA-PEN:2026-11:1"
+
+
+async def test_a_held_line_is_still_linked_to_a_new_row_of_its_amount(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G58, E-D740: holding a line stops its question, not the link to a plain book row added later."""
+    await _matched(db_pool, "BA-PEN", 2026, 11, _TWO_LINES[:1])
+    await _capture_row(db_pool, ("BA-PEN", 2026, 11, 1), "asked")
+    row_id = await _book_row(db_pool)
+    before = await _max_outbox(db_pool)
+
+    await unknown.run(env, task)
+
+    assert await _sent(db_pool, before) == []
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == (None, False, row_id, None)

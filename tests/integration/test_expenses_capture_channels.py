@@ -1,0 +1,568 @@
+"""R-G57, R-G58, R-G60: the question of a captured receipt on both channels, against real Postgres."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field, replace
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+import pytest_asyncio
+from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
+
+from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
+    CHANNELS,
+    DB_CHATTER,
+    DB_PERSON,
+    OWNER,
+    CatalogChat,
+    Channel,
+    Replies,
+    clean_catalog_chat,
+)
+from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
+from integration.expenses_db import add_party, category_id, clear_expenses
+from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeSheet
+from invoicebot.kernel import store
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules import AVAILABLE
+from invoicebot.modules.bank import api as bank_api
+from invoicebot.modules.bank import store as bank_store
+from invoicebot.modules.bank.lines import Line, Read
+from invoicebot.modules.expenses import capture_store, drive
+from invoicebot.modules.expenses.capture_store import Captured
+from invoicebot.store.invoices import create_invoice
+from invoicebot.sunat.fake import FakeSunat
+from invoicebot.sunat.port import SunatInvalid
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+Pool = AsyncConnectionPool[AsyncConnection[Any]]
+
+FACTORIES = {name: AVAILABLE[name] for name in ("admin", "catalog", "expenses")}
+ACCOUNT = {"code": "BA-PEN", "name": "Banco A", "currency": "PEN", "sheet_code": "BA S/"}
+#: Whose capture invoices the receipts hang from; nobody chats as it.
+CAPTURER = "capture-channels-test"
+RUC = "20000000001"
+ISSUER = "RESTAURANTE EJEMPLO SAC"
+PROPOSED = "Restaurante Ejemplo"
+DOC = "FF02-2830"
+TOTAL = "112.80"
+WITH_TIP = "115.80"
+#: Mid-month, so every day a payment could be on is in October's statement.
+ISSUED = date(2026, 10, 15)
+LINE_KEY = ("BA-PEN", 2026, 10, 1)
+ARG = "BA-PEN:2026-10:1"
+OPENED = {"GA-617"}
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def _no_expenses(db_pool: Pool) -> AsyncIterator[None]:
+    """Expenses point at catalog parties, so they go before and after each test."""
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+    yield
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+        await conn.execute("DELETE FROM invoices WHERE profile_id = %s", (CAPTURER,))
+
+
+@dataclass
+class _World:
+    """One person's chat, and the database and files a receipt's question works on."""
+
+    pool: Pool
+    data_dir: Path
+    chat: CatalogChat
+    sunat: FakeSunat = field(default_factory=catalog_fake_sunat)
+
+    async def statement(self, amount: str = WITH_TIP) -> None:
+        """File October's statement, matched to nothing, with one line of money out on the receipt's day."""
+        line = Line(ISSUED, "COMPRA POS RESTAURANTE", "out", Decimal(amount))
+        read = Read(lines=(line,), total_in=Decimal("0.00"), total_out=line.amount, closing=-line.amount)
+        async with self.pool.connection() as conn:
+            await bank_store.record_statement(
+                conn,
+                account_code="BA-PEN",
+                year=2026,
+                month=10,
+                file_id="BA-PEN-10",
+                file_name="2026-10.pdf",
+                total_in=read.total_in,
+                total_out=read.total_out,
+                closing_balance=read.closing,
+                filed_by=OWNER,
+            )
+            assert await bank_store.save_lines(conn, "BA-PEN", 2026, 10, read)
+            assert await bank_store.save_matches(conn, "BA-PEN", 2026, 10, {})
+
+    async def asked(self, person: str | None = None) -> int:
+        """Save a receipt asked to ``person`` (the chatter) about the statement's line, with its PDF kept."""
+        async with self.pool.connection() as conn:
+            invoice_id = await create_invoice(conn, CAPTURER, "telegram")
+            row = Captured(
+                invoice_id=invoice_id,
+                state="asked",
+                sender=CAPTURER,
+                ruc=RUC,
+                issuer_name=ISSUER,
+                kind="factura",
+                doc=DOC,
+                total=Decimal(TOTAL),
+                currency="PEN",
+                issued_on=ISSUED,
+                person=person or await self.chat.ready(),
+                line=LINE_KEY,
+            )
+            await capture_store.save(conn, row)
+        source = self.data_dir / "capture.pdf"
+        source.write_bytes(b"%PDF-1.4 the receipt")
+        assert drive.keep_captured(self.data_dir, invoice_id, source)
+        return invoice_id
+
+    async def row(self, invoice_id: int) -> Captured:
+        async with self.pool.connection() as conn:
+            row = await capture_store.get(conn, invoice_id)
+        assert row is not None
+        return row
+
+    async def vendor(self, *, usual_category: bool = True, doc: str = "F001-1") -> int:
+        """Add the issuer to the catalog, with an earlier expense that gives its usual category."""
+        async with self.pool.connection() as conn:
+            party = await add_party(conn, PROPOSED, ruc=RUC)
+        if usual_category:
+            await self.expense(party, doc)
+        return party
+
+    async def expense(self, party: int, doc: str) -> None:
+        """Insert an expense of September for ``party`` with the invoice ``doc`` filed."""
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO expenses_expenses (number, year, month, nn, party_id, category_id, folder_name, "
+                "invoice_state, invoice_doc, invoice_file_id, created_by, created_at) VALUES "
+                "('G-2026-09-01', 2026, 9, 1, %s, %s, '01_Antes', 'filed', %s, 'invoice-file', %s, now())",
+                (party, await category_id(conn, "Combustible"), doc, OWNER),
+            )
+
+    async def count(self, table: str) -> int:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(f"SELECT count(*) FROM {table}")  # noqa: S608  fixed names at the calls
+            found = await cur.fetchone()
+        assert found is not None
+        return int(found[0])
+
+    async def focus_step(self) -> str | None:
+        async with self.pool.connection() as conn:
+            focus = await store.get_focus(conn, await self.chat.ready())
+        return None if focus is None else focus.step
+
+    async def vendor_names(self) -> list[str]:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute("SELECT short_name FROM catalog_parties WHERE ruc = %s", (RUC,))
+            return [found[0] for found in await cur.fetchall()]
+
+
+def _world(pool: Pool, tmp_path: Path, channel: Channel, sender: str = OWNER) -> _World:
+    sunat = catalog_fake_sunat()
+    deps = ModuleDeps(
+        sunat=sunat,
+        company_ruc=COMPANY_RUC,
+        folders=FakeFolders("root"),
+        sheets=FakeSheet(),
+        media=FakeMedia(),
+        data_dir=tmp_path,
+    )
+    chat = CatalogChat(pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=sender)
+    chat.erp_modules = {"expenses": SETTINGS, "bank": {"accounts": [ACCOUNT]}}
+    return _World(pool, tmp_path, chat, sunat)
+
+
+def _cap(invoice_id: int, arg: str = ARG) -> str:
+    return f"gas_cap_{invoice_id}_{arg}"
+
+
+def _not(invoice_id: int) -> str:
+    return f"gas_capno_{invoice_id}_{ARG}"
+
+
+def _rules(replies: Replies) -> list[str | None]:
+    return [reply.rule_id for reply in replies]
+
+
+def _titles(replies: Replies) -> list[str]:
+    return [button.title for button in replies[-1].buttons]
+
+
+def _first_category(replies: Replies) -> str:
+    return next(b.id for b in replies[-1].buttons if b.id.startswith("gas_capcat_"))
+
+
+def _button(replies: Replies, title: str) -> str:
+    return next(b.id for b in replies[-1].buttons if b.title == title)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_unknown_vendor_is_asked_the_category_and_the_name(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G60: "Sí, con propina", a category and "Usar ese nombre" open the expense of a new vendor."""
+    world = _world(db_pool, tmp_path, channel)
+    await world.statement()
+    invoice_id = await world.asked()
+
+    category = await world.chat.press(_cap(invoice_id))
+    name = await world.chat.press(_first_category(category))
+    opened = await world.chat.press(_button(name, "Usar ese nombre"))
+
+    assert _rules(category) == ["GA-007"]
+    assert _titles(category)[-1] == "Después"
+    assert _rules(name) == ["GA-614"]
+    assert name[-1].text.endswith(
+        f'¿Con qué nombre corto guardo a {ISSUER}? Escríbelo, o toca el botón para usar "{PROPOSED}".'
+    )
+    assert _titles(name) == ["Usar ese nombre", "Después"]
+    assert set(_rules(opened)) == OPENED
+    assert await world.vendor_names() == [PROPOSED]
+    assert await world.count("expenses_expenses") == 1
+    row = await world.row(invoice_id)
+    assert (row.state, row.tapped, await world.focus_step()) == ("done", False, None)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_typed_name_is_taken_once_it_can_be_a_folder_name(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G60: a name with parentheses is asked again; the next one names the new vendor."""
+    world = _world(db_pool, tmp_path, channel)
+    await world.statement()
+    invoice_id = await world.asked()
+    category = await world.chat.press(_cap(invoice_id))
+    await world.chat.press(_first_category(category))
+
+    again = await world.chat.send("Resto (Lima)")
+    opened = await world.chat.send("Resto Lima")
+
+    assert _rules(again) == ["GA-614"]
+    assert set(_rules(opened)) == OPENED
+    assert await world.vendor_names() == ["Resto Lima"]
+    assert (await world.row(invoice_id)).state == "done"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_known_vendor_with_a_usual_category_opens_on_one_tap(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G60: with the vendor and its category known the tap asks nothing more."""
+    world = _world(db_pool, tmp_path, channel)
+    await world.statement()
+    await world.vendor()
+    invoice_id = await world.asked()
+
+    opened = await world.chat.press(_cap(invoice_id))
+
+    assert set(_rules(opened)) == OPENED
+    assert await world.count("expenses_expenses") == 2
+    assert ((await world.row(invoice_id)).state, await world.focus_step()) == ("done", None)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_known_vendor_without_a_category_is_asked_only_that(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G60: GA-007, then the expense; the name is not asked."""
+    world = _world(db_pool, tmp_path, channel)
+    await world.statement()
+    await world.vendor(usual_category=False)
+    invoice_id = await world.asked()
+
+    category = await world.chat.press(_cap(invoice_id))
+    opened = await world.chat.press(_first_category(category))
+
+    assert _rules(category) == ["GA-007"]
+    assert set(_rules(opened)) == OPENED
+    assert await world.count("expenses_expenses") == 1
+    assert (await world.row(invoice_id)).state == "done"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_text_at_the_category_question_asks_it_again(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G60: the category is a tap on the list, so typed text shows the list again."""
+    world = _world(db_pool, tmp_path, channel)
+    await world.statement()
+    invoice_id = await world.asked()
+    await world.chat.press(_cap(invoice_id))
+
+    again = await world.chat.send("combustible")
+
+    assert _rules(again) == ["GA-007"]
+    assert (await world.row(invoice_id)).state == "asked"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_not_that_payment_refuses_the_line(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-G58: GA-624, and the receipt waits with that line refused and no expense."""
+    world = _world(db_pool, tmp_path, channel)
+    await world.statement()
+    invoice_id = await world.asked()
+
+    said = await world.chat.press(_not(invoice_id))
+
+    assert _rules(said) == ["GA-624"]
+    assert said[-1].text.endswith(
+        f"Entendido: ese pago no es de la factura {DOC}. Si aparece otro que coincida, te pregunto."
+    )
+    row = await world.row(invoice_id)
+    assert (row.state, row.line, row.refused, row.told) == ("waiting", None, (ARG,), "GA-624")
+    assert await world.count("expenses_expenses") == 0
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_second_tap_after_the_opening_opens_nothing(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G60: the question is answered, so its button shows the home and no second expense is made."""
+    world = _world(db_pool, tmp_path, channel)
+    await world.statement()
+    await world.vendor()
+    invoice_id = await world.asked()
+    await world.chat.press(_cap(invoice_id))
+
+    again = await world.chat.press(_cap(invoice_id))
+
+    assert _rules(again) == ["GA-001"]
+    assert await world.count("expenses_expenses") == 2
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize("button", ["cap", "capno"])
+async def test_a_button_of_an_earlier_line_does_nothing(
+    db_pool: Pool, tmp_path: Path, channel: Channel, button: str
+) -> None:
+    """R-G60: an old message, about another line, never acts on the line now proposed."""
+    world = _world(db_pool, tmp_path, channel)
+    await world.statement()
+    await world.vendor()
+    invoice_id = await world.asked()
+
+    replies = await world.chat.press(f"gas_{button}_{invoice_id}_BA-PEN:2026-10:2")
+
+    assert _rules(replies) == ["GA-001"]
+    row = await world.row(invoice_id)
+    assert (row.state, row.line, row.refused) == ("asked", LINE_KEY, ())
+    assert await world.count("expenses_expenses") == 1
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize("button", ["cap", "capno"])
+async def test_a_person_who_was_not_asked_changes_nothing(
+    db_pool: Pool, tmp_path: Path, channel: Channel, button: str
+) -> None:
+    """R-G60: only the person asked, or an admin, answers: another holder of the area gets the home."""
+    world = _world(db_pool, tmp_path, channel, sender=DB_CHATTER)
+    await world.statement()
+    await world.vendor()
+    invoice_id = await world.asked(person=OWNER)
+
+    replies = await world.chat.press(f"gas_{button}_{invoice_id}_{ARG}")
+
+    assert _rules(replies) == ["GA-001"]
+    row = await world.row(invoice_id)
+    assert (row.state, row.line, row.refused, row.person) == ("asked", LINE_KEY, (), OWNER)
+    assert await world.count("expenses_expenses") == 1
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_admin_answers_for_the_person_asked_and_is_told(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G60: the owner's tap on another person's question opens the expense and the owner is told."""
+    world = _world(db_pool, tmp_path, channel)
+    await world.statement()
+    await world.vendor()
+    await world.chat.ready()
+    invoice_id = await world.asked(person=DB_PERSON)
+
+    opened = await world.chat.press(_cap(invoice_id))
+
+    assert set(_rules(opened)) == OPENED
+    row = await world.row(invoice_id)
+    assert (row.state, row.person) == ("done", OWNER)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_line_linked_before_the_tap_is_no_longer_free(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G58: GA-625, and the receipt waits for another payment with no expense."""
+    world = _world(db_pool, tmp_path, channel)
+    await world.statement()
+    await world.vendor(usual_category=False)
+    invoice_id = await world.asked()
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, row_date, date_text, concept, "
+            "out_pen, state, kind) VALUES ('owner', %s, 'BA S/', %s, 'x', 'Pago', %s, 'present', 'expense') "
+            "RETURNING id",
+            (uuid4().hex, ISSUED, Decimal(WITH_TIP)),
+        )
+        found = await cur.fetchone()
+        assert found is not None
+        assert await bank_api.link_line(conn, LINE_KEY, found[0])
+
+    said = await world.chat.press(_cap(invoice_id))
+
+    assert _rules(said) == ["GA-625"]
+    assert said[-1].text.endswith(
+        f"Ese pago ya no está libre: no registré la factura {DOC}. Si aparece otro que coincida, te pregunto."
+    )
+    row = await world.row(invoice_id)
+    assert (row.state, row.line, row.told) == ("waiting", None, "GA-625")
+    assert await world.count("expenses_expenses") == 0
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_document_that_reached_gastos_meanwhile_is_not_registered_twice(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G57: registered by hand while the category was being asked: GA-626 and no second expense."""
+    world = _world(db_pool, tmp_path, channel)
+    await world.statement()
+    party = await world.vendor(usual_category=False)
+    invoice_id = await world.asked()
+    category = await world.chat.press(_cap(invoice_id))
+    await world.expense(party, DOC)
+
+    said = await world.chat.press(_first_category(category))
+
+    assert _rules(said) == ["GA-626"]
+    assert said[-1].text.endswith(f"La factura {DOC} ya está en Gastos: no la registré otra vez.")
+    assert await world.count("expenses_expenses") == 1
+    assert ((await world.row(invoice_id)).state, await world.focus_step()) == ("known", None)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_category_picked_for_a_receipt_already_known_says_so(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G57: the periodic run closed the receipt as known meanwhile: GA-626 and the question ends."""
+    world = _world(db_pool, tmp_path, channel)
+    await world.statement()
+    await world.vendor(usual_category=False)
+    invoice_id = await world.asked()
+    category = await world.chat.press(_cap(invoice_id))
+    async with db_pool.connection() as conn:
+        known = replace(await world.row(invoice_id), state="known", line=None)
+        await capture_store.save(conn, known)
+
+    said = await world.chat.press(_first_category(category))
+
+    assert _rules(said) == ["GA-626"]
+    assert await world.count("expenses_expenses") == 0
+    assert ((await world.row(invoice_id)).state, await world.focus_step()) == ("known", None)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_ruc_sunat_refuses_ends_the_question(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-G60: GA-619, no vendor and no expense; the receipt waits to be registered by hand."""
+    world = _world(db_pool, tmp_path, channel)
+    world.sunat.fail(RUC, SunatInvalid())
+    await world.statement()
+    invoice_id = await world.asked()
+    category = await world.chat.press(_cap(invoice_id))
+    name = await world.chat.press(_first_category(category))
+
+    said = await world.chat.press(_button(name, "Usar ese nombre"))
+
+    assert _rules(said) == ["GA-619"]
+    assert f"SUNAT no reconoce el RUC de {ISSUER}." in said[-1].text
+    assert await world.vendor_names() == []
+    assert await world.count("expenses_expenses") == 0
+    row = await world.row(invoice_id)
+    assert (row.state, row.line, row.told, await world.focus_step()) == ("waiting", None, "GA-619", None)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_later_keeps_the_question_open(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-G60: "Después" changes nothing, and the question's first button still opens the expense."""
+    world = _world(db_pool, tmp_path, channel)
+    await world.statement()
+    await world.vendor()
+    invoice_id = await world.asked()
+
+    later = await world.chat.press("gas_caplater")
+    state = (await world.row(invoice_id)).state
+    opened = await world.chat.press(_cap(invoice_id))
+
+    assert (_rules(later), state) == (["GA-601"], "asked")
+    assert set(_rules(opened)) == OPENED
+    assert (await world.row(invoice_id)).state == "done"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize("at_name", [False, True], ids=["category", "name"])
+async def test_later_inside_the_question_ends_the_draft(
+    db_pool: Pool, tmp_path: Path, channel: Channel, at_name: bool
+) -> None:
+    """R-G60: after "Después" at the category or the name, text is not read as the vendor's name."""
+    world = _world(db_pool, tmp_path, channel)
+    await world.statement()
+    invoice_id = await world.asked()
+    asked = await world.chat.press(_cap(invoice_id))
+    if at_name:
+        asked = await world.chat.press(_first_category(asked))
+
+    # The first message's "Después" is this same button, so it ends the draft too.
+    later = await world.chat.press(_button(asked, "Después"))
+    step = await world.focus_step()
+    await world.chat.send("gracias")
+
+    assert (_rules(later), step) == (["GA-601"], None)
+    assert await world.vendor_names() == []
+    assert await world.count("expenses_expenses") == 0
+    assert (await world.row(invoice_id)).state == "asked"
+    assert _rules(await world.chat.press(_cap(invoice_id))) == ["GA-007"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_question_that_went_to_someone_else_is_not_answered(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G60: a category picked after the question was asked again to the owner changes nothing."""
+    world = _world(db_pool, tmp_path, channel, sender=DB_CHATTER)
+    await world.statement()
+    invoice_id = await world.asked()
+    category = await world.chat.press(_cap(invoice_id))
+    async with db_pool.connection() as conn:
+        await capture_store.save(conn, replace(await world.row(invoice_id), person=OWNER))
+
+    replies = await world.chat.press(_first_category(category))
+
+    assert _rules(replies) == ["GA-001"]
+    row = await world.row(invoice_id)
+    assert (row.state, row.person, row.category_id) == ("asked", OWNER, None)
+    assert await world.count("expenses_expenses") == 0
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_tap_that_asks_nothing_leaves_another_flow_open(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-K8: the question's buttons work with "Nuevo gasto" open, which stays where it was."""
+    world = _world(db_pool, tmp_path, channel)
+    await world.statement()
+    await world.vendor()
+    invoice_id = await world.asked()
+    await world.chat.send("/gastos")
+    await world.chat.press("gas_new")
+
+    opened = await world.chat.press(_cap(invoice_id))
+
+    assert set(_rules(opened)) == OPENED
+    assert await world.focus_step() == "nuevo_comprobante"

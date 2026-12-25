@@ -98,7 +98,7 @@ async def _pending(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: 
         return
     record = ctx.texts[_PENDING_HEADER].format(n=len(lines))
     await ctx.reply(_BODY, record=record, lines=_pending_text(ctx.texts, accounts, listed))
-    counts = unknown.month_counts(listed, accounts)
+    counts = unknown.month_counts(await unknown.unheld(ctx.conn, listed), accounts)
     if counts:
         await ctx.reply(_PICK_MONTH, buttons=_month_buttons(counts))
     env = seams.env(ctx.timezone)
@@ -134,8 +134,11 @@ async def _ask_month(
     accounts: Mapping[str, Account],
     month: tuple[int, int],
 ) -> None:
-    """Ask the first unanswered unknown line of ``month`` without stamping it (R-G45, E-D797)."""
-    found = unknown.first_of_month(lines, accounts, *month)
+    """Ask the first unanswered unknown line of ``month`` without stamping it (R-G45, E-D797).
+
+    A line a captured receipt holds is not asked (R-G58).
+    """
+    found = unknown.first_of_month(await unknown.unheld(ctx.conn, lines), accounts, *month)
     if found is None:
         await ctx.reply(_STALE)
         return
@@ -202,7 +205,7 @@ async def _send_pending(task: TaskContext, env: ExpensesEnv, person: str) -> Non
             if question is not None:
                 record, body, buttons = question
                 await task.notify(conn, person, _BODY, record=record, lines=body, buttons=buttons)
-        found = unknown.pending_question(lines, accounts)
+        found = unknown.pending_question(await unknown.unheld(conn, lines), accounts)
         if found is not None:
             open_line, mark = found
             await unknown.send_question(env, task, conn, open_line, [person], mark=mark)
@@ -385,9 +388,12 @@ async def _ask_plain(ctx: ModuleContext, seams: Seams, open_line: bank_api.OpenL
 
 
 async def _skip(ctx: ModuleContext, seams: Seams, key: bank_api.LineKey) -> None:
-    """Ask the next unanswered unknown line of ``key``'s month without storing anything (R-G45, E-D797)."""
+    """Ask the next unanswered unknown line of ``key``'s month without storing anything (R-G45, E-D797).
+
+    A line a captured receipt holds is not asked (R-G58).
+    """
     accounts = {account.code: account for account in seams.settings.accounts}
-    lines = await bank_api.open_lines(ctx.conn)
+    lines = await unknown.unheld(ctx.conn, await bank_api.open_lines(ctx.conn))
     found = unknown.next_in_month(lines, accounts, key)
     if found is None:
         await ctx.reply(_NO_MORE)

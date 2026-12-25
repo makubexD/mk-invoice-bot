@@ -172,6 +172,7 @@ flowchart TB
     channels --> kernel["kernel: modules, people, areas, outbox"]
     kernel --> modules["ERP modules (on top of the RK side)"]
     modules --> erpG["erp_google: ERP Google access"]
+    flowA & flowB & flowC -. "delivered receipts made out to the company (read-only)" .-> modules
 ```
 
 Switching a module: `enabled:` in `config/erp.yaml` (template `config/erp.example.yaml`), the owner's `switch/<name>`
@@ -201,6 +202,13 @@ a flow, and `modules/admin/texts_es.py` is the only ERP module file that names `
 cliente** the unlinked plain book rows of the same account, direction and amount dated within `sale_offer_days`
 (default 7) are offered (E-D824): a tap links the line to the row in the database only, **Ninguna** leaves the line
 open and **Deshacer** removes the link.
+
+**Captured company receipts** (`modules/expenses/capture_task.py`, R-G57 to R-G61). Every minute Gastos takes the
+receipts capture delivered that are made out to the company. The lookup (`kernel/capture_lookup.py`) is read-only
+and goes by the buyer's RUC, never by a flow name; receipts from before the task's first run are never taken. Gastos
+keeps its own copy of the PDF, opens the expense, writes the book row and the order folder with the PDF, and links
+the bank line that paid it. A new vendor, its category and a tip are asked first; a receipt with no single matching
+bank line waits and says why once. Capture's own Drive folder and Sheet row are unchanged.
 
 ## 4. Sinks and channels
 

@@ -9,7 +9,7 @@ no foreign key points to a capture table.
 The book is the owner's real book. A wrong row or a wrongly linked bank line is the worst outcome; one question too
 many is cheap.
 
-Spec: `specs/erp/mvp4a/spec.md`, rules R-G57 to R-G61, decisions E-D838 to E-D848 and texts GA-612 to GA-627.
+Spec: `specs/erp/mvp4a/spec.md`, rules R-G57 to R-G61, decisions E-D838 to E-D849 and texts GA-612 to GA-627.
 
 ## Phases
 
@@ -22,8 +22,12 @@ Spec: `specs/erp/mvp4a/spec.md`, rules R-G57 to R-G61, decisions E-D838 to E-D84
 | 5     | `plan-erp-capture-gastos-5.md` | A receipt in dollars paid from a soles account, or the reverse                                                                                                                                                                             | A USD factura paid in soles is linked, and the invoice and payment amounts both show                                                                                                   |
 | 6     | `plan-erp-capture-gastos-6.md` | "No es un gasto de la empresa": a button that drops one receipt, remembered per vendor when the owner asks for it                                                                                                                          | A dropped receipt is never asked again                                                                                                                                                 |
 
-Phase 1 is built (2026-12-25): nothing calls it yet, and its plan's last section says what the finish review
-changed. Phase 2 has its plan file and is next. Each later phase gets one when it starts.
+Phases 1 and 2 are built (2026-12-25); each plan's last section says what its finish review changed. Phase 2's
+"Done when" waits for its host steps and the owner's photo. Phase 3 is next and gets its plan file when it starts.
+
+For phase 3's plan, from phase 2's finish review: take the tip off before `invoices._certain` compares an expense's
+payments with a later invoice; measure the minute task once receipts wait for long (each one reads the open lines
+again under the module's lock); an expense written with `/gastos` during an opening's Drive call is not seen.
 
 ## Decisions taken (phase 1 writes them into the spec)
 

@@ -31,6 +31,9 @@ NOTICE_IDS = ["GA-055", "GA-056"]
 #: E5a's summary lines, written in the quotations spec.
 SUMMARY_SPEC = SPEC.parents[1] / "mvp2b" / "spec.md"
 SUMMARY_IDS = ["GA-039", "GA-040"]
+#: A captured company receipt's questions and notices (R-G57 to R-G61).
+CAPTURE_IDS = [f"GA-{n}" for n in range(612, 628)]
+CAPTURE_TITLES = ["capture_tip", "capture_name", "capture_not"]
 NOW = datetime(2026, 11, 14, 15, 0, tzinfo=UTC)
 
 
@@ -157,6 +160,18 @@ def test_cut_and_record_name() -> None:
 def test_each_label_and_fragment_equals_its_spec_row(text_id: str) -> None:
     """R-K5: the words the admin may change are in the spec too."""
     assert EXPENSES.entries[text_id] == spec_rows(SPEC, "GA-")[text_id]
+
+
+@pytest.mark.parametrize("text_id", CAPTURE_IDS)
+def test_each_capture_text_is_in_the_catalog_as_the_spec_writes_it(text_id: str) -> None:
+    """R-G60: the sixteen texts of a captured receipt are in the catalog and equal their spec rows."""
+    assert EXPENSES.entries[text_id] == spec_rows(SPEC, "GA-")[text_id]
+
+
+@pytest.mark.parametrize("key", CAPTURE_TITLES)
+def test_each_capture_title_fits_a_button(key: str) -> None:
+    """R-G60, R-K16: the three button titles of a captured receipt are at most 20 characters."""
+    assert len(EXPENSES.entries[PIECES[key]]) <= 20
 
 
 @pytest.mark.parametrize(("name", "said"), [("guía", "remisión"), ("Foto del camión", "Foto del camión")])

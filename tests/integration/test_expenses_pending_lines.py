@@ -38,7 +38,7 @@ from invoicebot.modules import AVAILABLE
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.bank import store as bank_store
 from invoicebot.modules.bank.lines import Line, Read
-from invoicebot.modules.expenses import module, unknown
+from invoicebot.modules.expenses import capture_store, module, unknown
 from invoicebot.modules.expenses.records import ExpensesEnv
 from invoicebot.modules.expenses.settings import ExpenseSettings
 
@@ -661,3 +661,90 @@ async def test_skip_on_a_line_answered_meanwhile_replies_ga_571(db_pool: Pool, t
     assert _texts(replies) == [("GA-571", "Gastos\nEsa pregunta ya no está abierta.")]
     assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == ("other", False, None, None)
     assert await _stored(db_pool, ("BA-PEN", 2026, 11, 2)) == (None, False, None, None)
+
+
+async def _capture_row(db_pool: Pool, key: bank_api.LineKey) -> None:
+    """Store an asked captured receipt whose proposed payment is the line ``key``."""
+    row = capture_store.Captured(
+        invoice_id=1,
+        state="asked",
+        sender=OWNER,
+        ruc="20000000001",
+        issuer_name="Restaurante Ejemplo S.A.C.",
+        kind="factura",
+        doc="F001-45",
+        total=Decimal("100.00"),
+        currency="PEN",
+        issued_on=DAY,
+        person=OWNER,
+        line=key,
+    )
+    async with db_pool.connection() as conn:
+        await capture_store.save(conn, row)
+        await conn.commit()
+
+
+_NOV_LINES = (
+    Line(DAY, "TRANSFERENCIA NOV UNO", "out", Decimal("100.00")),
+    Line(DAY, "TRANSFERENCIA NOV DOS", "out", Decimal("200.00")),
+    Line(DAY, "TRANSFERENCIA NOV TRES", "out", Decimal("300.00")),
+)
+
+
+async def test_the_pending_list_asks_the_line_after_one_a_receipt_holds(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G58, R-G45: the pending list still shows a held line, counts the rest and asks the next one."""
+    chat = _chat(db_pool, tmp_path, sheet=FakeSheet(), folders=FakeFolders("root"))
+    await _matched(db_pool, _NOV_LINES[:2])
+    await _capture_row(db_pool, ("BA-PEN", 2026, 11, 1))
+
+    replies = await chat.press("gas_pend")
+
+    assert _texts(replies)[0][1].startswith("Gastos · Movimientos pendientes (2):")
+    assert [(button.id, button.title) for button in replies[1].buttons] == [
+        ("gas_pend_2026-11", "Noviembre (1)"),
+    ]
+    assert replies[2].buttons[0].id == "gas_lin_x:BA-PEN:2026-11:2"
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == (None, False, None, None)
+
+
+async def test_the_pending_list_asks_nothing_when_a_receipt_holds_the_only_line(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G58, R-G45: a held line answered expense is listed, with no month button and no question."""
+    chat = _chat(db_pool, tmp_path, sheet=FakeSheet(), folders=FakeFolders("root"))
+    await _matched(db_pool, _NOV_LINES[:1])
+    async with db_pool.connection() as conn:
+        assert await bank_api.answer_line(conn, ("BA-PEN", 2026, 11, 1), "expense")
+        await conn.commit()
+    await _capture_row(db_pool, ("BA-PEN", 2026, 11, 1))
+
+    replies = await chat.press("gas_pend")
+
+    assert [rule_id for rule_id, _ in _texts(replies)] == ["GA-037"]
+    assert replies[0].buttons == ()
+
+
+async def test_a_month_button_asks_the_line_after_one_a_receipt_holds(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G58, R-G45: a month button skips the line a receipt holds and asks the next of that month."""
+    chat = _chat(db_pool, tmp_path, sheet=FakeSheet(), folders=FakeFolders("root"))
+    await _matched(db_pool, _NOV_LINES[:2])
+    await _capture_row(db_pool, ("BA-PEN", 2026, 11, 1))
+
+    replies = await chat.press("gas_pend_2026-11")
+
+    assert [rule_id for rule_id, _ in _texts(replies)] == ["GA-037"]
+    assert replies[0].buttons[0].id == "gas_lin_x:BA-PEN:2026-11:2"
+
+
+async def test_skip_passes_over_a_line_a_receipt_holds(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G58, R-G45: Saltar never lands on a held line; it asks the one after it."""
+    chat = _chat(db_pool, tmp_path, sheet=FakeSheet(), folders=FakeFolders("root"))
+    await _matched(db_pool, _NOV_LINES)
+    await _capture_row(db_pool, ("BA-PEN", 2026, 11, 2))
+
+    replies = await chat.press("gas_lin_skip:BA-PEN:2026-11:1")
+
+    assert [rule_id for rule_id, _ in _texts(replies)] == ["GA-037"]
+    assert replies[0].buttons[0].id == "gas_lin_x:BA-PEN:2026-11:3"

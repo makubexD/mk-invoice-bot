@@ -428,3 +428,31 @@ The session operator does these, with the owner's GO for each removal. None is a
    depend on it, since a new vendor is always asked.
 9. The owner sends the photo again. Expect capture's usual delivery, then GA-613 within a minute, and after the
    answers GA-617 with expense `09_<name>` of 2026/10.
+
+## Changed by the finish review
+
+Full tier, `py-code-reviewer` and `py-security-auditor` on the whole diff: no Critical or High. One fix round.
+
+- Fixed: "Después", on the first message, the category or the name, now ends the category and name questions
+  (`caplater`), so a text written afterwards is no longer taken as the vendor's short name; the first message's
+  other buttons start them again.
+- Fixed, with a new decision (E-D849, a line added to R-G60): a receipt is asked, not opened alone, while the book
+  has a row that could already be its payment (the row of R-G61). The purchase may have been typed by hand against
+  another bank line of the same amount. The owner may narrow this: a vendor that charges the same amount within 3
+  days is asked each time.
+- Fixed: any error in one opening leaves that receipt for the next run and the others still open; the run ends
+  degraded, so the third failure in a row tells the admins. Before, only Drive, the sheet and a taken line did.
+- Fixed: the category and the name check again that the person may answer, as the first buttons do (the question
+  can go to the owner in between).
+- Fixed: the receipt's row is locked only after SUNAT answered for a new vendor, so the periodic run is not kept
+  waiting with the module's lock held.
+- Fixed: the issuer's name is saved as one line of at most 120 characters (`names.clean_issuer_name`).
+- Decided: `invoices._certain` stays exact. An expense paid with a tip whose invoice comes later is not filed by
+  itself; the person attaches it. Phase 3 puts a captured PDF on a waiting expense and takes the tip off there.
+- Not changed: a book row that reaches the book between the decision and the opening of a receipt opened alone is
+  not looked for again (E-D849 is checked when the receipt is decided). An expense written with `/gastos` for the same payment during the one Drive call of an opening is
+  not seen (both stand; the opening does not hold the month's lock yet). GA-616 replaces the last waiting text, so
+  GA-615 can be said a second time after it. Every waiting receipt reads the open lines again each minute, under
+  the module's lock: to measure before cash receipts pile up (phase 3 ends their wait). A sender who holds `gastos`
+  but is no admin reads the amount, day and row of a book row in GA-627 and an expense number in GA-616, as R-G61
+  and R-G57 say. Three small repeats (usual category, the purposes, "the held line is still free").

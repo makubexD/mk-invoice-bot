@@ -187,6 +187,56 @@ EXPENSES = Catalog(
         "GA-608": "Deshacer",
         "GA-609": "Queda pendiente. Lo encuentras en «Estados de cuenta».",
         "GA-610": "Quité la unión. La línea sigue pendiente.",
+        # R-G57 to R-G61: a captured company receipt.
+        "GA-612": (
+            "Llegó la {kind} {doc} de {issuer}: {total}, del {date}. "
+            "Pago en {account} el {paid}: {amount}. ¿La registro en Gastos?"
+        ),
+        "GA-613": (
+            "Llegó la {kind} {doc} de {issuer}: {total}, del {date}. "
+            "Pago en {account} el {paid}: {amount}, con {tip} de propina. ¿Es así?"
+        ),
+        "GA-614": '¿Con qué nombre corto guardo a {issuer}? Escríbelo, o toca el botón para usar "{name}".',
+        "GA-615": (
+            "Llegó la {kind} {doc} de {issuer}: {total}, del {date}. "
+            "No encuentro en el banco un pago único que coincida. "
+            "Si aparece, la registro; si la pagaste en efectivo, usa /gastos."
+        ),
+        "GA-616": (
+            "Llegó la {kind} {doc} de {issuer}: {total}. Si es del gasto {number}, adjúntala ahí. "
+            "Mientras ese gasto espere su {kind}, no abro otro de ese proveedor por este monto."
+        ),
+        "GA-617": (
+            "Registré la {kind} {doc} de {vendor} en {path}. Pago: {account} el {paid}: {amount}. "
+            "Fila {row} del libro: {concept}. Carpeta: {folder_url} Libro: {book_url}"
+        ),
+        "GA-618": (
+            "Registré el gasto de {vendor} en {path}. Pago: {account} el {paid}: {amount}. "
+            "Fila {row} del libro: {concept}. La factura quedó sin adjuntar: adjúntala desde el gasto. "
+            "Carpeta: {folder_url} Libro: {book_url}"
+        ),
+        "GA-619": (
+            "SUNAT no reconoce el RUC de {issuer}. "
+            "Regístralo con /gastos y, cuando te pida el RUC, toca «Sin RUC»."
+        ),
+        "GA-620": "Sí, con propina",
+        "GA-621": "Usar ese nombre",
+        "GA-622": "No es ese pago",
+        "GA-623": (
+            "Llegó la {kind} {doc} de {issuer}: {total}, del {date}. "
+            "Si se pagó por el banco, la registro cuando llegue el estado de cuenta de esos días."
+        ),
+        "GA-624": "Entendido: ese pago no es de la {kind} {doc}. Si aparece otro que coincida, te pregunto.",
+        "GA-625": (
+            "Ese pago ya no está libre: no registré la {kind} {doc}. "
+            "Si aparece otro que coincida, te pregunto."
+        ),
+        "GA-626": "La {kind} {doc} ya está en Gastos: no la registré otra vez.",
+        "GA-627": (
+            "Llegó la {kind} {doc} de {issuer}: {total}, del {date}. "
+            "El libro ya tiene una fila de {amount} del {paid} (fila {row}), así que no la registré. "
+            "Si esa fila es de otro gasto, usa /gastos."
+        ),
         "GA-128": "Está bien",
         "GA-129": "Corregir",
         "GA-041": "¿De qué embarque es?",
@@ -240,6 +290,7 @@ EXPENSES = Catalog(
         "GA-604": LABEL,
         "GA-606": LABEL,
         "GA-608": LABEL,
+        **dict.fromkeys(("GA-620", "GA-621", "GA-622"), LABEL),
         "GA-588": LABEL,
         "GA-590": LABEL,
         "GA-591": LABEL,
@@ -347,6 +398,16 @@ EXPENSES = Catalog(
         "description": ("lo que dice la línea del banco", "TRANSF EJEMPLO"),
         "direction": ("si el dinero entra o sale", "salida"),
         "answer": ("lo que respondiste la vez pasada", "préstamo de socio"),
+        "kind": ("si es factura o boleta", "factura"),
+        "issuer": ("quién emitió el comprobante", "Restaurante Ejemplo S.A.C."),
+        "tip": ("la propina", "S/ 3.00"),
+        "folder_url": ("el enlace a la carpeta del gasto", "https://drive.example/carpeta"),
+        "book_url": ("el enlace al libro de bancos", "https://docs.example/libro"),
+        "GA-614.name": ("el nombre corto que propongo", "Restaurante Ejemplo"),
+        **dict.fromkeys(
+            ("GA-612.paid", "GA-613.paid", "GA-617.paid", "GA-618.paid", "GA-627.paid"),
+            ("el día del pago", "29/10"),
+        ),
     },
 )
 
@@ -453,4 +514,8 @@ PIECES = {
     "own_yes": "GA-590",
     "own_no": "GA-591",
     "own_exchange_said": "GA-600",
+    # R-G60: the answers to a captured receipt's questions.
+    "capture_tip": "GA-620",
+    "capture_name": "GA-621",
+    "capture_not": "GA-622",
 }
