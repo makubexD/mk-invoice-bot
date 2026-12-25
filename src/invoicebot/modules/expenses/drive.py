@@ -6,9 +6,12 @@ import asyncio
 import hashlib
 import logging
 import os
+import re
 import time
+from collections.abc import Collection
 from pathlib import Path
 
+from invoicebot.kernel.capture_lookup import CAPTURED_DIRECTORY
 from invoicebot.kernel.storage import PURCHASES_FOLDER, Folders, StorageUnavailable
 from invoicebot.modules.expenses import changes, expenses, names
 from invoicebot.modules.expenses.records import Expense, ExpensesEnv, StagedFile, Tx
@@ -37,6 +40,10 @@ _STAGING_DIR_MODE = 0o700
 _MAX_ID_DIGITS = 18
 #: How an invoice file's name starts (``names.invoice_file_name``), without case.
 _INVOICE_PREFIXES = ("factura_", "boleta_")
+#: A copy being written, until it is renamed to its final name.
+_PART_SUFFIX = ".part"
+#: The copy of a receipt's PDF, finished or being written, named by its invoice id.
+_CAPTURED_NAME = re.compile(rf"(\d+)\.pdf({re.escape(_PART_SUFFIX)})?", re.ASCII)
 
 
 def mime_of(ext: str) -> str:
@@ -226,6 +233,45 @@ def _old_staged_ids(data_dir: Path) -> dict[int, Path]:
         if old:
             found[int(path.stem)] = path
     return found
+
+
+def _captured_path(data_dir: Path, invoice_id: int) -> Path:
+    return data_dir / CAPTURED_DIRECTORY / f"{invoice_id}.pdf"
+
+
+def keep_captured(data_dir: Path, invoice_id: int, source: Path) -> bool:
+    """Copy a receipt's PDF to Gastos's own folder, readable by the bot only (R-G61).
+
+    Capture deletes its file on its own schedule, so Gastos reads its copy from then on. The copy
+    appears whole or not at all, and keeping again replaces it. False, with nothing written, when
+    ``source`` is no longer there: capture purged it after the lookup.
+    """
+    try:
+        data = source.read_bytes()
+    except FileNotFoundError:
+        return False
+    path = _captured_path(data_dir, invoice_id)
+    part = path.with_name(path.name + _PART_SUFFIX)
+    part.unlink(missing_ok=True)
+    _write_staged(part, data)
+    part.replace(path)
+    return True
+
+
+def read_captured(data_dir: Path, invoice_id: int) -> bytes | None:
+    """Return Gastos's copy of the receipt's PDF, or None when it has none (R-G61)."""
+    return _read_staged(_captured_path(data_dir, invoice_id))
+
+
+def sweep_captured(data_dir: Path, keep: Collection[int]) -> None:
+    """Delete every copy, finished or half written, whose invoice id is not in ``keep`` (R-G61)."""
+    directory = data_dir / CAPTURED_DIRECTORY
+    if not directory.is_dir():
+        return
+    for path in directory.iterdir():
+        named = _CAPTURED_NAME.fullmatch(path.name)
+        if named is not None and int(named[1]) not in keep:
+            path.unlink(missing_ok=True)
 
 
 async def stage(data_dir: Path, staged: StagedFile) -> None:
