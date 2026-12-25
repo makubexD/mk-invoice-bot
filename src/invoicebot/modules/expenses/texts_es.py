@@ -200,7 +200,7 @@ EXPENSES = Catalog(
         "GA-615": (
             "Llegó la {kind} {doc} de {issuer}: {total}, del {date}. "
             "No encuentro en el banco un pago único que coincida. "
-            "Si aparece, la registro; si la pagaste en efectivo, usa /gastos."
+            "Si aparece, la registro. Si la pagaste en efectivo, toca el botón."
         ),
         "GA-616": (
             "Llegó la {kind} {doc} de {issuer}: {total}. Si es del gasto {number}, adjúntala ahí. "
@@ -224,7 +224,8 @@ EXPENSES = Catalog(
         "GA-622": "No es ese pago",
         "GA-623": (
             "Llegó la {kind} {doc} de {issuer}: {total}, del {date}. "
-            "Si se pagó por el banco, la registro cuando llegue el estado de cuenta de esos días."
+            "Si se pagó por el banco, la registro cuando llegue el estado de cuenta de esos días. "
+            "Si la pagaste en efectivo, toca el botón."
         ),
         "GA-624": "Entendido: ese pago no es de la {kind} {doc}. Si aparece otro que coincida, te pregunto.",
         "GA-625": (
@@ -235,7 +236,22 @@ EXPENSES = Catalog(
         "GA-627": (
             "Llegó la {kind} {doc} de {issuer}: {total}, del {date}. "
             "El libro ya tiene una fila de {amount} del {paid} (fila {row}), así que no la registré. "
-            "Si esa fila es de otro gasto, usa /gastos."
+            "Si esa fila es de otro gasto y esta se pagó en efectivo, toca el botón."
+        ),
+        # R-G62: a receipt paid in cash. R-G63: the expense that already waits for its invoice.
+        "GA-628": "Fue en efectivo",
+        "GA-629": "Efectivo en soles",
+        "GA-630": "Efectivo en dólares",
+        "GA-631": (
+            "Llegó la {kind} {doc} de {issuer}: {total}. "
+            "El gasto {number} de ese proveedor espera su comprobante (pagado: {paid}). ¿Es de ese gasto?"
+        ),
+        "GA-632": "Sí, adjuntarla",
+        "GA-633": "No, es otro gasto",
+        "GA-634": "Entendido: la {kind} {doc} no es del gasto {number}. Busco su pago en el banco.",
+        "GA-635": (
+            "No adjunté la {kind} {doc} al gasto {number}. "
+            "Si ese gasto todavía espera su comprobante, vuelve a tocar el botón en un rato."
         ),
         "GA-128": "Está bien",
         "GA-129": "Corregir",
@@ -291,6 +307,7 @@ EXPENSES = Catalog(
         "GA-606": LABEL,
         "GA-608": LABEL,
         **dict.fromkeys(("GA-620", "GA-621", "GA-622"), LABEL),
+        **dict.fromkeys(("GA-628", "GA-629", "GA-630", "GA-632", "GA-633"), LABEL),
         "GA-588": LABEL,
         "GA-590": LABEL,
         "GA-591": LABEL,
@@ -518,4 +535,10 @@ PIECES = {
     "capture_tip": "GA-620",
     "capture_name": "GA-621",
     "capture_not": "GA-622",
+    # R-G62, R-G63: paid in cash, and the answers about the expense that waits.
+    "capture_cash": "GA-628",
+    "capture_cash_pen": "GA-629",
+    "capture_cash_usd": "GA-630",
+    "capture_attach": "GA-632",
+    "capture_other": "GA-633",
 }

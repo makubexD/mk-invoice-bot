@@ -9,7 +9,7 @@ no foreign key points to a capture table.
 The book is the owner's real book. A wrong row or a wrongly linked bank line is the worst outcome; one question too
 many is cheap.
 
-Spec: `specs/erp/mvp4a/spec.md`, rules R-G57 to R-G61, decisions E-D838 to E-D849 and texts GA-612 to GA-627.
+Spec: `specs/erp/mvp4a/spec.md`, rules R-G57 to R-G63, decisions E-D838 to E-D854 and texts GA-612 to GA-635.
 
 ## Phases
 
@@ -17,17 +17,25 @@ Spec: `specs/erp/mvp4a/spec.md`, rules R-G57 to R-G61, decisions E-D838 to E-D84
 | ----- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1     | `plan-erp-capture-gastos-1.md` | Groundwork, nothing a person sees: the rules, migration `0090`, the tip on rows, the lookup of company receipts, Gastos's own copy of the PDF, the currency read, the pure rules and the store                                             | Merged alone, main is green and no message, row or screen differs                                                                                                                      |
 | 2     | `plan-erp-capture-gastos-2.md` | One bank line: exact total, or above it by a tip. New vendor and category asked. No question only under R-G60's conditions. "No es ese pago". A receipt whose statement is not in yet waits for it. "Already in Gastos" reads the book too | The live case (factura FF02-2830, S/ 112.80, line 115.80) is sent again and ends as expense `09_<name>` of 2026/10, with the PDF, the row ending `[+3 DE PROPINA]` and the line linked |
-| 3     | `plan-erp-capture-gastos-3.md` | No bank line: ask which account or cash paid. Put the captured PDF on an expense that already waits for it                                                                                                                                 | A receipt paid in cash ends with an expense and its PDF, and so does a receipt of a vendor with a waiting expense                                                                      |
-| 4     | `plan-erp-capture-gastos-4.md` | Several candidate lines: list them and let the person pick                                                                                                                                                                                 | Two equal payments on one day are told apart with one tap                                                                                                                              |
+| 3     | `plan-erp-capture-gastos-3.md` | No bank line: a cash button on the waiting texts. The captured PDF goes on an expense that already waits for it, alone when certain, else after one tap                                                                                    | A receipt paid in cash ends with an expense and its PDF, and so does a receipt of a vendor with a waiting expense                                                                      |
+| 4     | `plan-erp-capture-gastos-4.md` | Several candidate lines: list them and let the person pick. From phase 3: a payment of another amount or day is picked from that list, and a tip can be set on an expense that already exists                                              | Two equal payments on one day are told apart with one tap                                                                                                                              |
 | 5     | `plan-erp-capture-gastos-5.md` | A receipt in dollars paid from a soles account, or the reverse                                                                                                                                                                             | A USD factura paid in soles is linked, and the invoice and payment amounts both show                                                                                                   |
 | 6     | `plan-erp-capture-gastos-6.md` | "No es un gasto de la empresa": a button that drops one receipt, remembered per vendor when the owner asks for it                                                                                                                          | A dropped receipt is never asked again                                                                                                                                                 |
 
-Phases 1 and 2 are built (2026-12-25); each plan's last section says what its finish review changed. Phase 2's
-"Done when" waits for its host steps and the owner's photo. Phase 3 is next and gets its plan file when it starts.
+Phases 1 to 3 are built (2026-12-25); each plan's last section says what its finish review changed. Phase 2's
+"Done when" waits for its host steps and the owner's photo. Phase 3 is built on its plan's proposed texts and
+defaults, which the owner accepted on 2026-12-25 (below); its "Done when" waits for its host steps. Phase 3 replaces the answer to question 8 below: a receipt paid in cash no
+longer needs `/gastos`, it has a button (R-G62).
 
-For phase 3's plan, from phase 2's finish review: take the tip off before `invoices._certain` compares an expense's
-payments with a later invoice; measure the minute task once receipts wait for long (each one reads the open lines
-again under the module's lock); an expense written with `/gastos` during an opening's Drive call is not seen.
+For phase 4's plan, left by phase 3:
+
+- A payment of another amount or day. Phase 3 has no "which account paid" answer (E-D851): with the statements in
+  and no line that fits, the person picks the payment from phase 4's list of lines.
+- The tip on an expense that already exists. "Sí, adjuntarla" on an expense paid above the receipt's total files
+  the invoice and shows the difference as paid over; no tip is written (R-G63).
+- Still open from phase 2's finish review: measure the minute task once receipts wait for long (each one reads the
+  open lines again under the module's lock, and a receipt told GA-616 reads its PDF copy again); an expense written
+  with `/gastos` during an opening's Drive call is not seen.
 
 ## Decisions taken (phase 1 writes them into the spec)
 
@@ -92,6 +100,23 @@ defaults. The Spanish texts GA-612 to GA-627 were read and accepted the same day
     hand and not citing the receipt, takes the bank line, so the bot finds no payment. Default: it says so (GA-627,
     naming the row) and does not tell the person to use `/gastos`, which would write the payment twice. It does not
     attach the receipt to that row: a hand row has no expense folder.
+
+### Phase 3 (2026-12-25)
+
+The owner read the texts GA-615, GA-623, GA-627 and GA-628 to GA-635 and accepted them as built ("Yes"). For the
+plan's eight questions (`plan-erp-capture-gastos-3.md`, "Questions for the owner") the owner asked for the
+recommended answer to be taken for each, so every default stands:
+
+1. The cash button is on the first notice too (GA-623), before the statement arrives.
+2. A cash payment is the receipt's total on the receipt's date; a cash tip is not written.
+3. After "No es ese pago", GA-615 with the cash button follows once the statements are in.
+4. "Sí, adjuntarla" on an expense paid above the total files the invoice; the difference shows as paid over and is
+   not written as a tip.
+5. Cash only: there is no "which account paid" answer (E-D851).
+6. GA-627 names a book row and GA-616 an expense number to a sender who holds `gastos`, also when another person
+   wrote them. GA-631 goes to the sender only when they created the expense, else to the owner (R-G23).
+7. Told (E-D849): a receipt is asked, never opened alone, while the book has a row that could be its payment.
+8. Told: GA-615 no longer sends a cash receipt to `/gastos`.
 
 ## After phase 2 merges (host steps)
 

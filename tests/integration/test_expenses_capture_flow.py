@@ -1,16 +1,20 @@
-"""R-G57 to R-G59, R-G20: a captured company receipt, from the registered task to its expense, on fakes.
+"""R-G57 to R-G59, R-G20, R-G62, R-G63: a captured company receipt, from the task to its expense, on fakes.
 
 The worked example: the factura FF02-2830 of 112.80, paid on 29/10/2026 with a bank line of 115.80. The
 task the module registers takes it, the owner answers its questions in the chat, and the rest of Gastos
 (the sync, the daily run, the monthly check, a hand attachment and a reimbursement claim) then treats
-the document as filed.
+the document as filed. The same factura with no bank line is opened on a person's word that it was paid
+in cash (R-G62), or is put on the vendor's expense that waits for its invoice (R-G63).
+
+The last tests are phase 3's worked examples, end to end: a new vendor's boleta paid in cash, and a
+factura whose expense was written with "/gastos" before it arrived.
 """
 
 from __future__ import annotations
 
 import copy
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -21,6 +25,7 @@ import pytest_asyncio
 from psycopg import AsyncConnection
 
 from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
+    DB_CHATTER,
     DB_PERSON,
     OWNER,
     CatalogChat,
@@ -28,22 +33,32 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
     clean_catalog_chat,
 )
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
-from integration.expenses_db import category_id, clear_expenses
+from integration.expenses_db import add_party, category_id, clear_expenses
 from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeReader, FakeSheet
 from integration.test_expenses_after import Pool, _World
-from integration.test_live_run_expenses import _At
+from integration.test_live_run_expenses import _At, _pick_category
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.kernel import capture_lookup
 from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.files import FileText
 from invoicebot.kernel.registry import ReadReceipt
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.bank import store as bank_store
 from invoicebot.modules.bank.lines import Line, Read
-from invoicebot.modules.expenses import expenses, month_check
-from invoicebot.modules.expenses.records import BookRow, Expense, NewExpense
+from invoicebot.modules.expenses import (
+    after,
+    capture_pick,
+    capture_store,
+    expenses,
+    month_check,
+    screens_captured,
+)
+from invoicebot.modules.expenses.capture_store import Captured
+from invoicebot.modules.expenses.records import BookRow, Expense, NewExpense, Payment
+from invoicebot.modules.expenses.settings import CASH_CODE
 from invoicebot.modules.receipts import claims
 from invoicebot.pipeline.chat_docs import keep_documents
 from invoicebot.states import DONE
@@ -64,6 +79,8 @@ DOC = "FF02-2830"
 TOTAL = Decimal("112.80")
 PAID = Decimal("115.80")
 ISSUED = date(2026, 10, 29)
+#: When the expense that waits was opened: R-G20's days before it take in the receipt's date.
+OPENED_AT = datetime(2026, 9, 30, 15, 0, tzinfo=UTC)
 LINE_KEY = ("BA-PEN", 2026, 10, 1)
 MONTH = "root/2026/10/Compras - Pagos"
 FOLDER = f"09_{VENDOR}"
@@ -74,6 +91,30 @@ PDF = b"%PDF-1.4 a scan of the receipt"
 #: What the owner would be told if Gastos lost track of the row, or asked about the bank line again.
 ROW_TROUBLE = {"GA-021", "GA-022", "GA-580"}
 SEARCH = {"GA-019", "GA-020"}
+#: The sheet row of a payment typed by hand, and how GA-617 names a cash payment of the receipt.
+HAND_ROW = 7
+CASH_PAID = "Pago: Efectivo el 29/10/2026: S/ 112.80. "
+SOLES, DOLLARS = "Efectivo en soles", "Efectivo en dólares"
+HOME = ["GA-001"]
+ATTACH, OTHER = "Sí, adjuntarla", "No, es otro gasto"
+BOLETA = "B001-457"
+#: PDFs with text: the reader gives each the number and the total in soles, so its currency is read.
+PDF_SOLES = b"%PDF-1.4 the factura, with its text"
+PDF_BOLETA = b"%PDF-1.4 the boleta, with its text"
+#: The proof of a transfer of the total to the vendor, as "Nuevo gasto" reads it.
+PROOF = b"synthetic proof of a transfer"
+
+
+def _pdf_text(title: str, number: str) -> FileText:
+    """The text of a receipt of the issuer, made out to the company, for S/ 112.80."""
+    return FileText(f"{title} {number}\nRUC {RUC}\nCliente RUC {COMPANY_RUC}\nImporte Total: S/ {TOTAL}")
+
+
+TEXTS = {
+    PDF_SOLES: _pdf_text("FACTURA ELECTRÓNICA", "FF02-0002830"),
+    PDF_BOLETA: _pdf_text("BOLETA DE VENTA ELECTRÓNICA", "B001-0000457"),
+    PROOF: FileText(f"Monto: S/ {TOTAL}\nFecha: {ISSUED:%d/%m/%Y}\nPara: {VENDOR.upper()}"),
+}
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -106,23 +147,30 @@ class _Company:
     tmp_path: Path
     folders: FakeFolders = field(default_factory=lambda: FakeFolders("root"))
     sheet: FakeSheet = field(default_factory=FakeSheet)
+    sender: str = OWNER
     chat: CatalogChat = field(init=False)
+    deps: ModuleDeps = field(init=False)
 
     def __post_init__(self) -> None:
-        deps = ModuleDeps(
+        self.deps = ModuleDeps(
             sunat=catalog_fake_sunat(),
             company_ruc=COMPANY_RUC,
             folders=self.folders,
             sheets=self.sheet,
-            reader=FakeReader({}),
+            reader=FakeReader(TEXTS),
             media=FakeMedia(),
             data_dir=self.tmp_path,
             receipt_release=_no_release,
         )
-        self.chat = CatalogChat(
-            self.pool, self.tmp_path, "telegram", factories=FACTORIES, deps=deps, sender=OWNER
+        self.chat = self.chat_of(self.sender)
+
+    def chat_of(self, sender: str) -> CatalogChat:
+        """Return a chat of ``sender`` with this company: its Drive, its book and its settings."""
+        chat = CatalogChat(
+            self.pool, self.tmp_path, "telegram", factories=FACTORIES, deps=self.deps, sender=sender
         )
-        self.chat.erp_modules = {"expenses": SETTINGS, "receipts": {}, "bank": {"accounts": [ACCOUNT]}}
+        chat.erp_modules = {"expenses": SETTINGS, "receipts": {}, "bank": {"accounts": [ACCOUNT]}}
+        return chat
 
     async def task(self, key: str) -> list[OutboundMessage]:
         """Run the expenses task registered as ``key`` with the clock at ``NOW``; return what it queued."""
@@ -135,31 +183,39 @@ class _Company:
         """Eight folders made by hand, and October's statement with the payment answered as an expense."""
         for nn in range(1, 9):
             self.folders.mkdir(f"{MONTH}/{nn:02d}_A mano {nn}")
-        line = Line(ISSUED, "COMPRA POS RESTAURANTE", "out", PAID)
-        read = Read(lines=(line,), total_in=Decimal("0.00"), total_out=PAID, closing=-PAID)
+        await self.statement(10, Line(ISSUED, "COMPRA POS RESTAURANTE", "out", PAID))
+        async with self.pool.connection() as conn:
+            assert await bank_api.answer_line(conn, LINE_KEY, "expense")
+
+    async def statement(self, month: int, *lines: Line) -> None:
+        """File the bank account's statement of that month of 2026 with ``lines``, matched to nothing."""
+        total_out = sum((line.amount for line in lines), Decimal("0.00"))
+        read = Read(lines=lines, total_in=Decimal("0.00"), total_out=total_out, closing=-total_out)
         async with self.pool.connection() as conn:
             await bank_store.record_statement(
                 conn,
                 account_code="BA-PEN",
                 year=2026,
-                month=10,
-                file_id="BA-PEN-10",
-                file_name="2026-10.pdf",
+                month=month,
+                file_id=f"BA-PEN-{month}",
+                file_name=f"2026-{month}.pdf",
                 total_in=read.total_in,
                 total_out=read.total_out,
                 closing_balance=read.closing,
                 filed_by=OWNER,
             )
-            assert await bank_store.save_lines(conn, "BA-PEN", 2026, 10, read)
-            assert await bank_store.save_matches(conn, "BA-PEN", 2026, 10, {})
-            assert await bank_api.answer_line(conn, LINE_KEY, "expense")
+            assert await bank_store.save_lines(conn, "BA-PEN", 2026, month, read)
+            assert await bank_store.save_matches(conn, "BA-PEN", 2026, month, {})
 
-    async def receipt(self, numero: str) -> int:
-        """Create a delivered factura FF02-``numero`` of the issuer, as capture stores it, with its PDF."""
+    async def receipt(self, numero: str, *, boleta: bool = False, pdf: bytes = PDF) -> int:
+        """Create a delivered factura FF02-``numero`` of the issuer, as capture stores it, with its PDF.
+
+        With ``boleta`` it is the boleta B001-``numero``.
+        """
         values = {
             "ruc_emisor": RUC,
-            "tipo": "01",
-            "serie": "FF02",
+            "tipo": "03" if boleta else "01",
+            "serie": "B001" if boleta else "FF02",
             "numero": numero,
             "fecha_emision": ISSUED.isoformat(),
             "total": str(TOTAL),
@@ -171,7 +227,7 @@ class _Company:
             invoice_id = await create_invoice(conn, CAPTURER, "telegram")
             await save_reading(conn, invoice_id, Reading(fields=fields, document_url=None))
             await set_state(conn, invoice_id, DONE)
-        keep_documents(self.tmp_path, invoice_id, [("factura.pdf", PDF)])
+        keep_documents(self.tmp_path, invoice_id, [("factura.pdf", pdf)])
         return invoice_id
 
     async def rows(self, sql: str, *params: object) -> list[tuple[Any, ...]]:
@@ -191,6 +247,83 @@ class _Company:
         async with self.pool.connection() as conn:
             return [row for each in await self.expenses() for row in await expenses.book_rows(conn, each.id)]
 
+    async def payments(self, expense: Expense) -> list[Payment]:
+        async with self.pool.connection() as conn:
+            return await expenses.payments(conn, expense.id)
+
+    async def captured(self, invoice_id: int) -> Captured:
+        async with self.pool.connection() as conn:
+            row = await capture_store.get(conn, invoice_id)
+        assert row is not None
+        return row
+
+    async def change(self, invoice_id: int, **changes: Any) -> Captured:
+        """Save the receipt's row with ``changes``, as another run or tap would leave it; return it."""
+        changed = replace(await self.captured(invoice_id), **changes)
+        async with self.pool.connection() as conn:
+            await capture_store.save(conn, changed)
+        return changed
+
+    async def vendor(self) -> None:
+        """Add the issuer to the catalog, with a filed expense of September that gives its usual category."""
+        async with self.pool.connection() as conn:
+            party = await add_party(conn, VENDOR, ruc=RUC)
+            await conn.execute(
+                "INSERT INTO expenses_expenses (number, year, month, nn, party_id, category_id, folder_name, "
+                "invoice_state, invoice_doc, invoice_file_id, created_by, created_at) VALUES "
+                "('G-2026-09-01', 2026, 9, 1, %s, %s, '01_Antes', 'filed', 'F001-1', 'file-id', %s, now())",
+                (party, await category_id(conn, "Combustible"), OWNER),
+            )
+
+    async def awaiting(self, paid: Decimal | None = None, *, created_by: str = OWNER, nn: int = 3) -> int:
+        """Add an expense of the issuer, of September, whose invoice is missing, with ``paid`` paid on it.
+
+        The first one adds the issuer to the catalog. Returns its id.
+        """
+        async with self.pool.connection() as conn:
+            known = await self.rows("SELECT id FROM catalog_parties WHERE ruc = %s", RUC)
+            party = known[0][0] if known else await add_party(conn, VENDOR, ruc=RUC)
+            cur = await conn.execute(
+                "INSERT INTO expenses_expenses (number, year, month, nn, party_id, category_id, folder_name, "
+                "invoice_state, created_by, created_at) "
+                "VALUES (%s, 2026, 9, %s, %s, %s, %s, 'missing', %s, %s) RETURNING id",
+                (
+                    f"G-2026-09-{nn:02d}",
+                    nn,
+                    party,
+                    await category_id(conn, "Combustible"),
+                    f"{nn:02d}_Espera",
+                    created_by,
+                    OPENED_AT,
+                ),
+            )
+            found = await cur.fetchone()
+            assert found is not None
+            if paid is not None:
+                await conn.execute(
+                    "INSERT INTO expenses_payments (expense_id, account_code, paid_on, amount, currency, "
+                    "direction, created_by, created_at) "
+                    "VALUES (%s, 'BA-PEN', %s, %s, 'PEN', 'out', %s, now())",
+                    (found[0], ISSUED, paid, OWNER),
+                )
+        return int(found[0])
+
+    async def expense(self, expense_id: int) -> Expense:
+        async with self.pool.connection() as conn:
+            found = await expenses.get(conn, expense_id)
+        assert found is not None
+        return found
+
+    async def sent_to(self, rule_id: str) -> list[str]:
+        """Return who was sent the text ``rule_id`` in this test, in the order it was queued."""
+        queued = [OutboundMessage.model_validate(row[0]) for row in await self.rows(_OUTBOX)]
+        return [message.profile_id for message in queued if message.rule_id == rule_id]
+
+    async def hand_row(self) -> None:
+        """Type a payment of the receipt's total in the book, on the receipt's date; the sync reads it."""
+        self.sheet.seed(*BOOK, HAND_ROW, ["BA S/", "29/10/2026", "Almuerzo", None, TOTAL, None, None])
+        await self.task("sync")
+
     async def other_expense(self) -> Expense:
         """Open a second expense of the vendor in October, with no payment and no invoice."""
         async with self.pool.connection() as conn:
@@ -202,12 +335,19 @@ class _Company:
             )
 
 
+_OUTBOX = "SELECT payload_json FROM outbox ORDER BY id"
+
+
 def _rules(sent: list[Any]) -> list[str | None]:
     return [message.rule_id for message in sent]
 
 
 def _button(sent: list[Any], title: str) -> str:
     return next(button.id for button in sent[-1].buttons if button.title == title)
+
+
+def _first_category(replies: Replies) -> str:
+    return next(button.id for button in replies[-1].buttons if button.id.startswith("gas_capcat_"))
 
 
 @dataclass(frozen=True)
@@ -232,9 +372,7 @@ async def _walk(company: _Company) -> _Walk:
 
     asked = await company.task("capture")
     category = await company.chat.press(_button(asked, "Sí, con propina"))
-    name = await company.chat.press(
-        next(b.id for b in category[-1].buttons if b.id.startswith("gas_capcat_"))
-    )
+    name = await company.chat.press(_first_category(category))
     opened = await company.chat.press(_button(name, "Usar ese nombre"))
 
     [expense] = await company.expenses()
@@ -385,3 +523,693 @@ async def test_a_reimbursement_claim_of_the_same_document_is_refused(db_pool: Po
     assert _rules(refused) == ["RC-016"]
     assert len(await company.expenses()) == 1
     assert await company.rows("SELECT state FROM receipts_claims") == [("pending",)]
+
+
+async def _waiting(
+    company: _Company, *, statements: bool = True, currency: str | None = None
+) -> tuple[int, list[OutboundMessage]]:
+    """Take FF02-2830 with no bank line that pays it; return its id and what the task said of it.
+
+    That is GA-615 with October's and November's statements in (a payment may be three days after
+    29/10), else GA-623. The PDF is a scan, so a known ``currency`` is set on the row as a read PDF
+    would have, and the task then says its text again, with that currency's one button.
+    """
+    if statements:
+        await company.statement(10)
+        await company.statement(11)
+    await company.task("capture")
+    invoice_id = await company.receipt("2830")
+    told = await company.task("capture")
+    if currency is not None:
+        await company.change(invoice_id, currency=currency, told=None)
+        told = await company.task("capture")
+    return invoice_id, told
+
+
+async def test_fue_en_efectivo_opens_a_known_vendors_expense_paid_in_cash(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G62: told GA-615, one tap: the total on the receipt's date from the cash account, and GA-617."""
+    company = _Company(db_pool, tmp_path)
+    await company.vendor()
+    invoice_id, told = await _waiting(company, currency="PEN")
+
+    opened = await company.chat.press(_button(told, "Fue en efectivo"))
+
+    assert _rules(told) == ["GA-615"]
+    assert [button.title for button in told[0].buttons] == ["Fue en efectivo"]
+    assert set(_rules(opened)) == {"GA-617"}
+    assert CASH_PAID in opened.texts_with("GA-617")[0]
+    [_, expense] = await company.expenses()
+    assert (expense.folder_name, expense.invoice_doc, expense.tip) == (f"01_{VENDOR}", DOC, None)
+    [payment] = await company.payments(expense)
+    assert (payment.account_code, payment.amount, payment.currency) == (CASH_CODE, TOTAL, "PEN")
+    assert payment.paid_on == ISSUED
+    [row] = await company.book_rows()
+    assert (row.sheet_code, row.out_pen, row.concept) == ("Efectivo", TOTAL, f"(01_{VENDOR}) -- {DOC}")
+    captured = await company.captured(invoice_id)
+    assert (captured.state, captured.cash, captured.line, captured.person) == ("done", True, None, OWNER)
+
+
+async def test_efectivo_en_dolares_opens_the_expense_in_dollars(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G62: with the currency unknown the tap says it: the expense's one payment is USD 112.80 in cash."""
+    company = _Company(db_pool, tmp_path)
+    await company.vendor()
+    invoice_id, told = await _waiting(company)
+
+    opened = await company.chat.press(_button(told, DOLLARS))
+
+    assert [button.title for button in told[0].buttons] == [SOLES, DOLLARS]
+    assert set(_rules(opened)) == {"GA-617"}
+    [_, expense] = await company.expenses()
+    [payment] = await company.payments(expense)
+    assert (payment.account_code, payment.amount, payment.currency) == (CASH_CODE, TOTAL, "USD")
+    [row] = await company.book_rows()
+    assert (row.out_pen, row.out_usd) == (None, TOTAL)
+    captured = await company.captured(invoice_id)
+    assert (captured.state, captured.cash, captured.currency) == ("done", True, "USD")
+
+
+async def test_a_new_vendors_cash_receipt_asks_the_category_and_the_name(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G62: the category, then the short name, as in R-G60; then the cash expense, its vendor added."""
+    company = _Company(db_pool, tmp_path)
+    invoice_id, told = await _waiting(company)
+
+    category = await company.chat.press(_button(told, SOLES))
+    waiting = await company.captured(invoice_id)
+    name = await company.chat.press(_first_category(category))
+    opened = await company.chat.press(_button(name, "Usar ese nombre"))
+
+    assert (_rules(category), _rules(name)) == (["GA-007"], ["GA-614"])
+    # The button holds nothing: until the last answer the receipt still looks for a bank line.
+    assert (waiting.state, waiting.cash, waiting.person) == ("waiting", False, None)
+    assert set(_rules(opened)) == {"GA-617"}
+    assert await company.rows("SELECT short_name FROM catalog_parties WHERE ruc = %s", RUC) == [(VENDOR,)]
+    [expense] = await company.expenses()
+    [payment] = await company.payments(expense)
+    assert (payment.account_code, payment.amount, payment.currency) == (CASH_CODE, TOTAL, "PEN")
+    assert (await company.captured(invoice_id)).state == "done"
+
+
+async def test_despues_at_the_category_leaves_the_cash_receipt_waiting(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G62: GA-601; the row waits and is not cash, and the first text's button starts again."""
+    company = _Company(db_pool, tmp_path)
+    invoice_id, told = await _waiting(company)
+    before = await company.captured(invoice_id)
+    category = await company.chat.press(_button(told, SOLES))
+
+    later = await company.chat.press(_button(category, "Después"))
+    after = await company.captured(invoice_id)
+    again = await company.chat.press(_button(told, SOLES))
+
+    assert _rules(later) == ["GA-601"]
+    assert after == before
+    assert (after.state, after.cash, after.told) == ("waiting", False, "GA-615")
+    assert _rules(again) == ["GA-007"]
+    assert await company.expenses() == []
+
+
+async def test_a_tap_on_the_first_notice_names_the_book_row_first(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G62: told GA-623 while the book has a row of 112.80: GA-627 with the button, then its tap opens."""
+    company = _Company(db_pool, tmp_path)
+    await company.vendor()
+    invoice_id, told = await _waiting(company, statements=False)
+    await company.hand_row()
+
+    named = await company.chat.press(_button(told, SOLES))
+    between = (await company.captured(invoice_id), len(await company.expenses()))
+    opened = await company.chat.press(_button(named, SOLES))
+
+    assert (_rules(told), _rules(named)) == (["GA-623"], ["GA-627"])
+    assert f"una fila de S/ 112.80 del 29/10/2026 (fila {HAND_ROW})" in named[0].text
+    assert [button.title for button in named[0].buttons] == [SOLES, DOLLARS]
+    assert (between[0].state, between[0].told, between[1]) == ("waiting", "GA-627", 1)
+    assert set(_rules(opened)) == {"GA-617"}
+    assert len(await company.expenses()) == 2
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"told": "GA-616"},
+        {"told": "GA-631"},
+        {"told": "GA-619"},
+        {"state": "asked", "line": LINE_KEY, "person": OWNER},
+        {"state": "ready", "line": LINE_KEY, "person": OWNER},
+        {"state": "done"},
+    ],
+    ids=["GA-616", "GA-631", "GA-619", "asked", "ready", "done"],
+)
+async def test_a_cash_button_of_a_receipt_that_no_longer_waits_for_it_does_nothing(
+    db_pool: Pool, tmp_path: Path, changes: dict[str, Any]
+) -> None:
+    """R-G62: the last text has no cash button, or the receipt has its question or its expense: the home."""
+    company = _Company(db_pool, tmp_path)
+    invoice_id, told = await _waiting(company)
+    changed = await company.change(invoice_id, **changes)
+
+    replies = await company.chat.press(_button(told, SOLES))
+
+    assert _rules(replies) == HOME
+    assert await company.captured(invoice_id) == changed
+    assert await company.expenses() == []
+
+
+async def test_another_holder_of_gastos_cannot_say_it_was_cash(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G62: neither the sender nor an admin: the home, and the receipt still waits."""
+    company = _Company(db_pool, tmp_path, sender=DB_CHATTER)
+    invoice_id, told = await _waiting(company)
+    before = await company.captured(invoice_id)
+
+    replies = await company.chat.press(_button(told, SOLES))
+
+    assert _rules(replies) == HOME
+    assert await company.captured(invoice_id) == before
+
+
+async def test_the_sender_who_holds_gastos_says_it_was_cash(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G62: the receipt's sender, holding the area, is asked the category after the tap."""
+    company = _Company(db_pool, tmp_path, sender=DB_CHATTER)
+    invoice_id, told = await _waiting(company)
+    await company.change(invoice_id, sender=await company.chat.ready())
+
+    replies = await company.chat.press(_button(told, SOLES))
+
+    assert _rules(replies) == ["GA-007"]
+
+
+async def test_a_dollar_button_on_a_soles_receipt_does_nothing(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G62: a button that names another currency than the receipt's is an old one: the home."""
+    company = _Company(db_pool, tmp_path)
+    invoice_id, _ = await _waiting(company, currency="PEN")
+    before = await company.captured(invoice_id)
+
+    replies = await company.chat.press(f"gas_capcash_{invoice_id}_USD")
+
+    assert _rules(replies) == HOME
+    assert await company.captured(invoice_id) == before
+    assert await company.expenses() == []
+
+
+async def test_a_bank_line_that_arrives_while_the_category_is_asked_wins(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G62: the task asks about the line meanwhile: the category opens nothing; that question works."""
+    company = _Company(db_pool, tmp_path)
+    invoice_id, told = await _waiting(company, statements=False)
+    category = await company.chat.press(_button(told, SOLES))
+    await company.october()
+    asked = await company.task("capture")
+
+    picked = await company.chat.press(_first_category(category))
+    after = await company.captured(invoice_id)
+    line = await company.chat.press(_button(asked, "Sí, con propina"))
+
+    assert (_rules(asked), _rules(picked)) == (["GA-613"], HOME)
+    assert (after.state, after.line, after.cash, after.category_id) == ("asked", LINE_KEY, False, None)
+    assert await company.expenses() == []
+    assert _rules(line) == ["GA-007"]
+
+
+async def test_a_receipt_behind_another_question_with_its_line_in_cannot_be_said_cash(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G62: its line is in the statement but not asked about yet: the button is an old one, no cash."""
+    company = _Company(db_pool, tmp_path)
+    await company.task("capture")
+    other = await company.receipt("2829")
+    await company.task("capture")
+    await company.change(other, total=Decimal("50.00"), currency="PEN", told=None)
+    invoice_id, told = await _waiting(company, statements=False, currency="PEN")
+    await company.statement(
+        10,
+        Line(ISSUED, "COMPRA POS RESTAURANTE", "out", Decimal("50.00")),
+        Line(ISSUED, "COMPRA POS RESTAURANTE", "out", TOTAL),
+    )
+    asked = await company.task("capture")
+    before = await company.captured(invoice_id)
+
+    replies = await company.chat.press(_button(told, "Fue en efectivo"))
+
+    assert (_rules(asked), _rules(told)) == (["GA-612"], ["GA-623"])
+    assert (before.state, before.line, before.told) == ("waiting", None, "GA-623")
+    assert _rules(replies) == HOME
+    assert await company.captured(invoice_id) == before
+    assert await company.expenses() == []
+    assert await company.rows("SELECT id FROM expenses_book_rows") == []
+
+
+async def test_two_lines_that_fit_leave_the_cash_button_standing(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G61, R-G62: no line is proposed out of two, so GA-615 is told and its tap opens in cash."""
+    company = _Company(db_pool, tmp_path)
+    await company.vendor()
+    line = Line(ISSUED, "COMPRA POS RESTAURANTE", "out", TOTAL)
+    await company.statement(10, line, line)
+    await company.statement(11)
+    invoice_id, told = await _waiting(company, statements=False, currency="PEN")
+
+    opened = await company.chat.press(_button(told, "Fue en efectivo"))
+
+    assert _rules(told) == ["GA-615"]
+    assert set(_rules(opened)) == {"GA-617"}
+    [_, expense] = await company.expenses()
+    [payment] = await company.payments(expense)
+    assert (payment.account_code, payment.amount) == (CASH_CODE, TOTAL)
+    assert (await company.captured(invoice_id)).state == "done"
+
+
+async def test_a_refused_line_asked_about_elsewhere_leaves_the_cash_button_standing(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G62, R-G58: the receipt refused its one line, now under the statement's own question: GA-615
+    is told all the same and its tap opens in cash."""
+    company = _Company(db_pool, tmp_path)
+    await company.vendor()
+    invoice_id, _ = await _waiting(company, statements=False, currency="PEN")
+    # As "No es ese pago" leaves it: the line is free again and the receipt never gets it back.
+    await company.change(invoice_id, refused=("BA-PEN:2026-10:1",))
+    await company.statement(10, Line(ISSUED, "COMPRA POS RESTAURANTE", "out", TOTAL))
+    await company.statement(11)
+    async with company.pool.connection() as conn:
+        await bank_api.mark_asked(conn, LINE_KEY)
+
+    told = await company.task("capture")
+    opened = await company.chat.press(_button(told, "Fue en efectivo"))
+
+    assert _rules(told) == ["GA-615"]
+    assert set(_rules(opened)) == {"GA-617"}
+    [_, expense] = await company.expenses()
+    [payment] = await company.payments(expense)
+    assert (payment.account_code, payment.amount) == (CASH_CODE, TOTAL)
+    assert (await company.captured(invoice_id)).state == "done"
+
+
+async def test_a_tap_on_the_no_payment_notice_names_a_book_row_typed_since(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G62: told GA-615, then a row of 112.80 is typed: the tap answers GA-627, whose tap opens."""
+    company = _Company(db_pool, tmp_path)
+    await company.vendor()
+    invoice_id, told = await _waiting(company, currency="PEN")
+    await company.hand_row()
+
+    named = await company.chat.press(_button(told, "Fue en efectivo"))
+    between = (await company.captured(invoice_id), len(await company.expenses()))
+    opened = await company.chat.press(_button(named, "Fue en efectivo"))
+
+    assert (_rules(told), _rules(named)) == (["GA-615"], ["GA-627"])
+    assert (between[0].state, between[0].told, between[1]) == ("waiting", "GA-627", 1)
+    assert set(_rules(opened)) == {"GA-617"}
+    assert len(await company.expenses()) == 2
+
+
+async def _asked_about(
+    company: _Company, paid: Decimal | None = None, *, created_by: str = OWNER
+) -> tuple[int, int, list[OutboundMessage]]:
+    """An expense of the vendor that waits for its invoice, then FF02-2830 in soles with no statement in.
+
+    Return the expense's id, the receipt's, and the task's GA-631 about the two.
+    """
+    expense_id = await company.awaiting(paid, created_by=created_by)
+    invoice_id, asked = await _waiting(company, statements=False, currency="PEN")
+    return expense_id, invoice_id, asked
+
+
+async def test_si_adjuntarla_files_the_receipt_on_the_expense_that_waits(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G63: nothing paid, one tap: the invoice is on that expense, GA-019 to who tapped and its creator."""
+    company = _Company(db_pool, tmp_path)
+    # Another holder of the area created the expense: the owner is asked, and both are told.
+    creator = await company.chat_of(DB_CHATTER).ready()
+    expense_id, invoice_id, asked = await _asked_about(company, created_by=creator)
+
+    filed = await company.chat.press(_button(asked, ATTACH))
+
+    assert (_rules(asked), asked[0].profile_id) == (["GA-631"], OWNER)
+    assert [button.title for button in asked[0].buttons] == [ATTACH, OTHER]
+    assert set(_rules(filed)) == {"GA-019"}
+    assert sorted(await company.sent_to("GA-019")) == sorted([OWNER, creator])
+    expense = await company.expense(expense_id)
+    assert (expense.invoice_state, expense.invoice_doc) == ("filed", DOC)
+    row = await company.captured(invoice_id)
+    assert (row.state, row.expense_id) == ("done", expense_id)
+    assert len(await company.expenses()) == 1
+
+
+async def test_a_second_tap_on_si_adjuntarla_files_nothing_more(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G63: two taps in a row: one filing, GA-019 once for each person, and no GA-635."""
+    company = _Company(db_pool, tmp_path)
+    _, _, asked = await _asked_about(company)
+    await company.chat.press(_button(asked, ATTACH))
+
+    again = await company.chat.press(_button(asked, ATTACH))
+
+    assert _rules(again) == HOME
+    assert await company.sent_to("GA-019") == [OWNER]
+    assert await company.sent_to("GA-635") == []
+
+
+async def test_a_number_filed_on_another_expense_meanwhile_is_not_filed_twice(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G63: FF02-2830 reached another expense of the vendor after the question: GA-626, nothing filed."""
+    company = _Company(db_pool, tmp_path)
+    expense_id, invoice_id, asked = await _asked_about(company)
+    other = await company.awaiting(nn=4)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE expenses_expenses SET invoice_state = 'filed', invoice_doc = %s, invoice_file_id = 'x' "
+            "WHERE id = %s",
+            (DOC, other),
+        )
+
+    replies = await company.chat.press(_button(asked, ATTACH))
+
+    assert _rules(replies) == ["GA-626"]
+    assert (await company.expense(expense_id)).invoice_state == "missing"
+    assert (await company.captured(invoice_id)).state == "waiting"
+
+
+async def test_an_expense_paid_above_the_total_gets_the_invoice_and_no_tip(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G63: 115.80 paid for a receipt of 112.80: filed, and the difference is not written as a tip."""
+    company = _Company(db_pool, tmp_path)
+    expense_id, invoice_id, asked = await _asked_about(company, PAID)
+
+    filed = await company.chat.press(_button(asked, ATTACH))
+
+    assert (_rules(asked), set(_rules(filed))) == (["GA-631"], {"GA-019"})
+    expense = await company.expense(expense_id)
+    assert (expense.invoice_state, expense.invoice_doc, expense.tip) == ("filed", DOC, None)
+    assert (await company.captured(invoice_id)).state == "done"
+
+
+@pytest.mark.parametrize("title", [ATTACH, OTHER])
+async def test_an_expense_that_got_its_invoice_by_hand_is_no_longer_asked_about(
+    db_pool: Pool, tmp_path: Path, title: str
+) -> None:
+    """R-G63: the expense no longer waits, so both buttons of GA-631 are old ones: the home."""
+    company = _Company(db_pool, tmp_path)
+    expense_id, invoice_id, asked = await _asked_about(company)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE expenses_expenses SET invoice_state = 'filed', invoice_doc = 'F001-9', "
+            "invoice_file_id = 'x' WHERE id = %s",
+            (expense_id,),
+        )
+    before = await company.captured(invoice_id)
+
+    replies = await company.chat.press(_button(asked, title))
+
+    assert _rules(replies) == HOME
+    assert await company.captured(invoice_id) == before
+    assert (await company.expense(expense_id)).invoice_doc == "F001-9"
+
+
+async def test_drive_down_at_si_adjuntarla_says_so_and_the_button_works_again(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G63: GA-635 and the receipt still waits; the same button files it once Drive is back."""
+    company = _Company(db_pool, tmp_path)
+    expense_id, invoice_id, asked = await _asked_about(company)
+    company.folders.fail("put_file")
+
+    failed = await company.chat.press(_button(asked, ATTACH))
+    between = (await company.captured(invoice_id), await company.expense(expense_id))
+    filed = await company.chat.press(_button(asked, ATTACH))
+
+    assert _rules(failed) == ["GA-635"]
+    assert "G-2026-09-03" in failed[0].text
+    assert (between[0].state, between[0].told, between[1].invoice_state) == ("waiting", "GA-631", "missing")
+    assert set(_rules(filed)) == {"GA-019"}
+    assert (await company.expense(expense_id)).invoice_doc == DOC
+
+
+async def _filing_job(company: _Company, invoice_id: int, expense_id: int) -> tuple[_World, after.Job]:
+    """Return what "Sí, adjuntarla" leaves to run after the commit, with the rows as they are now."""
+    jobs = _World(company.pool, company.tmp_path, company.folders, company.sheet)
+    row = await company.captured(invoice_id)
+    async with company.pool.connection() as conn:
+        ceiling = capture_pick.ceiling(row.total, 15)
+        awaited = await capture_store.awaiting_invoice(conn, RUC, row.currency, row.total, ceiling)
+    assert awaited is not None
+    assert awaited.expense_id == expense_id
+    env = await jobs.env(company.chat)
+    return jobs, screens_captured._attach_job(env, row, awaited, OWNER)
+
+
+async def test_two_filings_of_one_tap_run_one_after_the_other_file_once(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G63: the second job finds the number on that expense: one GA-019, and no GA-635."""
+    company = _Company(db_pool, tmp_path)
+    expense_id, invoice_id, _ = await _asked_about(company)
+    jobs, job = await _filing_job(company, invoice_id, expense_id)
+
+    first = await jobs.run(company.chat, job)
+    second = await jobs.run(company.chat, job)
+
+    assert (_rules(first), second) == (["GA-019"], [])
+    assert (await company.expense(expense_id)).invoice_doc == DOC
+
+
+async def test_a_no_said_before_the_filing_runs_stops_it(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G63: "Sí" then "No" before the job: nothing is filed, and no GA-635 follows the GA-634."""
+    company = _Company(db_pool, tmp_path)
+    expense_id, invoice_id, asked = await _asked_about(company)
+    jobs, job = await _filing_job(company, invoice_id, expense_id)
+
+    answer = await company.chat.press(_button(asked, OTHER))
+    filed = await jobs.run(company.chat, job)
+
+    assert (_rules(answer), filed) == (["GA-634"], [])
+    assert (await company.expense(expense_id)).invoice_state == "missing"
+    row = await company.captured(invoice_id)
+    assert (row.state, row.told, row.refused_expenses) == ("waiting", "GA-634", (expense_id,))
+
+
+async def test_no_es_otro_gasto_frees_the_receipt_from_that_expense(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G63: GA-634; the expense is kept as refused, and the next run looks for the payment: GA-623."""
+    company = _Company(db_pool, tmp_path)
+    expense_id, invoice_id, asked = await _asked_about(company)
+
+    answer = await company.chat.press(_button(asked, OTHER))
+    refused = await company.captured(invoice_id)
+    then = await company.task("capture")
+
+    assert _rules(answer) == ["GA-634"]
+    assert "no es del gasto G-2026-09-03" in answer[0].text
+    assert (refused.state, refused.refused_expenses, refused.told) == ("waiting", (expense_id,), "GA-634")
+    assert _rules(then) == ["GA-623"]
+    assert (await company.expense(expense_id)).invoice_state == "missing"
+
+
+@pytest.mark.parametrize("button", ["capexp", "capnoexp"])
+async def test_a_button_about_another_expense_than_the_one_asked_does_nothing(
+    db_pool: Pool, tmp_path: Path, button: str
+) -> None:
+    """R-G63: the id of another waiting expense of the vendor in the button: the home, nothing changes."""
+    company = _Company(db_pool, tmp_path)
+    _, invoice_id, _ = await _asked_about(company)
+    other = await company.awaiting(nn=4)
+    before = await company.captured(invoice_id)
+
+    replies = await company.chat.press(f"gas_{button}_{invoice_id}_{other}")
+
+    assert _rules(replies) == HOME
+    assert await company.captured(invoice_id) == before
+    assert (await company.expense(other)).invoice_state == "missing"
+
+
+@pytest.mark.parametrize("title", [ATTACH, OTHER])
+async def test_a_receipt_that_no_longer_waits_is_not_put_on_the_expense(
+    db_pool: Pool, tmp_path: Path, title: str
+) -> None:
+    """R-G63: the receipt was closed as known meanwhile: both buttons show the home."""
+    company = _Company(db_pool, tmp_path)
+    expense_id, invoice_id, asked = await _asked_about(company)
+    known = await company.change(invoice_id, state="known")
+
+    replies = await company.chat.press(_button(asked, title))
+
+    assert _rules(replies) == HOME
+    assert await company.captured(invoice_id) == known
+    assert (await company.expense(expense_id)).invoice_state == "missing"
+
+
+@pytest.mark.parametrize("title", [ATTACH, OTHER])
+async def test_another_holder_of_gastos_does_not_answer_for_the_receipt(
+    db_pool: Pool, tmp_path: Path, title: str
+) -> None:
+    """R-G63: who did not send the receipt has no right over it, even for an expense they created."""
+    company = _Company(db_pool, tmp_path, sender=DB_CHATTER)
+    expense_id, invoice_id, asked = await _asked_about(company, created_by=await company.chat.ready())
+    before = await company.captured(invoice_id)
+
+    replies = await company.chat.press(_button(asked, title))
+
+    assert _rules(replies) == HOME
+    assert await company.captured(invoice_id) == before
+    assert (await company.expense(expense_id)).invoice_state == "missing"
+
+
+async def test_the_sender_does_not_answer_for_an_expense_another_person_created(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G63, R-G23: the sender's taps on both buttons change nothing; the owner's tap files it."""
+    company = _Company(db_pool, tmp_path, sender=DB_CHATTER)
+    sender = await company.chat.ready()
+    expense_id = await company.awaiting()
+    invoice_id, _ = await _waiting(company, statements=False)
+    await company.change(invoice_id, sender=sender, currency="PEN", told=None)
+    asked = await company.task("capture")
+    before = await company.captured(invoice_id)
+
+    taps = [await company.chat.press(_button(asked, title)) for title in (ATTACH, OTHER)]
+    after = (await company.captured(invoice_id), await company.expense(expense_id))
+    filed = await company.chat_of(OWNER).press(_button(asked, ATTACH))
+
+    assert (_rules(asked), asked[0].profile_id) == (["GA-631"], OWNER)
+    assert [_rules(tap) for tap in taps] == [HOME, HOME]
+    assert (after[0], after[1].invoice_state) == (before, "missing")
+    assert set(_rules(filed)) == {"GA-019"}
+    assert (await company.expense(expense_id)).invoice_doc == DOC
+
+
+async def test_a_new_vendors_boleta_paid_in_cash_is_an_expense_with_its_row_and_its_pdf(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G61, R-G62: GA-623's "Fue en efectivo", a category and the name: expense 01 of October, in cash."""
+    company = _Company(db_pool, tmp_path)
+    await company.task("capture")
+    invoice_id = await company.receipt("457", boleta=True, pdf=PDF_BOLETA)
+
+    told = await company.task("capture")
+    category = await company.chat.press(_button(told, "Fue en efectivo"))
+    name = await company.chat.press(_first_category(category))
+    opened = await company.chat.press(_button(name, "Usar ese nombre"))
+
+    assert _rules(told) == ["GA-623"]
+    assert "Llegó la boleta B001-457 de RESTAURANTE EJEMPLO SAC: S/ 112.80, del 29/10/2026." in told[0].text
+    assert [button.title for button in told[0].buttons] == ["Fue en efectivo"]
+    assert (_rules(category), _rules(name)) == (["GA-007"], ["GA-614"])
+    assert set(_rules(opened)) == {"GA-617"}
+    assert CASH_PAID in opened.texts_with("GA-617")[0]
+    folder = f"01_{VENDOR}"
+    [expense] = await company.expenses()
+    assert (expense.number, expense.folder_name) == ("G-2026-10-01", folder)
+    assert (expense.invoice_state, expense.invoice_doc, expense.tip) == ("filed", BOLETA, None)
+    [payment] = await company.payments(expense)
+    assert (payment.account_code, payment.amount, payment.currency) == (CASH_CODE, TOTAL, "PEN")
+    assert payment.paid_on == ISSUED
+    assert company.folders.files_in(company.folders.mkdir(f"{MONTH}/{folder}")) == {
+        f"Boleta_{BOLETA}.pdf": PDF_BOLETA
+    }
+    [row] = await company.book_rows()
+    assert row.sheet_row is not None
+    assert company.sheet.grid[BOOK][row.sheet_row][:3] == [
+        "Efectivo",
+        "29/10/2026",
+        f"({folder}) -- {BOLETA}",
+    ]
+    assert (await company.captured(invoice_id)).state == "done"
+
+
+async def _written_with_gastos(company: _Company, *, paid: bool) -> Expense:
+    """Write an expense of the vendor in the chat, with "Nuevo gasto"; its invoice is missing.
+
+    With ``paid`` a proof of a transfer of S/ 112.80 on 29/10/2026 is sent; else the vendor is typed.
+    """
+    async with company.pool.connection() as conn:
+        await add_party(conn, VENDOR, ruc=RUC)
+    chat = company.chat
+    await chat.press(_button(await chat.send("/gastos"), "Nuevo gasto"))
+    asked = await chat.send_file("proof.jpg", "image/jpeg", PROOF) if paid else await chat.send(VENDOR)
+    saved = await _pick_category(chat, asked)
+    assert _rules(saved) == ["GA-008" if paid else "GA-025"]
+    # The chat's clock is the real one: R-G20's days count from when the expense was opened.
+    async with company.pool.connection() as conn:
+        await conn.execute("UPDATE expenses_expenses SET created_at = %s", (OPENED_AT,))
+    [expense] = await company.expenses()
+    return expense
+
+
+async def _factura_arrives(company: _Company) -> tuple[int, list[OutboundMessage]]:
+    """Capture delivers FF02-2830 with a PDF that says soles; return its id and what the task then said."""
+    await company.task("capture")
+    invoice_id = await company.receipt("2830", pdf=PDF_SOLES)
+    return invoice_id, await company.task("capture")
+
+
+async def test_an_expense_paid_the_total_with_gastos_gets_its_factura_with_no_question(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G63, R-G20: only GA-019; the expense has the invoice, and the daily search then sends nothing."""
+    company = _Company(db_pool, tmp_path)
+    written = await _written_with_gastos(company, paid=True)
+
+    invoice_id, filed = await _factura_arrives(company)
+    daily = await company.task("daily")
+
+    assert (_rules(filed), filed[0].profile_id, filed[0].buttons) == (["GA-019"], OWNER, [])
+    assert f"({written.folder_name}) -- {DOC}" in filed[0].text
+    expense = await company.expense(written.id)
+    assert (expense.invoice_state, expense.invoice_doc, expense.tip) == ("filed", DOC, None)
+    assert company.folders.files_in(written.folder_id) == {f"Factura_{DOC}.pdf": PDF_SOLES}
+    [row] = await company.book_rows()
+    assert (row.out_pen, row.concept) == (TOTAL, f"({written.folder_name}) -- {DOC}")
+    captured = await company.captured(invoice_id)
+    assert (captured.state, captured.expense_id) == ("done", written.id)
+    assert daily == []
+    assert await company.expenses() == [expense]
+
+
+async def test_an_unpaid_expense_written_with_gastos_is_asked_about_then_gets_its_factura(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G63: nothing paid, so GA-631 asks; "Sí, adjuntarla" files the factura on that expense."""
+    company = _Company(db_pool, tmp_path)
+    written = await _written_with_gastos(company, paid=False)
+    invoice_id, asked = await _factura_arrives(company)
+
+    filed = await company.chat.press(_button(asked, ATTACH))
+
+    assert (_rules(asked), asked[0].profile_id) == (["GA-631"], OWNER)
+    assert f"El gasto {written.number} de ese proveedor espera su comprobante" in asked[0].text
+    assert set(_rules(filed)) == {"GA-019"}
+    expense = await company.expense(written.id)
+    assert (expense.invoice_state, expense.invoice_doc) == ("filed", DOC)
+    assert company.folders.files_in(written.folder_id) == {f"Factura_{DOC}.pdf": PDF_SOLES}
+    captured = await company.captured(invoice_id)
+    assert (captured.state, captured.expense_id) == ("done", written.id)
+    assert await company.expenses() == [expense]
+
+
+async def test_a_factura_that_is_not_the_waiting_expenses_gets_its_own_from_the_bank_line(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G63, R-G58: "No, es otro gasto", then a line of 112.80: GA-612, "Registrar", a second expense."""
+    company = _Company(db_pool, tmp_path)
+    written = await _written_with_gastos(company, paid=False)
+    invoice_id, asked = await _factura_arrives(company)
+
+    answer = await company.chat.press(_button(asked, OTHER))
+    # November's statement is not in, and the payment could be there: the line is asked about, not taken.
+    await company.statement(10, Line(ISSUED, "COMPRA POS RESTAURANTE", "out", TOTAL))
+    proposed = await company.task("capture")
+    opened = await company.chat.press(_button(proposed, "Registrar"))
+
+    assert (_rules(answer), _rules(proposed)) == (["GA-634"], ["GA-612"])
+    assert set(_rules(opened)) == {"GA-617"}
+    first, own = await company.expenses()
+    assert (first.id, first.invoice_state, first.invoice_doc) == (written.id, "missing", None)
+    assert (own.number, own.invoice_state, own.invoice_doc) == ("G-2026-10-01", "filed", DOC)
+    [payment] = await company.payments(own)
+    assert (payment.account_code, payment.amount, payment.paid_on) == ("BA-PEN", TOTAL, ISSUED)
+    assert await company.payments(first) == []
+    captured = await company.captured(invoice_id)
+    assert (captured.state, captured.expense_id, captured.refused_expenses) == ("done", own.id, (written.id,))

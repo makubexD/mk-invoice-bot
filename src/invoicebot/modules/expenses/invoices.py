@@ -30,6 +30,7 @@ from invoicebot.modules.expenses import (
     api,
     book,
     candidates,
+    capture_store,
     changes,
     expenses,
     mail_origin,
@@ -83,7 +84,12 @@ class _Waiting:
     short_name: str
 
     def since(self, env: ExpensesEnv) -> date:
-        return self.created_at.astimezone(env.tz).date() - timedelta(days=env.settings.invoice_days_before)
+        return searched_from(env, self.created_at)
+
+
+def searched_from(env: ExpensesEnv, created_at: datetime) -> date:
+    """Return the earliest date of an invoice of an expense opened at ``created_at`` (R-G20)."""
+    return created_at.astimezone(env.tz).date() - timedelta(days=env.settings.invoice_days_before)
 
 
 async def run(env: ExpensesEnv, task: TaskContext) -> bool:
@@ -145,10 +151,10 @@ async def _from_mail(env: ExpensesEnv, ruc: str, since: date, now: datetime) -> 
 
 
 async def _search(env: ExpensesEnv, task: TaskContext, expense: _Waiting, mail: Sequence[Mailed]) -> None:
-    found = await _found(env, task, expense, mail)
+    found = await _not_asked(task, expense, await _found(env, task, expense, mail))
     if not found:
         return
-    if len(found) == 1 and await file_candidate(env, task, expense.expense_id, found[0], only_if=_certain):
+    if len(found) == 1 and await file_candidate(env, task, expense.expense_id, found[0], only_if=certain):
         return
     await _ask(task, expense, found)
 
@@ -164,6 +170,19 @@ async def _found(
             candidates.captured(delivered), [m.candidate for m in mail if m.received >= since]
         )
         return [c for c in merged if not await changes.number_taken(conn, expense.party_id, c.doc)]
+
+
+async def _not_asked(task: TaskContext, expense: _Waiting, found: list[Candidate]) -> list[Candidate]:
+    """Leave out what the capture flow asked about for ``expense`` or a person refused for it (R-G63).
+
+    Only the daily search steps aside, captured and mailed copies alike: a GA-020 already sent keeps
+    listing and filing the document.
+    """
+    if not found:
+        return found
+    async with task.transaction() as conn:
+        asked = await capture_store.asked_docs(conn, expense.ruc, expense.expense_id)
+    return [candidate for candidate in found if candidate.doc not in asked]
 
 
 async def _again(
@@ -283,9 +302,10 @@ async def decline(conn: Conn, expense: Expense, *, person: str, now: datetime) -
     await audit_change(conn, now, person, _DECLINED, expense.number, {"docs": docs})
 
 
-async def _certain(conn: Conn, expense_id: int, candidate: Candidate) -> bool:
+async def certain(conn: Conn, expense_id: int, candidate: Candidate) -> bool:
     """Whether nobody needs to look: not mailed, paid in full, no other expense waiting, not declined.
 
+    The expense's confirmed tip is no part of its invoice (R-G59): paid in full is the total plus the tip.
     E-D093, E-D088: what a person said is not the expense's invoice is never filed without them.
     """
     if candidate.mailed or candidate.total is None or candidate.currency is None:
@@ -297,7 +317,9 @@ async def _certain(conn: Conn, expense_id: int, candidate: Candidate) -> bool:
     )
     if await declined.fetchone() is not None:
         return False
-    if await changes.paid(conn, expense_id) != {candidate.currency: candidate.total}:
+    expense = await expenses.get(conn, expense_id)
+    tip = (expense.tip if expense is not None else None) or Decimal(0)
+    if await changes.paid(conn, expense_id) != {candidate.currency: candidate.total + tip}:
         return False
     cur = await conn.execute(
         "SELECT count(*) FROM expenses_expenses WHERE state = 'open' AND invoice_state = 'missing' "
@@ -443,18 +465,22 @@ async def _ask(task: TaskContext, expense: _Waiting, found: Sequence[Candidate])
     async with task.transaction() as conn:
         if await (await conn.execute(_LOCK_SQL, (expense.expense_id,))).fetchone() is None:
             return
-        cur = await conn.execute(
-            "SELECT detail->'docs' FROM k_audit WHERE module = 'expenses' AND action = %s AND subject = %s",
-            (_ASKED, f"expense:{expense.number}"),
-        )
-        asked = {doc for row in await cur.fetchall() for doc in row[0]}
         docs = [candidate.doc for candidate in found]
-        if asked.issuperset(docs):
+        if (await asked_about(conn, expense.number)).issuperset(docs):
             return
         holders = await task.holders(conn, rights.AREA)
         await audit_change(conn, task.now(), _ACTOR, _ASKED, expense.number, {"docs": docs})
         person = expense.created_by if expense.created_by in holders else task.owner
         await _send_question(task, conn, person, expense, found)
+
+
+async def asked_about(conn: Conn, number: str) -> frozenset[str]:
+    """Return the invoice numbers GA-020 has already asked about for the expense ``number`` (D5)."""
+    cur = await conn.execute(
+        "SELECT detail->'docs' FROM k_audit WHERE module = 'expenses' AND action = %s AND subject = %s",
+        (_ASKED, f"expense:{number}"),
+    )
+    return frozenset(doc for row in await cur.fetchall() for doc in row[0])
 
 
 async def _send_question(

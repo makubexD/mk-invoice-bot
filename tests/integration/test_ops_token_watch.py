@@ -30,11 +30,19 @@ REVOKED = httpx.Response(400, json={"error": "invalid_grant", "error_description
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
 async def clean(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> AsyncIterator[None]:
-    """Start each test from empty ops_state and outbox tables."""
+    """Start each test from empty ops_state and outbox tables, and leave them empty.
+
+    A refusal left for "owner" would show as "Google: reautorizar" in a later test's "Datos" screen.
+    """
+    await _empty(db_pool)
+    yield
+    await _empty(db_pool)
+
+
+async def _empty(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
     async with db_pool.connection() as conn:
         await conn.execute("DELETE FROM ops_state")
         await conn.execute("DELETE FROM outbox")
-    yield
 
 
 class _Google:

@@ -231,6 +231,8 @@ async def switching(
     yield Chat(db_pool, erp.front_door, channel)
     async with db_pool.connection() as conn:
         await conn.execute("DELETE FROM channel_windows WHERE recipient = %s", (OWNER,))
+        # The daily check's stamps two tests here write: left behind, another file's "Datos" reads them.
+        await conn.execute("DELETE FROM ops_state WHERE key LIKE 'google_token_%'")
 
 
 def _stand_in(name: str) -> ModuleFactory:

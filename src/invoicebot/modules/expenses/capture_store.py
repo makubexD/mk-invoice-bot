@@ -1,4 +1,4 @@
-"""The receipts Gastos took from capture, and what Gastos already has of them (R-G57, R-G58, R-G61).
+"""The receipts Gastos took from capture, and what Gastos already has of them (R-G57, R-G58, R-G61, R-G63).
 
 One row of ``expenses_captured`` per capture invoice id; the readers below it say whether a receipt's
 expense, book row or payment is already there. No function commits: the caller owns the transaction.
@@ -7,11 +7,11 @@ expense, book row or payment is already there. No function commits: the caller o
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Final
 
 from psycopg import AsyncConnection
 from psycopg.rows import class_row
@@ -24,16 +24,25 @@ from invoicebot.modules.expenses.settings import Account
 
 Conn = AsyncConnection[Any]
 
+#: The text that asks whether a receipt is the invoice of an expense that waits for one (R-G63).
+EXPENSE_QUESTION: Final = "GA-631"
+#: The text that names the book row that could already be a receipt's payment (R-G61, R-G62).
+IN_BOOK: Final = "GA-627"
+
 _COLUMNS = (
     "capture_id, state, sender, ruc, issuer_name, kind, doc, total, currency, issued_on, person, "
-    "account_code, year, month, nn, refused, category_id, expense_id, tapped, told"
+    "account_code, year, month, nn, refused, category_id, expense_id, tapped, told, "
+    "cash, refused_expenses, asked_expense"
 )
+#: The states in which a receipt has its payment, so the word "cash" stands (R-G62).
+_CASH_STATES = frozenset({"ready", "opened", "done"})
 _SELECT = "SELECT " + _COLUMNS + " FROM expenses_captured"  # noqa: S608  # nosec B608  # fixed text above
 _SAVE = """
     INSERT INTO expenses_captured (
         capture_id, state, sender, ruc, issuer_name, kind, doc, total, currency, issued_on, person,
-        account_code, year, month, nn, refused, category_id, expense_id, tapped, told)
-    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        account_code, year, month, nn, refused, category_id, expense_id, tapped, told,
+        cash, refused_expenses, asked_expense)
+    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
     ON CONFLICT (capture_id) DO UPDATE SET
         state = EXCLUDED.state, sender = EXCLUDED.sender, ruc = EXCLUDED.ruc,
         issuer_name = EXCLUDED.issuer_name, kind = EXCLUDED.kind, doc = EXCLUDED.doc,
@@ -41,7 +50,8 @@ _SAVE = """
         person = EXCLUDED.person, account_code = EXCLUDED.account_code, year = EXCLUDED.year,
         month = EXCLUDED.month, nn = EXCLUDED.nn, refused = EXCLUDED.refused,
         category_id = EXCLUDED.category_id, expense_id = EXCLUDED.expense_id, tapped = EXCLUDED.tapped,
-        told = EXCLUDED.told
+        told = EXCLUDED.told, cash = EXCLUDED.cash, refused_expenses = EXCLUDED.refused_expenses,
+        asked_expense = EXCLUDED.asked_expense
 """
 #: Deletes the ``known`` rows of a document unless a row of it made, or is making, an expense.
 _RELEASE = """
@@ -53,18 +63,27 @@ _RELEASE = """
 """
 #: The oldest expense of a vendor that waits for its invoice, paid nothing or about the receipt's total.
 #: "Nothing" is no payment out in any currency; the total is compared with the payments of the receipt's.
+#: The expenses in ``skip`` are passed over.
 _AWAITING = """
-    SELECT e.number
+    SELECT e.id AS expense_id, e.number, e.created_by, e.created_at
     FROM expenses_expenses e
     JOIN catalog_parties p ON p.id = e.party_id
     LEFT JOIN expenses_payments pay ON pay.expense_id = e.id AND pay.direction = 'out'
     WHERE p.ruc = %(ruc)s AND e.state <> 'cancelled' AND e.invoice_state = 'missing'
+      AND e.id <> ALL (%(skip)s::bigint[])
     GROUP BY e.id
     HAVING COUNT(pay.id) = 0
         OR SUM(pay.amount) FILTER (WHERE %(currency)s::text IS NULL OR pay.currency = %(currency)s)
             BETWEEN %(total)s AND %(ceiling)s
     ORDER BY e.id
     LIMIT 1
+"""
+#: The documents of a vendor that one expense was asked about and still waits for, or was refused for.
+_ASKED_DOCS = """
+    SELECT doc FROM expenses_captured
+    WHERE ruc = %(ruc)s
+      AND ((state = 'waiting' AND told = %(question)s AND asked_expense = %(expense_id)s)
+        OR %(expense_id)s = ANY (refused_expenses))
 """
 #: The standing book rows with the money out ``m.paid`` of each, in the receipt's currency when it is known.
 _ROWS_PAID = """
@@ -93,7 +112,9 @@ class Captured:
     """One receipt taken from capture; ``invoice_id`` is capture's invoice id (the column ``capture_id``).
 
     ``line`` is the bank line proposed as its payment and ``refused`` the ``reconcile.line_key`` of the
-    lines a person said no to.
+    lines a person said no to. ``cash`` is a person's word that it was paid in cash (R-G62).
+    ``refused_expenses`` are the ids of the expenses a person said it is not the invoice of, and
+    ``asked_expense`` the expense GA-631 last asked about, read only while ``told`` is GA-631 (R-G63).
     """
 
     invoice_id: int
@@ -113,6 +134,22 @@ class Captured:
     expense_id: int | None = None
     tapped: bool = False
     told: str | None = None
+    cash: bool = False
+    refused_expenses: tuple[int, ...] = ()
+    asked_expense: int | None = None
+
+
+@dataclass(frozen=True)
+class Awaited:
+    """An expense that may be waiting for a receipt as its invoice (R-G57, R-G63).
+
+    ``created_by`` is who created it and ``created_at`` when it was opened.
+    """
+
+    expense_id: int
+    number: str
+    created_by: str
+    created_at: datetime
 
 
 async def since(conn: Conn) -> datetime:
@@ -135,7 +172,11 @@ async def get(conn: Conn, invoice_id: int, *, lock: bool = False) -> Captured | 
 
 
 async def save(conn: Conn, row: Captured) -> None:
-    """Insert the receipt, or replace every column of the one with its invoice id."""
+    """Insert the receipt, or replace every column of the one with its invoice id.
+
+    ``cash`` is kept only on a row that is ``ready``, ``opened`` or ``done``: a receipt that waits or is
+    asked again has no payment yet, and a bank line may still be found for it (R-G62).
+    """
     account_code, year, month, nn = row.line or (None, None, None, None)
     await conn.execute(
         _SAVE,
@@ -160,6 +201,9 @@ async def save(conn: Conn, row: Captured) -> None:
             row.expense_id,
             row.tapped,
             row.told,
+            row.cash and row.state in _CASH_STATES,
+            list(row.refused_expenses),
+            row.asked_expense,
         ),
     )
 
@@ -209,19 +253,48 @@ async def release_document(conn: Conn, ruc: str, kind: str, doc: str) -> None:
     await conn.execute(_RELEASE, (ruc, kind, doc))
 
 
-async def awaiting_invoice(
-    conn: Conn, ruc: str, currency: str | None, total: Decimal, ceiling: Decimal
-) -> str | None:
-    """Return the number of the vendor's oldest expense that may be waiting for this receipt (R-G57).
+async def awaiting_invoice(  # six arguments, the lint limit
+    conn: Conn,
+    ruc: str,
+    currency: str | None,
+    total: Decimal,
+    ceiling: Decimal,
+    skip: Collection[int] = (),
+) -> Awaited | None:
+    """Return the vendor's oldest expense that may be waiting for this receipt (R-G57).
 
     That is a standing expense with its invoice missing that has no payment out, in any currency, or
     whose payments out in ``currency`` add to between ``total`` and ``ceiling``; with None, those of any.
+    ``skip`` holds the ids of the expenses a person said the receipt is not of (R-G63).
+    """
+    values = {"ruc": ruc, "currency": currency, "total": total, "ceiling": ceiling, "skip": list(skip)}
+    async with conn.cursor(row_factory=class_row(Awaited)) as cur:
+        await cur.execute(_AWAITING, values)
+        return await cur.fetchone()
+
+
+async def opened_by_another(conn: Conn, expense_id: int, invoice_id: int) -> bool:
+    """Say whether a receipt other than that of ``invoice_id`` has the expense on its row (R-G63).
+
+    Such an expense was opened from that receipt, or got its PDF: it is not filed on without a question.
     """
     cur = await conn.execute(
-        _AWAITING, {"ruc": ruc, "currency": currency, "total": total, "ceiling": ceiling}
+        "SELECT 1 FROM expenses_captured WHERE expense_id = %s AND capture_id <> %s LIMIT 1",
+        (expense_id, invoice_id),
     )
-    row = await cur.fetchone()
-    return str(row[0]) if row else None
+    return await cur.fetchone() is not None
+
+
+async def asked_docs(conn: Conn, ruc: str, expense_id: int) -> frozenset[str]:
+    """Return the documents of ``ruc`` that are not to be offered for that expense again (R-G63).
+
+    Those of a receipt that waits for the answer to ``EXPENSE_QUESTION`` about the expense, and those of
+    a receipt, in any state, that a person said is not that expense's invoice.
+    """
+    cur = await conn.execute(
+        _ASKED_DOCS, {"ruc": ruc, "question": EXPENSE_QUESTION, "expense_id": expense_id}
+    )
+    return frozenset(row[0] for row in await cur.fetchall())
 
 
 async def in_gastos(
@@ -298,7 +371,8 @@ def _citation(doc: str) -> re.Pattern[str]:
 
 def _captured(values: tuple[Any, ...]) -> Captured:
     (invoice_id, state, sender, ruc, issuer_name, kind, doc, total, currency, issued_on, person) = values[:11]
-    (account_code, year, month, nn, refused, category_id, expense_id, tapped, told) = values[11:]
+    (account_code, year, month, nn, refused, category_id, expense_id, tapped, told) = values[11:20]
+    (cash, refused_expenses, asked_expense) = values[20:]
     return Captured(
         invoice_id=invoice_id,
         state=state,
@@ -317,4 +391,7 @@ def _captured(values: tuple[Any, ...]) -> Captured:
         expense_id=expense_id,
         tapped=tapped,
         told=told,
+        cash=cash,
+        refused_expenses=tuple(refused_expenses),
+        asked_expense=asked_expense,
     )

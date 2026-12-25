@@ -1,6 +1,7 @@
 """Integration tests for the expenses schema.
 
-Migration 0028 (expenses tables, the gastos area, the vendor party kind) and 0090 (captured receipts, tips).
+Migration 0028 (expenses tables, the gastos area, the vendor party kind), 0090 (captured receipts, tips)
+and 0091 (a captured receipt's cash mark and refused expenses).
 """
 
 import asyncio
@@ -350,12 +351,21 @@ async def test_captured_receipt_accepts_each_state_and_no_currency(db_pool: Pool
 
 
 async def test_captured_receipt_with_only_required_columns_gets_its_defaults(db_pool: Pool) -> None:
-    """R-G57: a new captured receipt has no refused line, no waiting tap and no text sent."""
+    """R-G57, R-G62, R-G63: a new captured receipt has nothing refused, no tap, no text, and is not cash."""
     async with db_pool.connection() as conn:
         await _captured(conn)
-        cur = await conn.execute("SELECT refused, tapped, told FROM expenses_captured")
+        cur = await conn.execute(
+            "SELECT refused, tapped, told, cash, refused_expenses, asked_expense FROM expenses_captured"
+        )
         row = await cur.fetchone()
-    assert row == ([], False, None)
+        nullable = await conn.execute(
+            "SELECT column_name, is_nullable FROM information_schema.columns "
+            "WHERE table_name = 'expenses_captured' "
+            "AND column_name IN ('cash', 'refused_expenses', 'asked_expense') ORDER BY column_name"
+        )
+        columns = await nullable.fetchall()
+    assert row == ([], False, None, False, [], None)
+    assert columns == [("asked_expense", "YES"), ("cash", "NO"), ("refused_expenses", "NO")]
 
 
 async def test_captured_receipt_proposes_a_whole_bank_line_or_none(db_pool: Pool) -> None:

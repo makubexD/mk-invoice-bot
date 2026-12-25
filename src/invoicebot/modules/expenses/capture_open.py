@@ -1,16 +1,18 @@
-"""Open the expense of one ready captured receipt, file its PDF and tell the person (R-G57 to R-G61).
+"""Open the expense of one ready captured receipt, file its PDF and tell the person (R-G57 to R-G62).
 
 The work is three transactions, so a failure between them is finished by the next call and never makes
-a second expense, book row or message: the opening (expense, payment, book row and bank link, or
-nothing), the PDF on Drive, and the message once the row is in the sheet. After the opening only the
-expenses tables, the receipt's row and Gastos's own copy of the PDF are read, never capture's.
+a second expense, book row or message: the opening (expense, payment, book row and, unless it was paid
+in cash, the bank link, or nothing), the PDF on Drive, and the message once the row is in the sheet.
+After the opening only the expenses tables, the receipt's row and Gastos's own copy of the PDF are read,
+never capture's.
 """
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime, time
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any
 
@@ -32,12 +34,13 @@ from invoicebot.modules.expenses import (
     expenses,
     names,
     queries,
+    reconcile,
     rights,
 )
 from invoicebot.modules.expenses.capture_store import Captured
 from invoicebot.modules.expenses.format import account_title
-from invoicebot.modules.expenses.records import BookRow, Expense, ExpensesEnv, NewPayment
-from invoicebot.modules.expenses.settings import Account
+from invoicebot.modules.expenses.records import BookRow, Expense, ExpensesEnv, NewPayment, Payment
+from invoicebot.modules.expenses.settings import CASH_CODE, Account, account_of
 
 Conn = AsyncConnection[Any]
 
@@ -46,7 +49,7 @@ _AWAITED = "GA-616"
 _TAKEN = "GA-625"
 _OPENED = "GA-617"
 _OPENED_NO_INVOICE = "GA-618"
-#: An expense opened from a bank line belongs to the month of the payment (E-D839); noon keeps the day
+#: An expense opened from a receipt belongs to the month of its payment (E-D839); noon keeps the day
 #: in every time zone.
 _PAID_AT = time(12)
 
@@ -56,13 +59,24 @@ class LineTaken(Exception):
 
 
 @dataclass(frozen=True)
-class _Payment:
-    """What the opening is made of: the bank line with its key, tip and account, the vendor, the category."""
+class _Paid:
+    """The money of an opening; ``tip`` is the part of ``amount`` above the receipt's total."""
 
-    line: bank_api.OpenLine
-    key: bank_api.LineKey
-    tip: Decimal
+    amount: Decimal
+    day: date
     account: Account
+    tip: Decimal = Decimal(0)
+
+
+@dataclass(frozen=True)
+class _Payment:
+    """What the opening is made of: the money, the vendor and the category.
+
+    ``key`` is the bank line that paid; None for a receipt paid in cash (R-G62).
+    """
+
+    paid: _Paid
+    key: bank_api.LineKey | None
     vendor: catalog.Party
     category_id: int
 
@@ -102,17 +116,89 @@ async def _fresh_book(env: ExpensesEnv, task: TaskContext, invoice_id: int) -> b
     return not synced.skipped
 
 
+def wanted_of(env: ExpensesEnv, row: Captured) -> capture_pick.Wanted:
+    """Return what ``row`` asks of its payment, among the accounts that may have paid it."""
+    codes = capture_pick.codes_for(env.settings.accounts, row.currency)
+    return capture_pick.Wanted(row.total, row.issued_on, codes)
+
+
+def accounts_of(env: ExpensesEnv) -> dict[str, Account]:
+    """Return the accounts Gastos pays from, by their code."""
+    return {account.code: account for account in env.settings.accounts}
+
+
+def pick_of(
+    env: ExpensesEnv,
+    row: Captured,
+    unwritten: Sequence[bank_api.OpenLine],
+    held: Collection[bank_api.LineKey],
+) -> capture_pick.Pick | None:
+    """Return the line of ``unwritten`` to propose as the payment of ``row``, or None (R-G58).
+
+    It is the only one that pays it among those no receipt holds (``held``), with no open question and
+    not refused by the receipt.
+    """
+    usable = [line for line in unwritten if _usable(line, held, row.refused)]
+    return capture_pick.pick_payment(wanted_of(env, row), usable, env.settings.tip_limit_percent)
+
+
+def payment_in_question(
+    env: ExpensesEnv,
+    row: Captured,
+    unwritten: Sequence[bank_api.OpenLine],
+    held: Collection[bank_api.LineKey],
+) -> bool:
+    """Say whether a line that pays ``row`` is held by another receipt or under an unknown-line question.
+
+    A line the receipt refused does not count: it is never proposed for it again, whoever answers.
+    """
+    wanted = wanted_of(env, row)
+    return any(
+        capture_pick.fits(line, wanted, env.settings.tip_limit_percent) is not None
+        and reconcile.line_key(*capture_pick.key_of(line)) not in row.refused
+        and (capture_pick.key_of(line) in held or capture_pick.under_question(line))
+        for line in unwritten
+    )
+
+
+async def line_could_pay(env: ExpensesEnv, conn: Conn, row: Captured) -> bool:
+    """Say whether a bank line could pay ``row``: meanwhile no cash expense is opened for it (R-G62).
+
+    True when one line can be proposed for it (``pick_of``), or a line that fits it is in a question
+    (``payment_in_question``): the receipt is not told there is no payment. False with several fitting
+    lines and none in a question: nobody is asked about them, so the cash button stands.
+    """
+    unwritten = await capture_store.unwritten_lines(conn, accounts_of(env))
+    held = await capture_store.held_lines(conn)
+    return pick_of(env, row, unwritten, held) is not None or payment_in_question(env, row, unwritten, held)
+
+
+def _usable(line: bank_api.OpenLine, held: Collection[bank_api.LineKey], refused: Collection[str]) -> bool:
+    """Say whether ``line`` may be proposed: no receipt holds it, no question is open, nobody refused it."""
+    key = capture_pick.key_of(line)
+    return (
+        key not in held and not capture_pick.under_question(line) and reconcile.line_key(*key) not in refused
+    )
+
+
 async def _open(env: ExpensesEnv, task: TaskContext, invoice_id: int) -> None:
     """Transaction A: the expense with its payment, its book row and the bank link, or none of them."""
     async with task.transaction() as conn:
         row = await capture_store.get(conn, invoice_id, lock=True)
         if row is None or row.state != "ready" or await _already_there(env, task, conn, row):
             return
-        payment = await _payment(env, conn, row)
-        if payment is None:
-            await _back_to_waiting(task, conn, row, _TAKEN)
+        waiting = await _cash_waits(env, conn, row)
+        if waiting is not None:
+            await capture_store.save(conn, waiting)
             return
-        await _create(env, task, conn, row, payment)
+        payment = await _payment(env, conn, row)
+        if payment is not None:
+            await _create(env, task, conn, row, payment)
+        elif _in_cash(row):
+            # Nothing was taken from the person: the receipt looks for its payment again, unsaid.
+            await capture_store.save(conn, _waiting_untold(row))
+        else:
+            await _back_to_waiting(task, conn, row, _TAKEN)
 
 
 async def _already_there(env: ExpensesEnv, task: TaskContext, conn: Conn, row: Captured) -> bool:
@@ -123,36 +209,94 @@ async def _already_there(env: ExpensesEnv, task: TaskContext, conn: Conn, row: C
         if row.tapped:
             await task.notify(conn, _person(task, row), _ALREADY, kind=row.kind, doc=row.doc)
         return True
-    number = await capture_store.awaiting_invoice(conn, row.ruc, row.currency, row.total, ceiling)
-    if number is None:
+    awaited = await capture_store.awaiting_invoice(
+        conn, row.ruc, row.currency, row.total, ceiling, row.refused_expenses
+    )
+    if awaited is None:
         return False
-    await _back_to_waiting(task, conn, row, _AWAITED, number=number)
+    await _back_to_waiting(task, conn, row, _AWAITED, number=awaited.number)
     return True
 
 
-async def _payment(env: ExpensesEnv, conn: Conn, row: Captured) -> _Payment | None:
-    """Return what the opening needs, or None when the line is no longer free or the vendor is gone."""
-    limit = env.settings.tip_limit_percent
-    codes = capture_pick.codes_for(env.settings.accounts, row.currency)
-    wanted = capture_pick.Wanted(row.total, row.issued_on, codes)
-    accounts = {account.code: account for account in env.settings.accounts}
-    vendor = await catalog.vendor_by_ruc(conn, rights.OWNER_AREAS, row.ruc)
-    # A ready row always has its line and category; one without them is asked again like a lost line.
-    if vendor is None or row.line is None or row.category_id is None:
+def _in_cash(row: Captured) -> bool:
+    """Say whether ``row`` is opened on a person's word that it was paid in cash; a line wins (R-G62)."""
+    return row.cash and row.line is None
+
+
+async def _cash_waits(env: ExpensesEnv, conn: Conn, row: Captured) -> Captured | None:
+    """Return ``row`` set waiting, unsaid, when its cash expense may not open now; else None (R-G62).
+
+    That is while a bank line could pay it, or while the book has a row that could be the payment and
+    the receipt was not last told GA-627, which names it (R-G61).
+    """
+    if not _in_cash(row):
         return None
+    if await line_could_pay(env, conn, row):
+        return _waiting_untold(row)
+    if row.told == capture_store.IN_BOOK:
+        return None
+    ceiling = capture_pick.ceiling(row.total, env.settings.tip_limit_percent)
+    if await capture_store.book_payment(conn, row.currency, row.total, ceiling, row.issued_on) is None:
+        return None
+    return _waiting_untold(row)
+
+
+def _waiting_untold(row: Captured) -> Captured:
+    """Return ``row`` waiting again after a cash opening that could not be made (R-G62).
+
+    Its told text is cleared: the opening says nothing, so the minute task must say the waiting text
+    again (now naming a book row typed since) unless it asks about a line first. With the old text kept
+    the person would hear nothing more and take the expense for registered.
+    """
+    return replace(row, state="waiting", tapped=False, told=None)
+
+
+async def _payment(env: ExpensesEnv, conn: Conn, row: Captured) -> _Payment | None:
+    """Return what the opening needs, or None when a part of it is missing.
+
+    That is the vendor, the category and the money: the row's bank line, still free, or for cash the
+    receipt's currency.
+    """
+    vendor = await catalog.vendor_by_ruc(conn, rights.OWNER_AREAS, row.ruc)
+    # A ready row always has its category and its line or the word "cash"; one without them is asked
+    # again like a lost line.
+    if vendor is None or row.category_id is None:
+        return None
+    if row.line is not None:
+        paid = await _paid_by_line(env, conn, row, row.line)
+    else:
+        paid = _paid_in_cash(env, row) if row.cash else None
+    return None if paid is None else _Payment(paid, row.line, vendor, row.category_id)
+
+
+async def _paid_by_line(env: ExpensesEnv, conn: Conn, row: Captured, key: bank_api.LineKey) -> _Paid | None:
+    """Return the money of the bank line ``key``, or None when it is no longer free or no longer fits."""
+    wanted = wanted_of(env, row)
+    accounts = accounts_of(env)
     for line in await capture_store.unwritten_lines(conn, accounts):
-        if capture_pick.key_of(line) != row.line or capture_pick.under_question(line):
+        if capture_pick.key_of(line) != key or capture_pick.under_question(line):
             continue
-        tip = capture_pick.fits(line, wanted, limit)
+        tip = capture_pick.fits(line, wanted, env.settings.tip_limit_percent)
         if tip is None:
             return None
-        return _Payment(line, row.line, tip, accounts[line.code], vendor, row.category_id)
+        return _Paid(line.line.amount, line.line.day, accounts[line.code], tip)
     return None
 
 
+def _paid_in_cash(env: ExpensesEnv, row: Captured) -> _Paid | None:
+    """Return the receipt's total paid in cash on its date, or None when its currency is not known (R-G62).
+
+    No bank line can show a cash tip, so none is written.
+    """
+    if row.currency not in ("PEN", "USD"):
+        return None
+    account = account_of(env.settings, CASH_CODE, "PEN" if row.currency == "PEN" else "USD")
+    return _Paid(row.total, row.issued_on, account)
+
+
 async def _create(env: ExpensesEnv, task: TaskContext, conn: Conn, row: Captured, payment: _Payment) -> None:
-    paid = payment.line.line
-    account = payment.account
+    paid = payment.paid
+    account = paid.account
     expense, _ = await api.create_expense(
         conn,
         rights.OWNER_AREAS,
@@ -163,13 +307,14 @@ async def _create(env: ExpensesEnv, task: TaskContext, conn: Conn, row: Captured
         short_name=api.short_name(payment.vendor.short_name),
         category_id=payment.category_id,
         payment=NewPayment(
-            paid.amount, account.currency, paid.day, account, proof_ext=None, tip=payment.tip or None
+            paid.amount, account.currency, paid.day, account, proof_ext=None, tip=paid.tip or None
         ),
         now=task.now(),
     )
-    book_row = (await expenses.book_rows(conn, expense.id))[0]
-    if not await bank_api.link_line(conn, payment.key, book_row.id):
-        raise LineTaken(f"receipt {row.invoice_id}: its bank line was linked meanwhile")
+    if payment.key is not None:
+        book_row = (await expenses.book_rows(conn, expense.id))[0]
+        if not await bank_api.link_line(conn, payment.key, book_row.id):
+            raise LineTaken(f"receipt {row.invoice_id}: its bank line was linked meanwhile")
     opened = replace(row, state="opened", expense_id=expense.id, currency=account.currency, tapped=False)
     await capture_store.save(conn, opened)
 
@@ -262,7 +407,6 @@ async def _told(
     if expense.folder_id is None or book_row.state != "present":
         return False
     payment = (await expenses.payments(conn, expense.id))[0]
-    account = next(a for a in env.settings.accounts if a.code == payment.account_code)
     vendor, _ = await queries.labels(conn, expense)
     await task.notify(
         conn,
@@ -273,7 +417,7 @@ async def _told(
         doc=row.doc,
         vendor=vendor,
         path=drive.shown_path(expense),
-        account=account_title(account),
+        account=_account_shown(env, payment),
         paid=shown_date(task.settings, payment.paid_on),
         amount=names.money(payment.amount, payment.currency),
         row=book_row.sheet_row,
@@ -282,6 +426,18 @@ async def _told(
         book_url=drive_links.spreadsheet_url(book_row.spreadsheet_id or env.settings.book.spreadsheet_id),
     )
     return True
+
+
+def _account_shown(env: ExpensesEnv, payment: Payment) -> str:
+    """Return how the message names what paid: cash by its name alone, a bank account with its currency.
+
+    A bank account is looked up whether it is active or not: one switched off since the opening is
+    still told.
+    """
+    if payment.account_code == CASH_CODE:
+        return account_of(env.settings, CASH_CODE, "PEN" if payment.currency == "PEN" else "USD").name
+    account = next(a for a in env.settings.accounts if a.code == payment.account_code)
+    return account_title(account)
 
 
 def _person(task: TaskContext, row: Captured) -> str:
