@@ -1,7 +1,7 @@
-"""Decide each captured company receipt: open its expense, ask about its payment, or wait (R-G57 to R-G60).
+"""Decide each captured company receipt: open its expense, ask about its payment, or wait (R-G57 to R-G61).
 
 One run takes the new receipts, decides every open one while it holds the env lock, so the sync task
-cannot link a bank line in between, and then opens the ready ones.
+cannot link a bank line in between, and then opens the ready ones. A receipt that waits is told why, once.
 """
 
 from __future__ import annotations
@@ -9,7 +9,8 @@ from __future__ import annotations
 import logging
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
-from typing import Any, Final
+from decimal import Decimal
+from typing import Any, Final, TypedDict, Unpack
 
 from psycopg import AsyncConnection
 
@@ -31,7 +32,7 @@ from invoicebot.modules.expenses import (
 )
 from invoicebot.modules.expenses.capture_store import Captured
 from invoicebot.modules.expenses.format import account_title
-from invoicebot.modules.expenses.records import ExpensesEnv
+from invoicebot.modules.expenses.records import BookRow, ExpensesEnv
 from invoicebot.modules.expenses.settings import Account
 from invoicebot.modules.expenses.texts_es import PIECES
 
@@ -42,11 +43,37 @@ logger = logging.getLogger(__name__)
 _ASK: Final = "GA-612"
 _ASK_TIP: Final = "GA-613"
 _NO_RUC: Final = "GA-619"
+_AWAITED: Final = "GA-616"
+_NO_STATEMENT: Final = "GA-623"
+_NO_PAYMENT: Final = "GA-615"
+_IN_BOOK: Final = "GA-627"
+#: With one of these as the last text told, the person already knows no payment was found: GA-624 and
+#: GA-625 answered a tap on a question.
+_TOLD_NO_PAYMENT: Final = frozenset({_NO_PAYMENT, _IN_BOOK, "GA-624", "GA-625"})
 #: The catalog parties an expense may be opened for, and the category purposes it may take.
 _PAYEE_KINDS: Final = frozenset({"supplier", "vendor"})
 _PURPOSES: Final = ("catalog", "expenses")
 #: A receipt in one of these states may still take a bank line as its payment.
 _SEEKING: Final = frozenset({"waiting", "asked", "ready"})
+
+
+class _ReceiptValues(TypedDict):
+    """What every text about a receipt names of it."""
+
+    kind: str
+    doc: str
+    issuer: str
+    total: str
+    date: str
+
+
+class _WaitingValues(TypedDict, total=False):
+    """What a waiting text names besides the receipt: the expense it may be of, or the book row found."""
+
+    number: str
+    amount: str
+    paid: str
+    row: int
 
 
 @dataclass(frozen=True)
@@ -117,8 +144,7 @@ async def _decide(env: ExpensesEnv, task: TaskContext, conn: Conn, invoice_id: i
 
 async def _now_known(env: ExpensesEnv, conn: Conn, row: Captured) -> bool:
     """Close ``row`` as known when its document reached Gastos another way; say if it did."""
-    ceiling = capture_pick.ceiling(row.total, env.settings.tip_limit_percent)
-    if not await capture_store.in_gastos(conn, row.ruc, row.doc, row.currency, row.total, ceiling):
+    if not await capture_store.in_gastos(conn, row.ruc, row.doc, row.currency, row.total, _ceiling(env, row)):
         return False
     await capture_store.save(conn, replace(row, state="known", line=None, tapped=False))
     return True
@@ -149,11 +175,21 @@ async def _may_answer(task: TaskContext, conn: Conn, person: str | None) -> bool
 
 
 async def _decide_waiting(env: ExpensesEnv, task: TaskContext, conn: Conn, row: Captured) -> bool:
-    """Make a waiting receipt ready when it needs no question, else ask its person; say if ready."""
-    proposal = await _propose(env, conn, row)
-    if proposal is None:
-        return False
+    """Make a waiting receipt ready when it needs no question, else ask its person; say if ready.
+
+    One with no payment to propose is told why it waits, once (R-G57, R-G61).
+    """
     person = row.sender if row.sender in await task.holders(conn, rights.AREA) else task.owner
+    if await _awaited(env, task, conn, row, person):
+        return False
+    unwritten = await capture_store.unwritten_lines(conn, _accounts(env))
+    taken = await capture_store.held_lines(conn)
+    proposal = await _propose(env, conn, row, unwritten, taken)
+    if proposal is None:
+        # While a line that pays it is in another question, the receipt may still get it: nothing is said.
+        if not _payment_in_question(env, row, unwritten, taken):
+            await _tell_no_payment(env, task, conn, row, person)
+        return False
     held = replace(row, person=person, line=capture_pick.key_of(proposal.pick.line))
     category_id = await _category_to_open_alone(env, conn, proposal)
     if category_id is not None:
@@ -165,12 +201,100 @@ async def _decide_waiting(env: ExpensesEnv, task: TaskContext, conn: Conn, row: 
     return False
 
 
-async def _propose(env: ExpensesEnv, conn: Conn, row: Captured) -> _Proposal | None:
-    """Return the only free line that pays ``row``, with what it was picked among, or None."""
+async def _awaited(env: ExpensesEnv, task: TaskContext, conn: Conn, row: Captured, person: str) -> bool:
+    """Say whether an expense of the vendor waits for its invoice; ``person`` is told once, GA-616 (R-G57)."""
+    number = await capture_store.awaiting_invoice(conn, row.ruc, row.currency, row.total, _ceiling(env, row))
+    if number is None:
+        return False
+    if row.told != _AWAITED:
+        await _say(task, conn, row, person, _AWAITED, number=number)
+    return True
+
+
+def _payment_in_question(
+    env: ExpensesEnv,
+    row: Captured,
+    unwritten: Sequence[bank_api.OpenLine],
+    taken: Collection[bank_api.LineKey],
+) -> bool:
+    """Say whether a line that pays ``row`` is held by another receipt or under an unknown-line question."""
     wanted = _wanted(env, row)
-    unwritten = await capture_store.unwritten_lines(conn, _accounts(env))
-    held = await capture_store.held_lines(conn)
-    usable = [line for line in unwritten if _usable(line, held, row.refused)]
+    return any(
+        capture_pick.fits(line, wanted, env.settings.tip_limit_percent) is not None
+        and (capture_pick.key_of(line) in taken or capture_pick.under_question(line))
+        for line in unwritten
+    )
+
+
+async def _tell_no_payment(
+    env: ExpensesEnv, task: TaskContext, conn: Conn, row: Captured, person: str
+) -> None:
+    """Tell ``person`` once why a receipt with no payment to propose waits (R-G61).
+
+    GA-623 while a statement the payment could be in is missing. Once they are in, GA-627 when the book
+    already has a row that could be the payment, else GA-615.
+    """
+    if not capture_pick.covered(row.issued_on, _wanted(env, row).codes, await _months_in(conn)):
+        if row.told in (None, _AWAITED):
+            await _say(task, conn, row, person, _NO_STATEMENT)
+        return
+    if row.told in _TOLD_NO_PAYMENT:
+        return
+    ceiling = _ceiling(env, row)
+    payment = await capture_store.book_payment(conn, row.currency, row.total, ceiling, row.issued_on)
+    if payment is None:
+        await _say(task, conn, row, person, _NO_PAYMENT)
+    # A row the bot wrote has no number until it is on the sheet: it is named on a later run. The
+    # query gives no row without a date.
+    elif payment.sheet_row is not None and payment.row_date is not None:
+        await _say(
+            task,
+            conn,
+            row,
+            person,
+            _IN_BOOK,
+            amount=_money_out(payment, row, ceiling),
+            paid=shown_date(task.settings, payment.row_date),
+            row=payment.sheet_row,
+        )
+
+
+def _money_out(book_row: BookRow, row: Captured, ceiling: Decimal) -> str:
+    """Return the money out of ``book_row`` that could pay ``row``, as ``S/ 115.80``."""
+    for paid, currency in ((book_row.out_pen, "PEN"), (book_row.out_usd, "USD")):
+        if paid is not None and row.currency in (None, currency) and row.total <= paid <= ceiling:
+            return names.money(paid, currency)
+    raise ValueError(f"book row {book_row.id} has no money out that pays receipt {row.invoice_id}")
+
+
+async def _say(
+    task: TaskContext,
+    conn: Conn,
+    receipt: Captured,
+    person: str,
+    text_id: str,
+    **named: Unpack[_WaitingValues],
+) -> None:
+    """Send ``person`` a waiting text about ``receipt`` and save it as the last one told."""
+    await task.notify(conn, person, text_id, **_receipt_values(task, receipt), **named)
+    await capture_store.save(conn, replace(receipt, told=text_id))
+
+
+async def _months_in(conn: Conn) -> set[tuple[str, int, int]]:
+    """Return the months whose statement is matched or that were closed without one (R-G60)."""
+    return await bank_api.matched_months(conn) | await bank_api.closed_months(conn)
+
+
+async def _propose(
+    env: ExpensesEnv,
+    conn: Conn,
+    row: Captured,
+    unwritten: Sequence[bank_api.OpenLine],
+    taken: Collection[bank_api.LineKey],
+) -> _Proposal | None:
+    """Return the only free line of ``unwritten`` that pays ``row``, with what it was picked among."""
+    wanted = _wanted(env, row)
+    usable = [line for line in unwritten if _usable(line, taken, row.refused)]
     pick = capture_pick.pick_payment(wanted, usable, env.settings.tip_limit_percent)
     if pick is None:
         return None
@@ -198,8 +322,7 @@ async def _category_to_open_alone(env: ExpensesEnv, conn: Conn, proposal: _Propo
         proposal.pick, proposal.wanted, proposal.unwritten, rivals, env.settings.tip_limit_percent
     ):
         return None
-    months_in = await bank_api.matched_months(conn) | await bank_api.closed_months(conn)
-    if not capture_pick.covered(row.issued_on, proposal.wanted.codes, months_in):
+    if not capture_pick.covered(row.issued_on, proposal.wanted.codes, await _months_in(conn)):
         return None
     return await _usual_category(conn, row.ruc)
 
@@ -238,17 +361,29 @@ async def _ask(
             screens.button("capno", task.texts[PIECES["capture_not"]], arg),
             screens.later_button(task.texts),
         ),
-        kind=asked.kind,
-        doc=asked.doc,
-        issuer=asked.issuer_name or asked.ruc,
-        total=capture_pick.total_text(asked.total, asked.currency),
-        date=shown_date(task.settings, asked.issued_on),
+        **_receipt_values(task, asked),
         account=account_title(account),
         paid=shown_date(task.settings, paid.day),
         amount=names.money(paid.amount, account.currency),
         tip=names.money(pick.tip, account.currency),
     )
     await capture_store.save(conn, asked)
+
+
+def _receipt_values(task: TaskContext, row: Captured) -> _ReceiptValues:
+    """Return what every text about ``row`` names of it, the issuer by its RUC when it has no name."""
+    return {
+        "kind": row.kind,
+        "doc": row.doc,
+        "issuer": row.issuer_name or row.ruc,
+        "total": capture_pick.total_text(row.total, row.currency),
+        "date": shown_date(task.settings, row.issued_on),
+    }
+
+
+def _ceiling(env: ExpensesEnv, row: Captured) -> Decimal:
+    """Return the most a payment of ``row`` may be, tip included."""
+    return capture_pick.ceiling(row.total, env.settings.tip_limit_percent)
 
 
 def _wanted(env: ExpensesEnv, row: Captured) -> capture_pick.Wanted:

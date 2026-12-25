@@ -1,4 +1,4 @@
-"""R-G57 to R-G60: deciding each captured receipt, to open it or to ask, against real Postgres."""
+"""R-G57 to R-G61: deciding each captured receipt, to open it, ask or say why it waits, on real Postgres."""
 
 from __future__ import annotations
 
@@ -61,6 +61,21 @@ QUESTIONS = {"GA-612", "GA-613"}
 ARRIVED = f"Llegó la factura {DOC} de {ISSUER}: S/ {TOTAL}, del {SHOWN}. "
 ASKS = f"{ARRIVED}Pago en Banco A · PEN el {SHOWN}: S/ {TOTAL}. ¿La registro en Gastos?"
 ASKS_TIP = f"{ARRIVED}Pago en Banco A · PEN el {SHOWN}: S/ {WITH_TIP}, con S/ 3.00 de propina. ¿Es así?"
+AWAITING = "G-2026-09-03"
+AWAITED = (
+    f"Llegó la factura {DOC} de {ISSUER}: S/ {TOTAL}. Si es del gasto {AWAITING}, adjúntala ahí. "
+    "Mientras ese gasto espere su factura, no abro otro de ese proveedor por este monto."
+)
+NO_STATEMENT = (
+    f"{ARRIVED}Si se pagó por el banco, la registro cuando llegue el estado de cuenta de esos días."
+)
+NO_PAYMENT = (
+    f"{ARRIVED}No encuentro en el banco un pago único que coincida. "
+    "Si aparece, la registro; si la pagaste en efectivo, usa /gastos."
+)
+#: The first row of the book's tab that holds a movement, and one further down.
+SHEET_ROW = 7
+OTHER_SHEET_ROW = 9
 
 
 async def _wipe(conn: AsyncConnection[Any]) -> None:
@@ -238,14 +253,21 @@ async def _vendor(world: _World, *, kind: str = "vendor", usual_category: bool =
     return party
 
 
-async def _hand_row(world: _World, amount: str = TOTAL) -> int:
-    """Insert a hand-written book row of soles out on the receipt's day that cites nothing."""
+async def _hand_row(
+    world: _World,
+    amount: str = TOTAL,
+    *,
+    day: date = ISSUED,
+    sheet_row: int | None = None,
+    expense_id: int | None = None,
+) -> int:
+    """Insert a hand-written book row of soles out that cites nothing, on the receipt's day unless given."""
     async with world.pool.connection() as conn:
         cur = await conn.execute(
             "INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, row_date, date_text, concept, "
-            "out_pen, state, kind) VALUES ('owner', %s, 'BA', %s, 'x', 'Pago', %s, 'present', 'expense') "
-            "RETURNING id",
-            (uuid4().hex, ISSUED, Decimal(amount)),
+            "out_pen, state, kind, sheet_row, expense_id) "
+            "VALUES ('owner', %s, 'BA', %s, 'x', 'Pago', %s, 'present', 'expense', %s, %s) RETURNING id",
+            (uuid4().hex, day, Decimal(amount), sheet_row, expense_id),
         )
         found = await cur.fetchone()
     assert found is not None
@@ -617,3 +639,259 @@ async def test_without_the_companys_ruc_nothing_is_read(world: _World) -> None:
         marker = await (await conn.execute("SELECT count(*) FROM expenses_captured_start")).fetchone()
     assert (sent, marker) == ([], (0,))
     assert await world.state(invoice_id) == "waiting"
+
+
+async def _awaiting_expense(world: _World, paid: str | None = None) -> None:
+    """Add the issuer with an expense of September whose invoice is missing, with ``paid`` paid on it."""
+    async with world.pool.connection() as conn:
+        party = await add_party(conn, VENDOR, ruc=RUC)
+        cur = await conn.execute(
+            "INSERT INTO expenses_expenses (number, year, month, nn, party_id, category_id, folder_name, "
+            "invoice_state, created_by, created_at) "
+            "VALUES (%s, 2026, 9, 3, %s, %s, '03_Espera', 'missing', %s, %s) RETURNING id",
+            (AWAITING, party, await category_id(conn, "Combustible"), OWNER, NOW),
+        )
+        found = await cur.fetchone()
+        assert found is not None
+        if paid:
+            await conn.execute(
+                "INSERT INTO expenses_payments (expense_id, account_code, paid_on, amount, currency, "
+                "direction, created_by, created_at) VALUES (%s, 'BA-PEN', %s, %s, 'PEN', 'out', %s, %s)",
+                (found[0], ISSUED, Decimal(paid), OWNER, NOW),
+            )
+
+
+async def _other_line(world: _World, month: int = 10) -> None:
+    """File that month's statement, matched, with one line no receipt here fits."""
+    await world.statement([_line("999.00", date(2026, month, 5))], month=month)
+
+
+async def test_a_vendor_with_an_expense_awaiting_its_invoice_is_told_once(world: _World) -> None:
+    """R-G57: GA-616 names that expense once; the receipt's line is not asked about and nothing opens."""
+    await world.statement([_line()])
+    await _awaiting_expense(world)
+    invoice_id = await world.receipt()
+
+    [told] = await world.run()
+    again = await world.run()
+
+    assert (told.rule_id, told.profile_id, _body(told)) == ("GA-616", OWNER, AWAITED)
+    assert told.buttons == []
+    assert again == []
+    row = await world.row(invoice_id)
+    assert (row.state, row.line, row.told) == ("waiting", None, "GA-616")
+    assert await world.expenses() == 0
+
+
+async def test_an_awaiting_expense_paid_another_amount_does_not_block(world: _World) -> None:
+    """R-G57: with 50.00 paid on it, that expense is not of this receipt of 112.80: the line is asked."""
+    await world.statement([_line(WITH_TIP)])
+    await _awaiting_expense(world, paid="50.00")
+    invoice_id = await world.receipt()
+
+    sent = await world.run()
+
+    assert _rules(sent) == ["GA-613"]
+    assert await world.state(invoice_id) == "asked"
+
+
+async def test_a_receipt_is_told_of_the_missing_statement_then_of_no_payment_then_asked(
+    world: _World,
+) -> None:
+    """R-G61: GA-623 once while the month is not in, GA-615 once when it is, and the question for a line."""
+    invoice_id = await world.receipt()
+
+    [no_statement] = await world.run()
+    still_missing = await world.run()
+    await _other_line(world)
+    [no_payment] = await world.run()
+    still_none = await world.run()
+    async with world.pool.connection() as conn:
+        # The receipt's line becomes an open line of the matched statement.
+        await conn.execute(
+            "INSERT INTO bank_lines (account_code, year, month, nn, day, description, direction, amount) "
+            "VALUES ('BA-PEN', 2026, 10, 2, %s, 'COMPRA POS RESTAURANTE', 'out', %s)",
+            (ISSUED, Decimal(TOTAL)),
+        )
+    asked = await world.run()
+
+    assert (no_statement.rule_id, no_statement.profile_id, _body(no_statement)) == (
+        "GA-623",
+        OWNER,
+        NO_STATEMENT,
+    )
+    assert (no_payment.rule_id, _body(no_payment), no_payment.buttons) == ("GA-615", NO_PAYMENT, [])
+    assert (still_missing, still_none) == ([], [])
+    assert _rules(asked) == ["GA-612"]
+    assert await world.state(invoice_id) == "asked"
+
+
+async def _statement_in(world: _World) -> None:
+    await _other_line(world)
+
+
+async def _month_closed(world: _World) -> None:
+    async with world.pool.connection() as conn:
+        await bank_store.close_months(conn, "BA-PEN", [(2026, 10)], OWNER)
+
+
+@pytest.mark.parametrize("month_in", [_statement_in, _month_closed], ids=["statement", "closed"])
+async def test_no_line_with_the_month_in_is_told_once(world: _World, month_in: Any) -> None:
+    """R-G61: GA-615 once over two runs; a month closed without a statement counts as in."""
+    await month_in(world)
+    invoice_id = await world.receipt()
+
+    first = await world.run()
+    second = await world.run()
+
+    assert (_rules(first), second) == (["GA-615"], [])
+    assert (await world.row(invoice_id)).told == "GA-615"
+
+
+async def test_a_sender_holding_gastos_is_the_one_told(world: _World) -> None:
+    """R-G60: what is said while a receipt waits goes to its sender when they hold the area."""
+    await _other_line(world)
+    await _grant_gastos(world)
+    await world.receipt()
+
+    [told] = await world.run()
+
+    assert (told.rule_id, told.profile_id) == ("GA-615", SENDER)
+
+
+async def test_a_receipt_at_the_month_end_waits_for_the_next_statement(world: _World) -> None:
+    """R-G61: a receipt of 31/10 with October in and November not gets GA-623, then GA-615 once."""
+    await _other_line(world)
+    await world.receipt(issued_on=date(2026, 10, 31))
+
+    october_only = await world.run()
+    await _other_line(world, month=11)
+    both = await world.run()
+    again = await world.run()
+
+    assert (_rules(october_only), _rules(both), again) == (["GA-623"], ["GA-615"], [])
+
+
+async def test_an_unknown_currency_needs_the_dollar_statement_too(world: _World) -> None:
+    """R-G61: with the currency unknown, the dollar account's missing month keeps it at GA-623."""
+    world.accounts(BANK_PEN, BANK_USD)
+    await _other_line(world)
+    await world.receipt(currency=None)
+
+    sent = await world.run()
+
+    assert _rules(sent) == ["GA-623"]
+
+
+async def _held_by_a_question(world: _World) -> None:
+    await world.receipt(OTHER_DOC, state="asked", person=OWNER, line=LINE_KEY)
+
+
+@pytest.mark.parametrize("busy", [_held_by_a_question, _under_question], ids=["held", "unknown-line"])
+async def test_a_line_in_another_question_brings_no_message(world: _World, busy: Any) -> None:
+    """R-G61: the line may still become this receipt's payment, so it is not told there is none."""
+    await world.statement([_line()])
+    await busy(world)
+    invoice_id = await world.receipt()
+
+    sent = await world.run()
+
+    row = await world.row(invoice_id)
+    assert (sent, row.state, row.told) == ([], "waiting", None)
+
+
+async def _nothing_filed(world: _World) -> None:
+    return None
+
+
+async def _row_in_the_book(world: _World) -> None:
+    await _other_line(world)
+    await _hand_row(world, sheet_row=SHEET_ROW)
+
+
+@pytest.mark.parametrize("told", ["GA-624", "GA-625"])
+@pytest.mark.parametrize(
+    "bank", [_nothing_filed, _statement_in, _row_in_the_book], ids=["no-statement", "month-in", "book-row"]
+)
+async def test_after_the_answer_to_a_tap_nothing_more_is_said(world: _World, told: str, bank: Any) -> None:
+    """R-G61: GA-624 and GA-625 already said it waits for another payment: no GA-623, GA-615 or GA-627."""
+    await bank(world)
+    invoice_id = await world.receipt(told=told)
+
+    sent = await world.run()
+
+    assert sent == []
+    assert (await world.row(invoice_id)).told == told
+
+
+@pytest.mark.parametrize("linked", [True, False], ids=["linked", "not-linked-yet"])
+async def test_a_hand_row_that_could_be_the_payment_is_named_once(world: _World, linked: bool) -> None:
+    """R-G61: GA-627 names the row's amount, date and sheet row, once, in place of GA-615.
+
+    The row holds total plus tip on the receipt's date. Linked, it took the bank line; not linked yet,
+    it hides the line: either way no line is open.
+    """
+    await world.statement([_line(WITH_TIP)])
+    row_id = await _hand_row(world, WITH_TIP, sheet_row=SHEET_ROW)
+    if linked:
+        async with world.pool.connection() as conn:
+            assert await bank_api.link_line(conn, LINE_KEY, row_id)
+    invoice_id = await world.receipt()
+
+    [told] = await world.run()
+    again = await world.run()
+
+    assert (told.rule_id, told.profile_id, _body(told)) == (
+        "GA-627",
+        OWNER,
+        f"{ARRIVED}El libro ya tiene una fila de S/ {WITH_TIP} del {SHOWN} (fila {SHEET_ROW}), "
+        "así que no la registré. Si esa fila es de otro gasto, usa /gastos.",
+    )
+    assert again == []
+    row = await world.row(invoice_id)
+    assert (row.state, row.told) == ("waiting", "GA-627")
+
+
+async def test_a_hand_row_of_another_amount_is_not_the_payment(world: _World) -> None:
+    """R-G61: a row of 50.00 could not pay 112.80: GA-615."""
+    await _other_line(world)
+    await _hand_row(world, "50.00", sheet_row=SHEET_ROW)
+    await world.receipt()
+
+    sent = await world.run()
+
+    assert _rules(sent) == ["GA-615"]
+
+
+async def test_a_row_of_another_expense_two_days_away_is_named(world: _World) -> None:
+    """R-G61: a row of the total within three days could be the payment, whatever expense it is of."""
+    await _other_line(world)
+    await _vendor(world)
+    async with world.pool.connection() as conn:
+        found = await (await conn.execute("SELECT id FROM expenses_expenses")).fetchone()
+    assert found is not None
+    await _hand_row(world, day=date(2026, 10, 17), sheet_row=OTHER_SHEET_ROW, expense_id=found[0])
+    await world.receipt()
+
+    [told] = await world.run()
+
+    assert (told.rule_id, _body(told)) == (
+        "GA-627",
+        f"{ARRIVED}El libro ya tiene una fila de S/ {TOTAL} del 17/10/2026 (fila {OTHER_SHEET_ROW}), "
+        "así que no la registré. Si esa fila es de otro gasto, usa /gastos.",
+    )
+
+
+async def test_a_row_not_yet_on_the_sheet_is_named_once_it_has_its_number(world: _World) -> None:
+    """R-G61: GA-627 names a sheet row, so a row still without one is waited for, with no GA-615."""
+    await _other_line(world)
+    row_id = await _hand_row(world)
+    invoice_id = await world.receipt()
+
+    before = await world.run()
+    async with world.pool.connection() as conn:
+        await conn.execute("UPDATE expenses_book_rows SET sheet_row = %s WHERE id = %s", (SHEET_ROW, row_id))
+    after = await world.run()
+
+    assert (before, _rules(after)) == ([], ["GA-627"])
+    assert (await world.row(invoice_id)).told == "GA-627"
