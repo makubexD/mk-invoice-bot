@@ -148,7 +148,7 @@ async def _search(env: ExpensesEnv, task: TaskContext, expense: _Waiting, mail: 
     found = await _found(env, task, expense, mail)
     if not found:
         return
-    if len(found) == 1 and await file_candidate(env, task, expense.expense_id, found[0], only_if=_certain):
+    if len(found) == 1 and await file_candidate(env, task, expense.expense_id, found[0], only_if=certain):
         return
     await _ask(task, expense, found)
 
@@ -283,9 +283,10 @@ async def decline(conn: Conn, expense: Expense, *, person: str, now: datetime) -
     await audit_change(conn, now, person, _DECLINED, expense.number, {"docs": docs})
 
 
-async def _certain(conn: Conn, expense_id: int, candidate: Candidate) -> bool:
+async def certain(conn: Conn, expense_id: int, candidate: Candidate) -> bool:
     """Whether nobody needs to look: not mailed, paid in full, no other expense waiting, not declined.
 
+    The expense's confirmed tip is no part of its invoice (R-G59): paid in full is the total plus the tip.
     E-D093, E-D088: what a person said is not the expense's invoice is never filed without them.
     """
     if candidate.mailed or candidate.total is None or candidate.currency is None:
@@ -297,7 +298,9 @@ async def _certain(conn: Conn, expense_id: int, candidate: Candidate) -> bool:
     )
     if await declined.fetchone() is not None:
         return False
-    if await changes.paid(conn, expense_id) != {candidate.currency: candidate.total}:
+    expense = await expenses.get(conn, expense_id)
+    tip = (expense.tip if expense is not None else None) or Decimal(0)
+    if await changes.paid(conn, expense_id) != {candidate.currency: candidate.total + tip}:
         return False
     cur = await conn.execute(
         "SELECT count(*) FROM expenses_expenses WHERE state = 'open' AND invoice_state = 'missing' "

@@ -96,9 +96,17 @@ class _Search:
     run_in: Callable[[], Awaitable[list[OutboundMessage]]]
     party_id: int
 
-    async def expense(self, *, amount: str | None = "1200.00", creator: str = OWNER) -> Expense:
-        """Open an expense of the vendor, paid unless ``amount`` is None, with its book row written."""
-        payment = None if amount is None else NewPayment(Decimal(amount), "PEN", _ARRIVED, ACCOUNT, "jpg")
+    async def expense(
+        self, *, amount: str | None = "1200.00", creator: str = OWNER, tip: str | None = None
+    ) -> Expense:
+        """Open an expense of the vendor, paid unless ``amount`` is None, with its book row written.
+
+        ``tip`` is the part of ``amount`` kept as a confirmed tip (R-G59).
+        """
+        payment = None
+        if amount is not None:
+            kept = None if tip is None else Decimal(tip)
+            payment = NewPayment(Decimal(amount), "PEN", _ARRIVED, ACCOUNT, "jpg", tip=kept)
         async with self.world.pool.connection() as conn:
             expense, staged = await api.create_expense(
                 conn,
@@ -246,6 +254,33 @@ async def test_any_doubt_asks_and_files_nothing(search: _Search, deliveries: lis
         "Después",
     ]
     assert sent[0].buttons[0].id.endswith(f"_{expense.id}_F001-5")
+    assert (await search.get(expense)).invoice_state == "missing"
+
+
+async def test_a_kept_tip_is_taken_off_what_was_paid(search: _Search) -> None:
+    """R-G20, R-G59: 115.80 paid with a tip of 3.00 kept is the invoice of 112.80 in full: filed alone."""
+    expense = await search.expense(amount="115.80", tip="3.00")
+    await search.capture(total="112.80")
+
+    sent = await search.run_in()
+
+    assert _rules(sent) == ["GA-019"]
+    assert (await search.get(expense)).invoice_doc == "F001-5"
+
+
+@pytest.mark.parametrize(
+    ("amount", "tip"), [("115.80", None), ("112.80", "3.00")], ids=["paid-over", "tip-inside-the-total"]
+)
+async def test_a_payment_that_is_not_the_total_plus_the_tip_is_asked(
+    search: _Search, amount: str, tip: str | None
+) -> None:
+    """R-G20, R-G59: without a kept tip 115.80 is not 112.80, and 112.80 with a tip of 3.00 paid 109.80."""
+    expense = await search.expense(amount=amount, tip=tip)
+    await search.capture(total="112.80")
+
+    sent = await search.run_in()
+
+    assert _rules(sent) == ["GA-020"]
     assert (await search.get(expense)).invoice_state == "missing"
 
 
