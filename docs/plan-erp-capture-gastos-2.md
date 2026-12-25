@@ -223,7 +223,7 @@ usable, tip_limit_percent)`. No pick: nothing (step 6).
 6. With a pick, open with no question only when all hold: `row.currency` is known; `catalog.vendor_by_ruc` gives a
    party whose `kind` is `supplier` or `vendor` and whose `hidden_at` is None, and its `queries.last_category` is
    still among `catalog.categories` of both purposes;
-   `capture_pick.silent_line(pick, all unwritten lines, the Wanted of every other waiting, asked or ready row, limit)`;
+   `capture_pick.silent_line(pick, its Wanted, all unwritten lines, the Wanted of every other waiting, asked or ready row, limit)`;
    and `capture_pick.covered(row.issued_on, codes, months_in)` (design notes).
    Then save `ready` with the person, line and category, and note it to open.
 7. Else, when that person already has an `asked` row: leave it `waiting`. Else save `asked` with the line and send

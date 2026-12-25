@@ -499,7 +499,7 @@ def key_of(line: bank_api.OpenLine) -> bank_api.LineKey
 def under_question(line: bank_api.OpenLine) -> bool             # line.asked and line.answer is None
 def fits(line, wanted: Wanted, limit_percent: int) -> Decimal | None          # the tip, or None
 def pick_payment(wanted: Wanted, lines: Sequence[bank_api.OpenLine], limit_percent: int) -> Pick | None
-def silent_line(pick: Pick, lines: Sequence[bank_api.OpenLine], rivals: Sequence[Wanted],
+def silent_line(pick: Pick, wanted: Wanted, lines: Sequence[bank_api.OpenLine], rivals: Sequence[Wanted],
                 limit_percent: int) -> bool
 def total_text(total: Decimal, currency: str | None) -> str     # names.money, else f"{total:,.2f}"
 def proposed_name(legal_name: str) -> str | None
@@ -524,8 +524,8 @@ receipt's date and `total < amount <= ceiling`; else None. `under_question` is n
 `pick_payment`: exactly one line with tip 0 gives `Pick(line, 0)`; two or more give None; with none, exactly one with
 a tip gives that pick; else None.
 
-`silent_line`: the pick's tip is 0, exactly one of `lines` fits with 0, its `answer` is None or `expense`, and no
-rival fits it.
+`silent_line`: the pick's tip is 0, exactly one of `lines` fits `wanted` (the receipt's own) with 0 and it is the
+pick's line, its `answer` is None or `expense`, and no rival fits it.
 
 `proposed_name` removes text in parentheses and a trailing company form (`S.A.C.`, `SAC`, `S.A.A.`, `S.A.`, `SA`,
 `S.R.L.`, `SRL`, `E.I.R.L.`, `EIRL`, any case), turns an all-capitals text into title case, and returns
