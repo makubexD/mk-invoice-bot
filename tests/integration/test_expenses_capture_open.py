@@ -1,4 +1,4 @@
-"""R-G57 to R-G61: opening, filing and telling one ready captured receipt, against real Postgres."""
+"""R-G57 to R-G62: opening, filing and telling one ready captured receipt, against real Postgres."""
 
 from __future__ import annotations
 
@@ -32,8 +32,8 @@ from invoicebot.modules.bank import store as bank_store
 from invoicebot.modules.bank.lines import Line, Read
 from invoicebot.modules.expenses import book_owner, capture_open, capture_store, drive, expenses, module
 from invoicebot.modules.expenses.capture_store import Captured
-from invoicebot.modules.expenses.records import BookRow, Expense, ExpensesEnv
-from invoicebot.modules.expenses.settings import ExpenseSettings
+from invoicebot.modules.expenses.records import BookRow, Expense, ExpensesEnv, Payment
+from invoicebot.modules.expenses.settings import CASH_CODE, ExpenseSettings
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -55,6 +55,8 @@ FOLDER = f"01_{VENDOR}"
 FILED = f"({FOLDER}) -- {DOC} [+3 DE PROPINA]"
 PENDING = f"({FOLDER}) -- FACTURA PENDIENTE [+3 DE PROPINA]"
 OPENED_TEXTS = {"GA-617", "GA-618"}
+CASH_NAME = "Efectivo"
+CASH_FILED = f"({FOLDER}) -- {DOC}"
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -120,6 +122,12 @@ class _World:
             found = [await expenses.get(conn, expense_id) for expense_id in ids]
         return [expense for expense in found if expense is not None]
 
+    async def payments(self) -> list[Payment]:
+        """Return the payments of every expense."""
+        async with self.pool.connection() as conn:
+            found = [await expenses.payments(conn, expense.id) for expense in await self.expenses()]
+        return [payment for payments in found for payment in payments]
+
     async def bot_rows(self) -> list[BookRow]:
         async with self.pool.connection() as conn:
             cur = await conn.execute("SELECT expense_id FROM expenses_book_rows WHERE origin = 'bot'")
@@ -162,8 +170,11 @@ def world(db_pool: Pool, tmp_path: Path) -> _World:
     return _World(db_pool, folders, sheet, env, task_context(db_pool, built, NOW))
 
 
-async def _ready(world: _World, *, tapped: bool = False, copy: bool = True) -> None:
-    """A known vendor, a matched October statement with the line of 115.80, and the ready receipt."""
+async def _ready(world: _World, *, tapped: bool = False, copy: bool = True, **changes: Any) -> None:
+    """A known vendor, a matched October statement with the line of 115.80, and the ready receipt.
+
+    ``changes`` replace fields of the receipt: ``cash=True, line=None`` is one a person said was cash.
+    """
     lines = (Line(PAID_ON, "COMPRA POS RESTAURANTE", "out", Decimal("115.80")),)
     read = Read(lines=lines, total_in=Decimal(0), total_out=Decimal("115.80"), closing=Decimal("-115.80"))
     async with world.pool.connection() as conn:
@@ -198,7 +209,7 @@ async def _ready(world: _World, *, tapped: bool = False, copy: bool = True) -> N
             category_id=await category_id(conn, "Combustible"),
             tapped=tapped,
         )
-        await capture_store.save(conn, row)
+        await capture_store.save(conn, replace(row, **changes))
         await conn.commit()
     if copy:
         source = world.env.data_dir / "capture.pdf"
@@ -581,4 +592,125 @@ async def test_an_opened_receipt_finishes_without_captures_invoice_or_the_copy(w
     assert _rules(sent) == ["GA-618"]
     [expense] = await world.expenses()
     assert expense.invoice_state == "missing"
+    assert (await world.receipt()).state == "done"
+
+
+async def test_a_receipt_paid_in_cash_is_opened_with_no_bank_line(world: _World) -> None:
+    """R-G62: the receipt's total, on its date, from cash: no proof, no tip, no line linked; GA-617."""
+    await _ready(world, cash=True, line=None)
+
+    sent = await world.open()
+
+    [expense] = await world.expenses()
+    assert (expense.number, expense.month, expense.folder_name) == ("G-2026-10-01", 10, FOLDER)
+    assert (expense.invoice_state, expense.invoice_doc, expense.tip) == ("filed", DOC, None)
+    [payment] = await world.payments()
+    assert (payment.account_code, payment.amount, payment.currency) == (CASH_CODE, Decimal("112.80"), "PEN")
+    assert (payment.paid_on, payment.direction, payment.proof_document_id) == (PAID_ON, "out", None)
+    [row] = await world.bot_rows()
+    assert (row.sheet_code, row.out_pen, row.row_date) == (CASH_NAME, Decimal("112.80"), PAID_ON)
+    assert (row.concept, row.state) == (CASH_FILED, "present")
+    assert await world.linked_row() is None
+    [told] = sent
+    assert told.rule_id == "GA-617"
+    assert f"Pago: {CASH_NAME} el 29/10/2026: S/ 112.80. " in told.text
+    receipt = await world.receipt()
+    assert (receipt.state, receipt.expense_id, receipt.cash) == ("done", expense.id, True)
+
+
+async def test_a_cash_receipt_without_a_copy_of_the_pdf_says_the_invoice_is_missing(world: _World) -> None:
+    """R-G62, R-G60: with no PDF kept the cash expense opens with its invoice pending: GA-618."""
+    await _ready(world, copy=False, cash=True, line=None)
+
+    sent = await world.open()
+
+    [expense] = await world.expenses()
+    assert expense.invoice_state == "missing"
+    assert _rules(sent) == ["GA-618"]
+    assert f"Pago: {CASH_NAME} el 29/10/2026: S/ 112.80. " in sent[0].text
+    assert (await world.receipt()).state == "done"
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [{"ruc": "20000000009"}, {"category_id": None}, {"currency": None}],
+    ids=["vendor-gone", "no-category", "no-currency"],
+)
+async def test_a_cash_receipt_missing_a_part_goes_back_to_waiting_unsaid(
+    world: _World, missing: dict[str, Any]
+) -> None:
+    """R-G62: without the vendor, the category or the currency nothing opens and nothing is said."""
+    await _ready(world, tapped=True, cash=True, line=None, **missing)
+
+    sent = await world.open()
+
+    assert sent == []
+    assert await world.expenses() == []
+    receipt = await world.receipt()
+    assert (receipt.state, receipt.cash, receipt.tapped, receipt.told) == ("waiting", False, False, None)
+
+
+@pytest.mark.parametrize(("tapped", "told"), [(False, []), (True, ["GA-626"])])
+async def test_a_cash_receipt_whose_document_is_in_gastos_is_closed_as_known(
+    world: _World, tapped: bool, told: list[str]
+) -> None:
+    """R-G62, R-G57: the document reached an expense meanwhile: known, no cash expense; GA-626 after a tap."""
+    await _ready(world, tapped=tapped, cash=True, line=None)
+    await _vendor_expense(world, doc=DOC)
+
+    sent = await world.open()
+
+    assert _rules(sent) == told
+    assert [expense.number for expense in await world.expenses()] == ["G-2026-10-05"]
+    assert (await world.receipt()).state == "known"
+
+
+async def test_drive_down_after_a_cash_opening_is_finished_by_the_next_call(world: _World) -> None:
+    """R-G62, R-G60: the upload fails after the opening: the next call files and tells, nothing twice."""
+    await _ready(world, cash=True, line=None)
+    world.folders.fail("put_file")
+
+    with pytest.raises(StorageUnavailable):
+        await world.open()
+
+    assert world.sent == []
+    receipt = await world.receipt()
+    assert (receipt.state, receipt.cash) == ("opened", True)
+
+    sent = await world.open()
+
+    assert _rules(sent) == ["GA-617"]
+    [expense] = await world.expenses()
+    assert expense.invoice_state == "filed"
+    assert len(await world.payments()) == 1
+    assert len(await world.bot_rows()) == 1
+    assert (await world.receipt()).state == "done"
+
+
+async def test_a_receipt_with_a_line_is_opened_by_its_line_whatever_cash_says(world: _World) -> None:
+    """R-G62: a bank line wins over the word "cash": its account and amount, and the line linked."""
+    await _ready(world, cash=True)
+
+    sent = await world.open()
+
+    [payment] = await world.payments()
+    assert (payment.account_code, payment.amount) == ("BA-PEN", Decimal("115.80"))
+    [row] = await world.bot_rows()
+    assert await world.linked_row() == row.id
+    assert _rules(sent) == ["GA-617"]
+    assert "Pago: Banco A · PEN el 29/10/2026: S/ 115.80. " in sent[0].text
+
+
+async def test_an_opened_bank_receipt_is_told_after_its_account_was_switched_off(world: _World) -> None:
+    """R-G60: the account was turned off between the opening and the message: GA-617 still names it."""
+    await _ready(world)
+    world.folders.fail("put_file")
+    with pytest.raises(StorageUnavailable):
+        await world.open()
+    world.env = replace(world.env, settings=_settings(accounts=[{**BANK_PEN, "active": False}]))
+
+    sent = await world.open()
+
+    assert _rules(sent) == ["GA-617"]
+    assert "Pago: Banco A · PEN el 29/10/2026: S/ 115.80. " in sent[0].text
     assert (await world.receipt()).state == "done"
