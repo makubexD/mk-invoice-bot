@@ -627,17 +627,20 @@ async def book_payment(conn, currency: str | None, total, ceiling, issued_on: da
 No function commits.
 
 - `awaiting_invoice`: the number of the oldest not cancelled expense of that RUC (join `catalog_parties`) with
-  `invoice_state = 'missing'` whose money-out payments add to 0, or to between `total` and `ceiling`. With a currency,
-  only payments in it count; with None, payments of either.
+  `invoice_state = 'missing'` that has no money-out payment, in any currency, or whose money-out payments add to
+  between `total` and `ceiling`. For that sum, with a currency only payments in it count; with None, payments of
+  either.
 - `in_gastos`: true when `catalog.vendor_by_ruc(conn, rights.OWNER_AREAS, ruc)` gives a vendor and
   `changes.number_taken(conn, vendor.id, doc)`; or when a book row with `state <> 'gone'` and `out_pen` (PEN),
   `out_usd` (USD) or either (None) from `total` to `ceiling` has, in `names.parse_concept(concept)`'s document split
-  on `,`, one whose `names.doc_key` equals `names.doc_key(doc)`.
+  on `,`, one whose `names.doc_key` equals `names.doc_key(doc)`. A concept `parse_concept` does not read, as the
+  mailbox row's `(issuer) -- documents`, cites what follows its first `--` (`names.cited_documents`).
 - `unwritten_lines`: `bank_api.open_lines` of those accounts, without the lines for which
-  `matching.offer(line, rows_of(conn, account, year, month, linked)[0], 3)` finds a row (`reconcile.rows_of`,
-  `linked = bank_api.linked_rows(conn)`): that money is already in the book.
-- `book_payment`: the oldest row of `expenses_book_rows` with `state <> 'gone'` and `expense_id IS NULL` (a row
-  written by hand, of no expense the bot knows) whose money out (`out_pen` for PEN, `out_usd` for USD, either for
+  `matching.match([line], rows_of(conn, account, year, month, linked)[0])` finds a row (`reconcile.rows_of`,
+  `linked = bank_api.linked_rows(conn)`): that money is already in the book. Not `matching.offer`, which skips a
+  row whose concept reads as a fee.
+- `book_payment`: the oldest row of `expenses_book_rows` with `state <> 'gone'` and a `kind` other than `itf`,
+  `fee` and `transfer` (written by hand or of an expense: R-G61 names any row of money out) whose money out (`out_pen` for PEN, `out_usd` for USD, either for
   None) equals `total` with `row_date` within `matching.MAX_DAYS` days of `issued_on`, or is above `total` and at
   most `ceiling` with `row_date = issued_on`: the amounts and days `capture_pick.fits` takes for a bank line. Such
   a row is linked to its bank line, or hides it from `unwritten_lines`, so the receipt finds no payment; phase 2
@@ -646,16 +649,19 @@ No function commits.
 Cases (R-G57, R-G58, R-G61):
 
 - `awaiting_invoice`: the number with no payment, with 112.80 and with 115.80 paid (total 112.80, ceiling 129.72);
-  None with 50.00 paid, with the invoice filed, cancelled, or another vendor; currency None counts a USD payment.
+  None with 50.00 paid, with the invoice filed, cancelled, or another vendor; currency None counts a USD payment of
+  112.80, and with PEN that expense gives None (it is paid, and not in soles).
 - `in_gastos`: true for an expense of the vendor with `FF02-2830`; false for another RUC, series or a cancelled one.
   True for a book row `(03_Resto) -- FF02-00002830` with out 115.80, and for one with a tip mark; false when its out is
-  50.00, when it is `gone`, or when it is money in.
-- `unwritten_lines`: a line with an unlinked row of the same account and amount 2 days away is left out; 4 days away,
-  another account or a linked row keeps it.
+  50.00, when it is `gone`, or when it is money in. True for a mailbox row `(20000000001) -- FF02-2830`, also with a
+  guide after it.
+- `unwritten_lines`: a line with an unlinked row of the same account and amount 2 days away is left out, and so is
+  one whose row reads `MANTENIMIENTO DEL LOCAL`; 4 days away, another account or a linked row keeps it.
 - `book_payment` (total 112.80, ceiling 129.72, receipt of 29/10/2026, PEN): a hand row of soles out 112.80 dated
-  31/10 is returned, and so is one of 115.80 dated 29/10; None for 112.80 dated 02/11 (4 days), 115.80 dated 30/10
-  (a tip only on the date), 130.00 on the date, a `gone` row, money in, a dollar row, and a row with an
-  `expense_id`. Currency None: the dollar row of 112.80 is returned. Two rows fit: the older.
+  31/10 or 01/11 (3 days) is returned, and so is one of 115.80 or 129.72 (the ceiling) dated 29/10, a row with an
+  `expense_id` and a row of kind `movement`; None for 112.80 dated 02/11 (4 days), 115.80 dated 30/10 (a tip only on
+  the date), 130.00 on the date, a `gone` row, money in, a dollar row, and a row of kind `itf`, `fee` or `transfer`.
+  Currency None: the dollar row of 112.80 is returned. Two rows fit: the older.
 
 Test: `uv run pytest -q tests/integration/test_expenses_capture_store.py`
 
@@ -668,3 +674,23 @@ captured receipts' PDFs (`data_dir/expenses/captured`), and that the rows of `ex
 else: the flow itself is drawn in phase 2, when it exists.
 
 Test: `npx prettier --check docs/platform-map.md`
+
+## Changed by the finish review
+
+One round, after `py-code-reviewer` and `py-security-auditor` read the whole diff (0 Critical, 1 High). Step 19's
+text above already says what the code does now.
+
+- **A mailbox row counts as "already in Gastos"** (High). `in_gastos` read a document only from `(NN_name) -- ...`,
+  so the bot's own `(issuer) -- documents` row was not seen and phase 2 could have opened a second expense.
+- **`awaiting_invoice`**: an expense paid only in the other currency is no longer "paid nothing".
+- **`book_payment`** follows R-G61 as written: any standing row of money out, of an expense too (the plan had
+  limited it to hand rows), and never an ITF, a fee or a transfer.
+- **`unwritten_lines`**: a row whose concept reads as a fee hides its line like any other (R-G58 has no exception).
+- **`capture_pick.proposed_name`** reads the first 200 characters of a legal name, spaces collapsed: the two patterns
+  took 19 seconds on a hostile name of 16,000 characters. A company form with a dot missing (`S.A.C`, `SAC.`) goes too.
+- **Gastos's copies** (`drive.keep_captured`, `read_captured`, `sweep_captured`) do nothing when a link stands in
+  the folder's path; `invoice forget --purge` also removes `<id>.pdf.part`; a kept folder purged while
+  `capture_lookup` lists it gives a receipt with no PDF, not an error.
+- Not changed: `capture_store._SAVE` still names its columns a second time (a nit; the plain statement reads better
+  than a built one, and `test_save_then_get_returns_every_field` catches a drift). Refunds are not taken off an
+  expense's payments in `awaiting_invoice` (the rule says money out).

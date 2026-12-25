@@ -155,8 +155,15 @@ def parse_concept(text: str) -> ParsedConcept | None:
     found = _CONCEPT.match(text)
     if found is None:
         return None
-    doc = "".join(_TIP_MARK.sub("", found.group(3) or "").split()).upper()
-    return ParsedConcept(int(found.group(1)), found.group(2), doc or None)
+    return ParsedConcept(int(found.group(1)), found.group(2), cited_documents(found.group(3) or ""))
+
+
+def cited_documents(tail: str) -> str | None:
+    """Return what follows a concept's ``--`` without spaces, in capitals and with no tip mark (R-G59).
+
+    None when nothing is left.
+    """
+    return "".join(_TIP_MARK.sub("", tail).split()).upper() or None
 
 
 def date_text(day: date) -> str:

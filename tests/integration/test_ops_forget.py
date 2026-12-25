@@ -472,6 +472,21 @@ async def test_purge_removes_only_the_invoices_copy_in_gastos(
     assert kept.exists()
 
 
+async def test_purge_removes_a_half_written_copy_in_gastos(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-G61: purge also removes the copy Gastos was still writing of the receipt's PDF."""
+    invoice_id, _, _ = await _seed(db_pool, tmp_path)
+    copy = _keep_captured_copy(tmp_path, invoice_id)
+    part = copy.with_name(f"{invoice_id}.pdf.part")
+    part.write_bytes(b"half")
+
+    await forget(db_pool, tmp_path, FakeDrive(), ForgetRequest(invoice_id, False, True, True))
+
+    assert not copy.exists()
+    assert not part.exists()
+
+
 async def test_apply_without_purge_keeps_the_learning_photo(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:

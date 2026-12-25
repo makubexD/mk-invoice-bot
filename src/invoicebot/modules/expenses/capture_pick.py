@@ -22,8 +22,11 @@ _PAYABLE_ANSWERS: Final = (None, "later", "expense")
 _SILENT_ANSWERS: Final = (None, "expense")
 _PARENTHESES: Final = re.compile(r"\([^)]*\)")
 _COMPANY_FORM: Final = re.compile(
-    r"(?:^|[\s,]+)(?:S\.A\.C\.|SAC|S\.A\.A\.|S\.A\.|SA|S\.R\.L\.|SRL|E\.I\.R\.L\.|EIRL)\s*$", re.IGNORECASE
+    r"(?:^|[\s,]+)(?:S\.?A\.?C\.?|S\.?A\.?A\.?|S\.?A\.?|S\.?R\.?L\.?|E\.?I\.?R\.?L\.?)\s*$", re.IGNORECASE
 )
+#: No legal name is this long. The two patterns above take quadratic time on a long run of spaces,
+#: commas or opening parentheses, and the name comes from a file the issuer wrote.
+_LEGAL_NAME_MAX: Final = 200
 
 
 @dataclass(frozen=True)
@@ -113,8 +116,10 @@ def proposed_name(legal_name: str) -> str | None:
     """Return the short name proposed for an issuer's legal name, or None if nothing usable is left (R-G60).
 
     Text in parentheses and a trailing company form go; an all-capitals name is put in title case.
+    Only the first ``_LEGAL_NAME_MAX`` characters are read, with each run of spaces as one.
     """
-    rest = _COMPANY_FORM.sub("", _PARENTHESES.sub(" ", legal_name).strip())
+    read = " ".join(legal_name.split())[:_LEGAL_NAME_MAX]
+    rest = _COMPANY_FORM.sub("", _PARENTHESES.sub(" ", read).strip())
     if rest.isupper():
         rest = rest.title()
     return names.clean_short_name(rest)

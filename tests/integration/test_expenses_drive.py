@@ -347,6 +347,25 @@ async def test_sweep_captured_removes_the_copies_not_kept(tmp_path: Path) -> Non
     assert sorted(path.name for path in (tmp_path / _CAPTURED).iterdir()) == ["7.pdf", "7.pdf.part"]
 
 
+@pytest.mark.parametrize("linked", ["expenses", "expenses/captured"])
+async def test_captured_copies_never_follow_a_linked_folder(tmp_path: Path, linked: str) -> None:
+    """R-G61: with a link in the folder's path nothing is kept, read or swept behind it."""
+    data_dir, elsewhere = tmp_path / "data", tmp_path / "elsewhere"
+    target = elsewhere / "captured" if linked == "expenses" else elsewhere
+    target.mkdir(parents=True)
+    (target / "8.pdf").write_bytes(b"not ours")
+    (data_dir / linked).parent.mkdir(parents=True)
+    (data_dir / linked).symlink_to(elsewhere, target_is_directory=True)
+    source = tmp_path / "source.pdf"
+    source.write_bytes(b"%PDF-receipt")
+
+    assert not drive.keep_captured(data_dir, 7, source)
+    assert drive.read_captured(data_dir, 8) is None
+    drive.sweep_captured(data_dir, set())
+
+    assert [path.name for path in target.iterdir()] == ["8.pdf"]
+
+
 async def test_sweep_captured_without_the_folder_does_nothing(tmp_path: Path) -> None:
     """R-G61: before any receipt was taken there is no folder, and that is no error."""
     drive.sweep_captured(tmp_path, {7})

@@ -240,8 +240,10 @@ def _old_staged_ids(data_dir: Path) -> dict[int, Path]:
     return found
 
 
-def _captured_path(data_dir: Path, invoice_id: int) -> Path:
-    return data_dir / CAPTURED_DIRECTORY / f"{invoice_id}.pdf"
+def _captured_directory(data_dir: Path) -> Path | None:
+    """Return Gastos's folder of copies, or None when a link stands in its path: one is never followed."""
+    directory = data_dir / CAPTURED_DIRECTORY
+    return directory if directory.resolve() == data_dir.resolve() / CAPTURED_DIRECTORY else None
 
 
 def keep_captured(data_dir: Path, invoice_id: int, source: Path) -> bool:
@@ -249,13 +251,16 @@ def keep_captured(data_dir: Path, invoice_id: int, source: Path) -> bool:
 
     Capture deletes its file on its own schedule, so Gastos reads its copy from then on. The copy
     appears whole or not at all, and keeping again replaces it. False, with nothing written, when
-    ``source`` is no longer there: capture purged it after the lookup.
+    ``source`` is no longer there (capture purged it after the lookup) or the folder is behind a link.
     """
+    directory = _captured_directory(data_dir)
+    if directory is None:
+        return False
     try:
         data = source.read_bytes()
     except FileNotFoundError:
         return False
-    path = _captured_path(data_dir, invoice_id)
+    path = directory / f"{invoice_id}.pdf"
     part = path.with_name(path.name + _PART_SUFFIX)
     part.unlink(missing_ok=True)
     _write_staged(part, data)
@@ -265,13 +270,17 @@ def keep_captured(data_dir: Path, invoice_id: int, source: Path) -> bool:
 
 def read_captured(data_dir: Path, invoice_id: int) -> bytes | None:
     """Return Gastos's copy of the receipt's PDF, or None when it has none (R-G61)."""
-    return _read_staged(_captured_path(data_dir, invoice_id))
+    directory = _captured_directory(data_dir)
+    return None if directory is None else _read_staged(directory / f"{invoice_id}.pdf")
 
 
 def sweep_captured(data_dir: Path, keep: Collection[int]) -> None:
-    """Delete every copy, finished or half written, whose invoice id is not in ``keep`` (R-G61)."""
-    directory = data_dir / CAPTURED_DIRECTORY
-    if not directory.is_dir():
+    """Delete every copy, finished or half written, whose invoice id is not in ``keep`` (R-G61).
+
+    Nothing is deleted in a folder behind a link.
+    """
+    directory = _captured_directory(data_dir)
+    if directory is None or not directory.is_dir():
         return
     for path in directory.iterdir():
         named = _CAPTURED_NAME.fullmatch(path.name)

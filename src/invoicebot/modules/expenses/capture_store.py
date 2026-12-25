@@ -51,16 +51,17 @@ _RELEASE = """
           WHERE o.ruc = c.ruc AND o.kind = c.kind AND o.doc = c.doc AND o.state IN ('opened', 'done'))
 """
 #: The oldest expense of a vendor that waits for its invoice, paid nothing or about the receipt's total.
+#: "Nothing" is no payment out in any currency; the total is compared with the payments of the receipt's.
 _AWAITING = """
     SELECT e.number
     FROM expenses_expenses e
     JOIN catalog_parties p ON p.id = e.party_id
     LEFT JOIN expenses_payments pay ON pay.expense_id = e.id AND pay.direction = 'out'
-        AND (%(currency)s::text IS NULL OR pay.currency = %(currency)s)
     WHERE p.ruc = %(ruc)s AND e.state <> 'cancelled' AND e.invoice_state = 'missing'
     GROUP BY e.id
-    HAVING COALESCE(SUM(pay.amount), 0) = 0
-        OR COALESCE(SUM(pay.amount), 0) BETWEEN %(total)s AND %(ceiling)s
+    HAVING COUNT(pay.id) = 0
+        OR SUM(pay.amount) FILTER (WHERE %(currency)s::text IS NULL OR pay.currency = %(currency)s)
+            BETWEEN %(total)s AND %(ceiling)s
     ORDER BY e.id
     LIMIT 1
 """
@@ -71,12 +72,13 @@ _ROWS_PAID = """
     WHERE r.state <> 'gone' AND (%(currency)s::text IS NULL OR m.currency = %(currency)s)
 """
 _CONCEPTS_PAID = "SELECT r.concept " + _ROWS_PAID + " AND m.paid BETWEEN %(total)s AND %(ceiling)s"
-#: The amounts and days are those ``capture_pick.fits`` takes for a bank line.
-_HAND_ROW = (
+#: The amounts and days are those ``capture_pick.fits`` takes for a bank line; an ITF, a fee and a
+#: transfer between own accounts are never a receipt's payment.
+_PAYMENT_ROW = (
     "SELECT r.* "
     + _ROWS_PAID
     + """
-      AND r.expense_id IS NULL
+      AND r.kind NOT IN ('itf', 'fee', 'transfer')
       AND ((m.paid = %(total)s AND abs(r.row_date - %(issued_on)s::date) <= %(days)s)
         OR (m.paid > %(total)s AND m.paid <= %(ceiling)s AND r.row_date = %(issued_on)s::date))
     ORDER BY r.row_date, r.id
@@ -211,8 +213,8 @@ async def awaiting_invoice(
 ) -> str | None:
     """Return the number of the vendor's oldest expense that may be waiting for this receipt (R-G57).
 
-    That is a standing expense with its invoice missing whose payments out add to nothing, or to between
-    ``total`` and ``ceiling``. Only payments in ``currency`` count; with None, those of any.
+    That is a standing expense with its invoice missing that has no payment out, in any currency, or
+    whose payments out in ``currency`` add to between ``total`` and ``ceiling``; with None, those of any.
     """
     cur = await conn.execute(
         _AWAITING, {"ruc": ruc, "currency": currency, "total": total, "ceiling": ceiling}
@@ -240,7 +242,8 @@ async def in_gastos(
 async def unwritten_lines(conn: Conn, accounts: Mapping[str, Account]) -> list[bank_api.OpenLine]:
     """Return the open lines of ``accounts`` whose money is not yet in the book (R-G58).
 
-    A line with an unlinked row of its account and amount within ``matching.MAX_DAYS`` is left out.
+    A line with an unlinked row of its account and amount within ``matching.MAX_DAYS`` is left out,
+    whatever the row's concept reads as.
     """
     linked = await bank_api.linked_rows(conn)
     rows: dict[tuple[str, int, int], list[matching.Row]] = {}
@@ -254,7 +257,7 @@ async def unwritten_lines(conn: Conn, accounts: Mapping[str, Account]) -> list[b
             rows[month] = (await reconcile.rows_of(conn, account, line.year, line.month, linked))[0]
         paid = line.line
         probe = matching.Line(paid.nn, paid.day, paid.description, paid.direction, paid.amount)
-        if not matching.offer(probe, rows[month], matching.MAX_DAYS):
+        if not matching.match([probe], rows[month]):
             unwritten.append(line)
     return unwritten
 
@@ -262,11 +265,12 @@ async def unwritten_lines(conn: Conn, accounts: Mapping[str, Account]) -> list[b
 async def book_payment(
     conn: Conn, currency: str | None, total: Decimal, ceiling: Decimal, issued_on: date
 ) -> BookRow | None:
-    """Return the oldest hand-written book row that already holds the receipt's payment, or None (R-G58).
+    """Return the oldest book row that could already hold the receipt's payment, or None (R-G61).
 
-    A row of no expense, not ``gone``, whose money out is ``total`` within ``matching.MAX_DAYS`` of
-    ``issued_on``, or above it up to ``ceiling`` on that day. Such a row is linked to its bank line, or
-    hides it from ``unwritten_lines``, so the receipt finds no payment.
+    A row not ``gone``, written by hand or of an expense, whose money out is ``total`` within
+    ``matching.MAX_DAYS`` of ``issued_on``, or above it up to ``ceiling`` on that day; never an ITF, a
+    fee or a transfer. Such a row is linked to its bank line, or hides it from ``unwritten_lines``, so
+    the receipt finds no payment.
     """
     values = {
         "currency": currency,
@@ -276,16 +280,19 @@ async def book_payment(
         "days": matching.MAX_DAYS,
     }
     async with conn.cursor(row_factory=class_row(BookRow)) as cur:
-        await cur.execute(_HAND_ROW, values)
+        await cur.execute(_PAYMENT_ROW, values)
         return await cur.fetchone()
 
 
 def _documents(concept: str) -> set[str]:
-    """Return the documents a book concept cites, each without its number's leading zeros."""
+    """Return the documents a book concept cites, each without its number's leading zeros.
+
+    A concept that is not ``(NN_name) -- documents``, as a mailbox row's ``(issuer) -- documents``, cites
+    what follows its first ``--``.
+    """
     parsed = names.parse_concept(concept)
-    if parsed is None or parsed.doc is None:
-        return set()
-    return {names.doc_key(doc) for doc in parsed.doc.split(",")}
+    cited = parsed.doc if parsed else names.cited_documents(concept.partition("--")[2])
+    return {names.doc_key(doc) for doc in cited.split(",")} if cited else set()
 
 
 def _captured(values: tuple[Any, ...]) -> Captured:

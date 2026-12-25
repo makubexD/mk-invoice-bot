@@ -314,11 +314,14 @@ async def test_awaiting_invoice_not_for_other_expenses(conn: Conn, expense: dict
 
 
 async def test_awaiting_invoice_counts_any_currency_when_unknown(conn: Conn) -> None:
-    """R-G57: with the receipt's currency unknown a dollar payment counts; with soles it does not."""
-    await _pay(conn, await _vendor_expense(conn, 9), "50.00", "USD")
+    """R-G57: with the receipt's currency unknown a dollar payment of the total counts.
 
-    assert await capture_store.awaiting_invoice(conn, RUC, None, TOTAL, CEILING) is None
-    assert await capture_store.awaiting_invoice(conn, RUC, "PEN", TOTAL, CEILING) == "G-2026-10-09"
+    With soles it does not, and the expense is not "paid nothing" either: it has a payment.
+    """
+    await _pay(conn, await _vendor_expense(conn, 9), "112.80", "USD")
+
+    assert await capture_store.awaiting_invoice(conn, RUC, None, TOTAL, CEILING) == "G-2026-10-09"
+    assert await capture_store.awaiting_invoice(conn, RUC, "PEN", TOTAL, CEILING) is None
 
 
 async def test_in_gastos_for_an_expense_with_the_number(conn: Conn) -> None:
@@ -348,8 +351,25 @@ async def test_in_gastos_not_for_a_cancelled_expense(conn: Conn) -> None:
         ({"concept": "(03_Resto) -- FF02-00002830", "amount": "115.80", "column": "in_pen"}, False),
         ({"concept": "(03_Resto) -- FF02-00002830", "amount": "115.80", "column": "out_usd"}, False),
         ({"concept": "(03_Resto) -- FF02-12830", "amount": "115.80"}, False),
+        ({"concept": "(20000000001) -- FF02-2830", "amount": "112.80"}, True),
+        ({"concept": "(20000000001) -- FF02-00002830, T001-55", "amount": "112.80"}, True),
+        ({"concept": "(20000000001) -- FF02-12830", "amount": "112.80"}, False),
+        ({"concept": "ALMUERZO", "amount": "112.80"}, False),
     ],
-    ids=["zeros", "tip mark", "second of two", "other amount", "gone", "money in", "dollars", "other number"],
+    ids=[
+        "zeros",
+        "tip mark",
+        "second of two",
+        "other amount",
+        "gone",
+        "money in",
+        "dollars",
+        "other number",
+        "mailbox row",
+        "mailbox row with a guide",
+        "mailbox row of another number",
+        "no document",
+    ],
 )
 async def test_in_gastos_for_a_book_row_that_cites_the_number(
     conn: Conn, row: dict[str, Any], found: bool
@@ -370,8 +390,8 @@ async def test_in_gastos_reads_either_column_when_the_currency_is_unknown(conn: 
 async def test_unwritten_lines_leave_out_money_already_in_the_book(conn: Conn) -> None:
     """R-G58: a line with an unlinked row of its account and amount within 3 days is left out.
 
-    A row 4 days away, of another account or linked to another line keeps the line; a line of an account
-    not asked for is not returned.
+    So is one whose row reads as a bank fee. A row 4 days away, of another account or linked to another
+    line keeps the line; a line of an account not asked for is not returned.
     """
     await _statement(conn, "BCP")
     await _statement(conn, "IBK")
@@ -379,9 +399,11 @@ async def test_unwritten_lines_leave_out_money_already_in_the_book(conn: Conn) -
     await _book_row(conn, date(2026, 10, 14), amount="200.00")
     await _book_row(conn, date(2026, 10, 10), amount="300.00", sheet_code="IBA")
     linked = await _book_row(conn, date(2026, 10, 10), amount="400.00")
+    await _book_row(conn, date(2026, 10, 10), amount="600.00", concept="MANTENIMIENTO DEL LOCAL")
     for nn, amount in enumerate(("100.00", "200.00", "300.00", "400.00"), start=1):
         await _bank_line(conn, "BCP", nn, amount)
     await _bank_line(conn, "BCP", 5, "400.00", book_row_id=linked)
+    await _bank_line(conn, "BCP", 6, "600.00")
     await _bank_line(conn, "IBK", 1, "500.00")
 
     lines = await capture_store.unwritten_lines(conn, {"BCP": SOLES})
@@ -393,29 +415,44 @@ async def test_unwritten_lines_leave_out_money_already_in_the_book(conn: Conn) -
     ("day", "row", "found"),
     [
         (date(2026, 10, 31), {}, True),
+        (date(2026, 11, 1), {}, True),
         (date(2026, 10, 29), {"amount": "115.80"}, True),
+        (date(2026, 10, 29), {"amount": "129.72"}, True),
         (date(2026, 11, 2), {}, False),
         (date(2026, 10, 30), {"amount": "115.80"}, False),
         (date(2026, 10, 29), {"amount": "130.00"}, False),
         (date(2026, 10, 29), {"state": "gone"}, False),
         (date(2026, 10, 29), {"column": "in_pen"}, False),
         (date(2026, 10, 29), {"column": "out_usd"}, False),
+        (date(2026, 10, 29), {"kind": "itf"}, False),
+        (date(2026, 10, 29), {"kind": "fee"}, False),
+        (date(2026, 10, 29), {"kind": "transfer"}, False),
+        (date(2026, 10, 29), {"kind": "movement"}, True),
     ],
     ids=[
         "exact 2 days",
+        "exact 3 days",
         "tip on the date",
+        "tip at the ceiling",
         "4 days",
         "tip a day later",
         "over",
         "gone",
         "money in",
         "dollars",
+        "itf",
+        "fee",
+        "transfer",
+        "movement",
     ],
 )
 async def test_book_payment_takes_what_a_bank_line_would(
     conn: Conn, day: date, row: dict[str, Any], found: bool
 ) -> None:
-    """R-G58: a hand row is the payment for the exact total within 3 days, or with a tip on the date."""
+    """R-G61: a row is the payment for the exact total within 3 days, or with a tip on the date.
+
+    Never an ITF, a fee or a transfer between own accounts.
+    """
     row_id = await _book_row(conn, day, **row)
 
     payment = await capture_store.book_payment(conn, "PEN", TOTAL, CEILING, ISSUED)
@@ -423,15 +460,18 @@ async def test_book_payment_takes_what_a_bank_line_would(
     assert (payment.id if payment else None) == (row_id if found else None)
 
 
-async def test_book_payment_not_a_row_of_an_expense(conn: Conn) -> None:
-    """R-G58: a row of an expense the bot knows is not a hand-written payment."""
-    await _book_row(conn, ISSUED, expense_id=await _vendor_expense(conn, 9))
+async def test_book_payment_also_a_row_of_an_expense(conn: Conn) -> None:
+    """R-G61: a row of an expense, as one registered with no invoice, could be the payment too."""
+    row_id = await _book_row(conn, ISSUED, expense_id=await _vendor_expense(conn, 9))
 
-    assert await capture_store.book_payment(conn, "PEN", TOTAL, CEILING, ISSUED) is None
+    payment = await capture_store.book_payment(conn, "PEN", TOTAL, CEILING, ISSUED)
+
+    assert payment is not None
+    assert payment.id == row_id
 
 
 async def test_book_payment_reads_either_column_when_the_currency_is_unknown(conn: Conn) -> None:
-    """R-G58: with the currency unknown a dollar row of the total is the payment."""
+    """R-G61: with the currency unknown a dollar row of the total is the payment."""
     row_id = await _book_row(conn, ISSUED, "out_usd")
 
     payment = await capture_store.book_payment(conn, None, TOTAL, CEILING, ISSUED)
@@ -441,7 +481,7 @@ async def test_book_payment_reads_either_column_when_the_currency_is_unknown(con
 
 
 async def test_book_payment_takes_the_older_of_two(conn: Conn) -> None:
-    """R-G58: of two rows that fit, the older one is the payment."""
+    """R-G61: of two rows that fit, the older one is the payment."""
     await _book_row(conn, date(2026, 10, 30))
     older = await _book_row(conn, date(2026, 10, 28))
 

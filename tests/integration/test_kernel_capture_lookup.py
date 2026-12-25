@@ -11,7 +11,9 @@ import pytest_asyncio
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
+from invoicebot.channels.base import Document
 from invoicebot.extract.fields import Field, Reading
+from invoicebot.kernel import capture_lookup
 from invoicebot.kernel.capture_lookup import (
     CapturedInvoice,
     CompanyQuery,
@@ -20,7 +22,7 @@ from invoicebot.kernel.capture_lookup import (
     delivered,
     existing,
 )
-from invoicebot.pipeline.chat_docs import keep_documents
+from invoicebot.pipeline.chat_docs import keep_documents, kept_documents
 from invoicebot.states import DELIVERING, DONE
 from invoicebot.store.invoices import create_invoice, save_reading, set_state
 
@@ -306,6 +308,26 @@ async def test_a_receipt_without_a_kept_pdf_has_no_path(conn: AsyncConnection[An
     found = await company_receipts(conn, CompanyQuery(_COMPANY, _RECEIVED_SINCE, tmp_path))
 
     assert [receipt.pdf_path for receipt in found] == [None, None]
+
+
+async def test_a_receipt_purged_during_the_lookup_has_no_path(
+    conn: AsyncConnection[Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G57: a kept folder that capture purges while it is listed gives no PDF, and the others theirs."""
+    purged = await _receipt(conn)
+    other = await _receipt(conn, numero="2831")
+    keep_documents(tmp_path, other, [("b.pdf", b"%PDF-b")])
+
+    def listed(data_dir: Path, invoice_id: int) -> list[Document]:
+        if invoice_id == purged:
+            raise FileNotFoundError(str(data_dir / "docs" / str(invoice_id)))
+        return kept_documents(data_dir, invoice_id)
+
+    monkeypatch.setattr(capture_lookup, "kept_documents", listed)
+
+    found = await company_receipts(conn, CompanyQuery(_COMPANY, _RECEIVED_SINCE, tmp_path))
+
+    assert [receipt.pdf_path is None for receipt in found] == [True, False]
 
 
 async def test_existing_leaves_out_a_deleted_invoice(conn: AsyncConnection[Any]) -> None:

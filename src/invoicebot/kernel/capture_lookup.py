@@ -122,7 +122,11 @@ def _doc(serie: str, numero: str) -> str:
 
 def _kept_pdf(data_dir: Path, invoice_id: int) -> Path | None:
     """Return the first PDF among the documents capture kept for the invoice, or None."""
-    kept = kept_documents(data_dir, invoice_id)
+    try:
+        kept = kept_documents(data_dir, invoice_id)
+    except FileNotFoundError:
+        # Capture purged the folder while it was being listed: the receipt has no PDF any more.
+        return None
     return next((Path(document.path) for document in kept if document.mime == _PDF_MIME), None)
 
 

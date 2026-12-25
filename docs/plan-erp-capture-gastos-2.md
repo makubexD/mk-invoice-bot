@@ -19,6 +19,11 @@ invoice PDF in the order folder, bank line linked. Nothing runs until step 8 wir
 - **`told`** holds the id of the last waiting text sent: GA-615, GA-616, GA-619, GA-623, GA-624, GA-625 or GA-627.
 - **Disk calls.** `drive.keep_captured`, `read_captured` and `sweep_captured` are synchronous: every call from a
   task or a screen goes through `asyncio.to_thread`.
+- **From phase 1's finish review.** `capture_store.book_payment` returns any standing row of money out that could be
+  the payment, of an expense too, never an ITF, a fee or a transfer (R-G61). Screens pass the person's own
+  `ctx.areas` to `catalog.vendor_by_ruc`, not `rights.OWNER_AREAS`. `invoices._certain` compares an expense's
+  payments with the invoice total exactly, so an invoice that arrives later for an expense paid with a tip is not
+  filed by itself (R-G20 as written): decide in this phase whether the tip of `expenses_tips` is taken off first.
 - **Which accounts, which months.** `capture_pick.codes_for(env.settings.accounts, row.currency)` gives the accounts
   that may have paid a receipt, everywhere. "The statements are in" is
   `capture_pick.covered(row.issued_on, codes, months_in)`, with `months_in` the union of `bank_api.matched_months`
@@ -301,6 +306,7 @@ Cases (R-G57, R-G61):
   is linked to it, so no line is open): GA-627 once over two runs, naming S/ 115.80, the date and the row's number
   on the sheet; no GA-615. The same with the row not yet linked (the line is hidden by it).
 - the months in, and a hand row of 50.00: GA-615.
+- the months in, and a row of 112.80 of another expense two days from the receipt: GA-627 naming it, no GA-615.
 
 Test: `uv run pytest -q tests/integration/test_expenses_capture_task.py`
 

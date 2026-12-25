@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
@@ -31,6 +32,8 @@ TOTAL = Decimal("112.80")
 LIMIT = 15
 CODE = "bcp-pen"
 WANTED = Wanted(TOTAL, ISSUED, frozenset({CODE}))
+#: Reading the whole of such a name took about 19 seconds; reading its start takes none.
+_HOSTILE_NAME_SECONDS = 2.0
 
 
 def _line(
@@ -207,6 +210,10 @@ def test_total_text(total: str, currency: str | None, text: str) -> None:
         ("RESTAURANTE EL BUEN SABOR S.A.C.", "Restaurante El Buen Sabor"),
         ("Bodega Ana E.I.R.L.", "Bodega Ana"),
         ("INVERSIONES (LIMA) SRL", "Inversiones"),
+        ("COMERCIAL ANDINA S.A.C", "Comercial Andina"),
+        ("Ferretera Sol S.R.L", "Ferretera Sol"),
+        ("BODEGA LUZ, SAC.", "Bodega Luz"),
+        ("Resto" + " " * 16_000 + "Sol SAC", "Resto Sol"),
         ("x" * 60, "x" * 40),
         ("LA CASA", "La Casa"),
         ("", None),
@@ -216,6 +223,21 @@ def test_total_text(total: str, currency: str | None, text: str) -> None:
 def test_proposed_name(legal_name: str, short_name: str | None) -> None:
     """R-G60: the proposed short name drops parentheses and the company form, and is not all capitals."""
     assert proposed_name(legal_name) == short_name
+
+
+def test_proposed_name_reads_only_the_start_of_a_long_name() -> None:
+    """R-G60: a legal name is read up to 200 characters, so a parenthesis closed after them stays open."""
+    assert proposed_name("Resto Sol (" + "x" * 300 + ")") is None
+
+
+@pytest.mark.parametrize("run", [",", " ,", "("])
+def test_proposed_name_of_a_hostile_name_takes_no_time(run: str) -> None:
+    """R-G60: 16,000 separators in a row, which an issuer's file may carry, do not hold the task up."""
+    started = time.perf_counter()
+
+    proposed_name("Resto Sol" + run * 16_000)
+
+    assert time.perf_counter() - started < _HOSTILE_NAME_SECONDS
 
 
 def test_codes_for() -> None:
