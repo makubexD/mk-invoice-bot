@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,7 @@ import pytest_asyncio
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
+from invoicebot import cli
 from invoicebot.fetchers.link_template import LinkFormat, LinkParam, LinkTemplate
 from invoicebot.github.learned_link_file import (
     FORMAT_VERSION,
@@ -21,12 +23,16 @@ from invoicebot.github.learned_link_file import (
     file_text,
 )
 from invoicebot.learned_links_load import NO_FILES, run_load
+from invoicebot.settings import Settings
 from invoicebot.store import learned_links
 from invoicebot.store.learned_links import APPROVED, REJECTED, WORKED, LearnedLinkRow
 
-pytestmark = pytest.mark.asyncio(loop_scope="session")
+#: The async tests share the session's loop, as the pool does; the command's tests run its own loop.
+session_loop = pytest.mark.asyncio(loop_scope="session")
 
 Pool = AsyncConnectionPool[AsyncConnection[Any]]
+
+EXAMPLE = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
 
 #: From tests/synthetic_rucs.txt; no real RUC may appear here.
 ISSUER = "20000000001"
@@ -126,6 +132,7 @@ def _counts(loaded: int = 0, already: int = 0, vetoed: int = 0, invalid: int = 0
     ]
 
 
+@session_loop
 async def test_files_are_loaded_into_an_empty_table(
     db_pool: Pool, test_database_url: str, tmp_path: Path
 ) -> None:
@@ -145,6 +152,7 @@ async def test_files_are_loaded_into_an_empty_table(
     assert vetoed == LearnedLinkRow(int(OTHER_ISSUER), None, REJECTED, 0, None, when)
 
 
+@session_loop
 async def test_second_run_of_a_folder_finds_every_row_there(
     db_pool: Pool, test_database_url: str, tmp_path: Path
 ) -> None:
@@ -160,6 +168,7 @@ async def test_second_run_of_a_folder_finds_every_row_there(
     assert await _kept(db_pool, ISSUER) == before
 
 
+@session_loop
 async def test_vetoed_row_with_a_leftover_template_is_as_its_veto_file(
     db_pool: Pool, test_database_url: str, tmp_path: Path
 ) -> None:
@@ -174,6 +183,7 @@ async def test_vetoed_row_with_a_leftover_template_is_as_its_veto_file(
     assert await _kept(db_pool, ISSUER) == before
 
 
+@session_loop
 async def test_row_with_another_template_is_kept_and_named(
     db_pool: Pool, test_database_url: str, tmp_path: Path
 ) -> None:
@@ -190,6 +200,7 @@ async def test_row_with_another_template_is_kept_and_named(
     assert (await _kept(db_pool, OTHER_ISSUER)).state == APPROVED
 
 
+@session_loop
 async def test_veto_file_is_applied_over_an_approved_row(
     db_pool: Pool, test_database_url: str, tmp_path: Path
 ) -> None:
@@ -206,6 +217,7 @@ async def test_veto_file_is_applied_over_an_approved_row(
     assert second == (0, _counts(already=1))
 
 
+@session_loop
 @pytest.mark.parametrize(("vetoed", "state"), [(True, REJECTED), (False, WORKED)])
 async def test_approved_file_changes_no_row_in_another_state(
     db_pool: Pool, test_database_url: str, tmp_path: Path, vetoed: bool, state: str
@@ -245,6 +257,7 @@ def _write_invalid_files(folder: Path, outside: Path) -> list[str]:
     ]
 
 
+@session_loop
 async def test_invalid_files_are_listed_and_the_good_one_is_loaded(
     db_pool: Pool, test_database_url: str, tmp_path: Path
 ) -> None:
@@ -265,6 +278,7 @@ async def test_invalid_files_are_listed_and_the_good_one_is_loaded(
     assert loaded == [int(ISSUER)]
 
 
+@session_loop
 @pytest.mark.parametrize("names", [(), ("notes.txt",)])
 async def test_folder_with_no_link_file_is_refused(
     test_database_url: str, tmp_path: Path, names: tuple[str, ...]
@@ -274,3 +288,52 @@ async def test_folder_with_no_link_file_is_refused(
         (tmp_path / name).write_text("not a learned link", encoding="utf-8")
 
     assert await _run(test_database_url, tmp_path) == (1, [NO_FILES])
+
+
+def _main(tmp_path: Path, folder: Path, database_url: str | None) -> tuple[int, list[str]]:
+    """Run ``learned-links-load`` on ``folder`` through the command line, with a copy of the config."""
+    config = tmp_path / "config.yaml"
+    shutil.copy(EXAMPLE, config)
+    shown: list[str] = []
+    settings = Settings(config_path=config, database_url=database_url)
+    code = cli.main(["learned-links-load", str(folder)], settings=settings, show=shown.append)
+    return code, shown
+
+
+@pytest.mark.usefixtures("db_pool")
+def test_command_loads_a_folder(test_database_url: str, tmp_path: Path) -> None:
+    """R-5.11, D255: ``learned-links-load <dir>`` loads the folder's file and ends in 0."""
+    folder = tmp_path / "learned_links"
+    folder.mkdir()
+    _write(folder, _approved(ISSUER))
+
+    code, shown = _main(tmp_path, folder, test_database_url)
+
+    assert (code, shown) == (0, _counts(loaded=1))
+
+
+@pytest.mark.usefixtures("db_pool")
+def test_command_ends_in_1_for_an_invalid_file(test_database_url: str, tmp_path: Path) -> None:
+    """R-5.11, D255: the command's exit code is 1 when a file breaks a rule."""
+    folder = tmp_path / "learned_links"
+    folder.mkdir()
+    (folder / f"{ISSUER}.json").write_text("{not json", encoding="utf-8")
+
+    code, shown = _main(tmp_path, folder, test_database_url)
+
+    assert (code, shown) == (1, [*_counts(invalid=1), f"  '{ISSUER}.json'"])
+
+
+@pytest.mark.parametrize("has_database", [True, False])
+def test_command_refuses_a_missing_folder_or_database(
+    test_database_url: str, tmp_path: Path, has_database: bool
+) -> None:
+    """R-5.11, D255: without a folder, or without ``DATABASE_URL``, the command exits 2 and loads nothing."""
+    folder = tmp_path / "learned_links"
+    if not has_database:
+        folder.mkdir()
+
+    with pytest.raises(SystemExit) as exited:
+        _main(tmp_path, folder, test_database_url if has_database else None)
+
+    assert exited.value.code == 2
