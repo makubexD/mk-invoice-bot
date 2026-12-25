@@ -1,4 +1,4 @@
-"""R-G8, R-G11, R-G25: opening an expense takes the month's next number under a lock, with its rows."""
+"""R-G8, R-G11, R-G25, R-G59: opening an expense takes the month's next number under a lock, with its rows."""
 
 import asyncio
 from collections.abc import AsyncIterator
@@ -13,7 +13,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from integration.catalog_db import clear_catalog
 from integration.expenses_db import add_party, category_id, clear_expenses
-from invoicebot.modules.expenses import expenses
+from invoicebot.modules.expenses import expenses, queries
 from invoicebot.modules.expenses.records import Expense, NewExpense, NewPayment
 from invoicebot.modules.expenses.settings import Account
 
@@ -67,9 +67,32 @@ async def _vendor(conn: Conn) -> int:
 
 
 def _payment(
-    *, amount: str = "1200.00", currency: str = "PEN", ext: str | None = "jpg", account: Account = ACCOUNT
+    *,
+    amount: str = "1200.00",
+    currency: str = "PEN",
+    ext: str | None = "jpg",
+    account: Account = ACCOUNT,
+    tip: str | None = None,
 ) -> NewPayment:
-    return NewPayment(Decimal(amount), currency, date(2026, 11, 14), account, ext)
+    paid_tip = None if tip is None else Decimal(tip)
+    return NewPayment(Decimal(amount), currency, date(2026, 11, 14), account, ext, tip=paid_tip)
+
+
+async def _tips_read(conn: Conn, expense: Expense) -> list[Decimal | None]:
+    """Return the tip as each read of the expense gives it: by id, by number and through a list query."""
+    by_id = await expenses.get(conn, expense.id)
+    by_number = await expenses.by_number(conn, expense.year, expense.month, expense.nn)
+    (listed,) = await queries._expenses(conn, "e.id = %s", (expense.id,), "e.id")
+    assert by_id is not None
+    assert by_number is not None
+    return [by_id.tip, by_number.tip, listed.tip]
+
+
+async def _tip_rows(conn: Conn) -> int:
+    cur = await conn.execute("SELECT count(*) FROM expenses_tips")
+    row = await cur.fetchone()
+    assert row is not None
+    return int(row[0])
 
 
 async def _open(conn: Conn, **kwargs: Any) -> Expense:
@@ -178,3 +201,24 @@ async def test_by_number_finds_the_expense(conn: Conn) -> None:
     found = await expenses.by_number(conn, 2026, 11, 15)
     assert found == opened
     assert await expenses.get(conn, opened.id) == opened
+
+
+async def test_open_with_a_tipped_payment_keeps_the_tip_and_marks_the_row(conn: Conn) -> None:
+    """R-G59: the tip of the opening payment is on the expense in every read and ends the row's concept."""
+    expense = await _open(conn, payment=_payment(amount="115.80", tip="3.00"))
+    assert expense.tip == Decimal("3.00")
+    assert await _tips_read(conn, expense) == [Decimal("3.00")] * 3
+    (row,) = await expenses.book_rows(conn, expense.id)
+    assert row.out_pen == Decimal("115.80")
+    assert row.concept == "(01_Grifo Sur) -- FACTURA PENDIENTE [+3 DE PROPINA]"
+
+
+@pytest.mark.parametrize("paid", [True, False])
+async def test_open_without_a_tip_writes_no_tip(conn: Conn, paid: bool) -> None:
+    """R-G59: a payment with no tip, and no payment, leave no tip and the concept as before."""
+    expense = await _open(conn, payment=_payment() if paid else None)
+    assert expense.tip is None
+    assert await _tips_read(conn, expense) == [None] * 3
+    assert await _tip_rows(conn) == 0
+    concepts = [row.concept for row in await expenses.book_rows(conn, expense.id)]
+    assert concepts == (["(01_Grifo Sur) -- FACTURA PENDIENTE"] if paid else [])
