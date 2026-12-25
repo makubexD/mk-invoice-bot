@@ -138,6 +138,9 @@ podman exec "$APP" invoicebot invoice forget <id> --drive --purge --yes # delete
 - **`--purge`** removes its host files (`tmp/<id>/`, `mail/<id>/`, `mail/<id>.eml`, `docs/<id>/`, `captchas/<id>/`, its photos) and
   deletes its database rows. `--purge` is refused (exit 2) for an invoice that is part of a payment; release its key
   without `--purge`.
+- **An early Sheet row** (flow A, filed before the PDF arrived, D251) is not removed by `--purge`. The report ends
+  with a `sheet:` line naming its Clave and flow: delete the row and its Drive files by hand. If a resend now holds
+  that Clave, the line says so instead; check before removing anything.
 - The drive goes first, then the files, then the database. A drive failure stops before anything else changes, and
   a rerun is safe.
 - With `--drive --purge`, the month's next filing reuses the freed sequence number (D88); with `--drive` alone it
