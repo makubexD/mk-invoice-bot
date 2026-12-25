@@ -1,4 +1,4 @@
-"""Open the expense of one ready captured receipt, file its PDF and tell the person (R-G57 to R-G62).
+"""Open the expense of one ready captured receipt, file its PDF and tell the person (R-G57 to R-G65).
 
 The work is three transactions, so a failure between them is finished by the next call and never makes
 a second expense, book row or message: the opening (expense, payment, book row and, unless it was paid
@@ -127,20 +127,34 @@ def accounts_of(env: ExpensesEnv) -> dict[str, Account]:
     return {account.code: account for account in env.settings.accounts}
 
 
-def pick_of(
+def candidates_of(
     env: ExpensesEnv,
     row: Captured,
     unwritten: Sequence[bank_api.OpenLine],
     held: Collection[bank_api.LineKey],
-) -> capture_pick.Pick | None:
-    """Return the line of ``unwritten`` to propose as the payment of ``row``, or None (R-G58).
+) -> list[capture_pick.Pick]:
+    """Return the lines of ``unwritten`` that may be proposed as the payment of ``row`` (R-G58, R-G64).
 
-    It is the only one that pays it among those no receipt holds (``held``), with no open question and
+    Those that pay it among the lines no receipt holds (``held``), with no open question and not
+    refused by the receipt.
+    """
+    usable = [line for line in unwritten if _usable(line, held, row.refused)]
+    return capture_pick.candidates(wanted_of(env, row), usable, env.settings.tip_limit_percent)
+
+
+def hand_lines_of(
+    env: ExpensesEnv,
+    row: Captured,
+    unwritten: Sequence[bank_api.OpenLine],
+    held: Collection[bank_api.LineKey],
+) -> list[bank_api.OpenLine]:
+    """Return the lines of ``unwritten`` a person may name as the payment of ``row`` (R-G65).
+
+    The nearest amount first, among the lines no receipt holds (``held``), with no open question and
     not refused by the receipt.
     """
     usable = [line for line in unwritten if _usable(line, held, row.refused)]
-    found = capture_pick.candidates(wanted_of(env, row), usable, env.settings.tip_limit_percent)
-    return found[0] if len(found) == 1 else None
+    return capture_pick.hand_order(usable, wanted_of(env, row))
 
 
 def payment_in_question(
@@ -153,10 +167,8 @@ def payment_in_question(
 
     A line the receipt refused does not count: it is never proposed for it again, whoever answers.
     """
-    wanted = wanted_of(env, row)
     return any(
-        capture_pick.fits(line, wanted, env.settings.tip_limit_percent) is not None
-        and reconcile.line_key(*capture_pick.key_of(line)) not in row.refused
+        _could_pay(env, row, line)
         and (capture_pick.key_of(line) in held or capture_pick.under_question(line))
         for line in unwritten
     )
@@ -165,13 +177,17 @@ def payment_in_question(
 async def line_could_pay(env: ExpensesEnv, conn: Conn, row: Captured) -> bool:
     """Say whether a bank line could pay ``row``: meanwhile no cash expense is opened for it (R-G62).
 
-    True when one line can be proposed for it (``pick_of``), or a line that fits it is in a question
-    (``payment_in_question``): the receipt is not told there is no payment. False with several fitting
-    lines and none in a question: nobody is asked about them, so the cash button stands.
+    True when a line not yet in the book fits it and the receipt did not refuse it, whoever holds the
+    line or asks about it: the receipt is proposed it, or shown it in a list, or may still get it.
     """
     unwritten = await capture_store.unwritten_lines(conn, accounts_of(env))
-    held = await capture_store.held_lines(conn)
-    return pick_of(env, row, unwritten, held) is not None or payment_in_question(env, row, unwritten, held)
+    return any(_could_pay(env, row, line) for line in unwritten)
+
+
+def _could_pay(env: ExpensesEnv, row: Captured, line: bank_api.OpenLine) -> bool:
+    """Say whether ``line`` fits ``row`` and the receipt did not refuse it."""
+    fits = capture_pick.fits(line, wanted_of(env, row), env.settings.tip_limit_percent) is not None
+    return fits and reconcile.line_key(*capture_pick.key_of(line)) not in row.refused
 
 
 def _usable(line: bank_api.OpenLine, held: Collection[bank_api.LineKey], refused: Collection[str]) -> bool:
@@ -271,17 +287,30 @@ async def _payment(env: ExpensesEnv, conn: Conn, row: Captured) -> _Payment | No
 
 
 async def _paid_by_line(env: ExpensesEnv, conn: Conn, row: Captured, key: bank_api.LineKey) -> _Paid | None:
-    """Return the money of the bank line ``key``, or None when it is no longer free or no longer fits."""
-    wanted = wanted_of(env, row)
+    """Return the money of the bank line ``key``, or None when it is no longer free or no longer fits.
+
+    A line a person named by hand need not fit: it pays with its own amount on its own day (R-G65).
+    """
     accounts = accounts_of(env)
     for line in await capture_store.unwritten_lines(conn, accounts):
         if capture_pick.key_of(line) != key or capture_pick.under_question(line):
             continue
-        tip = capture_pick.fits(line, wanted, env.settings.tip_limit_percent)
+        tip = _tip_of(env, row, line)
         if tip is None:
             return None
         return _Paid(line.line.amount, line.line.day, accounts[line.code], tip)
     return None
+
+
+def _tip_of(env: ExpensesEnv, row: Captured, line: bank_api.OpenLine) -> Decimal | None:
+    """Return the tip with which ``line`` pays ``row``, or None when it may not be its payment.
+
+    A line named by hand has no tip, whatever its amount: nobody said the difference is one (R-G65).
+    """
+    wanted = wanted_of(env, row)
+    if row.by_hand:
+        return Decimal(0) if capture_pick.by_hand(line, wanted) else None
+    return capture_pick.fits(line, wanted, env.settings.tip_limit_percent)
 
 
 def _paid_in_cash(env: ExpensesEnv, row: Captured) -> _Paid | None:

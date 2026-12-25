@@ -423,11 +423,11 @@ async def _propose(
     taken: Collection[bank_api.LineKey],
 ) -> _Proposal | None:
     """Return the only free line of ``unwritten`` that pays ``row``, with what it was picked among."""
-    pick = capture_open.pick_of(env, row, unwritten, taken)
-    if pick is None:
+    found = capture_open.candidates_of(env, row, unwritten, taken)
+    if len(found) != 1:
         return None
     others = [other for other in await capture_store.open_rows(conn) if other.invoice_id != row.invoice_id]
-    return _Proposal(row, capture_open.wanted_of(env, row), pick, unwritten, others)
+    return _Proposal(row, capture_open.wanted_of(env, row), found[0], unwritten, others)
 
 
 async def _category_to_open_alone(env: ExpensesEnv, conn: Conn, proposal: _Proposal) -> int | None:

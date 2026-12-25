@@ -557,7 +557,7 @@ async def test_fue_en_efectivo_opens_a_known_vendors_expense_paid_in_cash(
     opened = await company.chat.press(_button(told, "Fue en efectivo"))
 
     assert _rules(told) == ["GA-615"]
-    assert [button.title for button in told[0].buttons] == ["Fue en efectivo"]
+    assert [button.title for button in told[0].buttons][-1:] == ["Fue en efectivo"]
     assert set(_rules(opened)) == {"GA-617"}
     assert CASH_PAID in opened.texts_with("GA-617")[0]
     [_, expense] = await company.expenses()
@@ -579,7 +579,7 @@ async def test_efectivo_en_dolares_opens_the_expense_in_dollars(db_pool: Pool, t
 
     opened = await company.chat.press(_button(told, DOLLARS))
 
-    assert [button.title for button in told[0].buttons] == [SOLES, DOLLARS]
+    assert [button.title for button in told[0].buttons][-2:] == [SOLES, DOLLARS]
     assert set(_rules(opened)) == {"GA-617"}
     [_, expense] = await company.expenses()
     [payment] = await company.payments(expense)
@@ -761,23 +761,23 @@ async def test_a_receipt_behind_another_question_with_its_line_in_cannot_be_said
     assert await company.rows("SELECT id FROM expenses_book_rows") == []
 
 
-async def test_two_lines_that_fit_leave_the_cash_button_standing(db_pool: Pool, tmp_path: Path) -> None:
-    """R-G61, R-G62: no line is proposed out of two, so GA-615 is told and its tap opens in cash."""
+async def test_two_lines_that_fit_make_the_cash_button_an_old_one(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G62, R-G64: told GA-623, then the statements come with two lines that fit: one of them may be
+    its payment, so the cash button is an old one and nothing opens."""
     company = _Company(db_pool, tmp_path)
-    await company.vendor()
+    invoice_id, told = await _waiting(company, statements=False, currency="PEN")
     line = Line(ISSUED, "COMPRA POS RESTAURANTE", "out", TOTAL)
     await company.statement(10, line, line)
     await company.statement(11)
-    invoice_id, told = await _waiting(company, statements=False, currency="PEN")
+    before = await company.captured(invoice_id)
 
-    opened = await company.chat.press(_button(told, "Fue en efectivo"))
+    replies = await company.chat.press(_button(told, "Fue en efectivo"))
 
-    assert _rules(told) == ["GA-615"]
-    assert set(_rules(opened)) == {"GA-617"}
-    [_, expense] = await company.expenses()
-    [payment] = await company.payments(expense)
-    assert (payment.account_code, payment.amount) == (CASH_CODE, TOTAL)
-    assert (await company.captured(invoice_id)).state == "done"
+    assert _rules(told) == ["GA-623"]
+    assert _rules(replies) == HOME
+    assert await company.captured(invoice_id) == before
+    assert await company.expenses() == []
+    assert await company.rows("SELECT id FROM expenses_book_rows") == []
 
 
 async def test_a_refused_line_asked_about_elsewhere_leaves_the_cash_button_standing(
