@@ -101,7 +101,7 @@ not (D254 leaves an approved link alone there): delete that row and run the comm
 - A link with an explicit `:443` in its base is followed (`qr_url.py`) and not filed.
 - GitHub's answer 4xx other than 401 and 403 (422, 429) marks the outbox row `dead`: that change is not filed, and
   nothing sends it again before the link's next change. For a veto there is none: file it by hand as above. There
-  is no resend command (open question in step 1).
+  is no resend command (the owner's answer, 2026-12-24).
 - Learned link issues share the daily write budget (20) with the gap issues and can delay them by a day.
 - `changed_at` is the start of the row's transaction, not the write. Two changes of one issuer whose transactions
   overlap can carry it in the other order; the later one is then closed as `stale` and the file waits for the next
@@ -140,9 +140,10 @@ Files: `specs/05-open-questions.md`, `specs/02-requirements.md`, `specs/03-desig
   keeps "Issues only", which links are filed and why, the verdicts, the automatic merge and why it is acceptable,
   the veto is permanent in the files too). Say that a first file merging by itself inherits D254's open question on
   two crafted receipts. Delete the open bullet "the owner also wants a learned link as a repo file". In D254's row
-  add that the link is also kept as a file (D255). Under "Open (2026-12-24)" add, each with its default: file a link
-  with one proof too (no: its kept values can hold a receipt's token); merge a format-only change by itself (no); a
-  command that files the rows approved before D255 and sends a lost one again (no).
+  add that the link is also kept as a file (D255). In D255's row record the owner's three answers of 2026-12-24,
+  each the plan's default, as decided and not as open: a link with one proof is not filed (its kept values can hold
+  a receipt's token); a format-only change does not merge by itself, it waits as `needs-owner`; there is no command
+  that files the rows approved before D255 or sends a lost one again.
 - `02-requirements.md`, after R-5.10: **R-5.11 (S)** WHEN a learned link is approved, an approved link's template
   changes, or the owner vetoes an issuer's links, THE SYSTEM SHALL queue, in the same transaction, an issue in the
   ops repo holding the link's file (format, RUC, state, proofs, last receipt, time of the change, template), unless
