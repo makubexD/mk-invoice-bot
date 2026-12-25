@@ -155,12 +155,12 @@ async def _release_lost_question(env: ExpensesEnv, task: TaskContext, conn: Conn
 
     The person is dropped too: one who lost the area would be the only one asked, for ever.
     """
-    if await _line_still_free(env, conn, row) and await _may_answer(task, conn, row.person):
+    if await line_still_free(env, conn, row) and await _may_answer(task, conn, row.person):
         return
     await capture_store.save(conn, replace(row, state="waiting", line=None, person=None))
 
 
-async def _line_still_free(env: ExpensesEnv, conn: Conn, row: Captured) -> bool:
+async def line_still_free(env: ExpensesEnv, conn: Conn, row: Captured) -> bool:
     """Say whether the line ``row`` holds is still unwritten, fits it and has no question of its own."""
     wanted = _wanted(env, row)
     for line in await capture_store.unwritten_lines(conn, _accounts(env)):
