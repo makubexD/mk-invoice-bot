@@ -96,11 +96,15 @@ def _chat(
     return chat
 
 
-async def _expense(pool: Pool, *, creator: str = OWNER, paid: bool = False) -> Expense:
+async def _expense(
+    pool: Pool, *, creator: str = OWNER, paid: bool = False, tip: Decimal | None = None
+) -> Expense:
+    """Open an expense; with a ``tip`` it is paid, and the tip is part of that payment."""
+    payment = replace(PAID, tip=tip) if paid or tip is not None else None
     async with pool.connection() as conn:
         party = await add_party(conn, "Grifo Sur")
         category = await category_id(conn, "Combustible")
-        new = NewExpense(2026, 11, (), party, "Grifo Sur", category, True, PAID if paid else None)
+        new = NewExpense(2026, 11, (), party, "Grifo Sur", category, True, payment)
         return await expenses.open_expense(conn, new, actor=creator, now=OPENED)
 
 
@@ -401,6 +405,43 @@ async def test_marking_no_invoice_rewrites_the_row_and_leaves_pending(
         assert [row.concept for row in await expenses.book_rows(conn, expense.id)] == [
             "(01_Grifo Sur) -- SIN FACTURA"
         ]
+
+
+async def _row_concepts(pool: Pool, expense: Expense) -> list[str]:
+    async with pool.connection() as conn:
+        return [row.concept for row in await expenses.book_rows(conn, expense.id)]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_invoice_filed_on_a_tipped_expense_keeps_the_tip_mark(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G59: GA-014 shows the concept ending with the tip mark, and so does the book row."""
+    expense = await _expense(db_pool, tip=Decimal("3.00"))
+    chat = _chat(db_pool, tmp_path, channel)
+    await _choose_kind(chat, expense, "invoice")
+    await _pdf(chat, "F001-123.pdf")
+
+    done = await chat.send("1197")
+
+    assert done[0].rule_id == "GA-014"
+    assert done[0].text.endswith("(01_Grifo Sur) -- F001-123 [+3 DE PROPINA]")
+    assert await _row_concepts(db_pool, expense) == ["(01_Grifo Sur) -- F001-123 [+3 DE PROPINA]"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_no_invoice_on_a_tipped_expense_keeps_the_tip_mark(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G59: GA-024 shows ``SIN FACTURA`` followed by the tip mark, and so does the book row."""
+    expense = await _expense(db_pool, tip=Decimal("3.00"))
+    chat = _chat(db_pool, tmp_path, channel)
+
+    done = await chat.press(f"gas_noinv_{expense.id}")
+
+    assert done[0].rule_id == "GA-024"
+    assert done[0].text.endswith("(01_Grifo Sur) -- SIN FACTURA [+3 DE PROPINA]")
+    assert await _row_concepts(db_pool, expense) == ["(01_Grifo Sur) -- SIN FACTURA [+3 DE PROPINA]"]
 
 
 async def test_no_invoice_losing_to_a_filed_invoice_shows_the_card(

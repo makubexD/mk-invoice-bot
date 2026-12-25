@@ -297,7 +297,7 @@ async def _file_invoice(ctx: ModuleContext, seams: Seams, state: State) -> None:
         await _file_invoice(ctx, seams, state)  # looked at again: the card, or the number asked again
         return
     await _rewrite_after(ctx, seams, expense)
-    concept = names.concept(expense.folder_name, "filed", state["doc"])
+    concept = names.concept(expense.folder_name, "filed", state["doc"], expense.tip)
     await _confirm(ctx, expense, "GA-014", doc=state["doc"], concept=concept)
 
 
@@ -327,7 +327,7 @@ async def _no_invoice(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, ar
         await show_card(ctx, expense.id, expense.number)
         return
     await _rewrite_after(ctx, seams, expense)
-    concept = names.concept(expense.folder_name, "not_applicable", None)
+    concept = names.concept(expense.folder_name, "not_applicable", None, expense.tip)
     await _confirm(ctx, expense, "GA-024", concept=concept)
 
 

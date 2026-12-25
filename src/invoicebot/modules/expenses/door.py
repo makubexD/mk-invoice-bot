@@ -117,7 +117,7 @@ async def shown(conn: Conn, expense_id: int, payment: Payment | None = None) -> 
         expense.number,
         expense.folder_name,
         next((d.file_name for d in documents if d.id == proof_id), None),
-        names.concept(expense.folder_name, expense.invoice_state, expense.invoice_doc),
+        names.concept(expense.folder_name, expense.invoice_state, expense.invoice_doc, expense.tip),
         1 + sum(name.startswith(names.PROOF_PREFIXES["out"]) for name in proofs),
         expense.state == "cancelled",
         expense_id,
