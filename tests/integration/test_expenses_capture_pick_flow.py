@@ -10,6 +10,7 @@ does not fit is confirmed with "Registrar" (GA-642). The company, its chat and i
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -23,13 +24,18 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
     OWNER,
     clean_catalog_chat,
 )
+from integration.expenses_fakes import SETTINGS
 from integration.test_expenses_after import Pool
 from integration.test_expenses_capture_flow import (  # noqa: F401  _clean is autouse once imported
     ACCOUNT,
+    BOOK,
+    DOC,
     DOLLARS,
     HOME,
     ISSUED,
+    MONTH,
     PAID,
+    PDF,
     RUC,
     SOLES,
     TOTAL,
@@ -42,9 +48,14 @@ from integration.test_expenses_capture_flow import (  # noqa: F401  _clean is au
     _waiting,
 )
 from invoicebot.channels.base import OutboundMessage
+from invoicebot.kernel.config import ErpConfig
+from invoicebot.modules import AVAILABLE
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.bank.lines import Line
-from invoicebot.modules.expenses import capture_pick
+from invoicebot.modules.expenses import capture_pick, month_check
+from invoicebot.modules.expenses.records import Expense
+from invoicebot.pdfunlock.unlock import HelperUnlocker
+from invoicebot.queue.worker import HEAVY
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -64,6 +75,20 @@ OVER_AT, UNDER_AT, LATE_AT = "BA-PEN:2026-10:1", "BA-PEN:2026-10:2", "BA-PEN:202
 #: The days "Elegir el pago" reaches: 31 before and after the receipt's date.
 REACH = "entre el 28/09/2026 y el 29/11/2026"
 DOLLAR_ACCOUNT = {"code": "BA-USD", "name": "Banco A", "currency": "USD", "sheet_code": "BU"}
+#: A purchase 20% above the receipt's total, more than a tip is proposed for, and that difference.
+GENEROUS = Line(ISSUED, "COMPRA POS RESTAURANTE", "out", Decimal("135.36"))
+BIG_TIP = Decimal("22.56")
+LINKS = "SELECT nn, book_row_id FROM bank_lines ORDER BY year, month, nn"
+#: The account as the bank module's own settings hold it, and the text id of its unknown-line question.
+BANK_ACCOUNT = {
+    **ACCOUNT,
+    "last4": "1234",
+    "bank_folder": "Banco A",
+    "currency_folder": "Soles",
+    "format": "range",
+    "first_month": "2026-09",
+}
+UNKNOWN_LINE = "GA-037"
 
 
 def _line(amount: Decimal = TOTAL) -> Line:
@@ -698,3 +723,159 @@ async def test_a_line_linked_while_the_category_is_asked_is_lost(db_pool: Pool, 
     row = await company.captured(invoice_id)
     assert (row.state, row.line, row.told) == ("waiting", None, "GA-625")
     assert await company.expenses() == []
+
+
+# --- The worked examples, end to end ---
+
+
+def _filed_pdf(company: _Company, expense: Expense, month: str = MONTH) -> dict[str, bytes]:
+    """Return the files in the expense's folder of ``month``."""
+    return company.folders.files_in(company.folders.mkdir(f"{month}/{expense.folder_name}"))
+
+
+async def _overpaid(company: _Company) -> tuple[str, ...]:
+    """Return the expenses October's check names as paid above their invoice."""
+    erp = ErpConfig(enabled=("expenses",), modules={"expenses": SETTINGS})
+    async with company.pool.connection() as conn:
+        found = await month_check.run(conn, erp, "root", company.folders.children, 2026, 10)
+    return found.overpaid
+
+
+def _with_bank(company: _Company) -> _Company:
+    """Turn the bank module on for ``company``, as it is on the host.
+
+    The sync then matches the statements and asks what their unknown lines are (R-G45).
+    """
+    unlocker = HelperUnlocker(read_password=lambda _name: "synthetic", slot=HEAVY)
+    company.deps = replace(company.deps, pdf_unlocker=unlocker)
+    company.chat = company.chat_of(OWNER)
+    company.chat.add_module("bank", AVAILABLE["bank"])
+    company.chat.erp_modules["bank"] = {"statements_folder_id": "root", "accounts": [BANK_ACCOUNT]}
+    return company
+
+
+async def test_two_equal_payments_on_one_day_from_the_list_to_the_expense(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G64, R-G45: two lines of the total on the receipt's date: GA-636 with two rows, and a sync
+    meanwhile asks about neither line. One tap: the expense of October with its PDF, that line linked,
+    GA-617; the next sync asks what the other line is."""
+    company = _with_bank(_Company(db_pool, tmp_path))
+    await company.vendor()
+    invoice_id, told = await _listed(company)
+    meanwhile = await company.task("sync")
+
+    opened = await company.chat.press(_row(told, 1))
+    after = await company.task("sync")
+
+    assert _rules(told) == ["GA-636"]
+    assert _titles(told) == ["29/10 S/ 112.80", "29/10 S/ 112.80 2", NONE]
+    assert meanwhile == []
+    assert set(_rules(opened)) == {"GA-617"}
+    [_, expense] = await company.expenses()
+    assert expense.number.startswith("G-2026-10-")
+    assert (expense.invoice_state, expense.invoice_doc) == ("filed", DOC)
+    assert _filed_pdf(company, expense) == {f"Factura_{DOC}.pdf": PDF}
+    [row] = await company.book_rows()
+    assert (row.row_date, row.out_pen, row.state) == (ISSUED, TOTAL, "present")
+    assert await company.rows(LINKS) == [(1, row.id), (2, None)]
+    assert (await company.captured(invoice_id)).state == "done"
+    assert [(message.rule_id, message.profile_id) for message in after] == [(UNKNOWN_LINE, OWNER)]
+    assert 'salida S/ 112.80\n"COMPRA POS RESTAURANTE"\n¿Qué es?' in after[0].text
+    assert await company.rows("SELECT nn FROM bank_lines WHERE asked_at IS NOT NULL") == [(2,)]
+
+
+async def test_two_receipts_and_two_equal_payments_take_one_line_each(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G64: two facturas of the same total and day, two lines: both are told GA-636. A tap on the first
+    row for the first opens it; the next run asks GA-612 about the second and the line left, so its
+    list's first row is an old button; "Registrar" opens it, and each line has its own book row."""
+    company = _Company(db_pool, tmp_path)
+    await company.vendor()
+    await company.statement(10, _line(), _line())
+    await company.statement(11)
+    await company.task("capture")
+    first, second = await company.receipt("2830"), await company.receipt("2831")
+    told = await company.task("capture")
+    lists = {invoice_id: [message] for invoice_id, message in zip((first, second), told, strict=True)}
+
+    opened = await company.chat.press(_row(lists[first], 1))
+    asked = await company.task("capture")
+    old = await company.chat.press(_row(lists[second], 1))
+    registered = await company.chat.press(_button(asked, REGISTER))
+
+    assert _rules(told) == ["GA-636", "GA-636"]
+    assert [[button.id for button in message.buttons[:2]] for message in told] == [
+        [_line_row(invoice_id, FIRST), _line_row(invoice_id, SECOND)] for invoice_id in (first, second)
+    ]
+    assert set(_rules(opened)) == {"GA-617"}
+    assert (_rules(asked), asked[0].profile_id) == (["GA-612"], OWNER)
+    assert "la factura FF02-2831" in asked[0].text
+    assert BANK_PAID in asked[0].text
+    assert _rules(old) == HOME
+    assert set(_rules(registered)) == {"GA-617"}
+    [_, one, other] = await company.expenses()
+    assert (one.invoice_doc, other.invoice_doc) == (DOC, "FF02-2831")
+    [one_row, other_row] = await company.book_rows()
+    assert await company.rows(LINKS) == [(1, one_row.id), (2, other_row.id)]
+    captured = [await company.captured(invoice_id) for invoice_id in (first, second)]
+    assert [(row.state, row.line) for row in captured] == [
+        ("done", ("BA-PEN", 2026, 10, 1)),
+        ("done", SECOND_KEY),
+    ]
+
+
+async def test_a_payment_of_another_day_from_the_no_payment_text_to_the_expense(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G65: GA-615, "Elegir el pago", the line of the total 20 days later, "Registrar": the expense of
+    November with its PDF and its row on the sheet, that line linked, and GA-617."""
+    company = _Company(db_pool, tmp_path)
+    await company.vendor()
+    invoice_id, told = await _no_payment(company, november=[LATE])
+
+    listed = await company.chat.press(_button(told, CHOOSE))
+    confirm = await company.chat.press(_button(listed, "18/11 S/ 112.80"))
+    opened = await company.chat.press(_button(confirm, REGISTER))
+
+    assert (_rules(told), _rules(listed), _rules(confirm)) == (["GA-615"], ["GA-640"], ["GA-642"])
+    assert set(_rules(opened)) == {"GA-617"}
+    [_, expense] = await company.expenses()
+    assert expense.number == "G-2026-11-01"
+    assert _filed_pdf(company, expense, "root/2026/11/Compras - Pagos") == {f"Factura_{DOC}.pdf": PDF}
+    [row] = await company.book_rows()
+    concept = f"({expense.folder_name}) -- {DOC}"
+    assert (row.row_date, row.out_pen, row.concept, row.state) == (LATE.day, TOTAL, concept, "present")
+    assert row.sheet_row is not None
+    assert company.sheet.grid[BOOK][row.sheet_row][:3] == ["BA S/", "18/11/2026", concept]
+    assert await company.rows(LINKS) == [(1, row.id)]
+    assert (await company.captured(invoice_id)).state == "done"
+
+
+async def test_a_bigger_tip_is_written_with_es_propina(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G65, R-G66, R-G59: GA-615, "Elegir el pago", a line 20% above the total, "Registrar", then "Es
+    propina": GA-645 names S/ 22.56, the row ends with the tip in the book and on the sheet, and October's
+    check no longer names the expense as paid over."""
+    company = _Company(db_pool, tmp_path)
+    await company.vendor()
+    _, told = await _no_payment(company, [GENEROUS])
+    listed = await company.chat.press(_button(told, CHOOSE))
+    confirm = await company.chat.press(_button(listed, "29/10 S/ 135.36"))
+    opened = await company.chat.press(_button(confirm, REGISTER))
+    [_, expense] = await company.expenses()
+    before = (expense.tip, await _overpaid(company))
+
+    done = await company.chat.press(_button(opened, "Es propina"))
+
+    assert _rules(told) == ["GA-615"]
+    assert [rule for rule in _rules(opened) if rule in ("GA-617", "GA-643")] == ["GA-617", "GA-643"]
+    assert before == (None, (expense.number,))
+    assert done.texts_with("GA-645") == [
+        f"Gastos\nListo: el gasto {expense.number} queda con S/ 22.56 de propina."
+    ]
+    assert (await company.expense(expense.id)).tip == BIG_TIP
+    [row] = await company.book_rows()
+    concept = f"({expense.folder_name}) -- {DOC} [+22.56 DE PROPINA]"
+    assert (row.out_pen, row.concept, row.state) == (GENEROUS.amount, concept, "present")
+    assert row.sheet_row is not None
+    assert company.sheet.grid[BOOK][row.sheet_row][:3] == ["BA S/", "29/10/2026", concept]
+    assert await _overpaid(company) == ()

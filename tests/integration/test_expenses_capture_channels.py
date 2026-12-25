@@ -32,10 +32,10 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from integration.expenses_db import add_party, category_id, clear_expenses
 from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeSheet
+from integration.reply_shapes import refusal
 from integration.test_expenses_after import _World as _Jobs
 from invoicebot.channels.base import OutboundMessage
-from invoicebot.channels.telegram.transport import CALLBACK_DATA_MAX_BYTES
-from invoicebot.channels.whatsapp.payloads import buttons_payload
+from invoicebot.channels.telegram.transport import _payload as telegram_payload
 from invoicebot.kernel import store
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
@@ -69,6 +69,8 @@ ARG = "BA-PEN:2026-10:1"
 OPENED = {"GA-617"}
 #: A synthetic WhatsApp number to address a payload to.
 WHATSAPP_TO = "51900000000"
+TELEGRAM_CHAT = 7
+CHOOSE, MORE, BACK = "Elegir el pago", "Más", "Volver"
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -92,10 +94,17 @@ class _World:
     jobs: _Jobs
     sunat: FakeSunat = field(default_factory=catalog_fake_sunat)
 
-    async def statement(self, amount: str = WITH_TIP) -> None:
-        """File October's statement, matched to nothing, with one line of money out on the receipt's day."""
-        line = Line(ISSUED, "COMPRA POS RESTAURANTE", "out", Decimal(amount))
-        read = Read(lines=(line,), total_in=Decimal("0.00"), total_out=line.amount, closing=-line.amount)
+    async def statement(self, *amounts: str) -> None:
+        """File October's statement, matched to nothing, with a line of money out for each of ``amounts``.
+
+        Every line is on the receipt's day. With no amount it has one line, of the total with a tip.
+        """
+        lines = tuple(
+            Line(ISSUED, "COMPRA POS RESTAURANTE", "out", Decimal(amount))
+            for amount in amounts or (WITH_TIP,)
+        )
+        total_out = sum((line.amount for line in lines), Decimal("0.00"))
+        read = Read(lines=lines, total_in=Decimal("0.00"), total_out=total_out, closing=-total_out)
         async with self.pool.connection() as conn:
             await bank_store.record_statement(
                 conn,
@@ -183,6 +192,18 @@ class _World:
         [task] = [each for each in module.periodic if each.key == "capture"]
         return await self.jobs.run(self.chat, task.run)
 
+    async def queued(self, rule_id: str) -> OutboundMessage:
+        """Return the last message queued with the text ``rule_id``, as a transport gets it."""
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT payload_json FROM outbox WHERE payload_json->>'rule_id' = %s "
+                "ORDER BY id DESC LIMIT 1",
+                (rule_id,),
+            )
+            found = await cur.fetchone()
+        assert found is not None
+        return OutboundMessage.model_validate(found[0])
+
     async def count(self, table: str) -> int:
         async with self.pool.connection() as conn:
             cur = await conn.execute(f"SELECT count(*) FROM {table}")  # noqa: S608  fixed names at the calls
@@ -242,12 +263,16 @@ def _button(replies: Replies, title: str) -> str:
 
 
 def _check_limits(channel: Channel, sent: OutboundMessage) -> None:
-    """R-K16: the text of ``sent`` and each button's title and id are within what ``channel`` takes."""
+    """R-K16: ``sent`` is within what ``channel`` takes, checked as its transport builds it.
+
+    WhatsApp: three buttons, or a list of ten rows when there are more or one has a description, and
+    the length of the body, of each title and of each id. Telegram: the length of the text with the
+    descriptions it carries, and of each id.
+    """
     if channel == "whatsapp":
-        # Raises ValueError over the body's, a title's or an id's length, and over three buttons.
-        buttons_payload(WHATSAPP_TO, sent.text, sent.buttons)
+        assert refusal(WHATSAPP_TO, sent.model_dump(mode="json")) is None
     else:
-        assert all(len(button.id.encode()) <= CALLBACK_DATA_MAX_BYTES for button in sent.buttons)
+        telegram_payload(sent, TELEGRAM_CHAT)  # raises PermanentSendError over a limit
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -654,3 +679,89 @@ async def test_the_buttons_of_the_waiting_expenses_question_fit_the_channel(
     _check_limits(channel, asked)
     assert _rules(answer) == ["GA-634"]
     assert (await world.row(invoice_id)).told == "GA-634"
+
+
+def _pressed(sent: OutboundMessage, title: str) -> str:
+    """Return the id of the button of ``sent`` titled ``title``."""
+    return next(button.id for button in sent.buttons if button.title == title)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_list_of_eight_equal_payments_fits_the_channel(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G64, R-K16, R-A24: eight lines of the total on the receipt's day: GA-636 with eight rows, the
+    equal titles numbered, and "Ninguno de esos"; a tap on the eighth row on the channel asks the
+    category."""
+    world = _world(db_pool, tmp_path, channel)
+    await world.statement(*[TOTAL] * 8)
+    invoice_id = await world.waiting(currency="PEN")
+
+    [told] = await world.capture_task()
+    category = await world.chat.press(told.buttons[7].id)
+
+    assert told.rule_id == "GA-636"
+    assert [button.title for button in told.buttons] == [
+        "15/10 S/ 112.80",
+        *(f"15/10 S/ 112.80 {number}" for number in range(2, 9)),
+        "Ninguno de esos",
+    ]
+    assert {button.description for button in told.buttons[:8]} == {
+        "15/10/2026 · Banco A · PEN: COMPRA POS RESTAURANTE"
+    }
+    assert told.buttons[7].id == f"gas_capline_{invoice_id}_BA-PEN:2026-10:8"
+    _check_limits(channel, told)
+    assert _rules(category) == ["GA-007"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_middle_page_of_the_open_lines_fits_the_channel(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G65, R-K16: seventeen open lines, none of which pays the receipt: the second page of GA-640 has
+    eight rows, "Más" and "Volver", the ten rows a WhatsApp list holds; a tap on one of its rows on the
+    channel asks to confirm that payment, GA-642."""
+    world = _world(db_pool, tmp_path, channel)
+    await world.statement(*(f"{soles}.00" for soles in range(1, 18)))
+    await world.waiting(currency="PEN")
+    [told] = await world.capture_task()
+
+    first = await world.chat.press(_pressed(told, CHOOSE))
+    middle = await world.chat.press(_button(first, MORE))
+    page = await world.queued("GA-640")
+    confirm = await world.chat.press(page.buttons[0].id)
+
+    assert (_rules(first), _rules(middle)) == (["GA-640"], ["GA-640"])
+    assert [button.title for button in page.buttons] == [
+        *(f"15/10 S/ {soles}.00" for soles in range(9, 1, -1)),
+        MORE,
+        BACK,
+    ]
+    _check_limits(channel, page)
+    assert _rules(confirm) == ["GA-642"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_tip_offer_fits_the_channel_and_its_tap_writes_the_tip(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G66, R-K16: a payment of 135.36 picked by hand for a receipt of 112.80: GA-643 with "Es
+    propina"; its tap on the channel answers GA-645 with the S/ 22.56."""
+    world = _world(db_pool, tmp_path, channel)
+    await world.vendor()
+    await world.statement("135.36")
+    await world.waiting(currency="PEN")
+    [told] = await world.capture_task()
+    listed = await world.chat.press(_pressed(told, CHOOSE))
+    confirm = await world.chat.press(listed[-1].buttons[0].id)
+    opened = await world.chat.press(_button(confirm, "Registrar"))
+    offer = await world.queued("GA-643")
+
+    done = await world.chat.press(offer.buttons[0].id)
+
+    assert {"GA-617", "GA-643"} <= set(_rules(opened))
+    assert [button.title for button in offer.buttons] == ["Es propina"]
+    assert "Si los S/ 22.56 de más son propina" in offer.text
+    _check_limits(channel, offer)
+    assert _rules(done) == ["GA-645"]
+    assert done[-1].text.endswith("queda con S/ 22.56 de propina.")
