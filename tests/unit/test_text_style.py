@@ -191,6 +191,8 @@ _RUN_TIME_IDS = frozenset(
         "modules.catalog.screens_doubts: ctx.texts[title]",
         "modules.catalog.screens_home: ctx.texts[listed.new_title]",
         "modules.catalog.view: ctx.texts[title]",
+        # The cash button's piece: one title for a known currency, else one for each (R-G62).
+        "modules.expenses.capture_task: texts[PIECES[piece]]",
         "modules.expenses.screens_card: ctx.texts[PIECES[title]]",
         # The remembered answer's piece, already cut (R-G45).
         "modules.expenses.unknown: title",
