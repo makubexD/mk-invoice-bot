@@ -1,4 +1,4 @@
-"""R-G11 to R-G14, R-G25: payments, documents, the invoice, the category and cancelling an expense."""
+"""R-G11 to R-G14, R-G25, R-G59: payments, documents, the invoice, the category and cancelling an expense."""
 
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -13,7 +13,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from integration.catalog_db import clear_catalog
 from integration.expenses_db import add_party, category_id, clear_expenses
-from invoicebot.modules.expenses import changes, expenses
+from invoicebot.modules.expenses import book, changes, expenses
 from invoicebot.modules.expenses.records import Expense, InvoiceFile, NewDocument, NewExpense, NewPayment
 from invoicebot.modules.expenses.settings import Account
 
@@ -40,11 +40,11 @@ async def conn(db_pool: Pool) -> AsyncIterator[Conn]:
         yield connection
 
 
-def _payment(amount: str = "1200.00") -> NewPayment:
-    return NewPayment(Decimal(amount), "PEN", date(2026, 11, 14), ACCOUNT, "jpg")
+def _payment(amount: str = "1200.00", tip: Decimal | None = None) -> NewPayment:
+    return NewPayment(Decimal(amount), "PEN", date(2026, 11, 14), ACCOUNT, "jpg", tip=tip)
 
 
-async def _open(conn: Conn, *, paid: bool = True) -> Expense:
+async def _open(conn: Conn, *, paid: bool = True, tip: Decimal | None = None) -> Expense:
     cur = await conn.execute("SELECT id FROM catalog_parties WHERE short_name = 'Grifo Sur'")
     row = await cur.fetchone()
     party_id = int(row[0]) if row else await add_party(conn, "Grifo Sur")
@@ -56,7 +56,7 @@ async def _open(conn: Conn, *, paid: bool = True) -> Expense:
         short_name="Grifo Sur",
         category_id=await category_id(conn, "Combustible"),
         invoice_expected=True,
-        payment=_payment() if paid else None,
+        payment=_payment(tip=tip) if paid else None,
     )
     return await expenses.open_expense(conn, new, actor="ana", now=NOW)
 
@@ -217,6 +217,23 @@ async def test_mark_no_invoice(conn: Conn) -> None:
     assert fresh.folder_name == "02_Grifo Sur"
     assert await _concepts(conn, fresh) == ["(02_Grifo Sur) -- SIN FACTURA"]
     assert await changes.missing(conn, fresh.id) == ()
+
+
+async def test_file_invoice_keeps_the_tip_mark_and_a_sync_agrees(conn: Conn) -> None:
+    """R-G59: the filed concept ends with the tip mark, and it is the one the book sync wants."""
+    expense = await _open(conn, tip=Decimal("3.00"))
+    await changes.file_invoice(conn, expense.id, _invoice(), actor="ana", now=NOW)
+    filed = await expenses.get(conn, expense.id)
+    assert filed is not None
+    assert await _concepts(conn, expense) == ["(01_Grifo Sur) -- F001-123 [+3 DE PROPINA]"]
+    assert [book.concept_of(filed)] == await _concepts(conn, expense)
+
+
+async def test_mark_no_invoice_keeps_the_tip_mark(conn: Conn) -> None:
+    """R-G59: the no-invoice concept ends with the tip mark."""
+    expense = await _open(conn, tip=Decimal("3.00"))
+    await changes.mark_no_invoice(conn, expense.id, actor="ana", now=NOW)
+    assert await _concepts(conn, expense) == ["(01_Grifo Sur) -- SIN FACTURA [+3 DE PROPINA]"]
 
 
 async def test_cancel(conn: Conn) -> None:

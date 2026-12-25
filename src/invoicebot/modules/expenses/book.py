@@ -103,7 +103,7 @@ async def target_concept(conn: Conn, row: BookRow) -> str:
 
 def concept_of(expense: Expense) -> str:
     """Return the concept an expense wants in the book."""
-    return names.concept(expense.folder_name, expense.invoice_state, expense.invoice_doc)
+    return names.concept(expense.folder_name, expense.invoice_state, expense.invoice_doc, expense.tip)
 
 
 def match_concepts(row: BookRow) -> set[str]:

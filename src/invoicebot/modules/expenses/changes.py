@@ -179,7 +179,8 @@ async def file_invoice(
     )
     document = NewDocument(expense.id, "invoice", False, None, invoice.file_id, invoice.file_name)
     await _file(conn, document, actor=actor, now=now)
-    await _rewrite_pending_concepts(conn, expense, names.concept(expense.folder_name, "filed", invoice.doc))
+    concept = names.concept(expense.folder_name, "filed", invoice.doc, expense.tip)
+    await _rewrite_pending_concepts(conn, expense, concept)
     detail = {
         "doc": invoice.doc,
         "kind": invoice.kind,
@@ -202,7 +203,8 @@ async def mark_no_invoice(conn: Conn, expense_id: int, *, actor: str, now: datet
         "AND file_id IS NULL",
         (expense.id,),
     )
-    await _rewrite_pending_concepts(conn, expense, names.concept(expense.folder_name, "not_applicable", None))
+    concept = names.concept(expense.folder_name, "not_applicable", None, expense.tip)
+    await _rewrite_pending_concepts(conn, expense, concept)
     await audit_change(conn, now, actor, "marked_no_invoice", expense.number, {})
 
 
