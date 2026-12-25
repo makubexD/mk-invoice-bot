@@ -263,6 +263,24 @@ async def test_held_lines_are_those_of_asked_and_ready_rows(conn: Conn) -> None:
     assert await capture_store.held_lines(conn) == frozenset({("BCP", 2026, 10, 1), ("BCP", 2026, 10, 2)})
 
 
+_OFFERED = ("BCP:2026-10:14", "BCP:2026-10:15")
+
+
+async def test_listed_lines_are_those_a_standing_list_shows(conn: Conn) -> None:
+    """R-G64: a waiting receipt told GA-636 lists both the lines it was offered."""
+    await _save(conn, 1, "waiting", offered=_OFFERED, told="GA-636")
+
+    assert await capture_store.listed_lines(conn) == frozenset(_OFFERED)
+
+
+@pytest.mark.parametrize(("state", "told"), [("waiting", "GA-615"), ("asked", "GA-636")])
+async def test_listed_lines_leave_out_a_list_that_no_longer_stands(conn: Conn, state: str, told: str) -> None:
+    """R-G64: lines left on a receipt told something else, or one that no longer waits, are not listed."""
+    await _save(conn, 1, state, offered=_OFFERED, told=told)
+
+    assert await capture_store.listed_lines(conn) == frozenset()
+
+
 async def test_release_document_deletes_only_the_known_rows(conn: Conn) -> None:
     """R-G57: of a waiting and a known row of one document only the known one goes; other documents stay."""
     await _save(conn, 1, "waiting")

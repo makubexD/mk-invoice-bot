@@ -255,6 +255,19 @@ async def held_lines(conn: Conn) -> frozenset[bank_api.LineKey]:
     return frozenset((row[0], row[1], row[2], row[3]) for row in await cur.fetchall())
 
 
+async def listed_lines(conn: Conn) -> frozenset[str]:
+    """Return the ``reconcile.line_key`` of the bank lines a standing list shows (R-G64).
+
+    A list stands while its receipt is ``waiting`` and told one of ``LISTS``; ``offered`` left on any
+    other row is not read.
+    """
+    cur = await conn.execute(
+        "SELECT unnest(offered) FROM expenses_captured WHERE state = 'waiting' AND told = ANY (%s)",
+        (sorted(LISTS),),
+    )
+    return frozenset(row[0] for row in await cur.fetchall())
+
+
 async def release_document(conn: Conn, ruc: str, kind: str, doc: str) -> None:
     """Forget the ``known`` copies of a document so they are taken again (R-G57).
 
