@@ -189,25 +189,25 @@ class _Company:
         async with self.pool.connection() as conn:
             assert await bank_api.answer_line(conn, LINE_KEY, "expense")
 
-    async def statement(self, month: int, *lines: Line) -> None:
-        """File the bank account's statement of that month of 2026 with ``lines``, matched to nothing."""
+    async def statement(self, month: int, *lines: Line, code: str = "BA-PEN") -> None:
+        """File the account's statement of that month of 2026 with ``lines``, matched to nothing."""
         total_out = sum((line.amount for line in lines), Decimal("0.00"))
         read = Read(lines=lines, total_in=Decimal("0.00"), total_out=total_out, closing=-total_out)
         async with self.pool.connection() as conn:
             await bank_store.record_statement(
                 conn,
-                account_code="BA-PEN",
+                account_code=code,
                 year=2026,
                 month=month,
-                file_id=f"BA-PEN-{month}",
-                file_name=f"2026-{month}.pdf",
+                file_id=f"{code}-{month}",
+                file_name=f"{code}-2026-{month}.pdf",
                 total_in=read.total_in,
                 total_out=read.total_out,
                 closing_balance=read.closing,
                 filed_by=OWNER,
             )
-            assert await bank_store.save_lines(conn, "BA-PEN", 2026, month, read)
-            assert await bank_store.save_matches(conn, "BA-PEN", 2026, month, {})
+            assert await bank_store.save_lines(conn, code, 2026, month, read)
+            assert await bank_store.save_matches(conn, code, 2026, month, {})
 
     async def receipt(self, numero: str, *, boleta: bool = False, pdf: bytes = PDF) -> int:
         """Create a delivered factura FF02-``numero`` of the issuer, as capture stores it, with its PDF.
