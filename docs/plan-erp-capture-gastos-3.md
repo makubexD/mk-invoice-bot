@@ -535,7 +535,7 @@ round, decision E-D854; each fix is on the side of one question more.
 - Tests added for each fix, and for the job's "that expense already holds the number" branch, which had none.
 
 The re-review of that round (Opus, medium) confirmed five fixes and found the cash one partly done: 2 Medium, both
-fixed in `capture_open.py`.
+fixed in `capture_open.py` (2e8ae18b) and confirmed by the same reviewer.
 
 - A line the receipt refused ("No es ese pago") no longer counts as "a line that fits it in a question": while the
   statement's own question or another receipt asked about it, GA-615 was held back and its cash button answered as
@@ -554,6 +554,8 @@ Left, for the owner or a later phase:
   invoice alone.
 - The receipt does not record which book row GA-627 showed: a second matching row typed afterwards does not stop
   the cash opening. Closing it needs a column.
+- After a cash opening that falls back, the waiting text is said again to the receipt's sender (the owner when
+  the sender lost `gastos`), not to an admin who tapped for them: the task's usual routing.
 - Owner points, as the rules say today: a certain receipt is filed with no question on an expense another person
   created (GA-019 tells the owner and the creator); GA-616 and GA-627 show a non-admin sender another person's
   expense number or book row (question 6).
