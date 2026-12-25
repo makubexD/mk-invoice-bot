@@ -139,7 +139,8 @@ def pick_of(
     not refused by the receipt.
     """
     usable = [line for line in unwritten if _usable(line, held, row.refused)]
-    return capture_pick.pick_payment(wanted_of(env, row), usable, env.settings.tip_limit_percent)
+    found = capture_pick.candidates(wanted_of(env, row), usable, env.settings.tip_limit_percent)
+    return found[0] if len(found) == 1 else None
 
 
 def payment_in_question(

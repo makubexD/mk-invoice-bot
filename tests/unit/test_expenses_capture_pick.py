@@ -1,4 +1,4 @@
-"""R-G58, R-G60: which bank line paid a captured receipt, and the texts shown with it."""
+"""R-G58, R-G60, R-G64, R-G65: which bank line paid a captured receipt, and the texts shown with it."""
 
 from __future__ import annotations
 
@@ -14,12 +14,15 @@ from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.expenses.capture_pick import (
     Pick,
     Wanted,
+    by_hand,
+    candidates,
     ceiling,
     codes_for,
     covered,
     fits,
+    hand_order,
     key_of,
-    pick_payment,
+    offer_mark,
     proposed_name,
     silent_line,
     total_text,
@@ -61,21 +64,21 @@ def test_exact_line_within_three_days(days: int, picked: bool) -> None:
     """R-G58: one line of the exact total is the payment up to 3 days from the receipt's date."""
     line = _line(days=days)
 
-    pick = pick_payment(WANTED, [line], LIMIT)
+    picks = candidates(WANTED, [line], LIMIT)
 
-    assert pick == (Pick(line, Decimal(0)) if picked else None)
+    assert picks == ([Pick(line, Decimal(0))] if picked else [])
 
 
 def test_tip_line_on_the_date() -> None:
     """R-G58: with no exact line, one above the total on the receipt's date is the payment, with its tip."""
     line = _line(amount="115.80")
 
-    assert pick_payment(WANTED, [line], LIMIT) == Pick(line, Decimal("3.00"))
+    assert candidates(WANTED, [line], LIMIT) == [Pick(line, Decimal("3.00"))]
 
 
 def test_tip_line_a_day_later_is_not_the_payment() -> None:
     """R-G58: a tip only counts on the receipt's date."""
-    assert pick_payment(WANTED, [_line(amount="115.80", days=1)], LIMIT) is None
+    assert candidates(WANTED, [_line(amount="115.80", days=1)], LIMIT) == []
 
 
 @pytest.mark.parametrize(
@@ -84,9 +87,9 @@ def test_tip_line_a_day_later_is_not_the_payment() -> None:
 )
 def test_tip_limit(amount: str, limit: int, picked: bool) -> None:
     """R-G58: the tip is at most the limit, the limit itself included; a limit of 0 takes no tip."""
-    pick = pick_payment(WANTED, [_line(amount=amount)], limit)
+    picks = candidates(WANTED, [_line(amount=amount)], limit)
 
-    assert (pick is not None) == picked
+    assert len(picks) == (1 if picked else 0)
 
 
 def test_ceiling() -> None:
@@ -100,17 +103,79 @@ def test_exact_line_wins_over_a_tip_line() -> None:
     exact = _line(1, days=2)
     tipped = _line(2, amount="115.80")
 
-    assert pick_payment(WANTED, [tipped, exact], LIMIT) == Pick(exact, Decimal(0))
+    assert candidates(WANTED, [tipped, exact], LIMIT) == [Pick(exact, Decimal(0))]
 
 
-def test_two_exact_lines_give_no_payment() -> None:
-    """R-G58: two exact lines are not told apart, so none is the payment."""
-    assert pick_payment(WANTED, [_line(1), _line(2, days=1), _line(3, amount="115.80")], LIMIT) is None
+def test_two_exact_lines_are_both_candidates() -> None:
+    """R-G64: two exact lines both pay it, the earlier day first; a line with a tip is left out."""
+    early, late, tipped = _line(2), _line(1, days=1), _line(3, amount="115.80")
+
+    assert candidates(WANTED, [late, tipped, early], LIMIT) == [
+        Pick(early, Decimal(0)),
+        Pick(late, Decimal(0)),
+    ]
 
 
-def test_two_tip_lines_give_no_payment() -> None:
-    """R-G58: two lines with a tip are not told apart, so none is the payment."""
-    assert pick_payment(WANTED, [_line(1, amount="115.80"), _line(2, amount="120.00")], LIMIT) is None
+def test_two_tip_lines_are_both_candidates() -> None:
+    """R-G64: with no exact line, two lines with a tip on the date both pay it, each with its tip."""
+    low, high = _line(1, amount="115.80"), _line(2, amount="120.00")
+
+    assert candidates(WANTED, [high, low], LIMIT) == [Pick(low, Decimal("3.00")), Pick(high, Decimal("7.20"))]
+
+
+def test_no_line_gives_no_candidate() -> None:
+    """R-G58: with no line there is no payment."""
+    assert candidates(WANTED, [], LIMIT) == []
+
+
+def test_offer_mark_tells_one_list_from_another() -> None:
+    """R-G64: the mark of a list is eight hex digits, the same in any order and another for other lines."""
+    keys = ["BCP:2026-10:14", "BCP:2026-10:15", "BCP:2026-10:16"]
+
+    mark = offer_mark(keys)
+
+    assert len(mark) == 8
+    assert set(mark) <= set("0123456789abcdef")
+    assert offer_mark(reversed(keys)) == mark
+    assert offer_mark(keys[:2]) != mark
+
+
+@pytest.mark.parametrize(("days", "allowed"), [(31, True), (32, False), (-31, True)])
+def test_by_hand_up_to_31_days_whatever_the_amount(days: int, allowed: bool) -> None:
+    """R-G65: a person may name a line of any amount up to 31 days before or after the receipt's date."""
+    assert by_hand(_line(amount="56.40", days=days), WANTED) is allowed
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        _statement(direction="in"),
+        _statement(description="IMPUESTO ITF"),
+        _line(answer="sale"),
+        replace(_line(), code="ibk-usd"),
+    ],
+    ids=["money in", "itf", "sale", "other currency's account"],
+)
+def test_by_hand_never_for_a_line_that_cannot_pay(line: bank_api.OpenLine) -> None:
+    """R-G65: money in, an ITF, a sale and a line of another currency's account are not named by hand."""
+    assert by_hand(line, WANTED) is False
+
+
+def test_hand_order_puts_the_nearest_amount_first() -> None:
+    """R-G65: the lines to name by hand come the nearest amount first: 112.80, then 115.80, then 80.00."""
+    tipped = _line(1, amount="115.80")
+    exact = _line(2, days=20)
+    short = _line(3, amount="80.00")
+    far = _line(4, days=32)
+
+    assert hand_order([tipped, short, far, exact], WANTED) == [exact, tipped, short]
+
+
+def test_hand_order_breaks_a_tie_by_the_nearest_day_then_the_key() -> None:
+    """R-G65: of lines of one amount the nearest day comes first, and of one day the lowest key."""
+    later, sooner, same_day = _line(1, days=5), _line(3, days=-2), _line(2, days=2)
+
+    assert hand_order([later, sooner, same_day], WANTED) == [same_day, sooner, later]
 
 
 @pytest.mark.parametrize(
@@ -129,7 +194,7 @@ def test_two_tip_lines_give_no_payment() -> None:
 def test_lines_that_never_pay(line: bank_api.OpenLine) -> None:
     """R-G58: money in, another account, ITF, fees, pending differences, sales and gone lines are left out."""
     assert fits(line, WANTED, LIMIT) is None
-    assert pick_payment(WANTED, [line], LIMIT) is None
+    assert candidates(WANTED, [line], LIMIT) == []
 
 
 @pytest.mark.parametrize("answer", [None, "later", "expense"])
@@ -137,7 +202,7 @@ def test_open_answers_are_picked(answer: str | None) -> None:
     """R-G58: an unanswered line and one answered "later" or "expense" can be the payment."""
     line = _line(answer=answer)
 
-    assert pick_payment(WANTED, [line], LIMIT) == Pick(line, Decimal(0))
+    assert candidates(WANTED, [line], LIMIT) == [Pick(line, Decimal(0))]
 
 
 def test_under_question_only_when_asked_and_unanswered() -> None:
