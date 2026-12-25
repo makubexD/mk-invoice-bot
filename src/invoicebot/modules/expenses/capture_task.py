@@ -204,11 +204,13 @@ async def _decide_waiting(env: ExpensesEnv, task: TaskContext, conn: Conn, row: 
 
 async def _awaited(env: ExpensesEnv, task: TaskContext, conn: Conn, row: Captured, person: str) -> bool:
     """Say whether an expense of the vendor waits for its invoice; ``person`` is told once, GA-616 (R-G57)."""
-    number = await capture_store.awaiting_invoice(conn, row.ruc, row.currency, row.total, _ceiling(env, row))
-    if number is None:
+    awaited = await capture_store.awaiting_invoice(
+        conn, row.ruc, row.currency, row.total, _ceiling(env, row), row.refused_expenses
+    )
+    if awaited is None:
         return False
     if row.told != _AWAITED:
-        await _say(task, conn, row, person, _AWAITED, number=number)
+        await _say(task, conn, row, person, _AWAITED, number=awaited.number)
     return True
 
 

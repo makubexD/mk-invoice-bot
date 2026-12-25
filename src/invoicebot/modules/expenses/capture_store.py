@@ -7,7 +7,7 @@ expense, book row or payment is already there. No function commits: the caller o
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -61,12 +61,14 @@ _RELEASE = """
 """
 #: The oldest expense of a vendor that waits for its invoice, paid nothing or about the receipt's total.
 #: "Nothing" is no payment out in any currency; the total is compared with the payments of the receipt's.
+#: The expenses in ``skip`` are passed over.
 _AWAITING = """
-    SELECT e.number
+    SELECT e.id AS expense_id, e.number, e.created_by
     FROM expenses_expenses e
     JOIN catalog_parties p ON p.id = e.party_id
     LEFT JOIN expenses_payments pay ON pay.expense_id = e.id AND pay.direction = 'out'
     WHERE p.ruc = %(ruc)s AND e.state <> 'cancelled' AND e.invoice_state = 'missing'
+      AND e.id <> ALL (%(skip)s::bigint[])
     GROUP BY e.id
     HAVING COUNT(pay.id) = 0
         OR SUM(pay.amount) FILTER (WHERE %(currency)s::text IS NULL OR pay.currency = %(currency)s)
@@ -133,6 +135,15 @@ class Captured:
     cash: bool = False
     refused_expenses: tuple[int, ...] = ()
     asked_expense: int | None = None
+
+
+@dataclass(frozen=True)
+class Awaited:
+    """An expense that may be waiting for a receipt as its invoice, and who created it (R-G57, R-G63)."""
+
+    expense_id: int
+    number: str
+    created_by: str
 
 
 async def since(conn: Conn) -> datetime:
@@ -236,19 +247,24 @@ async def release_document(conn: Conn, ruc: str, kind: str, doc: str) -> None:
     await conn.execute(_RELEASE, (ruc, kind, doc))
 
 
-async def awaiting_invoice(
-    conn: Conn, ruc: str, currency: str | None, total: Decimal, ceiling: Decimal
-) -> str | None:
-    """Return the number of the vendor's oldest expense that may be waiting for this receipt (R-G57).
+async def awaiting_invoice(  # six arguments, the lint limit
+    conn: Conn,
+    ruc: str,
+    currency: str | None,
+    total: Decimal,
+    ceiling: Decimal,
+    skip: Collection[int] = (),
+) -> Awaited | None:
+    """Return the vendor's oldest expense that may be waiting for this receipt (R-G57).
 
     That is a standing expense with its invoice missing that has no payment out, in any currency, or
     whose payments out in ``currency`` add to between ``total`` and ``ceiling``; with None, those of any.
+    ``skip`` holds the ids of the expenses a person said the receipt is not of (R-G63).
     """
-    cur = await conn.execute(
-        _AWAITING, {"ruc": ruc, "currency": currency, "total": total, "ceiling": ceiling}
-    )
-    row = await cur.fetchone()
-    return str(row[0]) if row else None
+    values = {"ruc": ruc, "currency": currency, "total": total, "ceiling": ceiling, "skip": list(skip)}
+    async with conn.cursor(row_factory=class_row(Awaited)) as cur:
+        await cur.execute(_AWAITING, values)
+        return await cur.fetchone()
 
 
 async def asked_docs(conn: Conn, ruc: str, expense_id: int) -> frozenset[str]:

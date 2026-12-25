@@ -15,7 +15,7 @@ from psycopg_pool import AsyncConnectionPool
 from integration.catalog_db import clear_catalog
 from integration.expenses_db import add_party, category_id, clear_expenses
 from invoicebot.modules.expenses import capture_store
-from invoicebot.modules.expenses.capture_store import Captured
+from invoicebot.modules.expenses.capture_store import Awaited, Captured
 from invoicebot.modules.expenses.settings import Account
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -313,27 +313,40 @@ async def _bank_line(conn: Conn, code: str, nn: int, amount: str, book_row_id: i
     )
 
 
-@pytest.mark.parametrize("paid", [None, "112.80", "115.80"])
+@pytest.mark.parametrize(
+    "paid", [None, "112.80", "115.80", "129.72"], ids=["unpaid", "the-total", "above", "the-ceiling"]
+)
 async def test_awaiting_invoice_names_the_expense(conn: Conn, paid: str | None) -> None:
-    """R-G57: an expense of the vendor with no invoice, paid nothing or about the total, is waiting."""
+    """R-G57, R-G63: an expense with no invoice, paid nothing or from the total to the ceiling, is waiting.
+
+    It comes with its id, its number and who created it.
+    """
     expense = await _vendor_expense(conn, 9)
     if paid:
         await _pay(conn, expense, paid)
 
-    assert await capture_store.awaiting_invoice(conn, RUC, "PEN", TOTAL, CEILING) == "G-2026-10-09"
+    awaited = await capture_store.awaiting_invoice(conn, RUC, "PEN", TOTAL, CEILING)
+
+    assert awaited == Awaited(expense, "G-2026-10-09", "owner")
 
 
-async def test_awaiting_invoice_takes_the_oldest(conn: Conn) -> None:
-    """R-G57: of two waiting expenses of the vendor the oldest is named."""
-    await _vendor_expense(conn, 9)
-    await _vendor_expense(conn, 10)
+async def test_awaiting_invoice_takes_the_oldest_not_refused(conn: Conn) -> None:
+    """R-G57, R-G63: of two waiting expenses the oldest is named, the ones a person refused passed over."""
+    older = await _vendor_expense(conn, 9)
+    newer = await _vendor_expense(conn, 10)
 
-    assert await capture_store.awaiting_invoice(conn, RUC, "PEN", TOTAL, CEILING) == "G-2026-10-09"
+    async def awaited(*skip: int) -> Awaited | None:
+        return await capture_store.awaiting_invoice(conn, RUC, "PEN", TOTAL, CEILING, skip)
+
+    assert await awaited() == Awaited(older, "G-2026-10-09", "owner")
+    assert await awaited(older) == Awaited(newer, "G-2026-10-10", "owner")
+    assert await awaited(older, newer) is None
 
 
-async def test_awaiting_invoice_not_for_another_amount(conn: Conn) -> None:
+@pytest.mark.parametrize("paid", ["50.00", "129.73"], ids=["below-the-total", "above-the-ceiling"])
+async def test_awaiting_invoice_not_for_another_amount(conn: Conn, paid: str) -> None:
     """R-G57: an expense paid another amount is not waiting for this receipt."""
-    await _pay(conn, await _vendor_expense(conn, 9), "50.00")
+    await _pay(conn, await _vendor_expense(conn, 9), paid)
 
     assert await capture_store.awaiting_invoice(conn, RUC, "PEN", TOTAL, CEILING) is None
 
@@ -355,9 +368,12 @@ async def test_awaiting_invoice_counts_any_currency_when_unknown(conn: Conn) -> 
 
     With soles it does not, and the expense is not "paid nothing" either: it has a payment.
     """
-    await _pay(conn, await _vendor_expense(conn, 9), "112.80", "USD")
+    expense = await _vendor_expense(conn, 9)
+    await _pay(conn, expense, "112.80", "USD")
 
-    assert await capture_store.awaiting_invoice(conn, RUC, None, TOTAL, CEILING) == "G-2026-10-09"
+    awaited = await capture_store.awaiting_invoice(conn, RUC, None, TOTAL, CEILING)
+
+    assert awaited == Awaited(expense, "G-2026-10-09", "owner")
     assert await capture_store.awaiting_invoice(conn, RUC, "PEN", TOTAL, CEILING) is None
 
 
