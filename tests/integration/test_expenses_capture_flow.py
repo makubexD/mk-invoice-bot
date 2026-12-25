@@ -1,10 +1,10 @@
-"""R-G57 to R-G59, R-G20, R-G62: a captured company receipt, from the task to its expense, on fakes.
+"""R-G57 to R-G59, R-G20, R-G62, R-G63: a captured company receipt, from the task to its expense, on fakes.
 
 The worked example: the factura FF02-2830 of 112.80, paid on 29/10/2026 with a bank line of 115.80. The
 task the module registers takes it, the owner answers its questions in the chat, and the rest of Gastos
 (the sync, the daily run, the monthly check, a hand attachment and a reimbursement claim) then treats
 the document as filed. The same factura with no bank line is opened on a person's word that it was paid
-in cash (R-G62).
+in cash (R-G62), or is put on the vendor's expense that waits for its invoice (R-G63).
 """
 
 from __future__ import annotations
@@ -83,6 +83,7 @@ HAND_ROW = 7
 CASH_PAID = "Pago: Efectivo el 29/10/2026: S/ 112.80. "
 SOLES, DOLLARS = "Efectivo en soles", "Efectivo en dólares"
 HOME = ["GA-001"]
+ATTACH, OTHER = "Sí, adjuntarla", "No, es otro gasto"
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -117,9 +118,10 @@ class _Company:
     sheet: FakeSheet = field(default_factory=FakeSheet)
     sender: str = OWNER
     chat: CatalogChat = field(init=False)
+    deps: ModuleDeps = field(init=False)
 
     def __post_init__(self) -> None:
-        deps = ModuleDeps(
+        self.deps = ModuleDeps(
             sunat=catalog_fake_sunat(),
             company_ruc=COMPANY_RUC,
             folders=self.folders,
@@ -129,10 +131,15 @@ class _Company:
             data_dir=self.tmp_path,
             receipt_release=_no_release,
         )
-        self.chat = CatalogChat(
-            self.pool, self.tmp_path, "telegram", factories=FACTORIES, deps=deps, sender=self.sender
+        self.chat = self.chat_of(self.sender)
+
+    def chat_of(self, sender: str) -> CatalogChat:
+        """Return a chat of ``sender`` with this company: its Drive, its book and its settings."""
+        chat = CatalogChat(
+            self.pool, self.tmp_path, "telegram", factories=FACTORIES, deps=self.deps, sender=sender
         )
-        self.chat.erp_modules = {"expenses": SETTINGS, "receipts": {}, "bank": {"accounts": [ACCOUNT]}}
+        chat.erp_modules = {"expenses": SETTINGS, "receipts": {}, "bank": {"accounts": [ACCOUNT]}}
+        return chat
 
     async def task(self, key: str) -> list[OutboundMessage]:
         """Run the expenses task registered as ``key`` with the clock at ``NOW``; return what it queued."""
@@ -234,6 +241,49 @@ class _Company:
                 (party, await category_id(conn, "Combustible"), OWNER),
             )
 
+    async def awaiting(self, paid: Decimal | None = None, *, created_by: str = OWNER, nn: int = 3) -> int:
+        """Add an expense of the issuer, of September, whose invoice is missing, with ``paid`` paid on it.
+
+        The first one adds the issuer to the catalog. Returns its id.
+        """
+        async with self.pool.connection() as conn:
+            known = await self.rows("SELECT id FROM catalog_parties WHERE ruc = %s", RUC)
+            party = known[0][0] if known else await add_party(conn, VENDOR, ruc=RUC)
+            cur = await conn.execute(
+                "INSERT INTO expenses_expenses (number, year, month, nn, party_id, category_id, folder_name, "
+                "invoice_state, created_by, created_at) "
+                "VALUES (%s, 2026, 9, %s, %s, %s, %s, 'missing', %s, now()) RETURNING id",
+                (
+                    f"G-2026-09-{nn:02d}",
+                    nn,
+                    party,
+                    await category_id(conn, "Combustible"),
+                    f"{nn:02d}_Espera",
+                    created_by,
+                ),
+            )
+            found = await cur.fetchone()
+            assert found is not None
+            if paid is not None:
+                await conn.execute(
+                    "INSERT INTO expenses_payments (expense_id, account_code, paid_on, amount, currency, "
+                    "direction, created_by, created_at) "
+                    "VALUES (%s, 'BA-PEN', %s, %s, 'PEN', 'out', %s, now())",
+                    (found[0], ISSUED, paid, OWNER),
+                )
+        return int(found[0])
+
+    async def expense(self, expense_id: int) -> Expense:
+        async with self.pool.connection() as conn:
+            found = await expenses.get(conn, expense_id)
+        assert found is not None
+        return found
+
+    async def sent_to(self, rule_id: str) -> list[str]:
+        """Return who was sent the text ``rule_id`` in this test, in the order it was queued."""
+        queued = [OutboundMessage.model_validate(row[0]) for row in await self.rows(_OUTBOX)]
+        return [message.profile_id for message in queued if message.rule_id == rule_id]
+
     async def hand_row(self) -> None:
         """Type a payment of the receipt's total in the book, on the receipt's date; the sync reads it."""
         self.sheet.seed(*BOOK, HAND_ROW, ["BA S/", "29/10/2026", "Almuerzo", None, TOTAL, None, None])
@@ -248,6 +298,9 @@ class _Company:
             return await expenses.open_expense(
                 conn, new, actor=OWNER, now=datetime(2026, 10, 30, 15, 0, tzinfo=UTC)
             )
+
+
+_OUTBOX = "SELECT payload_json FROM outbox ORDER BY id"
 
 
 def _rules(sent: list[Any]) -> list[str | None]:
@@ -643,3 +696,215 @@ async def test_a_bank_line_that_arrives_while_the_category_is_asked_wins(
     assert (after.state, after.line, after.cash, after.category_id) == ("asked", LINE_KEY, False, None)
     assert await company.expenses() == []
     assert _rules(line) == ["GA-007"]
+
+
+async def _asked_about(
+    company: _Company, paid: Decimal | None = None, *, created_by: str = OWNER
+) -> tuple[int, int, list[OutboundMessage]]:
+    """An expense of the vendor that waits for its invoice, then FF02-2830 in soles with no statement in.
+
+    Return the expense's id, the receipt's, and the task's GA-631 about the two.
+    """
+    expense_id = await company.awaiting(paid, created_by=created_by)
+    invoice_id, asked = await _waiting(company, statements=False, currency="PEN")
+    return expense_id, invoice_id, asked
+
+
+async def test_si_adjuntarla_files_the_receipt_on_the_expense_that_waits(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G63: nothing paid, one tap: the invoice is on that expense, GA-019 to who tapped and its creator."""
+    company = _Company(db_pool, tmp_path)
+    # Another holder of the area created the expense: the owner is asked, and both are told.
+    creator = await company.chat_of(DB_CHATTER).ready()
+    expense_id, invoice_id, asked = await _asked_about(company, created_by=creator)
+
+    filed = await company.chat.press(_button(asked, ATTACH))
+
+    assert (_rules(asked), asked[0].profile_id) == (["GA-631"], OWNER)
+    assert [button.title for button in asked[0].buttons] == [ATTACH, OTHER]
+    assert set(_rules(filed)) == {"GA-019"}
+    assert sorted(await company.sent_to("GA-019")) == sorted([OWNER, creator])
+    expense = await company.expense(expense_id)
+    assert (expense.invoice_state, expense.invoice_doc) == ("filed", DOC)
+    row = await company.captured(invoice_id)
+    assert (row.state, row.expense_id) == ("done", expense_id)
+    assert len(await company.expenses()) == 1
+
+
+async def test_a_second_tap_on_si_adjuntarla_files_nothing_more(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G63: two taps in a row: one filing, GA-019 once for each person, and no GA-635."""
+    company = _Company(db_pool, tmp_path)
+    _, _, asked = await _asked_about(company)
+    await company.chat.press(_button(asked, ATTACH))
+
+    again = await company.chat.press(_button(asked, ATTACH))
+
+    assert _rules(again) == HOME
+    assert await company.sent_to("GA-019") == [OWNER]
+    assert await company.sent_to("GA-635") == []
+
+
+async def test_a_number_filed_on_another_expense_meanwhile_is_not_filed_twice(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G63: FF02-2830 reached another expense of the vendor after the question: GA-626, nothing filed."""
+    company = _Company(db_pool, tmp_path)
+    expense_id, invoice_id, asked = await _asked_about(company)
+    other = await company.awaiting(nn=4)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE expenses_expenses SET invoice_state = 'filed', invoice_doc = %s, invoice_file_id = 'x' "
+            "WHERE id = %s",
+            (DOC, other),
+        )
+
+    replies = await company.chat.press(_button(asked, ATTACH))
+
+    assert _rules(replies) == ["GA-626"]
+    assert (await company.expense(expense_id)).invoice_state == "missing"
+    assert (await company.captured(invoice_id)).state == "waiting"
+
+
+async def test_an_expense_paid_above_the_total_gets_the_invoice_and_no_tip(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G63: 115.80 paid for a receipt of 112.80: filed, and the difference is not written as a tip."""
+    company = _Company(db_pool, tmp_path)
+    expense_id, invoice_id, asked = await _asked_about(company, PAID)
+
+    filed = await company.chat.press(_button(asked, ATTACH))
+
+    assert (_rules(asked), set(_rules(filed))) == (["GA-631"], {"GA-019"})
+    expense = await company.expense(expense_id)
+    assert (expense.invoice_state, expense.invoice_doc, expense.tip) == ("filed", DOC, None)
+    assert (await company.captured(invoice_id)).state == "done"
+
+
+@pytest.mark.parametrize("title", [ATTACH, OTHER])
+async def test_an_expense_that_got_its_invoice_by_hand_is_no_longer_asked_about(
+    db_pool: Pool, tmp_path: Path, title: str
+) -> None:
+    """R-G63: the expense no longer waits, so both buttons of GA-631 are old ones: the home."""
+    company = _Company(db_pool, tmp_path)
+    expense_id, invoice_id, asked = await _asked_about(company)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE expenses_expenses SET invoice_state = 'filed', invoice_doc = 'F001-9', "
+            "invoice_file_id = 'x' WHERE id = %s",
+            (expense_id,),
+        )
+    before = await company.captured(invoice_id)
+
+    replies = await company.chat.press(_button(asked, title))
+
+    assert _rules(replies) == HOME
+    assert await company.captured(invoice_id) == before
+    assert (await company.expense(expense_id)).invoice_doc == "F001-9"
+
+
+async def test_drive_down_at_si_adjuntarla_says_so_and_the_button_works_again(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G63: GA-635 and the receipt still waits; the same button files it once Drive is back."""
+    company = _Company(db_pool, tmp_path)
+    expense_id, invoice_id, asked = await _asked_about(company)
+    company.folders.fail("put_file")
+
+    failed = await company.chat.press(_button(asked, ATTACH))
+    between = (await company.captured(invoice_id), await company.expense(expense_id))
+    filed = await company.chat.press(_button(asked, ATTACH))
+
+    assert _rules(failed) == ["GA-635"]
+    assert "G-2026-09-03" in failed[0].text
+    assert (between[0].state, between[0].told, between[1].invoice_state) == ("waiting", "GA-631", "missing")
+    assert set(_rules(filed)) == {"GA-019"}
+    assert (await company.expense(expense_id)).invoice_doc == DOC
+
+
+async def test_no_es_otro_gasto_frees_the_receipt_from_that_expense(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G63: GA-634; the expense is kept as refused, and the next run looks for the payment: GA-623."""
+    company = _Company(db_pool, tmp_path)
+    expense_id, invoice_id, asked = await _asked_about(company)
+
+    answer = await company.chat.press(_button(asked, OTHER))
+    refused = await company.captured(invoice_id)
+    then = await company.task("capture")
+
+    assert _rules(answer) == ["GA-634"]
+    assert "no es del gasto G-2026-09-03" in answer[0].text
+    assert (refused.state, refused.refused_expenses, refused.told) == ("waiting", (expense_id,), "GA-634")
+    assert _rules(then) == ["GA-623"]
+    assert (await company.expense(expense_id)).invoice_state == "missing"
+
+
+@pytest.mark.parametrize("button", ["capexp", "capnoexp"])
+async def test_a_button_about_another_expense_than_the_one_asked_does_nothing(
+    db_pool: Pool, tmp_path: Path, button: str
+) -> None:
+    """R-G63: the id of another waiting expense of the vendor in the button: the home, nothing changes."""
+    company = _Company(db_pool, tmp_path)
+    _, invoice_id, _ = await _asked_about(company)
+    other = await company.awaiting(nn=4)
+    before = await company.captured(invoice_id)
+
+    replies = await company.chat.press(f"gas_{button}_{invoice_id}_{other}")
+
+    assert _rules(replies) == HOME
+    assert await company.captured(invoice_id) == before
+    assert (await company.expense(other)).invoice_state == "missing"
+
+
+@pytest.mark.parametrize("title", [ATTACH, OTHER])
+async def test_a_receipt_that_no_longer_waits_is_not_put_on_the_expense(
+    db_pool: Pool, tmp_path: Path, title: str
+) -> None:
+    """R-G63: the receipt was closed as known meanwhile: both buttons show the home."""
+    company = _Company(db_pool, tmp_path)
+    expense_id, invoice_id, asked = await _asked_about(company)
+    known = await company.change(invoice_id, state="known")
+
+    replies = await company.chat.press(_button(asked, title))
+
+    assert _rules(replies) == HOME
+    assert await company.captured(invoice_id) == known
+    assert (await company.expense(expense_id)).invoice_state == "missing"
+
+
+@pytest.mark.parametrize("title", [ATTACH, OTHER])
+async def test_another_holder_of_gastos_does_not_answer_for_the_receipt(
+    db_pool: Pool, tmp_path: Path, title: str
+) -> None:
+    """R-G63: who did not send the receipt has no right over it, even for an expense they created."""
+    company = _Company(db_pool, tmp_path, sender=DB_CHATTER)
+    expense_id, invoice_id, asked = await _asked_about(company, created_by=await company.chat.ready())
+    before = await company.captured(invoice_id)
+
+    replies = await company.chat.press(_button(asked, title))
+
+    assert _rules(replies) == HOME
+    assert await company.captured(invoice_id) == before
+    assert (await company.expense(expense_id)).invoice_state == "missing"
+
+
+async def test_the_sender_does_not_answer_for_an_expense_another_person_created(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G63, R-G23: the sender's taps on both buttons change nothing; the owner's tap files it."""
+    company = _Company(db_pool, tmp_path, sender=DB_CHATTER)
+    sender = await company.chat.ready()
+    expense_id = await company.awaiting()
+    invoice_id, _ = await _waiting(company, statements=False)
+    await company.change(invoice_id, sender=sender, currency="PEN", told=None)
+    asked = await company.task("capture")
+    before = await company.captured(invoice_id)
+
+    taps = [await company.chat.press(_button(asked, title)) for title in (ATTACH, OTHER)]
+    after = (await company.captured(invoice_id), await company.expense(expense_id))
+    filed = await company.chat_of(OWNER).press(_button(asked, ATTACH))
+
+    assert (_rules(asked), asked[0].profile_id) == (["GA-631"], OWNER)
+    assert [_rules(tap) for tap in taps] == [HOME, HOME]
+    assert (after[0], after[1].invoice_state) == (before, "missing")
+    assert set(_rules(filed)) == {"GA-019"}
+    assert (await company.expense(expense_id)).invoice_doc == DOC

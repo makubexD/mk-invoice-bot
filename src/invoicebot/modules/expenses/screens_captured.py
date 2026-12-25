@@ -3,7 +3,8 @@
 The first two buttons carry the receipt and its bank line, so they need no focus and an old message
 never acts on another line. A receipt with no payment has "Fue en efectivo" in their place, which
 carries the receipt and the currency (R-G62). The expense itself is opened by ``capture_open``, after
-the commit.
+the commit. A receipt held back by an expense that waits for its invoice is asked about that expense:
+its two buttons carry both, and the filing is ``capture_attach``'s, after the commit too (R-G63).
 """
 
 from __future__ import annotations
@@ -11,7 +12,9 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import replace
-from typing import Final
+from typing import Any, Final
+
+from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.registry import ModuleContext, TaskContext
@@ -19,17 +22,19 @@ from invoicebot.kernel.screens import HOME
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog
 from invoicebot.modules.expenses import (
+    capture_attach,
     capture_open,
     capture_pick,
     capture_store,
     capture_task,
+    expenses,
     names,
     queries,
     reconcile,
     rights,
 )
 from invoicebot.modules.expenses.after import Job
-from invoicebot.modules.expenses.capture_store import Captured
+from invoicebot.modules.expenses.capture_store import Awaited, Captured
 from invoicebot.modules.expenses.records import ExpensesEnv
 from invoicebot.modules.expenses.screens import SCREENS, Seams, ask_at, choice, screen, step
 from invoicebot.modules.expenses.screens_new import categories, category_page
@@ -47,10 +52,14 @@ _ALREADY: Final = "GA-626"
 _NO_RUC: Final = "GA-619"
 _NO_STATEMENT: Final = "GA-623"
 _IN_BOOK: Final = "GA-627"
+_NOT_THAT_EXPENSE: Final = "GA-634"
+_NOT_ATTACHED: Final = "GA-635"
 #: ``<invoice id>_<CODE:YYYY-MM:NN>``; the id is bounded because a button's id comes from the channel.
 _ARG: Final = re.compile(r"([0-9]{1,18})_(.+)")
 #: ``<invoice id>_<currency>`` of a cash button, bounded as ``_ARG`` is.
 _CASH_ARG: Final = re.compile(r"([0-9]{1,18})_(PEN|USD)")
+#: ``<invoice id>_<expense id>`` of GA-631's buttons, both bounded as in ``_ARG``.
+_EXPENSE_ARG: Final = re.compile(r"([0-9]{1,18})_([0-9]{1,18})")
 #: A receipt in one of these states has no expense yet and may still get another payment.
 _SEEKING: Final = ("waiting", "asked")
 
@@ -155,6 +164,102 @@ async def _book_row_first(ctx: ModuleContext, seams: Seams, msg: InboundMessage,
         **values,
     )
     return True
+
+
+# --- The expense that already waits for its invoice (R-G63) ---
+
+
+async def _asked_expense(ctx: ModuleContext, seams: Seams, arg: str) -> tuple[Captured, Awaited] | None:
+    """Return the receipt and the expense a pressed GA-631 is about, the row locked, while it may answer.
+
+    The receipt still waits with GA-631 about that expense as its last text, and the expense still
+    waits for this receipt. Filing changes the expense, so the presser needs the right over both: over
+    the receipt as its sender, and over the expense as its creator, or an admin's (R-G23).
+    """
+    found = _EXPENSE_ARG.fullmatch(arg)
+    row = await capture_store.get(ctx.conn, int(found[1]), lock=True) if found else None
+    if found is None or row is None or row.state != "waiting" or row.told != capture_store.EXPENSE_QUESTION:
+        return None
+    ceiling = capture_pick.ceiling(row.total, seams.env(ctx.timezone).settings.tip_limit_percent)
+    awaited = await capture_store.awaiting_invoice(
+        ctx.conn, row.ruc, row.currency, row.total, ceiling, row.refused_expenses
+    )
+    if awaited is None or not row.asked_expense == awaited.expense_id == int(found[2]):
+        return None
+    may = all(
+        rights.allowed(ctx.areas, "change", person=ctx.person, created_by=created_by)
+        for created_by in (row.sender, awaited.created_by)
+    )
+    return (row, awaited) if may else None
+
+
+@screen("capnoexp")
+async def _not_that_expense(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "No, es otro gasto": that expense no longer holds the receipt back, here or at the opening (R-G63)."""
+    asked = await _asked_expense(ctx, seams, arg)
+    if asked is None:
+        await stale(ctx, seams, msg)
+        return
+    row, awaited = asked
+    refused = (*row.refused_expenses, awaited.expense_id)
+    await capture_store.save(ctx.conn, replace(row, refused_expenses=refused, told=_NOT_THAT_EXPENSE))
+    await ctx.reply(_NOT_THAT_EXPENSE, kind=row.kind, doc=row.doc, number=awaited.number)
+
+
+@screen("capexp")
+async def _attach_to_expense(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "Sí, adjuntarla": after the commit the receipt is filed as that expense's invoice (R-G63).
+
+    It is filed in the person's name. Nothing is answered here: the filing says GA-019 itself, and the
+    job says when nothing was filed.
+    """
+    asked = await _asked_expense(ctx, seams, arg)
+    if asked is None:
+        await stale(ctx, seams, msg)
+        return
+    ctx.after_commit(_attach_job(seams.env(ctx.timezone), *asked, ctx.person))
+
+
+def _attach_job(env: ExpensesEnv, row: Captured, awaited: Awaited, person: str) -> Job:
+    """Return the after-commit job that files ``row`` on the awaited expense and tells ``person`` a failure.
+
+    Drive failing leaves the receipt waiting, told GA-631: GA-635 says to tap again.
+    """
+
+    async def job(task: TaskContext) -> None:
+        try:
+            if await capture_attach.attach(env, task, row.invoice_id, awaited.expense_id, person=person):
+                return
+            unavailable = False
+        except StorageUnavailable:
+            logger.warning("captured receipt %s not filed on its expense: Drive unavailable", row.invoice_id)
+            unavailable = True
+        async with task.transaction() as conn:
+            text_id = _NOT_ATTACHED if unavailable else await _why_not_filed(env, conn, row, awaited)
+            if text_id is not None:
+                await task.notify(conn, person, text_id, kind=row.kind, doc=row.doc, number=awaited.number)
+
+    return job
+
+
+async def _why_not_filed(
+    env: ExpensesEnv, conn: AsyncConnection[Any], row: Captured, awaited: Awaited
+) -> str | None:
+    """Return the text for a tap that filed nothing; None when that expense holds the number already.
+
+    Then an earlier tap filed it and GA-019 said so. GA-626 when Gastos has the document somewhere
+    else, GA-635 for anything else: the expense may still wait, and the button works again.
+    """
+    expense = await expenses.get(conn, awaited.expense_id)
+    if expense is not None and expense.invoice_doc == row.doc:
+        return None
+    ceiling = capture_pick.ceiling(row.total, env.settings.tip_limit_percent)
+    if await capture_store.in_gastos(conn, row.ruc, row.doc, row.currency, row.total, ceiling):
+        return _ALREADY
+    return _NOT_ATTACHED
+
+
+# --- What the expense still lacks: the category, a new vendor's name ---
 
 
 async def _go_on(ctx: ModuleContext, seams: Seams, draft: Draft, row: Captured) -> None:
