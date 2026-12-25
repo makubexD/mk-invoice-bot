@@ -616,16 +616,23 @@ async def test_a_tap_that_asks_nothing_leaves_another_flow_open(
 async def test_the_cash_buttons_of_a_receipt_with_no_payment_fit_the_channel(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
-    """R-G62, R-K16: GA-615 with a button for each currency; a tap on the channel asks the category."""
+    """R-G62, R-G65, R-K16: GA-615 with "Elegir el pago" and a button for each currency; a tap on the
+    cash one on the channel asks the category."""
     world = _world(db_pool, tmp_path, channel)
     await world.statement("50.00")
     await world.waiting(currency=None)
 
     [told] = await world.capture_task()
-    category = await world.chat.press(told.buttons[0].id)
+    category = await world.chat.press(
+        next(button.id for button in told.buttons if button.title == "Efectivo en soles")
+    )
 
     assert told.rule_id == "GA-615"
-    assert [button.title for button in told.buttons] == ["Efectivo en soles", "Efectivo en dólares"]
+    assert [button.title for button in told.buttons] == [
+        "Elegir el pago",
+        "Efectivo en soles",
+        "Efectivo en dólares",
+    ]
     _check_limits(channel, told)
     assert _rules(category) == ["GA-007"]
 

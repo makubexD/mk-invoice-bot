@@ -1,4 +1,4 @@
-"""Decide each captured company receipt: open its expense, ask about its payment, or wait (R-G57 to R-G63).
+"""Decide each captured company receipt: open its expense, ask about its payment, or wait (R-G57 to R-G64).
 
 One run takes the new receipts, decides every open one while it holds the env lock, so the sync task
 cannot link a bank line in between, and then opens the ready ones and files the ones that are certainly
@@ -10,14 +10,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any, Final, TypedDict, Unpack
 
 from psycopg import AsyncConnection
 
-from invoicebot.channels.base import Button
+from invoicebot.channels.base import BUTTON_DESCRIPTION_MAX, Button
 from invoicebot.kernel.live_settings import LiveSettings
 from invoicebot.kernel.log import error_where
 from invoicebot.kernel.registry import TaskContext, TaskDegraded
@@ -41,8 +41,9 @@ from invoicebot.modules.expenses import (
 )
 from invoicebot.modules.expenses.candidates import Candidate
 from invoicebot.modules.expenses.capture_store import Awaited, Captured
-from invoicebot.modules.expenses.format import account_title
+from invoicebot.modules.expenses.format import account_title, cut
 from invoicebot.modules.expenses.records import BookRow, ExpensesEnv
+from invoicebot.modules.expenses.settings import Account
 from invoicebot.modules.expenses.texts_es import PIECES
 
 Conn = AsyncConnection[Any]
@@ -54,12 +55,16 @@ _ASK_TIP: Final = "GA-613"
 _NO_RUC: Final = "GA-619"
 _AWAITED: Final = "GA-616"
 _NO_STATEMENT: Final = "GA-623"
-_NO_PAYMENT: Final = "GA-615"
+#: No bank line fits the receipt: the text that carries "Elegir el pago" and the cash buttons (R-G65).
+NO_PAYMENT: Final = "GA-615"
+#: The list of the lines that fit a receipt, of its exact total or, GA-637, with a tip (R-G64).
+_LIST: Final = "GA-636"
+_LIST_TIP: Final = "GA-637"
 #: With one of these as the last text told, the person already knows no payment was found. GA-624 and
 #: GA-625 only answered a tap on a question: once the statements are in, one of these follows them.
-_TOLD_NO_PAYMENT: Final = frozenset({_NO_PAYMENT, capture_store.IN_BOOK})
+_TOLD_NO_PAYMENT: Final = frozenset({NO_PAYMENT, capture_store.IN_BOOK})
 #: The texts that carry the cash buttons (R-G62): a tap stands only on a receipt last told one of them.
-CASH_TEXTS: Final = frozenset({_NO_STATEMENT, _NO_PAYMENT, capture_store.IN_BOOK})
+CASH_TEXTS: Final = frozenset({_NO_STATEMENT, NO_PAYMENT, capture_store.IN_BOOK})
 #: GA-623 is said after one of these as the last text told: nothing yet, or a text about the expense that
 #: waited (GA-634 answered "No, es otro gasto"). After GA-624 or GA-625 it is not: they said it waits.
 _BEFORE_NO_STATEMENT: Final = frozenset({None, _AWAITED, capture_store.EXPENSE_QUESTION, "GA-634"})
@@ -91,12 +96,16 @@ class BookRowValues(TypedDict):
 
 
 class _WaitingValues(TypedDict, total=False):
-    """What a waiting text names besides the receipt: the expense it may be of, or the book row found."""
+    """What a waiting text names besides the receipt.
+
+    The expense it may be of, the book row found, or how many bank lines fit it.
+    """
 
     number: str
     amount: str
     paid: str
     row: int
+    count: int
 
 
 @dataclass(frozen=True)
@@ -221,7 +230,8 @@ async def _decide_waiting(env: ExpensesEnv, task: TaskContext, conn: Conn, row: 
     """Make a waiting receipt ready when it needs no question, else ask its person.
 
     One held back by an expense that waits for its invoice is settled with that expense (R-G63). One
-    with no payment to propose is told why it waits, once (R-G57, R-G61).
+    that several lines fit is shown them (R-G64). One with no payment to propose is told why it waits,
+    once (R-G57, R-G61).
     """
     person = row.sender if row.sender in await task.holders(conn, rights.AREA) else task.owner
     awaited = await capture_store.awaiting_invoice(
@@ -231,12 +241,16 @@ async def _decide_waiting(env: ExpensesEnv, task: TaskContext, conn: Conn, row: 
         return await _settle_awaited(env, task, conn, row, person, awaited)
     unwritten = await capture_store.unwritten_lines(conn, capture_open.accounts_of(env))
     taken = await capture_store.held_lines(conn)
-    proposal = await _propose(env, conn, row, unwritten, taken)
-    if proposal is None:
+    found = capture_open.candidates_of(env, row, unwritten, taken)
+    if len(found) > 1:
+        await _offer_lines(env, task, conn, row, person, found)
+        return None
+    if not found:
         # While a line that pays it is in another question, the receipt may still get it: nothing is said.
         if not capture_open.payment_in_question(env, row, unwritten, taken):
             await _tell_no_payment(env, task, conn, row, person)
         return None
+    proposal = await _propose(env, conn, row, found[0], unwritten)
     held = replace(row, person=person, line=capture_pick.key_of(proposal.pick.line))
     category_id = await _category_to_open_alone(env, conn, proposal)
     if category_id is not None:
@@ -330,7 +344,8 @@ async def _tell_no_payment(
     """Tell ``person`` once why a receipt with no payment to propose waits (R-G61).
 
     GA-623 while a statement the payment could be in is missing. Once they are in, GA-627 when the book
-    already has a row that could be the payment, else GA-615. Each carries the cash buttons (R-G62).
+    already has a row that could be the payment, else GA-615. Each carries the cash buttons (R-G62), and
+    GA-615 "Elegir el pago" before them (R-G65).
     """
     buttons = cash_buttons(task.texts, row)
     if not capture_pick.covered(
@@ -344,7 +359,8 @@ async def _tell_no_payment(
     ceiling = _ceiling(env, row)
     payment = await capture_store.book_payment(conn, row.currency, row.total, ceiling, row.issued_on)
     if payment is None:
-        await _say(task, conn, row, person, _NO_PAYMENT, buttons=buttons)
+        more = screens.button("capmore", task.texts[PIECES["capture_pick"]], f"{row.invoice_id}_0")
+        await _say(task, conn, row, person, NO_PAYMENT, buttons=(more, *buttons))
         return
     # A row the bot wrote has no number until it is on the sheet: it is named on a later run.
     values = book_row_values(task.settings, payment, row, ceiling)
@@ -415,19 +431,69 @@ async def _months_in(conn: Conn) -> set[tuple[str, int, int]]:
     return await bank_api.matched_months(conn) | await bank_api.closed_months(conn)
 
 
+async def _offer_lines(  # six arguments, the lint limit
+    env: ExpensesEnv,
+    task: TaskContext,
+    conn: Conn,
+    row: Captured,
+    person: str,
+    found: Sequence[capture_pick.Pick],
+) -> None:
+    """Show ``person`` the lines that fit ``row``, to tap the one that paid it (R-G64).
+
+    GA-637 when they carry a tip, else GA-636, with the first ``capture_pick.LIST_MAX`` of them and
+    "Ninguno de esos". Nothing is said while the receipt was last shown those same lines.
+    """
+    shown = found[: capture_pick.LIST_MAX]
+    keys = tuple(reconcile.line_key(*capture_pick.key_of(pick.line)) for pick in shown)
+    if row.told in capture_store.LISTS and set(row.offered) == set(keys):
+        return
+    accounts = capture_open.accounts_of(env)
+    lines = (line_button(task.settings, accounts[pick.line.code], row, pick.line) for pick in shown)
+    none = screens.button(
+        "capnone",
+        task.texts[PIECES["capture_none"]],
+        f"{row.invoice_id}_{capture_pick.offer_mark(keys)}",
+    )
+    await _say(
+        task,
+        conn,
+        replace(row, offered=keys),
+        person,
+        _LIST_TIP if shown[0].tip else _LIST,
+        buttons=(*lines, none),
+        count=len(found),
+    )
+
+
+def line_button(settings: LiveSettings, account: Account, row: Captured, line: bank_api.OpenLine) -> Button:
+    """The row of a bank line that may be the payment of ``row``: its day and amount (R-G64, R-G65).
+
+    Its description is the whole date, the account and what the bank wrote, as one line: that text
+    comes from a file the bank wrote, so it is cut to what a row holds.
+    """
+    day, amount = line.line.day, line.line.amount
+    described = " ".join(line.line.description.split())
+    return screens.button(
+        "capline",
+        cut(f"{day:%d/%m} {names.money(amount, account.currency)}"),
+        f"{row.invoice_id}_{reconcile.line_key(*capture_pick.key_of(line))}",
+        description=cut(
+            f"{shown_date(settings, day)} · {account_title(account)}: {described}", BUTTON_DESCRIPTION_MAX
+        ),
+    )
+
+
 async def _propose(
     env: ExpensesEnv,
     conn: Conn,
     row: Captured,
+    pick: capture_pick.Pick,
     unwritten: Sequence[bank_api.OpenLine],
-    taken: Collection[bank_api.LineKey],
-) -> _Proposal | None:
-    """Return the only free line of ``unwritten`` that pays ``row``, with what it was picked among."""
-    found = capture_open.candidates_of(env, row, unwritten, taken)
-    if len(found) != 1:
-        return None
+) -> _Proposal:
+    """Return ``pick``, the only free line that pays ``row``, with what it was picked among."""
     others = [other for other in await capture_store.open_rows(conn) if other.invoice_id != row.invoice_id]
-    return _Proposal(row, capture_open.wanted_of(env, row), found[0], unwritten, others)
+    return _Proposal(row, capture_open.wanted_of(env, row), pick, unwritten, others)
 
 
 async def _category_to_open_alone(env: ExpensesEnv, conn: Conn, proposal: _Proposal) -> int | None:

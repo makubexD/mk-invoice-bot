@@ -1,4 +1,4 @@
-"""R-G57 to R-G63: deciding each captured receipt, to open it, ask or say why it waits, on real Postgres."""
+"""R-G57 to R-G64: deciding each captured receipt, to open it, ask or say why it waits, on real Postgres."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat, clear_catalo
 from integration.expenses_db import add_party, category_id, clear_expenses
 from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeSheet
 from integration.task_context import CFG, task_context
-from invoicebot.channels.base import OutboundMessage
+from invoicebot.channels.base import Button, OutboundMessage
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import TaskContext, TaskDegraded
@@ -30,7 +30,7 @@ from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.bank import store as bank_store
 from invoicebot.modules.bank.lines import Line, Read
-from invoicebot.modules.expenses import capture_store, capture_task, drive, module
+from invoicebot.modules.expenses import capture_pick, capture_store, capture_task, drive, module
 from invoicebot.modules.expenses.audit import audit_change
 from invoicebot.modules.expenses.capture_store import Captured
 from invoicebot.modules.expenses.records import ExpensesEnv
@@ -83,6 +83,15 @@ NO_PAYMENT = (
     f"{ARRIVED}No encuentro en el banco un pago que coincida. Si aparece, la registro. "
     "Si se pagó con otro monto o en otro día, elige el pago. Si fue en efectivo, toca el botón."
 )
+LISTED = f"{ARRIVED}En el banco hay {{count}} pagos que coinciden. Toca el que la pagó."
+LISTED_TIP = (
+    f"{ARRIVED}En el banco hay 2 pagos de ese día por un poco más. "
+    "Toca el que la pagó: la diferencia queda como propina."
+)
+#: What the row of a line of the receipt's day says under its title.
+LINE_ROW = f"{SHOWN} · Banco A · PEN: COMPRA POS RESTAURANTE"
+#: The most characters a row's title and its description hold (R-K16).
+TITLE_MAX, DESCRIPTION_MAX = 20, 72
 #: The first row of the book's tab that holds a movement, and one further down.
 SHEET_ROW = 7
 OTHER_SHEET_ROW = 9
@@ -298,6 +307,31 @@ async def _grant_gastos(world: _World, profile: str = SENDER) -> None:
 
 def _rules(sent: list[OutboundMessage]) -> list[str | None]:
     return [message.rule_id for message in sent]
+
+
+def _keys(*nns: int) -> tuple[str, ...]:
+    """Return the keys of those lines of October's statement, as a receipt's row holds them."""
+    return tuple(f"BA-PEN:2026-10:{nn}" for nn in nns)
+
+
+async def _new_line(world: _World, nn: int, amount: str = TOTAL) -> None:
+    """Add an open line of the receipt's day to October's matched statement."""
+    async with world.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO bank_lines (account_code, year, month, nn, day, description, direction, amount) "
+            "VALUES ('BA-PEN', 2026, 10, %s, %s, 'COMPRA POS RESTAURANTE', 'out', %s)",
+            (nn, ISSUED, Decimal(amount)),
+        )
+
+
+def _line_button(world: _World, account: dict[str, str], amount: str = TOTAL, **changes: Any) -> Button:
+    """Return the row ``capture_task`` builds for a line of ``account`` on the receipt's day."""
+    [found] = _settings(account).accounts
+    line = replace(bank_api.StatementLine(1, ISSUED, "COMPRA POS", "out", Decimal(amount)), **changes)
+    row = Captured(1, "waiting", SENDER, RUC, ISSUER, "factura", DOC, Decimal(TOTAL), None, ISSUED)
+    return capture_task.line_button(
+        world.task.settings, found, row, bank_api.OpenLine(found.code, 2026, 10, line, None, False, None)
+    )
 
 
 def _buttons(message: OutboundMessage) -> list[tuple[str, str]]:
@@ -790,7 +824,8 @@ async def test_a_receipt_is_told_of_the_missing_statement_then_of_no_payment_the
     )
     cash = [(f"gas_capcash_{invoice_id}_PEN", "Fue en efectivo")]
     assert _buttons(no_statement) == cash
-    assert (no_payment.rule_id, _body(no_payment), _buttons(no_payment)) == ("GA-615", NO_PAYMENT, cash)
+    assert (no_payment.rule_id, _body(no_payment)) == ("GA-615", NO_PAYMENT)
+    assert _buttons(no_payment) == [(f"gas_capmore_{invoice_id}_0", "Elegir el pago"), *cash]
     assert (still_missing, still_none) == ([], [])
     assert _rules(asked) == ["GA-612"]
     assert await world.state(invoice_id) == "asked"
@@ -1226,3 +1261,164 @@ async def test_a_receipt_is_filed_alone_only_from_the_days_the_daily_search_read
     sent = await world.run()
 
     assert _rules(sent) == [said]
+
+
+async def test_two_exact_lines_are_listed_once(world: _World) -> None:
+    """R-G64: two free lines of the total: one GA-636 with a row for each and "Ninguno de esos"; the
+    receipt waits with the lines it was shown, and the next run says nothing.
+
+    The rows are of one day and amount, so the message numbers the second title (R-A24)."""
+    await world.statement([_line(), _line()])
+    invoice_id = await world.receipt()
+
+    [listed] = await world.run()
+    again = await world.run()
+
+    keys = _keys(1, 2)
+    assert (listed.rule_id, listed.profile_id) == ("GA-636", OWNER)
+    assert _body(listed) == LISTED.format(count=2)
+    assert [(button.id, button.title, button.description) for button in listed.buttons] == [
+        (f"gas_capline_{invoice_id}_{keys[0]}", f"15/10 S/ {TOTAL}", LINE_ROW),
+        (f"gas_capline_{invoice_id}_{keys[1]}", f"15/10 S/ {TOTAL} 2", LINE_ROW),
+        (f"gas_capnone_{invoice_id}_{capture_pick.offer_mark(keys)}", "Ninguno de esos", None),
+    ]
+    assert again == []
+    row = await world.row(invoice_id)
+    assert (row.state, row.told, row.offered, row.line) == ("waiting", "GA-636", keys, None)
+
+
+async def test_two_lines_with_a_tip_are_listed_as_such(world: _World) -> None:
+    """R-G64: no line of the total and two above it on the receipt's date: GA-637, which names the tip."""
+    await world.statement([_line(WITH_TIP), _line("120.00")])
+    invoice_id = await world.receipt()
+
+    [listed] = await world.run()
+
+    assert (listed.rule_id, _body(listed)) == ("GA-637", LISTED_TIP)
+    assert [button.title for button in listed.buttons] == [
+        f"15/10 S/ {WITH_TIP}",
+        "15/10 S/ 120.00",
+        "Ninguno de esos",
+    ]
+    assert (await world.row(invoice_id)).told == "GA-637"
+
+
+async def test_a_third_line_makes_the_list_be_said_again(world: _World) -> None:
+    """R-G64: a third line of the total arrives: the list is said again, now with its three rows."""
+    await world.statement([_line(), _line()])
+    invoice_id = await world.receipt()
+    await world.run()
+    await _new_line(world, 3)
+
+    [listed] = await world.run()
+
+    assert (listed.rule_id, _body(listed)) == ("GA-636", LISTED.format(count=3))
+    assert [button.id.split("_")[1] for button in listed.buttons] == ["capline"] * 3 + ["capnone"]
+    assert (await world.row(invoice_id)).offered == _keys(1, 2, 3)
+
+
+async def test_one_line_left_of_the_list_is_asked_about(world: _World) -> None:
+    """R-G64, R-G60: another book row takes one of the two lines: the receipt is asked about the other."""
+    await world.statement([_line(), _line()])
+    invoice_id = await world.receipt()
+    await world.run()
+    row_id = await _hand_row(world)
+    async with world.pool.connection() as conn:
+        assert await bank_api.link_line(conn, LINE_KEY, row_id)
+
+    sent = await world.run()
+
+    assert _rules(sent) == ["GA-612"]
+    row = await world.row(invoice_id)
+    assert (row.state, row.line) == ("asked", ("BA-PEN", 2026, 10, 2))
+
+
+async def test_a_list_whose_lines_are_all_gone_is_followed_by_the_no_payment_text(world: _World) -> None:
+    """R-G64, R-G65: both lines of the list were answered as sales: GA-615, with "Elegir el pago" before
+    the cash button."""
+    await world.statement([_line(), _line()])
+    invoice_id = await world.receipt()
+    await world.run()
+    async with world.pool.connection() as conn:
+        for key in (LINE_KEY, ("BA-PEN", 2026, 10, 2)):
+            assert await bank_api.answer_line(conn, key, "sale")
+
+    [told] = await world.run()
+
+    assert (told.rule_id, _body(told)) == ("GA-615", NO_PAYMENT)
+    assert _buttons(told) == [
+        (f"gas_capmore_{invoice_id}_0", "Elegir el pago"),
+        (f"gas_capcash_{invoice_id}_PEN", "Fue en efectivo"),
+    ]
+
+
+async def test_ten_lines_are_counted_and_eight_are_shown(world: _World) -> None:
+    """R-G64: ten lines fit: the text says 10, the list has the first eight and "Ninguno de esos"."""
+    await world.statement([_line() for _ in range(10)])
+    invoice_id = await world.receipt()
+
+    [listed] = await world.run()
+
+    shown = _keys(*range(1, 9))
+    assert _body(listed) == LISTED.format(count=10)
+    assert [button.id for button in listed.buttons] == [
+        *(f"gas_capline_{invoice_id}_{key}" for key in shown),
+        f"gas_capnone_{invoice_id}_{capture_pick.offer_mark(shown)}",
+    ]
+    assert (await world.row(invoice_id)).offered == shown
+
+
+@pytest.mark.parametrize(
+    ("account", "amount", "title"),
+    [
+        (BANK_PEN, "1115.80", "15/10 S/ 1,115.80"),
+        (BANK_PEN, "11115.80", "15/10 S/ 11,115.80"),
+        (BANK_USD, "11115.80", "15/10 USD 11,115.80"),
+    ],
+    ids=["soles-thousands", "soles-ten-thousands", "dollars-ten-thousands"],
+)
+async def test_a_lines_row_title_holds_its_whole_amount(
+    world: _World, account: dict[str, str], amount: str, title: str
+) -> None:
+    """R-G64, R-K16: the day and the whole amount fit the 20 characters of a row's title."""
+    button = _line_button(world, account, amount)
+
+    assert button.title == title
+    assert len(button.title) <= TITLE_MAX
+
+
+async def test_a_lines_row_describes_what_the_bank_wrote_as_one_short_line(world: _World) -> None:
+    """R-G64, R-K16: a bank description of 100 characters with a line break is one line of at most 72."""
+    wrote = "PAGO POS\n" + "X" * 91
+
+    button = _line_button(world, BANK_PEN, description=wrote)
+
+    assert len(wrote) == 100
+    assert button.description == (f"{SHOWN} · Banco A · PEN: PAGO POS " + "X" * 91)[:DESCRIPTION_MAX]
+
+
+async def test_after_none_of_those_the_refused_lines_are_not_listed_again(world: _World) -> None:
+    """R-G64, R-G61: told GA-646 with the lines it refused still open and the statement in: GA-615."""
+    await world.statement([_line(), _line()])
+    invoice_id = await world.receipt(told="GA-646", refused=_keys(1, 2))
+
+    sent = await world.run()
+    again = await world.run()
+
+    assert (_rules(sent), again) == (["GA-615"], [])
+    assert (await world.row(invoice_id)).told == "GA-615"
+
+
+async def test_after_none_of_those_nothing_is_said_until_the_statements_are_in(world: _World) -> None:
+    """R-G64, R-G61: told GA-646 with November's statement missing: nothing; once it is in, GA-615."""
+    end_of_month = date(2026, 10, 31)
+    await world.statement([_line(day=end_of_month), _line(day=end_of_month)])
+    invoice_id = await world.receipt(issued_on=end_of_month, told="GA-646", refused=_keys(1, 2))
+
+    missing = await world.run()
+    told_meanwhile = (await world.row(invoice_id)).told
+    await _other_line(world, month=11)
+    sent = await world.run()
+
+    assert (missing, told_meanwhile) == ([], "GA-646")
+    assert _rules(sent) == ["GA-615"]
