@@ -507,6 +507,153 @@ Record each run:
 | 2026-12-15       | `db-2026-12-15.dump.age` (throwaway DB at migration 0063) | Pass: `invoices: 0`, 104 tables as in the source, `alembic_version` 0063, a second run refused. Also the runbook's plain `pg_restore`, the live-style restore through the app image's `pg_restore` and `psql` with the swap, forward migration and undo, a failed-health deploy (rolled back), `deploy.sh <older tag>` (aborted, exit 1) and the by-hand start of the older image. |
 | 2026-12-15       | `db-2026-12-15.dump.age` (throwaway DB at migration 0065) | Pass: `invoices: 0`, 104 tables as in the source, `alembic_version` 0065, a second run refused. `tests/deploy/test_deploy.sh` could not run: the live app holds port 8080 (see Local checks). The rollback steps were not repeated; no deploy script changed since the 0063 rehearsal except the trial stack's password file.                                                      |
 
+## Learned link files in the ops repo (D255, R-5.11)
+
+Every approved learned link and every veto is also kept as a file in the ops
+repo (`gaps.github.repo` of the live config), `learned_links/<ruc>.json`, so
+that a lost database can be rebuilt from the files. The bot only opens an issue
+with the label `learned-link`. A workflow in the ops repo validates the issue
+again, opens a pull request and merges it when nothing is in doubt. The
+database stays the home of a link: the bot never reads the files.
+
+### Install the ops repo workflow
+
+`deploy/ops-repo/` is the source of what runs in the ops repo: one workflow and
+two scripts. Install it before the bot is deployed, because an issue opened
+before the workflow exists never runs.
+
+1. Copy `deploy/ops-repo/` to the ops repo's root by pull request, and merge
+   it. Do it again after any change to those files here. From this repo, with a
+   clone of the ops repo on a new branch:
+
+   ```sh
+   git archive HEAD:deploy/ops-repo | tar -x -C <clone of the ops repo>
+   ```
+
+   It writes `.github/workflows/learned-link.yml`,
+   `scripts/learned_link_pr.py` and `scripts/learned_link_run.py`.
+
+2. Create the three labels. `invalid` is one of GitHub's default labels, and
+   `--force` lets the command pass when a label is already there:
+
+   ```sh
+   for name in learned-link needs-owner invalid; do
+       gh label create "$name" --force -R <ops repo>
+   done
+   ```
+
+3. Set the repo variable `LEARNED_LINK_BOT` to the login of the bot's App. Its
+   value is what the first command prints, and it ends in `[bot]`:
+
+   ```sh
+   gh api repos/<ops repo>/issues/<a gap issue's number> --jq .user.login
+   gh variable set LEARNED_LINK_BOT -R <ops repo> --body '<that login>'
+   ```
+
+   The name `gh issue list` shows is another one. A wrong value, like an unset
+   one, skips every issue without a sign: no comment and no label, only a
+   skipped job in the Actions tab.
+
+4. In the ops repo's settings, under Actions, General, Workflow permissions,
+   turn on "Allow GitHub Actions to create and approve pull requests". Without
+   it the workflow cannot open a pull request.
+5. Under General, Pull Requests, "Allow squash merging" must be on. The
+   workflow merges by squash only.
+
+### What the labels ask
+
+An issue that closes by itself asks nothing: its comment says what was done.
+
+**`needs-owner`** has three reasons, and the pull request's comment says which.
+
+1. **An issuer's link changed** ("holds another link, so nothing merges by
+   itself"). The bot already uses the new link, and the pull request only
+   decides what the copy says. Merge it to file the new link. Close it, and its
+   issue, to keep the old one in the file. There is at most one per issuer.
+   When the comment says the old file does not validate, look at the file's
+   history first (`git log -p -- learned_links/<ruc>.json`): if it was a veto,
+   close.
+2. **A merge failed with nothing in doubt** ("Nothing is in doubt: the merge
+   failed"). Re-run the job from the Actions tab, or merge the pull request. Do
+   not close it.
+3. **The run failed before the change was filed** ("The run failed before this
+   change was filed"). The comment is on the issue when there is no pull
+   request. Re-run the job. The run's log names the command that failed and
+   why.
+
+Never close a pull request whose title ends in `rejected`: that is the owner's
+veto, and while it is open every approved link of its issuer is closed unfiled.
+Merge it.
+
+A `needs-owner` pull request that shows a conflict: re-run its job.
+
+**`invalid`** is on an issue: the bot sent something the rules refuse. The
+comment copies nothing from the body, so read the issue's body against
+`scripts/learned_link_pr.py`.
+
+A veto is final in the files: over a vetoed file every other issue of its
+issuer is closed with "the veto stands". To lift one, delete the file and the
+database row by hand.
+
+### A veto that was not filed
+
+A veto pressed before D255 was deployed or while GitHub was off, or one whose
+issue was lost, has no file. A veto never changes again, so nothing files it
+later. Write `learned_links/<ruc>.json` in the ops repo by hand, by pull
+request. This is the whole file, here for the synthetic issuer `20000000001`:
+
+```json
+{
+  "changed_at": "2026-12-25T15:00:00.000000Z",
+  "format": 1,
+  "last_receipt": null,
+  "proofs": 0,
+  "ruc": "20000000001",
+  "state": "rejected",
+  "template": null
+}
+```
+
+The keys are sorted, the indent is 2 spaces and the file ends with one newline.
+`changed_at` is now, in UTC, in exactly this form (six decimals, then `Z`):
+`date -u +%Y-%m-%dT%H:%M:%S.000000Z` prints it. The real RUC goes only in the
+ops repo's file and its name, never in this repo.
+
+### Rebuild the learned links
+
+After a lost or corrupted database, restore the nightly dump first. Then,
+before the next receipt arrives, load the files into the live app:
+
+```sh
+gh repo clone <ops repo> <clone>
+podman cp <clone>/learned_links invoicebot-live-app-1:/tmp/learned_links
+podman exec invoicebot-live-app-1 invoicebot learned-links-load /tmp/learned_links
+```
+
+Read the counts it prints:
+
+- `loaded`: issuers the dump lacked, inserted from their files.
+- `already there`: rows that say what their file says.
+- `vetoed from its file`: rows the file's veto was applied over. A veto is the
+  owner's own answer, so it wins over any row.
+- `invalid`: files that were refused, each named. The other files are still
+  loaded, and the command exits 1. It also exits 1 for a folder with no file.
+- `kept, not as in its file:` names the issuers whose row was kept although its
+  file says another state or another link.
+
+An issuer under `kept, not as in its file` whose query or format changed needs
+nothing: it is learned again from the issuer's next receipt (D254). For one on
+another base, or with another value kept as read, delete its row
+(`DELETE FROM learned_links WHERE ruc_emisor = <ruc>`) and run the command
+again to take the file's link.
+
+Then delete the copy and the clone:
+
+```sh
+podman exec invoicebot-live-app-1 rm -r /tmp/learned_links
+rm -rf <clone>
+```
+
 ## Uptime check (R-9.14)
 
 `/health` runs `SELECT 1` and answers `200 {"status": "ok", "db": "ok"}`; when
