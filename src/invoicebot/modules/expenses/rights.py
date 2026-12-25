@@ -12,6 +12,8 @@ _ADMIN = "admin"
 _SALES = "ventas"
 AREA = "gastos"
 _SHARED_ACTIONS = ("view", "change")
+#: What the bot acts with when the work is the owner's: the owner's right to change any expense.
+OWNER_AREAS = frozenset({_ADMIN})
 
 
 class ExpensesDenied(Exception):
