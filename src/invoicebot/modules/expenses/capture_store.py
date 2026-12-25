@@ -6,6 +6,7 @@ expense, book row or payment is already there. No function commits: the caller o
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -229,14 +230,14 @@ async def in_gastos(
     """Say whether Gastos already has that document (R-G57).
 
     True for a standing expense of the vendor with the number, and for a book row not ``gone`` that
-    cites it, leading zeros ignored, with money out from ``total`` to ``ceiling``.
+    cites it anywhere in its concept, leading zeros ignored, with money out from ``total`` to ``ceiling``.
     """
     vendor = await catalog.vendor_by_ruc(conn, rights.OWNER_AREAS, ruc)
     if vendor is not None and await changes.number_taken(conn, vendor.id, doc):
         return True
     cur = await conn.execute(_CONCEPTS_PAID, {"currency": currency, "total": total, "ceiling": ceiling})
-    cited = names.doc_key(doc)
-    return any(cited in _documents(row[0]) for row in await cur.fetchall())
+    cited = _citation(doc)
+    return any(cited.search(row[0].upper()) for row in await cur.fetchall())
 
 
 async def unwritten_lines(conn: Conn, accounts: Mapping[str, Account]) -> list[bank_api.OpenLine]:
@@ -284,15 +285,15 @@ async def book_payment(
         return await cur.fetchone()
 
 
-def _documents(concept: str) -> set[str]:
-    """Return the documents a book concept cites, each without its number's leading zeros.
+def _citation(doc: str) -> re.Pattern[str]:
+    """Return what finds ``doc`` in a book concept in capitals, zeros before its number ignored.
 
-    A concept that is not ``(NN_name) -- documents``, as a mailbox row's ``(issuer) -- documents``, cites
-    what follows its first ``--``.
+    The concept is searched whole, since its forms differ: ``(NN_name) -- F001-7 [+3 DE PROPINA]``, the
+    mailbox's ``(issuer) -- F001-7, T001-5`` and, on a row it linked, ``(NN_name -- F001-7)``.
     """
-    parsed = names.parse_concept(concept)
-    cited = parsed.doc if parsed else names.cited_documents(concept.partition("--")[2])
-    return {names.doc_key(doc) for doc in cited.split(",")} if cited else set()
+    serie, _, numero = names.doc_key(doc.upper()).partition("-")
+    number = rf"\s*-\s*0*{re.escape(numero)}(?!\d)" if numero else "(?![A-Z0-9])"
+    return re.compile(rf"(?<![A-Z0-9]){re.escape(serie)}{number}")
 
 
 def _captured(values: tuple[Any, ...]) -> Captured:

@@ -632,9 +632,10 @@ No function commits.
   either.
 - `in_gastos`: true when `catalog.vendor_by_ruc(conn, rights.OWNER_AREAS, ruc)` gives a vendor and
   `changes.number_taken(conn, vendor.id, doc)`; or when a book row with `state <> 'gone'` and `out_pen` (PEN),
-  `out_usd` (USD) or either (None) from `total` to `ceiling` has, in `names.parse_concept(concept)`'s document split
-  on `,`, one whose `names.doc_key` equals `names.doc_key(doc)`. A concept `parse_concept` does not read, as the
-  mailbox row's `(issuer) -- documents`, cites what follows its first `--` (`names.cited_documents`).
+  `out_usd` (USD) or either (None) from `total` to `ceiling` cites the document anywhere in its concept: its series,
+  a dash and its number, zeros before the number ignored, with no letter or digit before and no digit after. The
+  concept is searched whole because its forms differ: `(NN_name) -- documents`, the mailbox row's
+  `(issuer) -- documents`, and `(NN_name -- documents)` on a row the mailbox linked.
 - `unwritten_lines`: `bank_api.open_lines` of those accounts, without the lines for which
   `matching.match([line], rows_of(conn, account, year, month, linked)[0])` finds a row (`reconcile.rows_of`,
   `linked = bank_api.linked_rows(conn)`): that money is already in the book. Not `matching.offer`, which skips a
@@ -654,7 +655,8 @@ Cases (R-G57, R-G58, R-G61):
 - `in_gastos`: true for an expense of the vendor with `FF02-2830`; false for another RUC, series or a cancelled one.
   True for a book row `(03_Resto) -- FF02-00002830` with out 115.80, and for one with a tip mark; false when its out is
   50.00, when it is `gone`, or when it is money in. True for a mailbox row `(20000000001) -- FF02-2830`, also with a
-  guide after it.
+  guide after it, for a linked row `(02_Resto -- FF02-2830)` and for the number alone; false for `FF02-28301` and
+  `XFF02-2830`.
 - `unwritten_lines`: a line with an unlinked row of the same account and amount 2 days away is left out, and so is
   one whose row reads `MANTENIMIENTO DEL LOCAL`; 4 days away, another account or a linked row keeps it.
 - `book_payment` (total 112.80, ceiling 129.72, receipt of 29/10/2026, PEN): a hand row of soles out 112.80 dated
@@ -681,7 +683,9 @@ One round, after `py-code-reviewer` and `py-security-auditor` read the whole dif
 text above already says what the code does now.
 
 - **A mailbox row counts as "already in Gastos"** (High). `in_gastos` read a document only from `(NN_name) -- ...`,
-  so the bot's own `(issuer) -- documents` row was not seen and phase 2 could have opened a second expense.
+  so the bot's own `(issuer) -- documents` row was not seen and phase 2 could have opened a second expense. The
+  re-review found the same for a row the mailbox links, `(NN_name -- documents)`, so the concept is now searched
+  whole for the document.
 - **`awaiting_invoice`**: an expense paid only in the other currency is no longer "paid nothing".
 - **`book_payment`** follows R-G61 as written: any standing row of money out, of an expense too (the plan had
   limited it to hand rows), and never an ITF, a fee or a transfer.
