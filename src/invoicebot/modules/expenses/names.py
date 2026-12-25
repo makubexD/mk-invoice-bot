@@ -185,6 +185,14 @@ def doc_text(serie: str, numero: str) -> str:
     return f"{serie}-{numero}"
 
 
+def doc_key(doc: str) -> str:
+    """Return the document with the number's leading zeros stripped (``F001-000123`` -> ``F001-123``)."""
+    serie, dash, numero = doc.partition("-")
+    if not dash:
+        return doc
+    return f"{serie}-{numero.lstrip('0') or '0'}"
+
+
 def invoice_file_name(kind: str, doc: str) -> str:
     """Return the file name of a filed invoice, ``Factura_F001-123.pdf`` (R-G14)."""
     return f"{kind}_{doc}.pdf"

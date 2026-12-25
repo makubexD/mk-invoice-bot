@@ -15,6 +15,7 @@ from invoicebot.modules.expenses.names import (
     clean_short_name,
     concept,
     date_text,
+    doc_key,
     doc_text,
     folder_name,
     has_oversized_prefix,
@@ -246,3 +247,12 @@ def test_linked_concept_keeps_the_tip_mark_at_the_end() -> None:
     """R-G59: linking the document of a pending concept leaves the tip mark last."""
     pending = concept("09_Resto", "missing", None, Decimal("3.00"))
     assert linked_concept(pending, ["FF02-2830"]) == "(09_Resto) -- FF02-2830 [+3 DE PROPINA]"
+
+
+@pytest.mark.parametrize(
+    ("doc", "key"),
+    [("F001-000123", "F001-123"), ("F001-0", "F001-0"), ("F001-000", "F001-0"), ("ABC", "ABC")],
+)
+def test_doc_key_drops_the_leading_zeros_of_the_number(doc: str, key: str) -> None:
+    """R-G57: two writings of one document compare equal; a text with no dash is left as it is."""
+    assert doc_key(doc) == key
