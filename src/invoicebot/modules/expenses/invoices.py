@@ -460,18 +460,22 @@ async def _ask(task: TaskContext, expense: _Waiting, found: Sequence[Candidate])
     async with task.transaction() as conn:
         if await (await conn.execute(_LOCK_SQL, (expense.expense_id,))).fetchone() is None:
             return
-        cur = await conn.execute(
-            "SELECT detail->'docs' FROM k_audit WHERE module = 'expenses' AND action = %s AND subject = %s",
-            (_ASKED, f"expense:{expense.number}"),
-        )
-        asked = {doc for row in await cur.fetchall() for doc in row[0]}
         docs = [candidate.doc for candidate in found]
-        if asked.issuperset(docs):
+        if (await asked_about(conn, expense.number)).issuperset(docs):
             return
         holders = await task.holders(conn, rights.AREA)
         await audit_change(conn, task.now(), _ACTOR, _ASKED, expense.number, {"docs": docs})
         person = expense.created_by if expense.created_by in holders else task.owner
         await _send_question(task, conn, person, expense, found)
+
+
+async def asked_about(conn: Conn, number: str) -> frozenset[str]:
+    """Return the invoice numbers GA-020 has already asked about for the expense ``number`` (D5)."""
+    cur = await conn.execute(
+        "SELECT detail->'docs' FROM k_audit WHERE module = 'expenses' AND action = %s AND subject = %s",
+        (_ASKED, f"expense:{number}"),
+    )
+    return frozenset(doc for row in await cur.fetchall() for doc in row[0])
 
 
 async def _send_question(

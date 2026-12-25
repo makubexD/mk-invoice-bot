@@ -1,8 +1,9 @@
-"""R-G57 to R-G61: deciding each captured receipt, to open it, ask or say why it waits, on real Postgres."""
+"""R-G57 to R-G63: deciding each captured receipt, to open it, ask or say why it waits, on real Postgres."""
 
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
@@ -30,6 +31,7 @@ from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.bank import store as bank_store
 from invoicebot.modules.bank.lines import Line, Read
 from invoicebot.modules.expenses import capture_store, capture_task, drive, module
+from invoicebot.modules.expenses.audit import audit_change
 from invoicebot.modules.expenses.capture_store import Captured
 from invoicebot.modules.expenses.records import ExpensesEnv
 from invoicebot.modules.expenses.settings import ExpenseSettings
@@ -66,6 +68,11 @@ AWAITED = (
     f"Llegó la factura {DOC} de {ISSUER}: S/ {TOTAL}. Si es del gasto {AWAITING}, adjúntala ahí. "
     "Mientras ese gasto espere su factura, no abro otro de ese proveedor por este monto."
 )
+ASKS_EXPENSE = (
+    f"Llegó la factura {DOC} de {ISSUER}: S/ {TOTAL}. "
+    f"El gasto {AWAITING} de ese proveedor espera su comprobante (pagado: {{paid}}). ¿Es de ese gasto?"
+)
+OTHER_RUC = "20000000002"
 NO_STATEMENT = (
     f"{ARRIVED}Si se pagó por el banco, la registro cuando llegue el estado de cuenta de esos días. "
     "Si la pagaste en efectivo, toca el botón."
@@ -240,10 +247,10 @@ def world(db_pool: Pool, tmp_path: Path) -> _World:
     return _World(db_pool, folders, sheet, env, task_context(db_pool, built, NOW))
 
 
-async def _vendor(world: _World, *, kind: str = "vendor", usual_category: bool = True) -> int:
+async def _vendor(world: _World, *, kind: str = "vendor", usual_category: bool = True, ruc: str = RUC) -> int:
     """Add the issuer to the catalog, with an earlier expense that gives its usual category."""
     async with world.pool.connection() as conn:
-        party = await add_party(conn, VENDOR, kind=kind, ruc=RUC)
+        party = await add_party(conn, VENDOR if ruc == RUC else "Otro Ejemplo", kind=kind, ruc=ruc)
         if usual_category:
             await conn.execute(
                 "INSERT INTO expenses_expenses (number, year, month, nn, party_id, category_id, folder_name, "
@@ -667,15 +674,29 @@ async def test_without_the_companys_ruc_nothing_is_read(world: _World) -> None:
     assert await world.state(invoice_id) == "waiting"
 
 
-async def _awaiting_expense(world: _World, paid: str | None = None) -> None:
-    """Add the issuer with an expense of September whose invoice is missing, with ``paid`` paid on it."""
+async def _awaiting_expense(
+    world: _World, paid: str | None = None, *, created_by: str = OWNER, nn: int = 3
+) -> int:
+    """Add an expense of the issuer, of September, whose invoice is missing, with ``paid`` paid on it.
+
+    The first one adds the issuer to the catalog. Number ``nn`` 3 is ``AWAITING``. Returns its id.
+    """
     async with world.pool.connection() as conn:
-        party = await add_party(conn, VENDOR, ruc=RUC)
+        known = await (await conn.execute("SELECT id FROM catalog_parties WHERE ruc = %s", (RUC,))).fetchone()
+        party = known[0] if known else await add_party(conn, VENDOR, ruc=RUC)
         cur = await conn.execute(
             "INSERT INTO expenses_expenses (number, year, month, nn, party_id, category_id, folder_name, "
             "invoice_state, created_by, created_at) "
-            "VALUES (%s, 2026, 9, 3, %s, %s, '03_Espera', 'missing', %s, %s) RETURNING id",
-            (AWAITING, party, await category_id(conn, "Combustible"), OWNER, NOW),
+            "VALUES (%s, 2026, 9, %s, %s, %s, %s, 'missing', %s, %s) RETURNING id",
+            (
+                f"G-2026-09-{nn:02d}",
+                nn,
+                party,
+                await category_id(conn, "Combustible"),
+                f"{nn:02d}_Espera",
+                created_by,
+                NOW,
+            ),
         )
         found = await cur.fetchone()
         assert found is not None
@@ -685,6 +706,24 @@ async def _awaiting_expense(world: _World, paid: str | None = None) -> None:
                 "direction, created_by, created_at) VALUES (%s, 'BA-PEN', %s, %s, 'PEN', 'out', %s, %s)",
                 (found[0], ISSUED, Decimal(paid), OWNER, NOW),
             )
+    return int(found[0])
+
+
+async def _invoice_of(world: _World, expense_id: int) -> tuple[str, str | None]:
+    """Return the expense's invoice state and number."""
+    async with world.pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT invoice_state, invoice_doc FROM expenses_expenses WHERE id = %s", (expense_id,)
+        )
+        found = await cur.fetchone()
+    assert found is not None
+    return found[0], found[1]
+
+
+async def _receipt_with_copy(world: _World, doc: str = DOC, **changes: Any) -> int:
+    invoice_id = await world.receipt(doc, **changes)
+    world.keep_copy(invoice_id)
+    return invoice_id
 
 
 async def _other_line(world: _World, month: int = 10) -> None:
@@ -968,3 +1007,171 @@ async def test_a_row_not_yet_on_the_sheet_is_named_once_it_has_its_number(world:
 
     assert (before, _rules(after)) == ([], ["GA-627"])
     assert (await world.row(invoice_id)).told == "GA-627"
+
+
+async def test_a_receipt_that_is_certainly_the_waiting_expenses_is_filed_alone(world: _World) -> None:
+    """R-G63: the only waiting expense, paid the total, and a copy on disk: no question, GA-019, done."""
+    expense_id = await _awaiting_expense(world, paid=TOTAL)
+    invoice_id = await _receipt_with_copy(world)
+
+    sent = await world.run()
+    again = await world.run()
+
+    assert (_rules(sent), again) == (["GA-019"], [])
+    assert await _invoice_of(world, expense_id) == ("filed", DOC)
+    row = await world.row(invoice_id)
+    assert (row.state, row.expense_id) == ("done", expense_id)
+
+
+async def test_two_receipts_of_the_vendor_are_each_asked_and_none_is_filed_alone(world: _World) -> None:
+    """R-G63: with another receipt of the vendor still looking for its payment, nothing is certain."""
+    expense_id = await _awaiting_expense(world, paid=TOTAL)
+    first = await _receipt_with_copy(world)
+    second = await _receipt_with_copy(world, OTHER_DOC)
+
+    sent = await world.run()
+
+    assert _rules(sent) == ["GA-631", "GA-631"]
+    assert [message.buttons[0].id for message in sent] == [
+        f"gas_capexp_{first}_{expense_id}",
+        f"gas_capexp_{second}_{expense_id}",
+    ]
+    assert await _invoice_of(world, expense_id) == ("missing", None)
+
+
+async def test_a_number_ga_020_already_offered_for_the_expense_makes_it_a_question(world: _World) -> None:
+    """R-G63: GA-020 asked about another number for that expense: GA-631, nothing filed alone."""
+    expense_id = await _awaiting_expense(world, paid=TOTAL)
+    async with world.pool.connection() as conn:
+        await audit_change(conn, NOW, "bot", "invoice_asked", AWAITING, {"docs": [OTHER_DOC]})
+    await _receipt_with_copy(world)
+
+    sent = await world.run()
+
+    assert _rules(sent) == ["GA-631"]
+    assert await _invoice_of(world, expense_id) == ("missing", None)
+
+
+async def test_an_unpaid_waiting_expense_is_asked_about_once_to_its_creator(world: _World) -> None:
+    """R-G63: GA-631 to the sender who created the expense, with both buttons; the expense is kept."""
+    await _grant_gastos(world)
+    expense_id = await _awaiting_expense(world, created_by=SENDER)
+    invoice_id = await _receipt_with_copy(world)
+
+    [asked] = await world.run()
+    again = await world.run()
+
+    assert (asked.rule_id, asked.profile_id, _body(asked)) == (
+        "GA-631",
+        SENDER,
+        ASKS_EXPENSE.format(paid="ninguno"),
+    )
+    assert _buttons(asked) == [
+        (f"gas_capexp_{invoice_id}_{expense_id}", "Sí, adjuntarla"),
+        (f"gas_capnoexp_{invoice_id}_{expense_id}", "No, es otro gasto"),
+    ]
+    assert again == []
+    row = await world.row(invoice_id)
+    assert (row.state, row.person, row.told, row.asked_expense) == ("waiting", None, "GA-631", expense_id)
+
+
+async def test_an_expense_another_person_created_is_asked_about_to_the_owner(world: _World) -> None:
+    """R-G63, R-G23: the sender holds the area but did not create the expense: the owner is asked."""
+    await _grant_gastos(world)
+    await _awaiting_expense(world, paid="113.00")
+    await _receipt_with_copy(world)
+
+    [asked] = await world.run()
+
+    assert (asked.rule_id, asked.profile_id) == ("GA-631", OWNER)
+    assert _body(asked) == ASKS_EXPENSE.format(paid="S/ 113.00")
+
+
+async def test_when_another_expense_becomes_the_one_that_waits_it_is_asked_about(world: _World) -> None:
+    """R-G63: GA-631 was about an expense that no longer waits: it is said again, about the other."""
+    gone = await _awaiting_expense(world)
+    other = await _awaiting_expense(world, nn=4)
+    invoice_id = await _receipt_with_copy(world, told="GA-631", asked_expense=gone)
+    async with world.pool.connection() as conn:
+        await conn.execute(
+            "UPDATE expenses_expenses SET invoice_state = 'not_applicable' WHERE id = %s", (gone,)
+        )
+
+    [asked] = await world.run()
+
+    assert (asked.rule_id, asked.buttons[0].id) == ("GA-631", f"gas_capexp_{invoice_id}_{other}")
+    assert (await world.row(invoice_id)).asked_expense == other
+
+
+async def test_a_receipt_told_to_attach_by_hand_is_asked_once_a_button_can_file_it(world: _World) -> None:
+    """R-G63: told GA-616 while it had no copy; with the copy on disk GA-631 follows."""
+    await _awaiting_expense(world)
+    invoice_id = await _receipt_with_copy(world, told="GA-616")
+
+    sent = await world.run()
+
+    assert _rules(sent) == ["GA-631"]
+    assert (await world.row(invoice_id)).told == "GA-631"
+
+
+async def test_a_receipt_of_unknown_currency_and_an_unpaid_expense_is_attached_by_hand(world: _World) -> None:
+    """R-G63: nothing says which currency to file it in, so no button can: GA-616, once."""
+    await _awaiting_expense(world)
+    await _receipt_with_copy(world, currency=None)
+
+    [told] = await world.run()
+    again = await world.run()
+
+    assert (told.rule_id, told.buttons, again) == ("GA-616", [], [])
+
+
+async def test_a_refused_expense_no_longer_holds_the_receipt_back(world: _World) -> None:
+    """R-G63: the waiting expense is one a person said it is not of: the receipt goes on to its bank
+    line and gets an expense of its own, at the decision and at the opening; the refused one still waits."""
+    await world.statement([_line()])
+    refused = await _awaiting_expense(world)
+    invoice_id = await _receipt_with_copy(world, refused_expenses=(refused,))
+
+    sent = await world.run()
+
+    assert _rules(sent) == ["GA-617"]
+    row = await world.row(invoice_id)
+    assert (row.state, row.expense_id not in (None, refused)) == ("done", True)
+    assert await _invoice_of(world, refused) == ("missing", None)
+
+
+async def test_drive_down_at_the_filing_does_not_stop_the_openings(world: _World) -> None:
+    """R-G63: the filing fails: that receipt still waits, the next one is opened, the run is degraded."""
+    await world.statement([_line("50.00")])
+    expense_id = await _awaiting_expense(world, paid=TOTAL)
+    filed = await _receipt_with_copy(world)
+    await _vendor(world, ruc=OTHER_RUC)
+    opened = await world.receipt(OTHER_DOC, "50.00", ruc=OTHER_RUC)
+    world.folders.fail("put_file")
+
+    with pytest.raises(TaskDegraded):
+        await world.run()
+
+    assert (await world.state(filed), await world.state(opened)) == ("waiting", "done")
+    assert await _invoice_of(world, expense_id) == ("missing", None)
+
+
+@pytest.mark.parametrize(("limit", "warned"), [(0.0, True), (None, False)], ids=["slow", "default"])
+async def test_a_slow_decide_phase_is_logged_with_its_count(
+    world: _World,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    limit: float | None,
+    warned: bool,
+) -> None:
+    """R-G63: the decide phase holds the env lock: one warning with the count when it is slow, else none."""
+    await world.receipt()
+    await world.receipt(OTHER_DOC)
+    if limit is not None:
+        monkeypatch.setattr(capture_task, "_SLOW_SECONDS", limit)
+
+    with caplog.at_level(logging.WARNING, logger=capture_task.__name__):
+        await world.run()
+
+    slow = [record.getMessage() for record in caplog.records if "held the lock" in record.getMessage()]
+    assert (len(slow), all("deciding 2 " in message for message in slow)) == (int(warned), True)
