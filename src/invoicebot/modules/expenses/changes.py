@@ -190,6 +190,26 @@ async def file_invoice(
     await audit_change(conn, now, actor, "invoice_filed", expense.number, detail)
 
 
+async def set_tip(conn: Conn, expense_id: int, tip: Decimal, *, actor: str, now: datetime) -> Expense:
+    """Record as its tip what the expense has paid above its invoice, and return it so (R-G66, R-G59).
+
+    The rows not yet on the sheet take the concept with the tip.
+
+    Raises:
+        ExpenseMoved: it is cancelled, or ``tip`` is not what it has paid above its invoice now: it has
+            a tip already, or a payment was saved meanwhile.
+    """
+    expense = await _open(conn, expense_id)
+    if await paid_over(conn, expense) != tip:
+        raise ExpenseMoved(f"expense {expense.number} is not paid {tip} above its invoice")
+    await expenses.insert_tip(conn, expense.id, tip)
+    tipped = replace(expense, tip=tip)
+    concept = names.concept(tipped.folder_name, tipped.invoice_state, tipped.invoice_doc, tip)
+    await _rewrite_pending_concepts(conn, tipped, concept)
+    await audit_change(conn, now, actor, "tip_set", expense.number, {"fields": {"tip": str(tip)}})
+    return tipped
+
+
 async def mark_no_invoice(conn: Conn, expense_id: int, *, actor: str, now: datetime) -> None:
     """Say no invoice will come; refused once an invoice is filed (R-G14)."""
     expense = await _open(conn, expense_id)
@@ -278,3 +298,17 @@ async def paid(conn: Conn, expense_id: int) -> dict[str, Decimal]:
         (expense_id,),
     )
     return dict(await cur.fetchall())
+
+
+async def paid_over(conn: Conn, expense: Expense) -> Decimal | None:
+    """Return what the expense has paid above its invoice's total, in the invoice's currency (R-G66).
+
+    None when it is not paid above it, and when it is cancelled, has a tip or has no invoice total.
+    """
+    if expense.state == "cancelled" or expense.tip is not None:
+        return None
+    if expense.invoice_total is None or expense.invoice_currency is None:
+        return None
+    in_currency = (await paid(conn, expense.id)).get(expense.invoice_currency, Decimal(0))
+    over = in_currency - expense.invoice_total
+    return over if over > 0 else None

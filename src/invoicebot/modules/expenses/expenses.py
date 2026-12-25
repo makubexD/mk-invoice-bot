@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -79,8 +80,13 @@ async def _insert_expense(conn: Conn, new: NewExpense, nn: int, actor: str, now:
     tip = new.payment.tip if new.payment is not None else None
     if tip is None:
         return expense
-    await conn.execute("INSERT INTO expenses_tips (expense_id, tip) VALUES (%s, %s)", (expense.id, tip))
+    await insert_tip(conn, expense.id, tip)
     return dataclasses.replace(expense, tip=tip)
+
+
+async def insert_tip(conn: Conn, expense_id: int, tip: Decimal) -> None:
+    """Store the confirmed tip of an expense that has none (R-G59, E-D844)."""
+    await conn.execute("INSERT INTO expenses_tips (expense_id, tip) VALUES (%s, %s)", (expense_id, tip))
 
 
 async def insert_document(conn: Conn, new: NewDocument, *, actor: str, now: datetime) -> Document:
