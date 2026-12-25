@@ -199,16 +199,21 @@ async def _audit(conn: Conn, row: BookRow, now: datetime, action: str, detail: d
     await audit_change(conn, now, _ACTOR, action, expense.number, detail)
 
 
+async def is_held(conn: Conn, row_id: int) -> bool:
+    """Say whether the row was written, then changed on the sheet: it is never appended again (R-G15)."""
+    cur = await conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM k_audit WHERE module = 'expenses' AND action = %s "
+        "AND detail->>'book_row' = %s)",
+        (HELD, str(row_id)),
+    )
+    found = await cur.fetchone()
+    return bool(found and found[0])
+
+
 async def _record_held(tx: Tx, row: BookRow, now: datetime) -> None:
     """Record the held audit of ``row`` once, however many attempts find it changed (R-G15)."""
     async with tx() as conn:
-        cur = await conn.execute(
-            "SELECT EXISTS (SELECT 1 FROM k_audit WHERE module = 'expenses' AND action = %s "
-            "AND detail->>'book_row' = %s)",
-            (HELD, str(row.id)),
-        )
-        found = await cur.fetchone()
-        if not (found and found[0]):
+        if not await is_held(conn, row.id):
             await _audit(conn, row, now, HELD, {"book_row": row.id, "sheet_row": row.sheet_row})
 
 
