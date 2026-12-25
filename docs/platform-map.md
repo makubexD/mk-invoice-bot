@@ -203,12 +203,23 @@ cliente** the unlinked plain book rows of the same account, direction and amount
 (default 7) are offered (E-D824): a tap links the line to the row in the database only, **Ninguna** leaves the line
 open and **Deshacer** removes the link.
 
-**Captured company receipts** (`modules/expenses/capture_task.py`, R-G57 to R-G61). Every minute Gastos takes the
+**Captured company receipts** (`modules/expenses/capture_task.py`, R-G57 to R-G63). Every minute Gastos takes the
 receipts capture delivered that are made out to the company. The lookup (`kernel/capture_lookup.py`) is read-only
 and goes by the buyer's RUC, never by a flow name; receipts from before the task's first run are never taken. Gastos
 keeps its own copy of the PDF, opens the expense, writes the book row and the order folder with the PDF, and links
 the bank line that paid it. A new vendor, its category and a tip are asked first; a receipt with no single matching
 bank line waits and says why once. Capture's own Drive folder and Sheet row are unchanged.
+
+- **Cash (R-G62).** Each waiting text carries a cash button, and the receipt keeps looking for a bank line until it
+  is tapped. After the tap, and the category and a new vendor's name when they are missing, the expense opens in the
+  month of the receipt's date with one payment from the cash account: the receipt's total on the receipt's date, with
+  no proof file and no bank line. Cash is never assumed.
+- **The expense that already waits (R-G63, `capture_attach.py`).** While an expense of the vendor waits for its
+  invoice, no second one is opened: the receipt's PDF goes on that expense through the daily invoice search's own
+  filing (`invoices.file_candidate`), with no question when nothing is in doubt, else after one tap on GA-631 ("Sí,
+  adjuntarla"). "No, es otro gasto" lets the receipt look for its own payment.
+- **The daily invoice search** (`invoices.py`, R-G20) leaves out, for an expense, a document GA-631 asked about for
+  it or a person refused for it: that pair is not asked twice.
 
 ## 4. Sinks and channels
 
