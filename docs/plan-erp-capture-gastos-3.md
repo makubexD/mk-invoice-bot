@@ -36,7 +36,9 @@ for its invoice puts its PDF on that expense: alone when nothing is in doubt, el
 - **Certain** is `invoices.certain` (today `_certain`): not mailed, not declined, the only waiting expense of the
   vendor, and paid exactly the total, now after the expense's tip is taken off. The capture flow adds R-G20's "no
   other candidate for that vendor", which the daily search has by counting what it found: no other receipt of
-  the vendor still looks for its payment. Anything else is asked (GA-631). When it cannot be filed by a button
+  the vendor still looks for its payment, and GA-020 has not offered another number for that expense. The
+  minute task does not read the mailbox: a mail the daily run has not seen yet is not counted. Anything else is
+  asked (GA-631). When it cannot be filed by a button
   (no PDF copy, or no currency known and nothing paid), GA-616 stays as it is: attach by hand.
 - **Who answers GA-631.** Filing changes an expense, and R-G23 lets a person who is no admin change only the
   expenses they created. GA-631 goes to the receipt's sender when they created that expense, else to the owner,
@@ -108,8 +110,9 @@ Apply the owner's corrections to the table first. In the spec:
 - New R-G62 (cash): who may tap (the sender while they hold `gastos`, or an admin), what is written (design note
   1), the category and a new vendor's name asked as in R-G60, GA-617 or GA-618 at the end; a tap on GA-623 while
   the book has a row that could be the payment answers GA-627 first.
-- New R-G63 (the waiting expense): filed alone when certain (R-G20's conditions, the tip taken off, and no other
-  receipt of the vendor still looking for its payment), GA-019; else GA-631 once for each expense, to the sender
+- New R-G63 (the waiting expense): filed alone when certain (R-G20's conditions, the tip taken off, no other
+  receipt of the vendor still looking for its payment and no other number already offered by GA-020; the mailbox
+  is not searched here), GA-019; else GA-631 once for each expense, to the sender
   when they created the expense and else to the owner (R-G23), or GA-616 when it cannot be filed by a button;
   "Sí, adjuntarla" files it in the person's name; "No, es otro gasto" frees the receipt from that expense; a tap
   that files nothing answers GA-635.
@@ -335,13 +338,19 @@ Test: `uv run pytest -q tests/integration/test_expenses_capture_task.py`
 
 ## Step 9: the minute task settles the waiting expense `[worker]`
 
-Files: `src/invoicebot/modules/expenses/capture_task.py`, `tests/integration/test_expenses_capture_task.py`.
+Files: `src/invoicebot/modules/expenses/capture_task.py`, `src/invoicebot/modules/expenses/invoices.py`,
+`tests/integration/test_expenses_capture_task.py`.
+
+In `invoices.py`, the query inside `_ask` that reads the numbers GA-020 already asked about becomes a public
+function, `async def asked_about(conn, number: str) -> frozenset[str]` (the `invoice_asked` audits of that
+expense number); `_ask` calls it. Nothing else changes there.
 
 `_awaited` takes the result of step 3. With an expense found the receipt is held back as today, and:
 
 - **Certain**: nothing is said and the pair `(invoice_id, expense_id)` is returned to `run`. It needs all of:
   `row.currency` known; `invoices.certain` with a candidate of the row's doc, kind, total and currency; no other
-  receipt of that `ruc` in `_SEEKING` among `capture_store.open_rows`; and a PDF copy.
+  receipt of that `ruc` in `_SEEKING` among `capture_store.open_rows`; `invoices.asked_about` of the expense
+  holds no number but the receipt's; and a PDF copy.
 - **Else, by a button**, when `capture_attach.currency_for` gives a currency and there is a copy: GA-631 with
   `screens.button(f"capexp_{invoice_id}_{expense_id}", GA-632)` and
   `screens.button(f"capnoexp_{invoice_id}_{expense_id}", GA-633)`, unless `told` is already GA-631
@@ -365,6 +374,8 @@ Cases (R-G63):
 - waiting expense, certain, copy on disk: no text from the decide phase; after the run the expense has the
   invoice, GA-019 was sent, the row is `done`.
 - the same with a second receipt of the vendor `waiting`: neither is filed alone; each gets GA-631.
+- the same with one receipt, after a GA-020 that offered another number for the expense: GA-631, nothing filed
+  alone.
 - waiting expense paid nothing, copy on disk, PEN, the sender created the expense: GA-631 once to the sender,
   with both buttons and `{paid}` the piece `no_payments`; `asked_expense` is saved; the next run says nothing.
 - the same, the expense created by another person: GA-631 goes to the owner.
@@ -430,9 +441,9 @@ Anything else is the stale screen.
 
 - `capexp`: after the commit, a job runs `capture_attach.attach(env, task, invoice_id, expense_id,
 person=ctx.person)`. True needs no more words: GA-019 said it. `StorageUnavailable` sends that person GA-635.
-  False sends GA-635 too, unless `capture_store.in_gastos` now finds the document: a second tap or the minute
-  task filed it first, and then nothing is said. After GA-635 the row is still `waiting` and the button works
-  again.
+  After a False: nothing is said when that expense itself now holds the number (`expenses.get(...).invoice_doc`:
+  a second tap filed it first); else GA-626 when `capture_store.in_gastos` finds the document somewhere else in
+  Gastos; else GA-635. After GA-635 the row is still `waiting` and the button works again.
 - `capnoexp`: add the id to `refused_expenses`, save GA-634 as the last text and answer GA-634.
 
 Cases (R-G63):
@@ -440,6 +451,8 @@ Cases (R-G63):
 - told GA-631, the expense paid nothing, tap "Sí, adjuntarla": the invoice is on the expense; GA-019 goes to
   the person, the creator and the owner; the row is `done`.
 - two taps in a row on "Sí, adjuntarla": one filing, one GA-019, no GA-635.
+- the number was filed on another expense of the vendor between the question and the tap's job: GA-626; the
+  asked expense still waits.
 - the expense paid 115.80 for a receipt of 112.80: filed; no tip is kept on the expense.
 - the expense got its invoice by hand before the tap: the stale screen.
 - Drive is unavailable: GA-635; the row is `waiting`; a second tap after Drive is back files it.
@@ -479,7 +492,7 @@ tests/integration/test_expenses_capture_channels.py`
 Files: `docs/platform-map.md`, `docs/plan-erp-capture-gastos.md`, `docs/plan-erp.md`.
 
 The map's Gastos flow gains the cash tap and the waiting expense (R-G62, R-G63) and says the daily invoice
-search leaves captured documents to the minute task. The roadmap marks phase 3 built and carries to phase 4 what
+search leaves out, for an expense, a document GA-631 asked about for it or a person refused for it. The roadmap marks phase 3 built and carries to phase 4 what
 this phase left: a payment of another amount or day, and the tip on an expense that already exists.
 
 Test: `npx prettier --check docs/platform-map.md docs/plan-erp-capture-gastos.md docs/plan-erp.md`
