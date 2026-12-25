@@ -24,13 +24,15 @@ its invoice can get the difference written as a tip.
   (`capture_pick.offer_mark`): on a message whose list was said again since, it is an old button, so it never
   refuses a line the person did not see.
 - **A listed line is left to the list.** The statement's own unknown-line question (R-G45, `unknown.ask_next`)
-  skips the lines an asked or ready receipt holds. It also skips the lines a standing list offers: otherwise the
-  sync could ask about one, the list would lose it, and a tap would answer "ya no está libre" for a line nobody
-  took. Other receipts may still use those lines.
+  skips the lines an asked or ready receipt holds. By itself it also skips the lines a standing list offers:
+  otherwise the sync could ask about one, the list would lose it, and a tap would answer "ya no está libre" for
+  a line nobody took. Other receipts may still use those lines, and a person who asks from the bank screens
+  still gets the question: a list holds nothing and may stand for a long time.
 - **A row's title is short.** `{day} {amount}` with the day as `dd/mm` ("29/10 S/ 115.80"): the full date the
   company's format gives ("29/10/2026") would leave 9 characters for the amount, and a cut amount reads as another
   amount. The description carries the full date, the account and the bank's text. Two rows that read the same are
-  numbered by the kernel ("29/10 S/ 115.80 2").
+  numbered by the kernel ("29/10 S/ 115.80 2"); a repeated title is whole up to 18 characters (S/ 99,999.99, USD
+  9,999.99), past that the second row's amount ends in "…".
 - **A cash button is an old one while any line fits.** `capture_open.line_could_pay` is true when any line that
   the receipt did not refuse fits it, one or several. Phase 3's "with several lines that fit and none in a
   question, GA-615 stands and so does its button" goes: those lines are now asked about.
@@ -226,7 +228,7 @@ Cases (R-G58, R-G64, R-G65):
 - `hand_order`: totals 112.80; lines of 115.80 (same day), 112.80 (20 days later) and 80.00 (same day) come out
   112.80, 115.80, 80.00.
 
-Test: `uv run pytest -q tests/unit/test_expenses_capture_pick.py`
+Test: `uv run pytest -q tests/unit/test_expenses_capture_pick.py tests/integration/test_expenses_capture_open.py`
 
 ## Step 4: the opening reads several lines and a by-hand line `[worker]`
 
@@ -253,6 +255,9 @@ In `test_expenses_capture_flow.py`, `test_two_lines_that_fit_leave_the_cash_butt
 `test_two_lines_that_fit_make_the_cash_button_an_old_one`: the receipt is told GA-623 with a statement missing;
 the statements arrive with two fitting lines and the task is not run again; GA-623's cash button answers the
 stale screen and nothing opens. It must hold after step 5 too, so it does not read what the task says next.
+For the same reason the two cases that spell out GA-615's titles compare only the last ones
+(`titles[-1:] == ["Fue en efectivo"]`, `titles[-2:] == [SOLES, DOLLARS]`): step 5 puts "Elegir el pago" first
+and does not run this file.
 
 Cases (R-G62, R-G65):
 
@@ -266,7 +271,7 @@ Cases (R-G62, R-G65):
 - a row without `by_hand` holding that 130.00 line: no expense, GA-625 (unchanged).
 
 Test: `uv run pytest -q tests/integration/test_expenses_capture_open.py
-tests/integration/test_expenses_capture_flow.py`
+tests/integration/test_expenses_capture_flow.py tests/integration/test_expenses_capture_task.py`
 
 ## Step 5: the minute task lists the lines that fit `[worker]`
 
@@ -291,8 +296,10 @@ f"{row.invoice_id}_{reconcile.line_key(*capture_pick.key_of(line))}", descriptio
   GA-623 and GA-627 keep the cash buttons only. `_BEFORE_NO_STATEMENT` is not changed: after GA-646, as after
   GA-624, nothing is said while a statement is missing.
 
-In `test_text_style.py`, `_DATA_TITLES` gets the row title as the scan prints it, with its reason ("a bank
-line's day and amount; at most 20 up to USD 999,999.99"). In `test_expenses_capture_channels.py`, the cases that
+In `test_text_style.py`, `_DATA_TITLES` gets the row title as the scan prints it (`ast.unparse`, single
+quotes: `"modules.expenses.capture_task: cut(f'{day:%d/%m} {names.money(amount, account.currency)}')"`, with
+the variable names as built), with its reason ("a bank line's day and amount; at most 20 up to USD
+999,999.99"). In `test_expenses_capture_channels.py`, the cases that
 press GA-615's first button or spell out its titles press the cash button by its title and expect "Elegir el
 pago" first.
 
@@ -324,9 +331,12 @@ Files: `src/invoicebot/modules/expenses/capture_store.py`, `src/invoicebot/modul
 
 - `capture_store.listed_lines(conn) -> frozenset[str]`: the `offered` keys (`CODE:YYYY-MM:NN`) of every `waiting`
   row whose `told` is in `LISTS`.
-- `unknown.unheld` also drops the lines whose `reconcile.line_key` is in `listed_lines`; its docstring and
-  `ask_next`'s say so (R-G64). Its other callers (`screens_unknown`) hide those lines the same way, as they hide
-  a held one. `capture_store.held_lines` is not changed: another receipt may still be asked about a listed line.
+- `unknown.ask_next` picks the line to ask about among those that are neither asked nor in `listed_lines`
+  (`reconcile.line_key`); its docstring says so (R-G64). The "one question is open" test before it stays on the
+  unfiltered lines. `unknown.unheld` is not changed: a list can stand for a long time, so the bank screens
+  (`screens_unknown`: "preguntar", `/pend`, "saltar") still reach a listed line when a person asks, and the list
+  then loses it as the design note on the bank question's line says. `capture_store.held_lines` is not changed
+  either: another receipt may still be asked about a listed line.
 
 Cases (R-G64, R-G45):
 
@@ -334,6 +344,8 @@ Cases (R-G64, R-G45):
   `offered` left on it), and an `asked` row, give nothing.
 - three unknown lines, two of them on a standing list: `ask_next` asks about the third; with only the two, it
   asks nothing.
+- `unheld` still returns a listed line; a listed line asked from the bank screens (marked asked) is the one open
+  question, so `ask_next` asks nothing more.
 - the receipt is told GA-646 (or is `done`): the next `ask_next` asks about the first of the two.
 
 Test: `uv run pytest -q tests/integration/test_expenses_capture_store.py
