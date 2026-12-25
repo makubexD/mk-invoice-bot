@@ -17,11 +17,9 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from invoicebot.extract.qr_payload import canonical_numero
+from invoicebot.ops.forget import CAPTURED_DIRECTORY as CAPTURED_DIRECTORY  # modules name it from here (R-C2)
 from invoicebot.pipeline.chat_docs import kept_documents
 from invoicebot.states import DONE
-
-#: Under the data directory: Gastos's copies of the receipts it took; ops forget and reset remove them.
-CAPTURED_DIRECTORY = "expenses/captured"
 
 #: SUNAT document types an expense can be backed by.
 _KINDS = {"01": "factura", "03": "boleta"}
