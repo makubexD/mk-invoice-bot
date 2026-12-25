@@ -1,7 +1,7 @@
-"""R-G20: the read-only lookup of capture's delivered invoices."""
+"""R-G20, R-G57: the read-only lookup of capture's delivered invoices."""
 
 from collections.abc import AsyncIterator
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -11,7 +11,18 @@ import pytest_asyncio
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
-from invoicebot.kernel.capture_lookup import CapturedInvoice, delivered
+from invoicebot.extract.fields import Field, Reading
+from invoicebot.kernel.capture_lookup import (
+    CapturedInvoice,
+    CompanyQuery,
+    CompanyReceipt,
+    company_receipts,
+    delivered,
+    existing,
+)
+from invoicebot.pipeline.chat_docs import keep_documents
+from invoicebot.states import DELIVERING, DONE
+from invoicebot.store.invoices import create_invoice, save_reading, set_state
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -19,6 +30,12 @@ _PROFILE = "capture-lookup-test"
 _RUC = "20999999991"
 _OTHER_RUC = "20999999992"
 _SINCE = date(2026, 3, 1)
+_COMPANY = "20999999993"
+_ISSUER = "20999999994"
+_NAMED_ISSUER = "20999999995"
+#: Every receipt is created now, so after this; the one test of an older receipt moves its ``created_at``.
+_RECEIVED_SINCE = datetime(2026, 1, 1, tzinfo=UTC)
+_PDF = b"%PDF-1.4"
 
 type Db = AsyncConnectionPool[AsyncConnection[Any]]
 
@@ -71,3 +88,230 @@ async def test_only_a_delivered_invoice_with_its_pdf_is_found(db_pool: Db, tmp_p
         found = await delivered(conn, _RUC, _SINCE)
 
     assert found == (CapturedInvoice("F001-1", "factura", Decimal("118.00"), "PEN", _SINCE, pdf),)
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def conn(db_pool: Db) -> AsyncIterator[AsyncConnection[Any]]:
+    """A connection whose writes are rolled back with the test."""
+    async with db_pool.connection() as connection:
+        yield connection
+        await connection.rollback()
+
+
+async def _receipt(conn: AsyncConnection[Any], state: str = DONE, **changes: str | None) -> int:
+    """Create a factura FF02-2830 of ``_ISSUER`` made out to the company, as capture stores one."""
+    values = {
+        "ruc_emisor": _ISSUER,
+        "tipo": "01",
+        "serie": "FF02",
+        "numero": "2830",
+        "fecha_emision": _SINCE.isoformat(),
+        "total": "118.00",
+        "num_doc_adq": _COMPANY,
+    } | changes
+    fields = {
+        name: Field(value=value, source="qr", confidence=1.0)
+        for name, value in values.items()
+        if value is not None
+    }
+    invoice_id = await create_invoice(conn, _PROFILE, "telegram")
+    await save_reading(conn, invoice_id, Reading(fields=fields, document_url=None))
+    await set_state(conn, invoice_id, state)
+    return invoice_id
+
+
+async def _claim(
+    conn: AsyncConnection[Any],
+    invoice_id: int | None,
+    state: str,
+    numero: str = "2830",
+    expense_id: int | None = None,
+) -> None:
+    """Insert a claim on FF02-``numero`` of ``_ISSUER``, held by ``invoice_id``."""
+    await conn.execute(
+        "INSERT INTO receipts_claims (invoice_id, sender, ruc, tipo, serie, numero, vendor, total, currency,"
+        " sha256, file_name, mime, seen_in_capture, typed_by_sender, sunat_unconfirmed, state, expense_id)"
+        " VALUES (%s, %s, %s, '01', 'FF02', %s, 'DEMO SAC', 118.00, 'PEN', 'x', '1.jpg', 'image/jpeg',"
+        " true, false, false, %s, %s)",
+        (invoice_id, _PROFILE, _ISSUER, numero, state, expense_id),
+    )
+
+
+async def _an_expense(conn: AsyncConnection[Any]) -> int:
+    """Insert a bare expense for a claim's foreign key."""
+    cur = await conn.execute("SELECT id FROM catalog_categories LIMIT 1")
+    category = await cur.fetchone()
+    cur = await conn.execute(
+        "INSERT INTO catalog_parties (kind, short_name, created_by) VALUES ('vendor', 'Demo', 'owner')"
+        " RETURNING id"
+    )
+    party = await cur.fetchone()
+    assert category is not None
+    assert party is not None
+    cur = await conn.execute(
+        "INSERT INTO expenses_expenses (number, year, month, nn, party_id, category_id, folder_name,"
+        " invoice_state, created_by, created_at)"
+        " VALUES ('G-2026-01-01', 2026, 1, 1, %s, %s, '01_Demo', 'missing', 'owner', now()) RETURNING id",
+        (party[0], category[0]),
+    )
+    row = await cur.fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+async def _found(conn: AsyncConnection[Any], data_dir: Path, skip: tuple[int, ...] = ()) -> list[int]:
+    """Return the ids of the company's receipts the lookup finds."""
+    query = CompanyQuery(_COMPANY, _RECEIVED_SINCE, data_dir, skip)
+    return [receipt.invoice_id for receipt in await company_receipts(conn, query)]
+
+
+async def test_a_factura_and_a_boleta_of_the_company_come_with_their_pdf(
+    conn: AsyncConnection[Any], tmp_path: Path
+) -> None:
+    """R-G57: both kinds are returned as Gastos writes them, each with the PDF capture kept."""
+    factura = await _receipt(conn)
+    boleta = await _receipt(conn, tipo="03", serie="B001", numero="7")
+    keep_documents(tmp_path, factura, [("a.pdf", _PDF)])
+    keep_documents(tmp_path, boleta, [("a.jpg", b"photo"), ("b.pdf", _PDF)])
+
+    found = await company_receipts(conn, CompanyQuery(_COMPANY, _RECEIVED_SINCE, tmp_path))
+
+    kept = (tmp_path / "docs").resolve()
+    assert found == (
+        CompanyReceipt(
+            invoice_id=factura,
+            sender=_PROFILE,
+            issuer_ruc=_ISSUER,
+            issuer_name="",
+            kind="factura",
+            doc="FF02-2830",
+            total=Decimal("118.00"),
+            currency=None,
+            issued_on=_SINCE,
+            pdf_path=kept / str(factura) / "a.pdf",
+        ),
+        CompanyReceipt(
+            invoice_id=boleta,
+            sender=_PROFILE,
+            issuer_ruc=_ISSUER,
+            issuer_name="",
+            kind="boleta",
+            doc="B001-7",
+            total=Decimal("118.00"),
+            currency=None,
+            issued_on=_SINCE,
+            pdf_path=kept / str(boleta) / "b.pdf",
+        ),
+    )
+
+
+async def test_a_document_stored_in_another_form_reads_the_same(
+    conn: AsyncConnection[Any], tmp_path: Path
+) -> None:
+    """R-G57: leading zeros and a lower-case series, which capture does not write today, change nothing."""
+    await _receipt(conn, serie="ff02", numero="00002830")
+
+    (found,) = await company_receipts(conn, CompanyQuery(_COMPANY, _RECEIVED_SINCE, tmp_path))
+
+    assert found.doc == "FF02-2830"
+
+
+async def test_the_issuer_is_named_by_the_padron_then_by_the_reading(
+    conn: AsyncConnection[Any], tmp_path: Path
+) -> None:
+    """R-G57: the padrón names an issuer the reading does not, the reading one the padrón lacks."""
+    await conn.execute(
+        "INSERT INTO padron (ruc, razon_social, estado, condicion)"
+        " VALUES (%s, 'PADRON SAC', 'ACTIVO', 'HABIDO')"
+        " ON CONFLICT (ruc) DO UPDATE SET razon_social = EXCLUDED.razon_social",
+        (int(_NAMED_ISSUER),),
+    )
+    await _receipt(conn, ruc_emisor=_NAMED_ISSUER)
+    await _receipt(conn, numero="2831", nombre_emisor="LECTURA SAC")
+    await _receipt(conn, numero="2832")
+
+    found = await company_receipts(conn, CompanyQuery(_COMPANY, _RECEIVED_SINCE, tmp_path))
+
+    assert [receipt.issuer_name for receipt in found] == ["PADRON SAC", "LECTURA SAC", ""]
+
+
+async def test_only_a_delivered_receipt_of_the_company_is_found(
+    conn: AsyncConnection[Any], tmp_path: Path
+) -> None:
+    """R-G57: another buyer, undelivered, a credit note, older, skipped and no total are all left out."""
+    kept = await _receipt(conn)
+    await _receipt(conn, numero="2", num_doc_adq=_OTHER_RUC)
+    await _receipt(conn, DELIVERING, numero="3")
+    await _receipt(conn, numero="4", tipo="07")
+    older = await _receipt(conn, numero="5")
+    await conn.execute(
+        "UPDATE invoices SET created_at = %s WHERE id = %s", (datetime(2025, 12, 31, tzinfo=UTC), older)
+    )
+    skipped = await _receipt(conn, numero="6")
+    await _receipt(conn, numero="7", total=None)
+
+    assert await _found(conn, tmp_path, skip=(skipped,)) == [kept]
+
+
+@pytest.mark.parametrize("state", ["asking", "pending", "approved", "closed", "rejected"])
+async def test_a_receipt_with_its_own_claim_is_left_out(
+    conn: AsyncConnection[Any], tmp_path: Path, state: str
+) -> None:
+    """R-G57, R-U14: its claim holds it in every state, also when the approver refused it."""
+    receipt = await _receipt(conn)
+    await _claim(conn, receipt, state)
+
+    assert await _found(conn, tmp_path) == []
+
+
+async def test_a_receipt_whose_claim_lost_its_expense_is_left_out(
+    conn: AsyncConnection[Any], tmp_path: Path
+) -> None:
+    """R-G57, R-U16: a claim rejected because its expense was annulled still holds its receipt."""
+    receipt = await _receipt(conn)
+    await _claim(conn, receipt, "rejected", expense_id=await _an_expense(conn))
+
+    assert await _found(conn, tmp_path) == []
+
+
+async def test_a_claim_of_another_receipt_holds_the_same_document(
+    conn: AsyncConnection[Any], tmp_path: Path
+) -> None:
+    """R-G57: the document is compared without leading zeros, so ``00002830`` holds ``2830``."""
+    await _receipt(conn)
+    other = await create_invoice(conn, _PROFILE, "telegram")
+    await _claim(conn, other, "pending", numero="00002830")
+
+    assert await _found(conn, tmp_path) == []
+
+
+@pytest.mark.parametrize("claimed_by_other", [True, False])
+async def test_a_rejected_claim_of_another_receipt_holds_nothing(
+    conn: AsyncConnection[Any], tmp_path: Path, claimed_by_other: bool
+) -> None:
+    """R-G57: a rejected claim on the same document frees it, also one whose invoice was forgotten."""
+    receipt = await _receipt(conn)
+    other = await create_invoice(conn, _PROFILE, "telegram") if claimed_by_other else None
+    await _claim(conn, other, "rejected", numero="00002830")
+
+    assert await _found(conn, tmp_path) == [receipt]
+
+
+async def test_a_receipt_without_a_kept_pdf_has_no_path(conn: AsyncConnection[Any], tmp_path: Path) -> None:
+    """R-G57: with no kept folder, or only a photo in it, the receipt is returned without a PDF."""
+    await _receipt(conn)
+    photo_only = await _receipt(conn, numero="2831")
+    keep_documents(tmp_path, photo_only, [("a.jpg", b"photo")])
+
+    found = await company_receipts(conn, CompanyQuery(_COMPANY, _RECEIVED_SINCE, tmp_path))
+
+    assert [receipt.pdf_path for receipt in found] == [None, None]
+
+
+async def test_existing_leaves_out_a_deleted_invoice(conn: AsyncConnection[Any]) -> None:
+    """R-G57: only the ids that are still invoices come back."""
+    here = await create_invoice(conn, _PROFILE, "telegram")
+    gone = await create_invoice(conn, _PROFILE, "telegram")
+    await conn.execute("DELETE FROM invoices WHERE id = %s", (gone,))
+
+    assert await existing(conn, [here, gone]) == frozenset({here})

@@ -1,23 +1,33 @@
-"""A read-only lookup of the invoices capture delivered, for a module that needs one (R-G20).
+"""A read-only lookup of the invoices capture delivered, for a module that needs one (R-G20, R-G57).
 
-Only ``SELECT``: no module writes capture's tables or keys to them.
+Only ``SELECT``: no module writes capture's tables or keys to them. It also reads the documents capture
+kept for an invoice, and the module table ``receipts_claims``, as ``store/forget.py`` already names it.
 """
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Collection
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 from psycopg import AsyncConnection
 
+from invoicebot.extract.qr_payload import canonical_numero
+from invoicebot.pipeline.chat_docs import kept_documents
 from invoicebot.states import DONE
+
+#: Under the data directory: Gastos's copies of the receipts it took; ops forget and reset remove them.
+CAPTURED_DIRECTORY = "expenses/captured"
 
 #: SUNAT document types an expense can be backed by.
 _KINDS = {"01": "factura", "03": "boleta"}
+#: The currencies an expense is kept in; capture writes none today.
+_CURRENCIES = frozenset({"PEN", "USD"})
+_PDF_MIME = "application/pdf"
 
 #: The newest PDF of each delivered invoice of one issuer.
 _DELIVERED_SQL = """
@@ -27,6 +37,27 @@ _DELIVERED_SQL = """
     WHERE i.state = %s AND i.ruc_emisor = %s AND i.fecha >= %s AND i.tipo = ANY(%s)
       AND i.serie IS NOT NULL AND i.numero IS NOT NULL
     ORDER BY i.id, f.id DESC
+"""
+
+#: The delivered receipts of one buyer that no claim holds (R-G57). A claim of the receipt itself holds it
+#: in any state: a refused claim files nothing (R-U14). A claim of another receipt on the same document
+#: holds it unless it was rejected.
+_COMPANY_SQL = """
+    SELECT i.id, i.profile_id, i.ruc_emisor, i.tipo, i.serie, i.numero, i.total, i.moneda, i.fecha,
+           COALESCE(i.razon_social, p.razon_social, i.fields_json #>> '{fields,razon_social,value}',
+                    i.fields_json #>> '{fields,nombre_emisor,value}', '')
+    FROM invoices i
+    LEFT JOIN padron p ON p.ruc = i.ruc_emisor
+    WHERE i.state = %s AND i.tipo = ANY(%s) AND i.ruc_adq = %s AND i.created_at >= %s
+      AND i.id <> ALL(%s)
+      AND i.ruc_emisor IS NOT NULL AND i.serie IS NOT NULL AND i.numero IS NOT NULL
+      AND i.fecha IS NOT NULL AND i.total > 0
+      AND NOT EXISTS (
+          SELECT 1 FROM receipts_claims c
+          WHERE c.invoice_id = i.id
+             OR (c.state <> 'rejected' AND c.ruc = i.ruc_emisor::text AND c.tipo = i.tipo
+                 AND upper(c.serie) = upper(i.serie) AND ltrim(c.numero, '0') = ltrim(i.numero, '0')))
+    ORDER BY i.id
 """
 
 
@@ -53,6 +84,82 @@ async def delivered(conn: AsyncConnection[Any], ruc: str, since: date) -> tuple[
         for serie, numero, tipo, total, currency, issued_on, path in await cur.fetchall()
     ]
     return await asyncio.to_thread(lambda: tuple(i for i in found if i.pdf_path.is_file()))
+
+
+@dataclass(frozen=True)
+class CompanyQuery:
+    """Which receipts to look for: those bought by ``ruc``, received ``since``, except the ids in ``skip``."""
+
+    ruc: str
+    since: datetime
+    data_dir: Path
+    skip: Collection[int] = ()
+
+
+@dataclass(frozen=True)
+class CompanyReceipt:
+    """One delivered factura or boleta made out to the company (R-G57)."""
+
+    invoice_id: int
+    #: The profile that sent it to capture.
+    sender: str
+    issuer_ruc: str
+    #: Empty when neither the invoice, the padrón nor the reading names the issuer.
+    issuer_name: str
+    kind: str
+    #: Such as ``FF02-2830``: the series in upper case, the number without leading zeros.
+    doc: str
+    total: Decimal
+    #: ``PEN`` or ``USD`` when capture stored one, else None.
+    currency: str | None
+    issued_on: date
+    #: The first PDF capture kept for it, when there is one.
+    pdf_path: Path | None
+
+
+def _doc(serie: str, numero: str) -> str:
+    """Return the document as Gastos writes it, whatever form the reader stored."""
+    return f"{serie.upper()}-{canonical_numero(numero) if numero.isdecimal() else numero}"
+
+
+def _kept_pdf(data_dir: Path, invoice_id: int) -> Path | None:
+    """Return the first PDF among the documents capture kept for the invoice, or None."""
+    kept = kept_documents(data_dir, invoice_id)
+    return next((Path(document.path) for document in kept if document.mime == _PDF_MIME), None)
+
+
+def _company_receipt(row: tuple[Any, ...], pdf_path: Path | None) -> CompanyReceipt:
+    """Build the receipt from one row of ``_COMPANY_SQL``."""
+    invoice_id, sender, issuer_ruc, tipo, serie, numero, total, currency, issued_on, issuer_name = row
+    return CompanyReceipt(
+        invoice_id=invoice_id,
+        sender=sender,
+        issuer_ruc=str(issuer_ruc),
+        issuer_name=issuer_name,
+        kind=_KINDS[tipo],
+        doc=_doc(serie, numero),
+        total=total,
+        currency=currency if currency in _CURRENCIES else None,
+        issued_on=issued_on,
+        pdf_path=pdf_path,
+    )
+
+
+async def company_receipts(conn: AsyncConnection[Any], query: CompanyQuery) -> tuple[CompanyReceipt, ...]:
+    """Return the delivered receipts ``query`` asks for that no claim holds, oldest first (R-G57).
+
+    Does not commit.
+    """
+    cur = await conn.execute(_COMPANY_SQL, (DONE, list(_KINDS), query.ruc, query.since, list(query.skip)))
+    rows = await cur.fetchall()
+    pdfs = await asyncio.to_thread(lambda: [_kept_pdf(query.data_dir, row[0]) for row in rows])
+    return tuple(_company_receipt(row, pdf) for row, pdf in zip(rows, pdfs, strict=True))
+
+
+async def existing(conn: AsyncConnection[Any], ids: Collection[int]) -> frozenset[int]:
+    """Return the ``ids`` that are still invoices; a forgotten one is gone. Does not commit."""
+    cur = await conn.execute("SELECT id FROM invoices WHERE id = ANY(%s)", (list(ids),))
+    return frozenset(int(row[0]) for row in await cur.fetchall())
 
 
 async def delivered_count(conn: AsyncConnection[Any], day: date, timezone: str) -> int:
