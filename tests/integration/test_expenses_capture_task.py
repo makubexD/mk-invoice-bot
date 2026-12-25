@@ -67,11 +67,12 @@ AWAITED = (
     "Mientras ese gasto espere su factura, no abro otro de ese proveedor por este monto."
 )
 NO_STATEMENT = (
-    f"{ARRIVED}Si se pagó por el banco, la registro cuando llegue el estado de cuenta de esos días."
+    f"{ARRIVED}Si se pagó por el banco, la registro cuando llegue el estado de cuenta de esos días. "
+    "Si la pagaste en efectivo, toca el botón."
 )
 NO_PAYMENT = (
     f"{ARRIVED}No encuentro en el banco un pago único que coincida. "
-    "Si aparece, la registro; si la pagaste en efectivo, usa /gastos."
+    "Si aparece, la registro. Si la pagaste en efectivo, toca el botón."
 )
 #: The first row of the book's tab that holds a movement, and one further down.
 SHEET_ROW = 7
@@ -866,7 +867,7 @@ async def test_a_hand_row_that_could_be_the_payment_is_named_once(world: _World,
         "GA-627",
         OWNER,
         f"{ARRIVED}El libro ya tiene una fila de S/ {WITH_TIP} del {SHOWN} (fila {SHEET_ROW}), "
-        "así que no la registré. Si esa fila es de otro gasto, usa /gastos.",
+        "así que no la registré. Si esa fila es de otro gasto y esta se pagó en efectivo, toca el botón.",
     )
     assert again == []
     row = await world.row(invoice_id)
@@ -899,7 +900,7 @@ async def test_a_row_of_another_expense_two_days_away_is_named(world: _World) ->
     assert (told.rule_id, _body(told)) == (
         "GA-627",
         f"{ARRIVED}El libro ya tiene una fila de S/ {TOTAL} del 17/10/2026 (fila {OTHER_SHEET_ROW}), "
-        "así que no la registré. Si esa fila es de otro gasto, usa /gastos.",
+        "así que no la registré. Si esa fila es de otro gasto y esta se pagó en efectivo, toca el botón.",
     )
 
 
