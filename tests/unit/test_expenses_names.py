@@ -1,4 +1,4 @@
-"""R-G8, R-G10, R-G14, R-G15, R-G17, R-G22: numbers, folder names, concepts, dates and money texts."""
+"""R-G8, R-G10, R-G14, R-G15, R-G17, R-G22, R-G59: numbers, folder names, concepts, dates and money texts."""
 
 from __future__ import annotations
 
@@ -15,10 +15,12 @@ from invoicebot.modules.expenses.names import (
     clean_short_name,
     concept,
     date_text,
+    doc_key,
     doc_text,
     folder_name,
     has_oversized_prefix,
     invoice_file_name,
+    linked_concept,
     money,
     month_of,
     nn_prefix,
@@ -29,6 +31,7 @@ from invoicebot.modules.expenses.names import (
     parse_date_text,
     proof_file_name,
     short_name_of,
+    tip_mark,
 )
 
 TODAY = date(2026, 11, 30)
@@ -186,3 +189,70 @@ def test_a_line_break_in_a_typed_payee_name_is_a_space() -> None:
 def test_invisible_and_bidi_marks_are_dropped_from_a_name() -> None:
     """R-G8, D10: zero-width and right-to-left override marks never reach a folder name."""
     assert clean_short_name("Grifo\u200bSur\u202e") == "GrifoSur"
+
+
+@pytest.mark.parametrize(
+    ("tip", "mark"),
+    [
+        ("3.00", "[+3 DE PROPINA]"),
+        ("2.50", "[+2.50 DE PROPINA]"),
+        ("0.10", "[+0.10 DE PROPINA]"),
+        ("1200", "[+1200 DE PROPINA]"),
+    ],
+)
+def test_tip_mark_has_no_decimals_for_a_whole_amount(tip: str, mark: str) -> None:
+    """R-G59: a whole tip is written without decimals, any other with two, and never with a separator."""
+    assert tip_mark(Decimal(tip)) == mark
+
+
+@pytest.mark.parametrize(
+    ("state", "doc", "expected"),
+    [
+        ("filed", "FF02-2830", "(09_Resto) -- FF02-2830 [+3 DE PROPINA]"),
+        ("missing", None, "(09_Resto) -- FACTURA PENDIENTE [+3 DE PROPINA]"),
+        ("not_applicable", None, "(09_Resto) -- SIN FACTURA [+3 DE PROPINA]"),
+    ],
+)
+def test_concept_with_a_tip_ends_with_its_mark(state: InvoiceState, doc: str | None, expected: str) -> None:
+    """R-G59: every concept form of an expense with a confirmed tip ends with the mark."""
+    assert concept("09_Resto", state, doc, Decimal("3.00")) == expected
+
+
+def test_concept_without_a_tip_is_unchanged() -> None:
+    """R-G59: no tip, no mark."""
+    assert concept("09_Resto", "filed", "FF02-2830", None) == "(09_Resto) -- FF02-2830"
+
+
+@pytest.mark.parametrize(
+    ("text", "doc"),
+    [
+        ("(09_Resto) -- FF02-2830 [+3 DE PROPINA]", "FF02-2830"),
+        ("(09_Resto) -- FACTURA PENDIENTE [+3 DE PROPINA]", "FACTURAPENDIENTE"),
+        ("(09_Resto) -- FF02-2830 [+2.50 DE PROPINA]", "FF02-2830"),
+        ("(09_Resto) -- [+3 DE PROPINA]", None),
+    ],
+)
+def test_parse_concept_leaves_the_tip_mark_out_of_the_document(text: str, doc: str | None) -> None:
+    """R-G59: the document read back is the one the concept has without its tip mark (R-G17)."""
+    assert parse_concept(text) == ParsedConcept(9, "Resto", doc)
+
+
+def test_parse_concept_reads_the_pending_document_the_same_with_and_without_a_tip() -> None:
+    """R-G59: the mark does not change what the pending concept reads back as."""
+    with_tip = parse_concept(concept("09_Resto", "missing", None, Decimal("3.00")))
+    assert with_tip == parse_concept(concept("09_Resto", "missing", None))
+
+
+def test_linked_concept_keeps_the_tip_mark_at_the_end() -> None:
+    """R-G59: linking the document of a pending concept leaves the tip mark last."""
+    pending = concept("09_Resto", "missing", None, Decimal("3.00"))
+    assert linked_concept(pending, ["FF02-2830"]) == "(09_Resto) -- FF02-2830 [+3 DE PROPINA]"
+
+
+@pytest.mark.parametrize(
+    ("doc", "key"),
+    [("F001-000123", "F001-123"), ("F001-0", "F001-0"), ("F001-000", "F001-0"), ("ABC", "ABC")],
+)
+def test_doc_key_drops_the_leading_zeros_of_the_number(doc: str, key: str) -> None:
+    """R-G57: two writings of one document compare equal; a text with no dash is left as it is."""
+    assert doc_key(doc) == key

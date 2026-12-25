@@ -292,3 +292,82 @@ async def test_sync_files_records_the_name_it_had_to_use(
     async with db_pool.connection() as conn:
         proof = next(d for d in await expenses.documents(conn, expense.id) if d.kind == "payment_proof")
     assert proof.file_name == "Pago_01_02.jpg"
+
+
+_CAPTURED = Path("expenses") / "captured"
+
+
+async def test_keep_captured_then_read_gives_the_same_private_bytes(tmp_path: Path) -> None:
+    """R-G61: Gastos's copy holds the receipt's PDF, readable by the bot only."""
+    source = tmp_path / "source.pdf"
+    source.write_bytes(b"%PDF-receipt")
+
+    assert drive.keep_captured(tmp_path, 7, source)
+
+    copy = tmp_path / _CAPTURED / "7.pdf"
+    assert drive.read_captured(tmp_path, 7) == b"%PDF-receipt"
+    assert copy.stat().st_mode & 0o777 == 0o600
+    assert copy.parent.stat().st_mode & 0o777 == 0o700
+    assert [path.name for path in copy.parent.iterdir()] == ["7.pdf"]
+
+
+async def test_keep_captured_again_and_over_a_leftover_part_succeeds(tmp_path: Path) -> None:
+    """R-G61: a second keep, also after one that stopped half way, leaves the newest whole copy."""
+    source = tmp_path / "source.pdf"
+    source.write_bytes(b"first")
+    assert drive.keep_captured(tmp_path, 7, source)
+    (tmp_path / _CAPTURED / "7.pdf.part").write_bytes(b"half")
+    source.write_bytes(b"second")
+
+    assert drive.keep_captured(tmp_path, 7, source)
+
+    assert drive.read_captured(tmp_path, 7) == b"second"
+    assert [path.name for path in (tmp_path / _CAPTURED).iterdir()] == ["7.pdf"]
+
+
+async def test_keep_captured_without_its_source_writes_nothing(tmp_path: Path) -> None:
+    """R-G61: a PDF capture purged after the lookup is not kept, and nothing is left behind."""
+    assert not drive.keep_captured(tmp_path, 7, tmp_path / "purged.pdf")
+
+    assert drive.read_captured(tmp_path, 7) is None
+    assert not (tmp_path / "expenses").exists()
+
+
+async def test_sweep_captured_removes_the_copies_not_kept(tmp_path: Path) -> None:
+    """R-G61: a copy whose receipt is done or forgotten goes, with its half-written file."""
+    source = tmp_path / "source.pdf"
+    source.write_bytes(b"%PDF-receipt")
+    drive.keep_captured(tmp_path, 7, source)
+    drive.keep_captured(tmp_path, 8, source)
+    (tmp_path / _CAPTURED / "8.pdf.part").write_bytes(b"half")
+    (tmp_path / _CAPTURED / "7.pdf.part").write_bytes(b"half")
+
+    drive.sweep_captured(tmp_path, {7})
+
+    assert sorted(path.name for path in (tmp_path / _CAPTURED).iterdir()) == ["7.pdf", "7.pdf.part"]
+
+
+@pytest.mark.parametrize("linked", ["expenses", "expenses/captured"])
+async def test_captured_copies_never_follow_a_linked_folder(tmp_path: Path, linked: str) -> None:
+    """R-G61: with a link in the folder's path nothing is kept, read or swept behind it."""
+    data_dir, elsewhere = tmp_path / "data", tmp_path / "elsewhere"
+    target = elsewhere / "captured" if linked == "expenses" else elsewhere
+    target.mkdir(parents=True)
+    (target / "8.pdf").write_bytes(b"not ours")
+    (data_dir / linked).parent.mkdir(parents=True)
+    (data_dir / linked).symlink_to(elsewhere, target_is_directory=True)
+    source = tmp_path / "source.pdf"
+    source.write_bytes(b"%PDF-receipt")
+
+    assert not drive.keep_captured(data_dir, 7, source)
+    assert drive.read_captured(data_dir, 8) is None
+    drive.sweep_captured(data_dir, set())
+
+    assert [path.name for path in target.iterdir()] == ["8.pdf"]
+
+
+async def test_sweep_captured_without_the_folder_does_nothing(tmp_path: Path) -> None:
+    """R-G61: before any receipt was taken there is no folder, and that is no error."""
+    drive.sweep_captured(tmp_path, {7})
+
+    assert not (tmp_path / "expenses").exists()

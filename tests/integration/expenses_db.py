@@ -19,11 +19,14 @@ _EXPENSES_TABLES = (
     "expenses_payments",
     "expenses_documents",
     "expenses_checks",
+    "expenses_tips",
+    "expenses_captured",
     "expenses_expenses",
     "expenses_months",
     "bank_lines",
     "bank_statements",
     "bank_closed_months",
+    "expenses_captured_start",
 )
 
 

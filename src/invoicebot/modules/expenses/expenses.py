@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import datetime
 from typing import Any
 
@@ -23,6 +24,8 @@ from invoicebot.modules.expenses.records import (
 Conn = AsyncConnection[Any]
 
 _PROOF_KIND = "payment_proof"
+#: What a read into ``Expense`` selects from ``expenses_expenses e``: its columns and its tip (R-G59, E-D844).
+EXPENSE_COLUMNS = "e.*, (SELECT t.tip FROM expenses_tips t WHERE t.expense_id = e.id) AS tip"
 
 
 def _returned[T](row: T | None) -> T:
@@ -72,7 +75,12 @@ async def _insert_expense(conn: Conn, new: NewExpense, nn: int, actor: str, now:
                 now,
             ),
         )
-        return _returned(await cur.fetchone())
+        expense = _returned(await cur.fetchone())
+    tip = new.payment.tip if new.payment is not None else None
+    if tip is None:
+        return expense
+    await conn.execute("INSERT INTO expenses_tips (expense_id, tip) VALUES (%s, %s)", (expense.id, tip))
+    return dataclasses.replace(expense, tip=tip)
 
 
 async def insert_document(conn: Conn, new: NewDocument, *, actor: str, now: datetime) -> Document:
@@ -102,7 +110,7 @@ async def _insert_book_row(conn: Conn, expense: Expense, payment: Payment, sheet
             sheet_code,
             payment.paid_on,
             names.date_text(payment.paid_on),
-            names.concept(expense.folder_name, expense.invoice_state, expense.invoice_doc),
+            names.concept(expense.folder_name, expense.invoice_state, expense.invoice_doc, expense.tip),
             *amounts,
             expense.id,
             payment.id,
@@ -195,7 +203,10 @@ async def open_expense(conn: Conn, new: NewExpense, *, actor: str, now: datetime
 async def get(conn: Conn, expense_id: int) -> Expense | None:
     """Return the expense with this id."""
     async with conn.cursor(row_factory=class_row(Expense)) as cur:
-        await cur.execute("SELECT * FROM expenses_expenses WHERE id = %s", (expense_id,))
+        await cur.execute(
+            f"SELECT {EXPENSE_COLUMNS} FROM expenses_expenses e WHERE e.id = %s",  # noqa: S608  # nosec B608  # fixed text above
+            (expense_id,),
+        )
         return await cur.fetchone()
 
 
@@ -203,7 +214,9 @@ async def by_number(conn: Conn, year: int, month: int, nn: int) -> Expense | Non
     """Return the expense of this month with this number."""
     async with conn.cursor(row_factory=class_row(Expense)) as cur:
         await cur.execute(
-            "SELECT * FROM expenses_expenses WHERE year = %s AND month = %s AND nn = %s", (year, month, nn)
+            f"SELECT {EXPENSE_COLUMNS} FROM expenses_expenses e "  # noqa: S608  # nosec B608  # fixed text above
+            "WHERE e.year = %s AND e.month = %s AND e.nn = %s",
+            (year, month, nn),
         )
         return await cur.fetchone()
 

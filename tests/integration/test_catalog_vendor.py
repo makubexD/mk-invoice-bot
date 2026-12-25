@@ -27,7 +27,7 @@ from invoicebot.modules.catalog.api import (
     VendorNotFound,
     VendorRequest,
 )
-from invoicebot.modules.catalog.parties import NewSupplier
+from invoicebot.modules.catalog.parties import NewCustomer, NewSupplier, NewVendor
 from invoicebot.modules.catalog.rights import Action, allowed
 from invoicebot.modules.catalog.ruc import RucProblem
 from invoicebot.sunat.port import SunatInvalid
@@ -161,6 +161,66 @@ async def test_only_gastos_and_admin_may_create_vendors(db_pool: Pool) -> None:
         assert isinstance(
             await _create(conn, {"admin"}, catalog_fake_sunat(), "Grifo Sur", None), VendorCreated
         )
+
+
+async def _written(conn: Conn) -> tuple[int, int]:
+    """Return how many parties and audit rows there are."""
+    cur = await conn.execute("SELECT (SELECT count(*) FROM catalog_parties), (SELECT count(*) FROM k_audit)")
+    row = await cur.fetchone()
+    assert row is not None
+    return int(row[0]), int(row[1])
+
+
+async def test_a_vendor_is_found_by_its_ruc_without_writing(db_pool: Pool) -> None:
+    """R-G60: the vendor that holds the RUC is returned; no party or audit row is added."""
+    async with db_pool.connection() as conn:
+        vendor = await parties.add_vendor(conn, NewVendor("Grifo Sur", ruc=KNOWN_RUC), actor="ana", now=NOW)
+        before = await _written(conn)
+
+        assert await api.vendor_by_ruc(conn, GASTOS, KNOWN_RUC) == vendor
+        assert await _written(conn) == before
+
+
+async def test_a_customer_that_holds_the_ruc_is_returned_as_a_customer(db_pool: Pool) -> None:
+    """R-G60: a party of any kind answers, as ``create_vendor`` answers ``VendorExisting``."""
+    async with db_pool.connection() as conn:
+        customer = await parties.add_customer(
+            conn, NewCustomer("Cliente Demo", "PE", None, None, "USD"), actor="ana", now=NOW
+        )
+        await conn.execute("UPDATE catalog_parties SET ruc = %s WHERE id = %s", (KNOWN_RUC, customer.id))
+
+        found = await api.vendor_by_ruc(conn, GASTOS, KNOWN_RUC)
+
+    assert found is not None
+    assert (found.id, found.kind) == (customer.id, "customer")
+
+
+async def test_a_hidden_vendor_is_returned_with_when_it_was_hidden(db_pool: Pool) -> None:
+    """R-G60: a hidden party still holds its RUC, so the caller sees ``hidden_at``."""
+    async with db_pool.connection() as conn:
+        vendor = await parties.add_vendor(conn, NewVendor("Grifo Sur", ruc=KNOWN_RUC), actor="ana", now=NOW)
+        await parties.hide_party(conn, vendor.id, True, actor="ana", now=NOW)
+
+        found = await api.vendor_by_ruc(conn, GASTOS, KNOWN_RUC)
+
+    assert found is not None
+    assert (found.id, found.hidden_at) == (vendor.id, NOW)
+
+
+async def test_a_ruc_no_party_holds_gives_none(db_pool: Pool) -> None:
+    """R-G60: an unknown RUC is None, and no vendor is made for it."""
+    async with db_pool.connection() as conn:
+        assert await api.vendor_by_ruc(conn, GASTOS, KNOWN_RUC) is None
+        assert await _vendor_count(conn) == 0
+
+
+async def test_finding_a_vendor_by_ruc_needs_the_right_to_add_one(db_pool: Pool) -> None:
+    """R-G60, R-G23: ``compras`` is refused with ``add_vendor``."""
+    async with db_pool.connection() as conn:
+        with pytest.raises(CatalogDenied) as denied:
+            await api.vendor_by_ruc(conn, {"compras"}, KNOWN_RUC)
+
+    assert denied.value.action == "add_vendor"
 
 
 async def test_expense_categories_are_the_visible_seeded_ones(db_pool: Pool) -> None:

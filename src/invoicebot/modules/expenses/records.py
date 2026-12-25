@@ -49,6 +49,8 @@ class Expense:
     created_at: datetime
     #: E-D144: the bot itself created the folder with the FACTURA PENDIENTE suffix.
     folder_suffixed: bool = False
+    #: R-G59: the confirmed tip. A row of ``expenses_tips``, not a column (E-D844): each read supplies it.
+    tip: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -126,6 +128,8 @@ class NewPayment:
     proof_ext: str | None
     #: ``in`` is money back on the expense, a refund (R-Q16).
     direction: str = "out"
+    #: R-G59: the part of ``amount`` that is a confirmed tip; kept only for the payment an expense opens with.
+    tip: Decimal | None = None
 
 
 @dataclass(frozen=True)

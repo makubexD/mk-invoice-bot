@@ -27,6 +27,9 @@ from invoicebot.store.forget import (
 )
 from invoicebot.store.resends import drop_resend
 
+#: Under the data directory: Gastos's copy of each receipt it took, ``<invoice id>.pdf`` (R-G61). It is named
+#: here because ops may not import the kernel; the modules name it from ``kernel.capture_lookup``.
+CAPTURED_DIRECTORY = "expenses/captured"
 #: The dry-run line for an invoice whose mail waits for [Enviar] (D204).
 HELD_LINE = "state: BATCHED, mail held for review; will be cancelled"
 
@@ -147,6 +150,8 @@ def _plan_files(data_dir: Path, target: ForgetTarget) -> _Files:
         data_dir / MAIL_DIRECTORY / f"{target.invoice_id}.eml",
         data_dir / DOCS_DIRECTORY / str(target.invoice_id),
         data_dir / LEARNING_DIRECTORY / str(target.invoice_id),
+        data_dir / CAPTURED_DIRECTORY / f"{target.invoice_id}.pdf",
+        data_dir / CAPTURED_DIRECTORY / f"{target.invoice_id}.pdf.part",
     )
     candidates = [data_dir / p for p in target.local_paths]
     derived = tuple(p for p in derived_candidates if _is_inside(data_dir, p))

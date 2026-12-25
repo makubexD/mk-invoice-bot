@@ -22,6 +22,8 @@ _OVERSIZED_NN_PREFIX: Final = re.compile(r"^\d{4,}_")
 _SHORT_NAME_MAX: Final = 40
 _LABEL_MAX: Final = 20
 _CONCEPT: Final = re.compile(r"^\s*\((\d{1,3})_([^)]+)\)\s*(?:--\s*(.*))?$")
+#: The tip mark that ends a concept, with the spaces before it (R-G59).
+_TIP_MARK: Final = re.compile(r"\s*\[\+\d+(?:\.\d{2})?\s+DE\s+PROPINA\]\s*$", re.IGNORECASE)
 #: The tail a book concept carries while its invoice is missing.
 PENDING_TAIL: Final = "FACTURA PENDIENTE"
 #: The pending mark in a book concept, with the separators before it and a closing ``)`` after it.
@@ -109,15 +111,25 @@ def clean_label(text: str) -> str:
     return _clean(text, _LABEL_MAX).lstrip(". ")
 
 
-def concept(folder: str, invoice_state: InvoiceState, doc: str | None) -> str:
-    """Return the book concept ``(14_Grifo Sur) -- F001-123`` or its pending or no-invoice form (R-G15)."""
+def tip_mark(tip: Decimal) -> str:
+    """Return the mark of a confirmed tip, ``[+3 DE PROPINA]`` or ``[+2.50 DE PROPINA]`` (R-G59)."""
+    amount = f"{tip:.0f}" if tip == tip.to_integral_value() else f"{tip:.2f}"
+    return f"[+{amount} DE PROPINA]"
+
+
+def concept(folder: str, invoice_state: InvoiceState, doc: str | None, tip: Decimal | None = None) -> str:
+    """Return the book concept ``(14_Grifo Sur) -- F001-123`` or its pending or no-invoice form (R-G15).
+
+    A confirmed ``tip`` adds its mark at the end of every form (R-G59).
+    """
     if invoice_state == "filed":
         tail = doc or ""
     elif invoice_state == "missing":
         tail = PENDING_TAIL
     else:
         tail = "SIN FACTURA"
-    return f"({folder}) -- {tail}"
+    mark = "" if tip is None else f" {tip_mark(tip)}"
+    return f"({folder}) -- {tail}{mark}"
 
 
 def linked_concept(old: str, docs: Sequence[str]) -> str:
@@ -136,11 +148,14 @@ def linked_concept(old: str, docs: Sequence[str]) -> str:
 
 
 def parse_concept(text: str) -> ParsedConcept | None:
-    """Read a book concept back: number, name, and the document without spaces in capitals (R-G17)."""
+    """Read a book concept back: number, name, and the document without spaces in capitals (R-G17).
+
+    A tip mark at the end is not part of the document (R-G59).
+    """
     found = _CONCEPT.match(text)
     if found is None:
         return None
-    doc = "".join((found.group(3) or "").split()).upper()
+    doc = "".join(_TIP_MARK.sub("", found.group(3) or "").split()).upper()
     return ParsedConcept(int(found.group(1)), found.group(2), doc or None)
 
 
@@ -168,6 +183,14 @@ def money(amount: Decimal, currency: str) -> str:
 def doc_text(serie: str, numero: str) -> str:
     """Return a document's number as ``F001-123``."""
     return f"{serie}-{numero}"
+
+
+def doc_key(doc: str) -> str:
+    """Return the document with the number's leading zeros stripped (``F001-000123`` -> ``F001-123``)."""
+    serie, dash, numero = doc.partition("-")
+    if not dash:
+        return doc
+    return f"{serie}-{numero.lstrip('0') or '0'}"
 
 
 def invoice_file_name(kind: str, doc: str) -> str:

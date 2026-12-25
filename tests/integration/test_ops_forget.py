@@ -436,6 +436,57 @@ async def test_purge_removes_only_the_invoices_learning_case(
     assert kept.exists()
 
 
+def _keep_captured_copy(data_dir: Path, invoice_id: int) -> Path:
+    """Write Gastos's copy of the invoice's PDF, as Gastos keeps it (R-G61)."""
+    copy = data_dir / "expenses" / "captured" / f"{invoice_id}.pdf"
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    copy.write_bytes(b"x")
+    return copy
+
+
+async def test_dry_run_counts_the_copy_gastos_kept_and_leaves_it(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-G61: a dry run counts Gastos's copy of the receipt among the files and removes nothing."""
+    invoice_id, _, _ = await _seed(db_pool, tmp_path)
+    copy = _keep_captured_copy(tmp_path, invoice_id)
+
+    lines = await forget(db_pool, tmp_path, FakeDrive(), ForgetRequest(invoice_id, False, True, False))
+
+    assert "files: would remove 6" in lines
+    assert copy.exists()
+
+
+async def test_purge_removes_only_the_invoices_copy_in_gastos(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-G61: purge removes Gastos's copy of the receipt and leaves another receipt's copy."""
+    first, _, _ = await _seed(db_pool, tmp_path)
+    second, _, _ = await _seed(db_pool, tmp_path)
+    removed, kept = _keep_captured_copy(tmp_path, first), _keep_captured_copy(tmp_path, second)
+
+    lines = await forget(db_pool, tmp_path, FakeDrive(), ForgetRequest(first, False, True, True))
+
+    assert "files: removed 6" in lines
+    assert not removed.exists()
+    assert kept.exists()
+
+
+async def test_purge_removes_a_half_written_copy_in_gastos(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-G61: purge also removes the copy Gastos was still writing of the receipt's PDF."""
+    invoice_id, _, _ = await _seed(db_pool, tmp_path)
+    copy = _keep_captured_copy(tmp_path, invoice_id)
+    part = copy.with_name(f"{invoice_id}.pdf.part")
+    part.write_bytes(b"half")
+
+    await forget(db_pool, tmp_path, FakeDrive(), ForgetRequest(invoice_id, False, True, True))
+
+    assert not copy.exists()
+    assert not part.exists()
+
+
 async def test_apply_without_purge_keeps_the_learning_photo(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:

@@ -110,11 +110,11 @@ async def _seed(pool: Pool, *, leased: bool = False) -> None:
 
 
 def _seed_host(data_dir: Path) -> list[Path]:
-    """Create the four host folders with one file and one directory each; return the entries."""
+    """Create each host folder with one file and one directory; return the entries."""
     entries = []
     for name in HOST_FOLDERS:
         folder = data_dir / name
-        folder.mkdir()
+        folder.mkdir(parents=True)
         file = folder / "a.txt"
         file.write_text("x")
         sub = folder / "sub"
@@ -165,6 +165,27 @@ async def test_apply_wipes_rows_deletes_folders_and_empties_host(clean_pool: Poo
         assert list((tmp_path / name).iterdir()) == []
 
 
+async def test_apply_empties_the_copies_gastos_kept_and_not_its_staged_files(
+    clean_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G61: a reset removes Gastos's copies of receipts; a file waiting to go to Drive is not capture's."""
+    await _seed(clean_pool)
+    copy = tmp_path / "expenses" / "captured" / "7.pdf"
+    staged = tmp_path / "expenses" / "staging" / "7.pdf"
+    for path in (copy, staged):
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"x")
+
+    assert f"host: {copy.parent}" in await reset(clean_pool, tmp_path, _FakeDrive(), apply=False)
+    assert copy.exists()
+
+    await reset(clean_pool, tmp_path, _FakeDrive(), apply=True)
+
+    assert copy.parent.is_dir()
+    assert not copy.exists()
+    assert staged.exists()
+
+
 async def test_apply_unlinks_a_symlink_and_keeps_its_target(clean_pool: Pool, tmp_path: Path) -> None:
     """D229: a link in mail/ pointing outside data_dir is unlinked; its target survives."""
     data_dir = tmp_path / "data"
@@ -209,12 +230,29 @@ async def test_apply_leaves_a_symlinked_host_folder_and_its_target_alone(
     (outside / "keep.txt").write_text("keep")
     for name in HOST_FOLDERS:
         if name != DOCS_DIRECTORY:
-            (data_dir / name).mkdir()
+            (data_dir / name).mkdir(parents=True)
     (data_dir / DOCS_DIRECTORY).symlink_to(outside, target_is_directory=True)
     lines = await reset(clean_pool, data_dir, _FakeDrive(), apply=True)
     assert (data_dir / DOCS_DIRECTORY).is_symlink()
     assert (outside / "keep.txt").read_text() == "keep"
     assert not any(str(data_dir / DOCS_DIRECTORY) in line for line in lines)
+
+
+async def test_apply_does_not_reach_the_copies_through_a_linked_parent(
+    clean_pool: Pool, tmp_path: Path
+) -> None:
+    """D229, R-G61: with ``expenses`` a link outside data_dir, the copies folder behind it is left alone."""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    outside = tmp_path / "outside"
+    (outside / "captured").mkdir(parents=True)
+    (outside / "captured" / "keep.pdf").write_bytes(b"keep")
+    (data_dir / "expenses").symlink_to(outside, target_is_directory=True)
+
+    lines = await reset(clean_pool, data_dir, _FakeDrive(), apply=True)
+
+    assert (outside / "captured" / "keep.pdf").exists()
+    assert not any("captured" in line for line in lines)
 
 
 async def test_no_drive_dry_run_says_so_and_apply_still_wipes(clean_pool: Pool, tmp_path: Path) -> None:

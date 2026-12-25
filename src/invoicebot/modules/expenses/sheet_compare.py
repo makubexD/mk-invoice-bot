@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
+from invoicebot.modules.expenses.names import doc_key
+
 
 @dataclass(frozen=True)
 class SheetLine:
@@ -67,24 +69,16 @@ class Orphans:
     rows_without_file: list[DocRow]
 
 
-def _doc_key(doc: str) -> str:
-    """Return the document with the number's leading zeros stripped (``F001-000123`` -> ``F001-123``)."""
-    serie, dash, numero = doc.partition("-")
-    if not dash:
-        return doc
-    return f"{serie}-{numero.lstrip('0') or '0'}"
-
-
 def compare_files(files: Sequence[InventoryFile], rows: Sequence[DocRow]) -> Orphans:
     """Match files to rows by ``serie_numero``; files without one are ignored."""
-    keyed_files = [(file, _doc_key(file.serie_numero)) for file in files if file.serie_numero is not None]
+    keyed_files = [(file, doc_key(file.serie_numero)) for file in files if file.serie_numero is not None]
     # shortcut: two suppliers sharing a number share a key
-    row_docs = {_doc_key(row.parsed_doc) for row in rows if row.parsed_doc is not None}
+    row_docs = {doc_key(row.parsed_doc) for row in rows if row.parsed_doc is not None}
     file_docs = {key for _, key in keyed_files}
 
     files_without_row = [file for file, key in keyed_files if key not in row_docs]
     rows_without_file = [
-        row for row in rows if row.parsed_doc is not None and _doc_key(row.parsed_doc) not in file_docs
+        row for row in rows if row.parsed_doc is not None and doc_key(row.parsed_doc) not in file_docs
     ]
     return Orphans(files_without_row, rows_without_file)
 

@@ -167,6 +167,8 @@ modules: {}
   #   # R-G41: empty (default) = off; the 1st of a month, DD/MM/YYYY: ITF is calculated from that day. Set it in
   #   # /admin, and stop typing ITF rows from then.
   #   itf_start: ""
+  #   # R-G58: a payment on a receipt's date may exceed its total by this percent and be total plus tip (0-100).
+  #   tip_limit_percent: 15
   # purchases:
   #   # Purchases also needs operations_folder_id, mail and modules.expenses.account (its Drive).
   #   # /admin changes these two (defaults shown); without default_account, the first active PEN account.

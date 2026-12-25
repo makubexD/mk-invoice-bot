@@ -146,11 +146,14 @@ async def show_card(ctx: ModuleContext, expense_id: int | None, asked: str) -> N
 
 
 async def _state(ctx: ModuleContext, expense: Expense) -> str:
-    """Return R-G14's payment state; payments in another currency than the invoice's are only added up."""
+    """Return R-G14's payment state; payments in another currency than the invoice's are only added up.
+
+    A confirmed tip is left out of what is compared with the invoice (R-G59).
+    """
     sums: dict[str, Decimal] = await changes.paid(ctx.conn, expense.id)
     total, currency = expense.invoice_total, expense.invoice_currency
     if total is not None and currency is not None and set(sums) == {currency}:
-        return payment_state(sums[currency], currency, total, ctx.texts)
+        return payment_state(sums[currency] - (expense.tip or Decimal(0)), currency, total, ctx.texts)
     return ", ".join(payment_state(amount, code, None, ctx.texts) for code, amount in sorted(sums.items()))
 
 

@@ -56,8 +56,6 @@ _ACTOR = "bot"
 _ASKED = "invoice_asked"
 _OFFERED = "invoice_offered"
 _DECLINED = "invoice_declined"
-#: The filing is the owner's, with the owner's right to change any expense.
-_OWNER_AREAS = frozenset({"admin"})
 
 _WAITING_SQL = """
     SELECT e.id AS expense_id, e.number, e.created_by, e.created_at, e.party_id, p.ruc, p.short_name
@@ -342,7 +340,7 @@ async def file_candidate(
                 return False
             await api.file_document(
                 conn,
-                _OWNER_AREAS,
+                rights.OWNER_AREAS,
                 env,
                 person=person or task.owner,
                 expense_id=expense_id,

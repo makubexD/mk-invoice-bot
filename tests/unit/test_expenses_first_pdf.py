@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
@@ -170,3 +171,51 @@ async def test_first_pdf_beside_an_xml_of_another_number_is_none() -> None:
     files = [_pdf("F001-123.pdf"), _xml_file()]
 
     assert await candidates.first_pdf(files, reader, ruc=ISSUER, company=_company()) is None
+
+
+@dataclass(frozen=True)
+class _Ask:
+    """A question to ``pdf_currency``: by default factura F001-123 of ``ISSUER``, total 30.00, in soles."""
+
+    text: FileText = field(default_factory=_pdf_text)
+    has_reader: bool = True
+    data: bytes = PDF
+    ruc: str = ISSUER
+    doc: str = "F001-123"
+    total: Decimal = Decimal("30.00")
+    company: Company | None = field(default_factory=_company)
+
+    async def currency(self) -> str | None:
+        reader = FakeReader({"factura.pdf": self.text}) if self.has_reader else None
+        return await candidates.pdf_currency(reader, self.data, self.ruc, self.doc, self.total, self.company)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("total_line", "currency"),
+    [("Importe Total: S/ 30.00", "PEN"), ("Importe Total: US$ 30.00", "USD")],
+    ids=["soles", "dollars"],
+)
+async def test_pdf_currency_of_the_receipt_asked_for_is_its_own(total_line: str, currency: str) -> None:
+    """R-G58: a kept PDF whose text is that receipt, with that total, names its currency."""
+    assert await _Ask(text=_pdf_text(total_line)).currency() == currency
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "ask",
+    [
+        _Ask(total=Decimal("31.00")),
+        _Ask(doc="F001-124"),
+        _Ask(ruc=OTHER),
+        _Ask(company=_company(OTHER)),
+        _Ask(text=FileText("")),
+        _Ask(data=b"<html>not a pdf</html>"),
+        _Ask(has_reader=False),
+        _Ask(company=None),
+    ],
+    ids=["total", "number", "issuer", "buyer", "empty-text", "not-a-pdf", "no-reader", "no-company"],
+)
+async def test_pdf_currency_of_anything_else_is_none(ask: _Ask) -> None:
+    """R-G58: a text of another receipt, or none that is read whole, names no currency."""
+    assert await ask.currency() is None

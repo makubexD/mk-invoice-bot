@@ -14,6 +14,7 @@ from psycopg import AsyncConnection
 from invoicebot.auth.msal_cache import AuthRequired
 from invoicebot.channels.base import SAMPLES_DIRECTORY
 from invoicebot.logging import error_where
+from invoicebot.ops.forget import CAPTURED_DIRECTORY
 from invoicebot.pipeline.captcha import CAPTCHA_DIRECTORY
 from invoicebot.pipeline.chat_docs import DOCS_DIRECTORY
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
@@ -42,6 +43,7 @@ HOST_FOLDERS = (
     DOCS_DIRECTORY,
     SAMPLES_DIRECTORY,
     LEARNING_DIRECTORY,
+    CAPTURED_DIRECTORY,
 )
 
 _DRY_RUN_LINE = "dry run: nothing changed"
@@ -77,9 +79,14 @@ class _Applied:
 
 
 def _existing_folders(data_dir: Path) -> list[Path]:
-    """Return the host folders that exist under ``data_dir``; a symlinked one is never followed."""
-    folders = [data_dir / name for name in HOST_FOLDERS]
-    return [folder for folder in folders if folder.is_dir() and not folder.is_symlink()]
+    """Return the host folders that exist under ``data_dir``; one reached through a link is never followed."""
+    root = data_dir.resolve()
+
+    def is_plain(name: str) -> bool:
+        # Resolving also catches a nested name, such as ``expenses/captured``, behind a linked parent.
+        return (data_dir / name).is_dir() and (data_dir / name).resolve() == root / name
+
+    return [data_dir / name for name in HOST_FOLDERS if is_plain(name)]
 
 
 def _ignore_missing(_function: Callable[..., object], _path: str, error: BaseException) -> None:

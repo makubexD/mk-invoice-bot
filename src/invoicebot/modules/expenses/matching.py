@@ -18,7 +18,8 @@ Kind = Literal["itf", "fee", "other"]
 _ITF_WORDS = ("IMPUESTO ITF", "ITF OPERACION")
 _FEE_WORDS = ("COMISION", "COM.", "MANT TD", "ENVIO.EST.CTA")
 _FEE_ANYWHERE = "MANTENIM"
-_MAX_DAYS = 3
+#: How many days a line may be from the row, or the receipt, it pays (E-D740).
+MAX_DAYS = 3
 _ITF_MAX_DAYS = 1
 
 
@@ -94,7 +95,7 @@ def offer(line: Line, rows: Sequence[Row], days: int) -> list[Row]:
 
 def within_auto_window(a: date, b: date) -> bool:
     """E-D824: tell whether two days are within the 3-day automatic-link window (E-D740)."""
-    return abs((a - b).days) <= _MAX_DAYS
+    return abs((a - b).days) <= MAX_DAYS
 
 
 type _Pair = tuple[tuple[int, date, int, int], int, int]
@@ -108,7 +109,7 @@ def _pair(line: Line, row: Row) -> _Pair | None:
     if row.itf:
         if kind_of(line) != "itf" or not 0 <= (line.day - row.day).days <= 1:
             return None
-    elif apart > _MAX_DAYS:
+    elif apart > MAX_DAYS:
         return None
     return (apart, line.day, line.nn, row.id), line.nn, row.id
 
