@@ -1,4 +1,8 @@
-"""Count a learned link's proofs, tell the admins and take the owner's veto (BR-S12, D254)."""
+"""Count a learned link's proofs, tell the admins and take the owner's veto (BR-S12, D254).
+
+An approval, an approved link written another way and the veto are also queued
+for the ops repo, which keeps the link as a file (R-5.11, D255).
+"""
 
 from __future__ import annotations
 
@@ -9,14 +13,17 @@ from dataclasses import dataclass
 from typing import Any
 
 from psycopg import AsyncConnection
+from pydantic import ValidationError
 
 from invoicebot.channels.base import Button, InboundMessage
-from invoicebot.config.models import Profile
-from invoicebot.fetchers.link_template import FollowedLink
+from invoicebot.config.models import Gaps, Profile
+from invoicebot.fetchers.link_template import FollowedLink, LinkTemplate
+from invoicebot.github.learned_link_file import FORMAT_VERSION, LinkFile, changed_at_text, file_text
 from invoicebot.pipeline.outgoing import Addressee, queue_admin_alert, queue_message
+from invoicebot.queue import outbox
 from invoicebot.rules.messages_es import BUTTON_REJECT, MESSAGES, UNKNOWN_ISSUER
 from invoicebot.store import learned_links
-from invoicebot.store.learned_links import Proof
+from invoicebot.store.learned_links import REJECTED, Proof
 
 logger = logging.getLogger(__name__)
 
@@ -61,8 +68,16 @@ def is_link_press(button_id: str) -> bool:
     return re.fullmatch(_PRESS_PATTERN, button_id) is not None
 
 
+def mirror_repo(gaps: Gaps) -> str | None:
+    """Return the ops repo that keeps the learned links as files, None when GitHub is off (D255)."""
+    return gaps.github.repo if gaps.github.enabled else None
+
+
 async def record_found(
-    conn: AsyncConnection[Any], profiles: Mapping[str, Profile], found: FoundByLink
+    conn: AsyncConnection[Any],
+    profiles: Mapping[str, Profile],
+    found: FoundByLink,
+    repo: str | None = None,
 ) -> None:
     """Count the receipt as a proof of its link's template and tell the admins (BR-S12, D254).
 
@@ -70,9 +85,13 @@ async def record_found(
     approved template written another way and files from a link the saved
     template is not changed for each have their notice, with [Rechazar]; a
     receipt already counted, an approved template's own link and a veto tell
-    nothing. The caller owns the transaction.
+    nothing. A proof that approves is also queued for ``repo``, the ops repo;
+    None means GitHub is off (R-5.11). The caller owns the transaction.
     """
-    message = await _notice(conn, found)
+    proof = await _proof(conn, found)
+    if proof is Proof.APPROVED:
+        await _mirror(conn, repo, found.ruc_emisor)
+    message = _NOTICES.get(proof)
     if message is None:
         return
     text = MESSAGES[message].format(
@@ -87,30 +106,60 @@ async def record_found(
     )
 
 
-async def _notice(conn: AsyncConnection[Any], found: FoundByLink) -> str | None:
-    """Record the proof, when the link has a template, and return the notice it sends, or None."""
+async def _proof(conn: AsyncConnection[Any], found: FoundByLink) -> Proof:
+    """Record the receipt's proof and return it; a link with no template saves nothing."""
     template = found.link.template
     if template is None:
-        return MESSAGE_FOUND
-    proof = await learned_links.record_proof(
-        conn, found.ruc_emisor, template.model_dump_json(), found.receipt
-    )
-    return _NOTICES.get(proof)
+        return Proof.OTHER
+    return await learned_links.record_proof(conn, found.ruc_emisor, template.model_dump_json(), found.receipt)
 
 
-async def handle_press(conn: AsyncConnection[Any], msg: InboundMessage, owner_profile: str | None) -> None:
+async def _mirror(conn: AsyncConnection[Any], repo: str | None, ruc_emisor: int) -> None:
+    """Queue the issue that files the issuer's row in the ops repo (R-5.11, D255).
+
+    A row the file's rules refuse, such as a natural person's, is not filed: the
+    database stays its only home. A veto's file holds no template.
+    """
+    row = None if repo is None else await learned_links.get(conn, ruc_emisor)
+    if repo is None or row is None:
+        return
+    kept = None if row.state == REJECTED else row.template
+    try:
+        link = LinkFile(
+            format=FORMAT_VERSION,
+            ruc=str(ruc_emisor),
+            state=row.state,
+            proofs=row.proofs,
+            last_receipt=row.last_receipt,
+            changed_at=changed_at_text(row.updated_at),
+            template=None if kept is None else LinkTemplate.model_validate_json(kept),
+        )
+    except ValidationError as err:
+        # The error's own text can quote the row, so only its class is logged.
+        logger.warning("learned link not mirrored", extra={"error_class": type(err).__name__})
+        return
+    await outbox.add(conn, "github", repo, {"op": "learned_link", "file": file_text(link)})
+
+
+async def handle_press(
+    conn: AsyncConnection[Any], msg: InboundMessage, owner_profile: str | None, repo: str | None = None
+) -> None:
     """Take the owner's [Rechazar] on an issuer's QR links (BR-S12, D254).
 
     Only the owner's press counts: a malformed id or any other profile is logged
     and changes nothing. The veto answers BR-S12_rejected, and BR-S12_decided
-    when it was already set. The caller owns the transaction.
+    when it was already set. A veto that was set is also queued for ``repo``,
+    the ops repo; None means GitHub is off (R-5.11). The caller owns the transaction.
     """
     match = None if msg.button_id is None else re.fullmatch(_PRESS_PATTERN, msg.button_id)
     if match is None or msg.profile_id != owner_profile:
         logger.info("ignored BR-S12 press", extra={"profile_id": msg.profile_id})
         return
     ruc_emisor = int(match.group(1))
-    message = MESSAGE_REJECTED if await learned_links.reject(conn, ruc_emisor) else MESSAGE_DECIDED
+    vetoed = await learned_links.reject(conn, ruc_emisor)
+    if vetoed:
+        await _mirror(conn, repo, ruc_emisor)
+    message = MESSAGE_REJECTED if vetoed else MESSAGE_DECIDED
     await queue_message(
         conn,
         Addressee(msg.channel, msg.profile_id),
