@@ -217,11 +217,12 @@ async def _pending_with_pdf(children: Children, items: Iterable[_Item]) -> tuple
 
 
 async def _overpaid(conn: Conn, live: Sequence[Expense]) -> tuple[str, ...]:
+    """Return the expenses paid above their invoice; a confirmed tip does not count (R-G59)."""
     found = []
     for expense in live:
         if expense.invoice_total is None or expense.invoice_currency is None:
             continue
-        paid = await changes.paid(conn, expense.id)
-        if paid.get(expense.invoice_currency, Decimal(0)) > expense.invoice_total:
+        paid = (await changes.paid(conn, expense.id)).get(expense.invoice_currency, Decimal(0))
+        if paid - (expense.tip or Decimal(0)) > expense.invoice_total:
             found.append(expense.number)
     return tuple(sorted(found))

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -28,8 +29,8 @@ from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeShe
 from invoicebot.kernel import store
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
-from invoicebot.modules.expenses import expenses
-from invoicebot.modules.expenses.records import Expense, NewExpense, NewPayment
+from invoicebot.modules.expenses import changes, expenses
+from invoicebot.modules.expenses.records import Expense, InvoiceFile, NewExpense, NewPayment
 from invoicebot.modules.expenses.settings import Account
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -279,6 +280,45 @@ async def test_the_card_shows_payments_and_the_missing_invoice(
         focus = await store.get_focus(conn, await chat.ready())
     assert focus is not None
     assert (focus.step, focus.state) == ("ficha", {"expense_id": expense.id, "number": expense.number})
+
+
+async def _receipt_paid_with(pool: Pool, tip: str | None, extra: str | None, *, invoice: bool) -> Expense:
+    """Open an expense paid 115.80, with a tip, a filed invoice of 112.80 and a second payment on request."""
+    payment = replace(PAID, amount=Decimal("115.80"), tip=None if tip is None else Decimal(tip))
+    filed = InvoiceFile("factura", "FF02-2830", Decimal("112.80"), "PEN", "file-1", "Factura_FF02-2830.pdf")
+    async with pool.connection() as conn:
+        party = await add_party(conn, "Resto")
+        category = await category_id(conn, "Combustible")
+        new = NewExpense(2026, 11, (), party, "Resto", category, True, payment)
+        expense = await expenses.open_expense(conn, new, actor=OWNER, now=OPENED)
+        if invoice:
+            await changes.file_invoice(conn, expense.id, filed, actor=OWNER, now=OPENED)
+        if extra is not None:
+            second = replace(PAID, amount=Decimal(extra))
+            await changes.add_payment(conn, expense.id, second, actor=OWNER, now=OPENED)
+    return expense
+
+
+@pytest.mark.parametrize(
+    ("tip", "extra", "invoice", "state"),
+    [
+        ("3.00", None, True, "(pagado)"),
+        ("3.00", "1.00", True, "(pagado de más)"),
+        (None, None, True, "(pagado de más)"),
+        ("3.00", None, False, "(pagado S/ 115.80)"),
+    ],
+)
+async def test_the_card_leaves_a_confirmed_tip_out_of_the_payment_state(
+    db_pool: Pool, tmp_path: Path, tip: str | None, extra: str | None, invoice: bool, state: str
+) -> None:
+    """R-G59: total plus tip is "pagado"; with no invoice yet the whole payment is shown."""
+    expense = await _receipt_paid_with(db_pool, tip, extra, invoice=invoice)
+    chat = _chat(db_pool, tmp_path, "telegram")
+
+    replies = await chat.press(f"gas_card_{expense.id}")
+
+    payments_line = next(line for line in replies[0].text.splitlines() if line.startswith("Pagos:"))
+    assert payments_line.endswith(state)
 
 
 async def _cover(pool: Pool, holder: str, area: str) -> None:

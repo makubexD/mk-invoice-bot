@@ -1,8 +1,9 @@
-"""The monthly comparison, against real Postgres and a fake Drive (R-G19, R-G34)."""
+"""The monthly comparison, against real Postgres and a fake Drive (R-G19, R-G34, R-G59)."""
 
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from uuid import uuid4
@@ -10,14 +11,14 @@ from uuid import uuid4
 import pytest
 import pytest_asyncio
 
-from integration.expenses_db import clear_expenses
+from integration.expenses_db import add_party, category_id, clear_expenses
 from integration.expenses_fakes import SETTINGS, FakeFolders
 from integration.test_bank_month_lines import PEN, _file
 from integration.test_expenses_after import Pool
-from integration.test_expenses_channels import _expense
+from integration.test_expenses_channels import OPENED, OWNER, PAID, _expense
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.modules.expenses import changes, month_check, names
-from invoicebot.modules.expenses.records import Expense
+from invoicebot.modules.expenses import changes, expenses, month_check, names
+from invoicebot.modules.expenses.records import Expense, InvoiceFile, NewExpense
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -151,6 +152,37 @@ async def test_a_payment_above_the_invoice_is_reported(db_pool: Pool, folders: F
     found = await _check(db_pool, folders)
 
     assert found.overpaid == (over.number,)
+
+
+async def _receipt_paid_with(pool: Pool, tip: str | None, extra: str | None) -> Expense:
+    """Open an expense paid 115.80 for an invoice of 112.80, with a tip and a second payment on request."""
+    payment = replace(PAID, amount=Decimal("115.80"), tip=None if tip is None else Decimal(tip))
+    invoice = InvoiceFile("factura", "FF02-2830", Decimal("112.80"), "PEN", "file-1", "Factura_FF02-2830.pdf")
+    async with pool.connection() as conn:
+        party = await add_party(conn, "Resto")
+        category = await category_id(conn, "Combustible")
+        new = NewExpense(2026, 11, (), party, "Resto", category, True, payment)
+        expense = await expenses.open_expense(conn, new, actor=OWNER, now=OPENED)
+        await changes.file_invoice(conn, expense.id, invoice, actor=OWNER, now=OPENED)
+        if extra is not None:
+            second = replace(PAID, amount=Decimal(extra))
+            await changes.add_payment(conn, expense.id, second, actor=OWNER, now=OPENED)
+    return expense
+
+
+@pytest.mark.parametrize(
+    ("tip", "extra", "listed"),
+    [("3.00", None, False), ("3.00", "1.00", True), (None, None, True)],
+)
+async def test_a_confirmed_tip_is_not_a_payment_above_the_invoice(
+    db_pool: Pool, folders: FakeFolders, tip: str | None, extra: str | None, listed: bool
+) -> None:
+    """R-G59: total plus tip is not overpaid; anything above it is, and so is the same sum with no tip."""
+    expense = await _receipt_paid_with(db_pool, tip, extra)
+
+    found = await _check(db_pool, folders)
+
+    assert found.overpaid == ((expense.number,) if listed else ())
 
 
 async def test_the_bank_lines_sum_the_months_present_rows(db_pool: Pool, folders: FakeFolders) -> None:
