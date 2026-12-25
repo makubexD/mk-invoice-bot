@@ -307,7 +307,7 @@ async def test_an_unknown_vendor_with_a_tip_line_is_asked_once(world: _World) ->
     assert [(button.id, button.title) for button in asked.buttons] == [
         (f"gas_cap_{invoice_id}_{ARG}", "Sí, con propina"),
         (f"gas_capno_{invoice_id}_{ARG}", "No es ese pago"),
-        ("gas_later", "Después"),
+        ("gas_caplater", "Después"),
     ]
     assert again == []
     row = await world.row(invoice_id)

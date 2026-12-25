@@ -29,7 +29,7 @@ from invoicebot.modules.expenses import (
 from invoicebot.modules.expenses.after import Job
 from invoicebot.modules.expenses.capture_store import Captured
 from invoicebot.modules.expenses.records import ExpensesEnv
-from invoicebot.modules.expenses.screens import SCREENS, Seams, ask_at, button, choice, screen, step
+from invoicebot.modules.expenses.screens import SCREENS, Seams, ask_at, choice, screen, step
 from invoicebot.modules.expenses.screens_new import categories, category_page
 from invoicebot.modules.expenses.screens_proof import REASK, Draft, draft_of, new_draft, pressed, stale
 from invoicebot.modules.expenses.texts_es import PIECES
@@ -129,15 +129,12 @@ async def _ask_category(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None
 
 
 async def _category_rows(ctx: ModuleContext, start: int, draft: Draft) -> tuple[Button, ...]:
-    return await category_page(ctx, start, draft["ask"], "capcat", "capcats", root=_later_button(ctx))
+    return await category_page(
+        ctx, start, draft["ask"], "capcat", "capcats", root=capture_task.later_button(ctx.texts)
+    )
 
 
-# --- "Después" once the payment is confirmed ---
-
-
-def _later_button(ctx: ModuleContext) -> Button:
-    """The "Después" of the category and the name: unlike the shared one, it ends the draft."""
-    return button("caplater", ctx.texts[PIECES["later"]])
+# --- "Después", on any message of the question ---
 
 
 @screen("caplater")
@@ -184,7 +181,7 @@ async def _picked_category(ctx: ModuleContext, seams: Seams, msg: InboundMessage
 async def _ask_name(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
     """Ask the short name: GA-614 with a button for the one proposed, else GA-028; "Después" is last."""
     await ask_at(ctx, _NAME_STEP, draft)
-    later = _later_button(ctx)
+    later = capture_task.later_button(ctx.texts)
     if draft["name"] is None:
         await ctx.reply("GA-028", buttons=(later,))
         return
@@ -216,7 +213,8 @@ async def _add_vendor(ctx: ModuleContext, seams: Seams, msg: InboundMessage, dra
     """Add the issuer to the catalog as ``name`` and finish; a RUC SUNAT refuses ends it with GA-619.
 
     The receipt's row is locked only after SUNAT answered: the periodic run waits for that lock while
-    it holds the module's own, so a slow lookup would stop every other task of Gastos.
+    it holds the module's own, so a slow lookup would stop every other task of Gastos. A question that
+    ends during the lookup leaves the vendor in the catalog, where the next question finds it.
     """
     seen = await _still_asked(ctx, seams, msg, draft, lock=False)
     if seen is None:

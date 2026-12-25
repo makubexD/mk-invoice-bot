@@ -496,7 +496,7 @@ async def test_later_keeps_the_question_open(db_pool: Pool, tmp_path: Path, chan
     await world.vendor()
     invoice_id = await world.asked()
 
-    later = await world.chat.press("gas_later")
+    later = await world.chat.press("gas_caplater")
     state = (await world.row(invoice_id)).state
     opened = await world.chat.press(_cap(invoice_id))
 
@@ -518,6 +518,7 @@ async def test_later_inside_the_question_ends_the_draft(
     if at_name:
         asked = await world.chat.press(_first_category(asked))
 
+    # The first message's "Después" is this same button, so it ends the draft too.
     later = await world.chat.press(_button(asked, "Después"))
     step = await world.focus_step()
     await world.chat.send("gracias")

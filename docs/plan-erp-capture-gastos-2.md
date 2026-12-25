@@ -433,8 +433,9 @@ The session operator does these, with the owner's GO for each removal. None is a
 
 Full tier, `py-code-reviewer` and `py-security-auditor` on the whole diff: no Critical or High. One fix round.
 
-- Fixed: "Después" at the category or the name now ends those two questions (`caplater`), so a text written
-  afterwards is no longer taken as the vendor's short name; the first message's buttons start them again.
+- Fixed: "Después", on the first message, the category or the name, now ends the category and name questions
+  (`caplater`), so a text written afterwards is no longer taken as the vendor's short name; the first message's
+  other buttons start them again.
 - Fixed, with a new decision (E-D849, a line added to R-G60): a receipt is asked, not opened alone, while the book
   has a row that could already be its payment (the row of R-G61). The purchase may have been typed by hand against
   another bank line of the same amount. The owner may narrow this: a vendor that charges the same amount within 3
@@ -448,7 +449,8 @@ Full tier, `py-code-reviewer` and `py-security-auditor` on the whole diff: no Cr
 - Fixed: the issuer's name is saved as one line of at most 120 characters (`names.clean_issuer_name`).
 - Decided: `invoices._certain` stays exact. An expense paid with a tip whose invoice comes later is not filed by
   itself; the person attaches it. Phase 3 puts a captured PDF on a waiting expense and takes the tip off there.
-- Not changed: an expense written with `/gastos` for the same payment during the one Drive call of an opening is
+- Not changed: a book row that reaches the book between the decision and the opening of a receipt opened alone is
+  not looked for again (E-D849 is checked when the receipt is decided). An expense written with `/gastos` for the same payment during the one Drive call of an opening is
   not seen (both stand; the opening does not hold the month's lock yet). GA-616 replaces the last waiting text, so
   GA-615 can be said a second time after it. Every waiting receipt reads the open lines again each minute, under
   the module's lock: to measure before cash receipts pile up (phase 3 ends their wait). A sender who holds `gastos`

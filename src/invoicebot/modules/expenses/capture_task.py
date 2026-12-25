@@ -7,13 +7,14 @@ cannot link a bank line in between, and then opens the ready ones. A receipt tha
 from __future__ import annotations
 
 import logging
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any, Final, TypedDict, Unpack
 
 from psycopg import AsyncConnection
 
+from invoicebot.channels.base import Button
 from invoicebot.kernel.log import error_where
 from invoicebot.kernel.registry import TaskContext, TaskDegraded
 from invoicebot.kernel.report_format import shown_date
@@ -363,7 +364,7 @@ async def _ask(
                 arg,
             ),
             screens.button("capno", task.texts[PIECES["capture_not"]], arg),
-            screens.later_button(task.texts),
+            later_button(task.texts),
         ),
         **_receipt_values(task, asked),
         account=account_title(account),
@@ -372,6 +373,15 @@ async def _ask(
         tip=names.money(pick.tip, account.currency),
     )
     await capture_store.save(conn, asked)
+
+
+def later_button(texts: Mapping[str, str]) -> Button:
+    """The "Después" of a receipt's question, on its first message and on the category and the name.
+
+    Unlike the shared one it ends a category or name being asked, so text written next is not read as
+    the vendor's name (R-G60).
+    """
+    return screens.button("caplater", texts[PIECES["later"]])
 
 
 def _receipt_values(task: TaskContext, row: Captured) -> _ReceiptValues:
