@@ -60,6 +60,8 @@ _IN_BOOK: Final = "GA-627"
 #: With one of these as the last text told, the person already knows no payment was found. GA-624 and
 #: GA-625 only answered a tap on a question: once the statements are in, one of these follows them.
 _TOLD_NO_PAYMENT: Final = frozenset({_NO_PAYMENT, _IN_BOOK})
+#: The texts that carry the cash buttons (R-G62): a tap stands only on a receipt last told one of them.
+CASH_TEXTS: Final = frozenset({_NO_STATEMENT, _NO_PAYMENT, _IN_BOOK})
 #: GA-623 is said after one of these as the last text told: nothing yet, or a text about the expense that
 #: waited (GA-634 answered "No, es otro gasto"). After GA-624 or GA-625 it is not: they said it waits.
 _BEFORE_NO_STATEMENT: Final = frozenset({None, _AWAITED, capture_store.EXPENSE_QUESTION, "GA-634"})
@@ -72,7 +74,7 @@ _SEEKING: Final = frozenset({"waiting", "asked", "ready"})
 _SLOW_SECONDS: Final = 5.0
 
 
-class _ReceiptValues(TypedDict):
+class ReceiptValues(TypedDict):
     """What every text about a receipt names of it."""
 
     kind: str
@@ -415,7 +417,8 @@ async def _say(
     **named: Unpack[_WaitingValues],
 ) -> None:
     """Send ``person`` a waiting text about ``receipt`` and save it as the last one told."""
-    await task.notify(conn, person, text_id, buttons=buttons, **_receipt_values(task, receipt), **named)
+    about = receipt_values(task.settings, receipt)
+    await task.notify(conn, person, text_id, buttons=buttons, **about, **named)
     await capture_store.save(conn, replace(receipt, told=text_id))
 
 
@@ -504,7 +507,7 @@ async def _ask(
             screens.button("capno", task.texts[PIECES["capture_not"]], arg),
             later_button(task.texts),
         ),
-        **_receipt_values(task, asked),
+        **receipt_values(task.settings, asked),
         account=account_title(account),
         paid=shown_date(task.settings, paid.day),
         amount=names.money(paid.amount, account.currency),
@@ -522,14 +525,14 @@ def later_button(texts: Mapping[str, str]) -> Button:
     return screens.button("caplater", texts[PIECES["later"]])
 
 
-def _receipt_values(task: TaskContext, row: Captured) -> _ReceiptValues:
+def receipt_values(settings: LiveSettings, row: Captured) -> ReceiptValues:
     """Return what every text about ``row`` names of it, the issuer by its RUC when it has no name."""
     return {
         "kind": row.kind,
         "doc": row.doc,
         "issuer": row.issuer_name or row.ruc,
         "total": capture_pick.total_text(row.total, row.currency),
-        "date": shown_date(task.settings, row.issued_on),
+        "date": shown_date(settings, row.issued_on),
     }
 
 
