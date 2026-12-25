@@ -1,19 +1,25 @@
-"""The receipts Gastos took from capture, and where each one stands (R-G57, R-G58).
+"""The receipts Gastos took from capture, and what Gastos already has of them (R-G57, R-G58, R-G61).
 
-One row of ``expenses_captured`` per capture invoice id. No function commits: the caller owns the
-transaction.
+One row of ``expenses_captured`` per capture invoice id; the readers below it say whether a receipt's
+expense, book row or payment is already there. No function commits: the caller owns the transaction.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
 from psycopg import AsyncConnection
+from psycopg.rows import class_row
 
 from invoicebot.modules.bank import api as bank_api
+from invoicebot.modules.catalog import api as catalog
+from invoicebot.modules.expenses import changes, matching, names, reconcile, rights
+from invoicebot.modules.expenses.records import BookRow
+from invoicebot.modules.expenses.settings import Account
 
 Conn = AsyncConnection[Any]
 
@@ -44,6 +50,39 @@ _RELEASE = """
           SELECT 1 FROM expenses_captured o
           WHERE o.ruc = c.ruc AND o.kind = c.kind AND o.doc = c.doc AND o.state IN ('opened', 'done'))
 """
+#: The oldest expense of a vendor that waits for its invoice, paid nothing or about the receipt's total.
+_AWAITING = """
+    SELECT e.number
+    FROM expenses_expenses e
+    JOIN catalog_parties p ON p.id = e.party_id
+    LEFT JOIN expenses_payments pay ON pay.expense_id = e.id AND pay.direction = 'out'
+        AND (%(currency)s::text IS NULL OR pay.currency = %(currency)s)
+    WHERE p.ruc = %(ruc)s AND e.state <> 'cancelled' AND e.invoice_state = 'missing'
+    GROUP BY e.id
+    HAVING COALESCE(SUM(pay.amount), 0) = 0
+        OR COALESCE(SUM(pay.amount), 0) BETWEEN %(total)s AND %(ceiling)s
+    ORDER BY e.id
+    LIMIT 1
+"""
+#: The standing book rows with the money out ``m.paid`` of each, in the receipt's currency when it is known.
+_ROWS_PAID = """
+    FROM expenses_book_rows r
+    CROSS JOIN LATERAL (VALUES (r.out_pen, 'PEN'), (r.out_usd, 'USD')) AS m (paid, currency)
+    WHERE r.state <> 'gone' AND (%(currency)s::text IS NULL OR m.currency = %(currency)s)
+"""
+_CONCEPTS_PAID = "SELECT r.concept " + _ROWS_PAID + " AND m.paid BETWEEN %(total)s AND %(ceiling)s"
+#: The amounts and days are those ``capture_pick.fits`` takes for a bank line.
+_HAND_ROW = (
+    "SELECT r.* "
+    + _ROWS_PAID
+    + """
+      AND r.expense_id IS NULL
+      AND ((m.paid = %(total)s AND abs(r.row_date - %(issued_on)s::date) <= %(days)s)
+        OR (m.paid > %(total)s AND m.paid <= %(ceiling)s AND r.row_date = %(issued_on)s::date))
+    ORDER BY r.row_date, r.id
+    LIMIT 1
+"""
+)
 
 
 @dataclass(frozen=True)
@@ -165,6 +204,88 @@ async def release_document(conn: Conn, ruc: str, kind: str, doc: str) -> None:
     document is ``opened`` or ``done``: its expense exists.
     """
     await conn.execute(_RELEASE, (ruc, kind, doc))
+
+
+async def awaiting_invoice(
+    conn: Conn, ruc: str, currency: str | None, total: Decimal, ceiling: Decimal
+) -> str | None:
+    """Return the number of the vendor's oldest expense that may be waiting for this receipt (R-G57).
+
+    That is a standing expense with its invoice missing whose payments out add to nothing, or to between
+    ``total`` and ``ceiling``. Only payments in ``currency`` count; with None, those of any.
+    """
+    cur = await conn.execute(
+        _AWAITING, {"ruc": ruc, "currency": currency, "total": total, "ceiling": ceiling}
+    )
+    row = await cur.fetchone()
+    return str(row[0]) if row else None
+
+
+async def in_gastos(
+    conn: Conn, ruc: str, doc: str, currency: str | None, total: Decimal, ceiling: Decimal
+) -> bool:
+    """Say whether Gastos already has that document (R-G57).
+
+    True for a standing expense of the vendor with the number, and for a book row not ``gone`` that
+    cites it, leading zeros ignored, with money out from ``total`` to ``ceiling``.
+    """
+    vendor = await catalog.vendor_by_ruc(conn, rights.OWNER_AREAS, ruc)
+    if vendor is not None and await changes.number_taken(conn, vendor.id, doc):
+        return True
+    cur = await conn.execute(_CONCEPTS_PAID, {"currency": currency, "total": total, "ceiling": ceiling})
+    cited = names.doc_key(doc)
+    return any(cited in _documents(row[0]) for row in await cur.fetchall())
+
+
+async def unwritten_lines(conn: Conn, accounts: Mapping[str, Account]) -> list[bank_api.OpenLine]:
+    """Return the open lines of ``accounts`` whose money is not yet in the book (R-G58).
+
+    A line with an unlinked row of its account and amount within ``matching.MAX_DAYS`` is left out.
+    """
+    linked = await bank_api.linked_rows(conn)
+    rows: dict[tuple[str, int, int], list[matching.Row]] = {}
+    unwritten: list[bank_api.OpenLine] = []
+    for line in await bank_api.open_lines(conn):
+        account = accounts.get(line.code)
+        if account is None:
+            continue
+        month = (line.code, line.year, line.month)
+        if month not in rows:
+            rows[month] = (await reconcile.rows_of(conn, account, line.year, line.month, linked))[0]
+        paid = line.line
+        probe = matching.Line(paid.nn, paid.day, paid.description, paid.direction, paid.amount)
+        if not matching.offer(probe, rows[month], matching.MAX_DAYS):
+            unwritten.append(line)
+    return unwritten
+
+
+async def book_payment(
+    conn: Conn, currency: str | None, total: Decimal, ceiling: Decimal, issued_on: date
+) -> BookRow | None:
+    """Return the oldest hand-written book row that already holds the receipt's payment, or None (R-G58).
+
+    A row of no expense, not ``gone``, whose money out is ``total`` within ``matching.MAX_DAYS`` of
+    ``issued_on``, or above it up to ``ceiling`` on that day. Such a row is linked to its bank line, or
+    hides it from ``unwritten_lines``, so the receipt finds no payment.
+    """
+    values = {
+        "currency": currency,
+        "total": total,
+        "ceiling": ceiling,
+        "issued_on": issued_on,
+        "days": matching.MAX_DAYS,
+    }
+    async with conn.cursor(row_factory=class_row(BookRow)) as cur:
+        await cur.execute(_HAND_ROW, values)
+        return await cur.fetchone()
+
+
+def _documents(concept: str) -> set[str]:
+    """Return the documents a book concept cites, each without its number's leading zeros."""
+    parsed = names.parse_concept(concept)
+    if parsed is None or parsed.doc is None:
+        return set()
+    return {names.doc_key(doc) for doc in parsed.doc.split(",")}
 
 
 def _captured(values: tuple[Any, ...]) -> Captured:

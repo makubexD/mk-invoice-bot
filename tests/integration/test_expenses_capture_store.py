@@ -1,10 +1,11 @@
-"""R-G57, R-G58: the store of the receipts Gastos took from capture."""
+"""R-G57, R-G58, R-G61: the store of the receipts Gastos took from capture, and what Gastos already has."""
 
 from collections.abc import AsyncIterator
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
+from uuid import uuid4
 
 import pytest
 import pytest_asyncio
@@ -15,6 +16,7 @@ from integration.catalog_db import clear_catalog
 from integration.expenses_db import add_party, category_id, clear_expenses
 from invoicebot.modules.expenses import capture_store
 from invoicebot.modules.expenses.capture_store import Captured
+from invoicebot.modules.expenses.settings import Account
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -36,6 +38,11 @@ RECEIPT = Captured(
     currency="PEN",
     issued_on=date(2026, 10, 29),
 )
+ISSUED = RECEIPT.issued_on
+TOTAL = RECEIPT.total
+CEILING = Decimal("129.72")
+NOW = datetime(2026, 11, 5, 15, 0, tzinfo=UTC)
+SOLES = Account(code="BCP", name="BCP soles", currency="PEN", sheet_code="BCA")
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -186,3 +193,259 @@ async def test_release_document_keeps_known_rows_of_an_opened_document(conn: Con
     await capture_store.release_document(conn, RUC, "factura", DOC)
 
     assert await capture_store.ids(conn) == [1, 2]
+
+
+async def _vendor_expense(
+    conn: Conn, nn: int, *, ruc: str = RUC, doc: str | None = None, cancelled: bool = False
+) -> int:
+    """Insert an expense of the vendor of ``ruc``, with its invoice filed as ``doc`` or still missing."""
+    cur = await conn.execute("SELECT id FROM catalog_parties WHERE ruc = %s", (ruc,))
+    found = await cur.fetchone()
+    party = int(found[0]) if found else await add_party(conn, f"Resto {ruc[-1]}", ruc=ruc)
+    cur = await conn.execute(
+        "INSERT INTO expenses_expenses (number, year, month, nn, party_id, category_id, folder_name, "
+        "invoice_state, invoice_doc, invoice_file_id, created_by, created_at, state, cancelled_at) "
+        "VALUES (%s, 2026, 10, %s, %s, %s, 'folder', %s, %s, %s, 'owner', %s, %s, %s) RETURNING id",
+        (
+            f"G-2026-10-{nn:02d}",
+            nn,
+            party,
+            await category_id(conn, "Combustible"),
+            "filed" if doc else "missing",
+            doc,
+            "invoice-file" if doc else None,
+            NOW,
+            "cancelled" if cancelled else "open",
+            NOW if cancelled else None,
+        ),
+    )
+    row = await cur.fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+async def _pay(conn: Conn, expense_id: int, amount: str, currency: str = "PEN") -> None:
+    await conn.execute(
+        "INSERT INTO expenses_payments (expense_id, account_code, paid_on, amount, currency, direction, "
+        "created_by, created_at) VALUES (%s, 'BCP', %s, %s, %s, 'out', 'owner', %s)",
+        (expense_id, ISSUED, Decimal(amount), currency, NOW),
+    )
+
+
+async def _book_row(
+    conn: Conn, day: date, column: str = "out_pen", amount: str = "112.80", **more: Any
+) -> int:
+    """Insert a hand-written book row with ``amount`` in ``column``; ``more`` sets other columns."""
+    values: dict[str, Any] = {
+        "origin": "owner",
+        "idem_key": f"capture-store-{uuid4().hex}",
+        "sheet_code": "BCA",
+        "row_date": day,
+        "date_text": "x",
+        "concept": "ALMUERZO",
+        "state": "present",
+        column: Decimal(amount),
+    } | more
+    names = ", ".join(values)
+    marks = ", ".join(["%s"] * len(values))
+    cur = await conn.execute(
+        f"INSERT INTO expenses_book_rows ({names}) VALUES ({marks}) RETURNING id",  # noqa: S608  fixed names above
+        tuple(values.values()),
+    )
+    row = await cur.fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+async def _statement(conn: Conn, code: str) -> None:
+    """Insert a matched statement of October 2026."""
+    await conn.execute(
+        "INSERT INTO bank_statements (account_code, year, month, file_id, file_name, total_in, total_out, "
+        "closing_balance, filed_by, filed_at, lines_read_at, matched_at) "
+        "VALUES (%s, 2026, 10, 'file-1', 'statement.pdf', 0, 0, 0, 'owner', %s, %s, %s)",
+        (code, NOW, NOW, NOW),
+    )
+
+
+async def _bank_line(conn: Conn, code: str, nn: int, amount: str, book_row_id: int | None = None) -> None:
+    """Insert a line of money out on 10/10/2026."""
+    await conn.execute(
+        "INSERT INTO bank_lines (account_code, year, month, nn, day, description, direction, amount, "
+        "book_row_id) VALUES (%s, 2026, 10, %s, %s, 'PAGO POS', 'out', %s, %s)",
+        (code, nn, date(2026, 10, 10), Decimal(amount), book_row_id),
+    )
+
+
+@pytest.mark.parametrize("paid", [None, "112.80", "115.80"])
+async def test_awaiting_invoice_names_the_expense(conn: Conn, paid: str | None) -> None:
+    """R-G57: an expense of the vendor with no invoice, paid nothing or about the total, is waiting."""
+    expense = await _vendor_expense(conn, 9)
+    if paid:
+        await _pay(conn, expense, paid)
+
+    assert await capture_store.awaiting_invoice(conn, RUC, "PEN", TOTAL, CEILING) == "G-2026-10-09"
+
+
+async def test_awaiting_invoice_takes_the_oldest(conn: Conn) -> None:
+    """R-G57: of two waiting expenses of the vendor the oldest is named."""
+    await _vendor_expense(conn, 9)
+    await _vendor_expense(conn, 10)
+
+    assert await capture_store.awaiting_invoice(conn, RUC, "PEN", TOTAL, CEILING) == "G-2026-10-09"
+
+
+async def test_awaiting_invoice_not_for_another_amount(conn: Conn) -> None:
+    """R-G57: an expense paid another amount is not waiting for this receipt."""
+    await _pay(conn, await _vendor_expense(conn, 9), "50.00")
+
+    assert await capture_store.awaiting_invoice(conn, RUC, "PEN", TOTAL, CEILING) is None
+
+
+@pytest.mark.parametrize(
+    "expense",
+    [{"doc": "FF02-2830"}, {"cancelled": True}, {"ruc": "20000000002"}],
+    ids=["invoice filed", "cancelled", "another vendor"],
+)
+async def test_awaiting_invoice_not_for_other_expenses(conn: Conn, expense: dict[str, Any]) -> None:
+    """R-G57: an expense with its invoice, a cancelled one and another vendor's are not waiting."""
+    await _vendor_expense(conn, 9, **expense)
+
+    assert await capture_store.awaiting_invoice(conn, RUC, "PEN", TOTAL, CEILING) is None
+
+
+async def test_awaiting_invoice_counts_any_currency_when_unknown(conn: Conn) -> None:
+    """R-G57: with the receipt's currency unknown a dollar payment counts; with soles it does not."""
+    await _pay(conn, await _vendor_expense(conn, 9), "50.00", "USD")
+
+    assert await capture_store.awaiting_invoice(conn, RUC, None, TOTAL, CEILING) is None
+    assert await capture_store.awaiting_invoice(conn, RUC, "PEN", TOTAL, CEILING) == "G-2026-10-09"
+
+
+async def test_in_gastos_for_an_expense_with_the_number(conn: Conn) -> None:
+    """R-G57: an expense of the vendor with the number has the document; another RUC or series does not."""
+    await _vendor_expense(conn, 9, doc=DOC)
+
+    assert await capture_store.in_gastos(conn, RUC, DOC, "PEN", TOTAL, CEILING)
+    assert not await capture_store.in_gastos(conn, "20000000002", DOC, "PEN", TOTAL, CEILING)
+    assert not await capture_store.in_gastos(conn, RUC, "FF03-2830", "PEN", TOTAL, CEILING)
+
+
+async def test_in_gastos_not_for_a_cancelled_expense(conn: Conn) -> None:
+    """R-G57: a cancelled expense frees its number."""
+    await _vendor_expense(conn, 9, doc=DOC, cancelled=True)
+
+    assert not await capture_store.in_gastos(conn, RUC, DOC, "PEN", TOTAL, CEILING)
+
+
+@pytest.mark.parametrize(
+    ("row", "found"),
+    [
+        ({"concept": "(03_Resto) -- FF02-00002830", "amount": "115.80"}, True),
+        ({"concept": "(03_Resto) -- FF02-2830 [+3 DE PROPINA]", "amount": "115.80"}, True),
+        ({"concept": "(03_Resto) -- FF01-7, FF02-2830", "amount": "112.80"}, True),
+        ({"concept": "(03_Resto) -- FF02-00002830", "amount": "50.00"}, False),
+        ({"concept": "(03_Resto) -- FF02-00002830", "amount": "115.80", "state": "gone"}, False),
+        ({"concept": "(03_Resto) -- FF02-00002830", "amount": "115.80", "column": "in_pen"}, False),
+        ({"concept": "(03_Resto) -- FF02-00002830", "amount": "115.80", "column": "out_usd"}, False),
+        ({"concept": "(03_Resto) -- FF02-12830", "amount": "115.80"}, False),
+    ],
+    ids=["zeros", "tip mark", "second of two", "other amount", "gone", "money in", "dollars", "other number"],
+)
+async def test_in_gastos_for_a_book_row_that_cites_the_number(
+    conn: Conn, row: dict[str, Any], found: bool
+) -> None:
+    """R-G57: a standing book row citing the number, zeros ignored, with money out about the total has it."""
+    await _book_row(conn, ISSUED, **row)
+
+    assert await capture_store.in_gastos(conn, RUC, DOC, "PEN", TOTAL, CEILING) is found
+
+
+async def test_in_gastos_reads_either_column_when_the_currency_is_unknown(conn: Conn) -> None:
+    """R-G57: with the currency unknown a dollar row citing the number has the document."""
+    await _book_row(conn, ISSUED, "out_usd", "115.80", concept="(03_Resto) -- FF02-2830")
+
+    assert await capture_store.in_gastos(conn, RUC, DOC, None, TOTAL, CEILING)
+
+
+async def test_unwritten_lines_leave_out_money_already_in_the_book(conn: Conn) -> None:
+    """R-G58: a line with an unlinked row of its account and amount within 3 days is left out.
+
+    A row 4 days away, of another account or linked to another line keeps the line; a line of an account
+    not asked for is not returned.
+    """
+    await _statement(conn, "BCP")
+    await _statement(conn, "IBK")
+    await _book_row(conn, date(2026, 10, 12), amount="100.00")
+    await _book_row(conn, date(2026, 10, 14), amount="200.00")
+    await _book_row(conn, date(2026, 10, 10), amount="300.00", sheet_code="IBA")
+    linked = await _book_row(conn, date(2026, 10, 10), amount="400.00")
+    for nn, amount in enumerate(("100.00", "200.00", "300.00", "400.00"), start=1):
+        await _bank_line(conn, "BCP", nn, amount)
+    await _bank_line(conn, "BCP", 5, "400.00", book_row_id=linked)
+    await _bank_line(conn, "IBK", 1, "500.00")
+
+    lines = await capture_store.unwritten_lines(conn, {"BCP": SOLES})
+
+    assert [(line.code, line.line.nn) for line in lines] == [("BCP", 2), ("BCP", 3), ("BCP", 4)]
+
+
+@pytest.mark.parametrize(
+    ("day", "row", "found"),
+    [
+        (date(2026, 10, 31), {}, True),
+        (date(2026, 10, 29), {"amount": "115.80"}, True),
+        (date(2026, 11, 2), {}, False),
+        (date(2026, 10, 30), {"amount": "115.80"}, False),
+        (date(2026, 10, 29), {"amount": "130.00"}, False),
+        (date(2026, 10, 29), {"state": "gone"}, False),
+        (date(2026, 10, 29), {"column": "in_pen"}, False),
+        (date(2026, 10, 29), {"column": "out_usd"}, False),
+    ],
+    ids=[
+        "exact 2 days",
+        "tip on the date",
+        "4 days",
+        "tip a day later",
+        "over",
+        "gone",
+        "money in",
+        "dollars",
+    ],
+)
+async def test_book_payment_takes_what_a_bank_line_would(
+    conn: Conn, day: date, row: dict[str, Any], found: bool
+) -> None:
+    """R-G58: a hand row is the payment for the exact total within 3 days, or with a tip on the date."""
+    row_id = await _book_row(conn, day, **row)
+
+    payment = await capture_store.book_payment(conn, "PEN", TOTAL, CEILING, ISSUED)
+
+    assert (payment.id if payment else None) == (row_id if found else None)
+
+
+async def test_book_payment_not_a_row_of_an_expense(conn: Conn) -> None:
+    """R-G58: a row of an expense the bot knows is not a hand-written payment."""
+    await _book_row(conn, ISSUED, expense_id=await _vendor_expense(conn, 9))
+
+    assert await capture_store.book_payment(conn, "PEN", TOTAL, CEILING, ISSUED) is None
+
+
+async def test_book_payment_reads_either_column_when_the_currency_is_unknown(conn: Conn) -> None:
+    """R-G58: with the currency unknown a dollar row of the total is the payment."""
+    row_id = await _book_row(conn, ISSUED, "out_usd")
+
+    payment = await capture_store.book_payment(conn, None, TOTAL, CEILING, ISSUED)
+
+    assert payment is not None
+    assert payment.id == row_id
+
+
+async def test_book_payment_takes_the_older_of_two(conn: Conn) -> None:
+    """R-G58: of two rows that fit, the older one is the payment."""
+    await _book_row(conn, date(2026, 10, 30))
+    older = await _book_row(conn, date(2026, 10, 28))
+
+    payment = await capture_store.book_payment(conn, "PEN", TOTAL, CEILING, ISSUED)
+
+    assert payment is not None
+    assert payment.id == older
