@@ -337,3 +337,57 @@ def test_command_refuses_a_missing_folder_or_database(
         _main(tmp_path, folder, test_database_url if has_database else None)
 
     assert exited.value.code == 2
+
+
+@session_loop
+async def test_load_logs_its_counts_and_no_issuer(
+    test_database_url: str, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-5.11, D255: a load leaves one journal line with counts only, a warning when a file is invalid."""
+    folder = tmp_path / "learned_links"
+    folder.mkdir()
+    _write(folder, _approved(ISSUER))
+
+    with caplog.at_level("INFO", logger="invoicebot.learned_links_load"):
+        await _run(test_database_url, folder)
+        (folder / "bad.json").write_text("not json", encoding="utf-8")
+        await _run(test_database_url, folder)
+
+    first, second = [r for r in caplog.records if r.name == "invoicebot.learned_links_load"]
+    assert first.levelname == "INFO"
+    assert first.getMessage() == "learned links load: loaded=1 already=0 vetoed=0 differs=0 invalid=0"
+    assert second.levelname == "WARNING"
+    assert second.getMessage() == "learned links load: loaded=0 already=1 vetoed=0 differs=0 invalid=1"
+    assert ISSUER not in caplog.text
+    assert "bad.json" not in caplog.text
+
+
+@session_loop
+async def test_folder_with_no_link_file_logs_a_warning(
+    test_database_url: str, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-5.11, D255: an empty folder is a warning in the journal, as well as the terminal line."""
+    with caplog.at_level("WARNING", logger="invoicebot.learned_links_load"):
+        await _run(test_database_url, tmp_path)
+
+    assert [(record.levelname, record.getMessage()) for record in caplog.records] == [
+        ("WARNING", "learned links load: no files in the folder")
+    ]
+
+
+@session_loop
+async def test_load_logs_a_warning_for_a_kept_row_and_counts_a_veto(
+    db_pool: Pool, test_database_url: str, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-5.11, D255: a row kept as it was and a veto applied are in the journal line's counts."""
+    await _seed(db_pool, ISSUER, proofs=2, base=OTHER_BASE)
+    await _seed(db_pool, OTHER_ISSUER, proofs=2)
+    _write(tmp_path, _approved(ISSUER))
+    _write(tmp_path, _veto(OTHER_ISSUER))
+
+    with caplog.at_level("INFO", logger="invoicebot.learned_links_load"):
+        await _run(test_database_url, tmp_path)
+
+    (record,) = [r for r in caplog.records if r.name == "invoicebot.learned_links_load"]
+    assert record.levelname == "WARNING"
+    assert record.getMessage() == "learned links load: loaded=0 already=0 vetoed=1 differs=1 invalid=0"

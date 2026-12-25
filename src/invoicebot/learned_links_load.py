@@ -9,6 +9,7 @@ says something else.
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from enum import Enum
@@ -22,6 +23,8 @@ from invoicebot.github.learned_link_file import MAX_FILE_CHARS, changed_at_momen
 from invoicebot.store import learned_links
 from invoicebot.store.db import create_pool
 from invoicebot.store.learned_links import REJECTED, LearnedLinkRow
+
+logger = logging.getLogger(__name__)
 
 NO_FILES = "no learned link files in the folder"
 #: The exit code of a folder with no file, and of one with an invalid file.
@@ -95,6 +98,7 @@ async def run_load(database_url: str, folder: Path, show: Callable[[str], None])
     rows, invalid = await asyncio.to_thread(read_link_files, folder)
     if not rows and not invalid:
         show(NO_FILES)
+        logger.warning("learned links load: no files in the folder")
         return FAILED_EXIT
     pool = create_pool(database_url)
     await pool.open(wait=True)
@@ -104,6 +108,7 @@ async def run_load(database_url: str, folder: Path, show: Callable[[str], None])
     finally:
         await pool.close()
     _report(outcomes, invalid, show)
+    _log_outcome(outcomes, len(invalid))
     return FAILED_EXIT if invalid else 0
 
 
@@ -125,6 +130,21 @@ async def _load(conn: AsyncConnection[Any], row: LearnedLinkRow) -> _Outcome:
 def _parsed(template: str | None) -> LinkTemplate | None:
     """Return a template from its JSON text; the database rewrites that text, so two are compared parsed."""
     return None if template is None else LinkTemplate.model_validate_json(template)
+
+
+def _log_outcome(outcomes: Mapping[int, _Outcome], invalid: int) -> None:
+    """Log the run's counts for the journal: no issuer and no file name, only numbers."""
+    counts = Counter(outcomes.values())
+    level = logging.WARNING if invalid or counts[_Outcome.DIFFERS] else logging.INFO
+    logger.log(
+        level,
+        "learned links load: loaded=%d already=%d vetoed=%d differs=%d invalid=%d",
+        counts[_Outcome.LOADED],
+        counts[_Outcome.ALREADY],
+        counts[_Outcome.VETOED],
+        counts[_Outcome.DIFFERS],
+        invalid,
+    )
 
 
 def _report(outcomes: Mapping[int, _Outcome], invalid: Sequence[str], show: Callable[[str], None]) -> None:
