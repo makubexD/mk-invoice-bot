@@ -536,27 +536,29 @@ async def test_touch_window_keeps_the_newest_time(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
     """R-1.10: touching with an older time keeps the newer one; 24 h is the cutoff."""
+    # Its own recipients: the session database keeps the windows other tests opened for the shared profiles.
+    active, lapsed, unknown = (f"profile-{uuid4().hex}" for _ in range(3))
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT now() - interval '1 hour', now() - interval '25 hours'")
         times = await cur.fetchone()
         assert times is not None
         recent, stale = times[0], times[1]
 
-        await touch_window(conn, CHANNEL, "yo", recent)
-        await touch_window(conn, CHANNEL, "yo", stale)
-        await touch_window(conn, CHANNEL, "asistente", stale)
+        await touch_window(conn, CHANNEL, active, recent)
+        await touch_window(conn, CHANNEL, active, stale)
+        await touch_window(conn, CHANNEL, lapsed, stale)
 
         cur = await conn.execute(
             "SELECT last_inbound_at FROM channel_windows WHERE channel = %s AND recipient = %s",
-            (CHANNEL, "yo"),
+            (CHANNEL, active),
         )
         stored = await cur.fetchone()
         assert stored is not None
         assert stored[0] == recent
 
-        assert await window_open(conn, CHANNEL, "yo") is True
-        assert await window_open(conn, CHANNEL, "asistente") is False
-        assert await window_open(conn, CHANNEL, "desconocido") is False
+        assert await window_open(conn, CHANNEL, active) is True
+        assert await window_open(conn, CHANNEL, lapsed) is False
+        assert await window_open(conn, CHANNEL, unknown) is False
 
         # Leave no windows for the config profiles: later tests read them per profile.
         await conn.execute(

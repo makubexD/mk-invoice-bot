@@ -2766,11 +2766,12 @@ async def test_owners_link_veto_is_queued_for_the_ops_repo(
 ) -> None:
     """R-5.11, D255: the owner's veto press rejects the issuer's links and queues the file for the repo."""
     repo = f"owner/ops-{uuid4().hex}"
-    roles = replace(NO_ROLES, owner_profile=FULL_PROFILE, mirror_repo=repo)
+    owner = _profile()  # its own profile: a shared one would leave an open WhatsApp window for other tests
+    roles = replace(NO_ROLES, owner_profile=owner, mirror_repo=repo)
     press = InboundMessage(
         channel="whatsapp",
         external_id=_external_id(),
-        profile_id=FULL_PROFILE,
+        profile_id=owner,
         sender_role="owner",
         button_id=f"q{OWNER_RUC}:no",
         received_at=datetime.now(UTC),
