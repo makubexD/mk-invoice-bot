@@ -14,6 +14,7 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import unquote
 
 FORMAT_VERSION = 1
 #: The states a file can hold: a link with one proof is never filed.
@@ -84,6 +85,10 @@ _DELETE_CHAR = "\x7f"
 _PERSON_RUC = re.compile(r"(?<![0-9])10[0-9]{9}")
 #: The same split around the DNI, or ending a longer run of digits: refused when its check digit is right.
 _LOOSE_PERSON_RUC = re.compile(r"10[-._ ]?[0-9]{8}[-._ ]?[0-9](?![0-9])")
+#: A run of exactly 8 digits, which a DNI is: a value kept as read that holds one is not filed.
+_DNI = re.compile(r"(?<![0-9])[0-9]{8}(?![0-9])")
+#: In a value kept as read it can only mean a mail address.
+_MAIL_SIGN = "@"
 _MARKER = re.compile(r"<!-- learned-link:([0-9]{11}) -->")
 _FENCE = "```"
 _OPENING = "```json"
@@ -235,6 +240,7 @@ def _check_template(template: Any) -> None:
     base, params = template["base"], template["params"]
     _require(type(base) is str and len(base) <= MAX_VALUE_CHARS)
     _require(_BASE.fullmatch(base) is not None and not any(char in base for char in _BASE_REFUSED))
+    _require(not _has_person_ruc(unquote(base)))
     _require(type(params) is list and len(params) <= MAX_PARAMS)
     for param in params:
         _check_param(param)
@@ -247,10 +253,11 @@ def _check_param(param: Any) -> None:
     _require(type(param) is dict and set(param) == _PARAM_KEYS)
     name, literal, fmt = param["name"], param["literal"], param["fmt"]
     _require(type(name) is str and 1 <= len(name) <= MAX_NAME_CHARS and not _has_control_char(name))
+    _require(not _has_person_ruc(unquote(name)))
     _require((literal is None) != (fmt is None))
     if fmt is None:
         _require(type(literal) is str and len(literal) <= MAX_VALUE_CHARS)
-        _require(not _has_control_char(literal))
+        _require(not _has_control_char(literal) and not _can_be_a_person(unquote(literal)))
     else:
         _require(type(fmt) is str and fmt in FORMATS)
 
@@ -272,6 +279,11 @@ def _has_person_ruc(text: str) -> bool:
         return True
     split = (re.sub(r"[^0-9]", "", found[0]) for found in _LOOSE_PERSON_RUC.finditer(text))
     return any(_is_valid_ruc(digits) for digits in split)
+
+
+def _can_be_a_person(value: str) -> bool:
+    """Whether a value kept as read, percent-decoded, can be a person's RUC, DNI or mail address."""
+    return _has_person_ruc(value) or _DNI.search(value) is not None or _MAIL_SIGN in value
 
 
 def _no_duplicate_key(pairs: list[tuple[str, Any]]) -> dict[str, Any]:

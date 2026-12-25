@@ -138,7 +138,7 @@ class Recorder:
     """A ``run`` that records every argument list and answers from a script.
 
     ``mains`` is the issuer's file on ``main`` at each ``git checkout`` (a text,
-    or None for no file) and ``listings`` the issuer's open pull requests at
+    bytes as they are, or None for no file) and ``listings`` the issuer's open pull requests at
     each listing; the last one repeats. ``failing`` gives, for a command's
     first words, the exit codes of its calls in order, 0 after them. The own
     pull request is open from ``gh pr create`` until it is merged or closed.
@@ -146,7 +146,7 @@ class Recorder:
     """
 
     repo: Path
-    mains: Sequence[str | None] = (None,)
+    mains: Sequence[str | bytes | None] = (None,)
     listings: Sequence[list[dict[str, Any]]] = ([],)
     failing: dict[tuple[str, ...], list[int]] = field(default_factory=dict)
     own_open: bool = False
@@ -204,7 +204,7 @@ class Recorder:
             path.unlink(missing_ok=True)
         else:
             path.parent.mkdir(exist_ok=True)
-            path.write_text(text, encoding="utf-8")
+            path.write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
         return ""
 
     def _create(self) -> str:
@@ -632,6 +632,67 @@ def test_comment_that_fails_after_a_merge_still_closes_the_rest(tmp_path: Path) 
     assert _is_closed(recorder)
     assert all(call in recorder.calls for call in CLOSE_EARLIER)
     assert _starting(recorder.calls, "gh", "pr", "merge") == [MERGE]
+
+
+def test_issue_that_does_not_close_after_a_merge_is_a_failed_run(tmp_path: Path) -> None:
+    """R-5.11, D255: an issue left open after its merge fails the run, so that a re-run closes it."""
+    recorder = Recorder(tmp_path, listings=([EARLIER],), failing={("gh", "issue", "close", str(ISSUE)): [1]})
+
+    code = _handle(recorder, LINK)
+
+    assert code == 1
+    assert _starting(recorder.calls, "gh", "pr", "merge") == [MERGE]
+    assert all(call in recorder.calls for call in CLOSE_EARLIER)
+
+
+def test_third_merge_that_merged_closes_the_earlier_pull_request(tmp_path: Path) -> None:
+    """R-5.11, D255: the look after the last try also closes what the merged file supersedes."""
+    recorder = Recorder(
+        tmp_path,
+        mains=(None, None, None, FILED),
+        listings=([EARLIER],),
+        failing={("gh", "pr", "merge"): [1, 1, 1]},
+    )
+
+    code = _handle(recorder, LINK)
+
+    assert code == 0
+    assert all(call in recorder.calls for call in CLOSE_EARLIER)
+
+
+def test_stale_issue_leaves_the_issuers_other_pull_requests_open(tmp_path: Path) -> None:
+    """R-5.11, D255: an issue that is not later than the file closes itself and nothing else."""
+    recorder = Recorder(tmp_path, mains=(NEWER,), listings=([EARLIER],))
+
+    code = _handle(recorder, LINK)
+
+    assert code == 0
+    assert _issue_comments(recorder) == [learned_link_pr.COMMENT_NOT_LATER]
+    assert _is_closed(recorder)
+    assert not any(call in recorder.calls for call in CLOSE_EARLIER)
+
+
+def test_file_on_main_that_is_not_utf8_is_left_to_the_owner(tmp_path: Path) -> None:
+    """R-5.11, D255: a file that is not text does not validate: ``in_doubt``, and the run does not crash."""
+    recorder = Recorder(tmp_path, mains=(b"\xff\xfe{",))
+
+    code = _handle(recorder, LINK)
+
+    assert code == 0
+    assert _is_labelled(recorder)
+    assert _issue_comments(recorder) == [learned_link_pr.COMMENT_FILE_INVALID.format(ruc=RUC)]
+    assert not _starting(recorder.calls, "gh", "pr", "merge")
+
+
+def test_file_on_main_with_other_line_ends_is_not_read_as_unchanged(tmp_path: Path) -> None:
+    """R-5.11, D255: the file is compared as it is written, so the same link with CRLF line ends is not it."""
+    recorder = Recorder(tmp_path, mains=(FILED.replace("\n", "\r\n"),))
+
+    code = _handle(recorder, LINK)
+
+    assert code == 0
+    assert _issue_comments(recorder) == [learned_link_pr.COMMENT_NOT_LATER]
+    assert not _starting(recorder.calls, "git", "push")
 
 
 def test_fetch_that_always_fails_says_the_change_was_not_filed(tmp_path: Path) -> None:

@@ -104,6 +104,15 @@ def test_render_link_issue_gives_the_title_the_marker_and_one_json_block() -> No
     [
         ({"ruc": PERSON_RUC}, "natural person"),
         ({"template": _template(LinkParam(name="doc", literal=PERSON_RUC))}, "natural person"),
+        (
+            {"template": _template(LinkParam(name="doc", literal="%31%30" + PERSON_RUC[2:]))},
+            "natural person",
+        ),
+        ({"template": _template(LinkParam(name="doc", literal="12345678"))}, "document or mail address"),
+        (
+            {"template": _template(LinkParam(name="m", literal="ana%40example.pe"))},
+            "document or mail address",
+        ),
         ({"ruc": "20000000002"}, "not a RUC"),
         ({"state": "worked"}, "not a state that is filed"),
         ({"state": "rejected"}, "a template exactly when approved"),
@@ -122,6 +131,9 @@ def test_render_link_issue_gives_the_title_the_marker_and_one_json_block() -> No
     ids=[
         "person-ruc",
         "person-ruc-in-a-literal",
+        "person-ruc-percent-encoded",
+        "dni-in-a-literal",
+        "mail-address-percent-encoded",
         "bad-check-digit",
         "state-worked",
         "rejected-with-a-template",
@@ -139,7 +151,7 @@ def test_render_link_issue_gives_the_title_the_marker_and_one_json_block() -> No
     ],
 )
 def test_link_file_refuses_what_must_not_be_filed(changes: dict[str, Any], reason: str) -> None:
-    """R-5.11: a person's RUC, an odd base, a bad state or time and too long a file are refused."""
+    """R-5.11: a person's RUC, DNI or mail address, an odd base, a bad state or time, a long file: refused."""
     with pytest.raises(ValidationError, match=reason):
         _approved(**changes)
 

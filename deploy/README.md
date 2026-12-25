@@ -626,6 +626,7 @@ before the next receipt arrives, load the files into the live app:
 
 ```sh
 gh repo clone <ops repo> <clone>
+podman exec invoicebot-live-app-1 rm -rf /tmp/learned_links   # a leftover copy would be loaded in place of the new one
 podman cp <clone>/learned_links invoicebot-live-app-1:/tmp/learned_links
 podman exec invoicebot-live-app-1 invoicebot learned-links-load /tmp/learned_links
 ```
@@ -641,11 +642,21 @@ Read the counts it prints:
 - `kept, not as in its file:` names the issuers whose row was kept although its
   file says another state or another link.
 
-An issuer under `kept, not as in its file` whose query or format changed needs
-nothing: it is learned again from the issuer's next receipt (D254). For one on
-another base, or with another value kept as read, delete its row
-(`DELETE FROM learned_links WHERE ruc_emisor = <ruc>`) and run the command
-again to take the file's link.
+For each issuer under `kept, not as in its file`, read its row before anything
+else:
+
+```sql
+SELECT state, template FROM learned_links WHERE ruc_emisor = <ruc>;
+```
+
+- **The row is `rejected` and the file is not.** Never delete this row: it is
+  the owner's veto, and the veto was not filed. Deleting it would restore the
+  link the owner refused. Write the veto's file by hand (the section above).
+- **The query or a format changed.** Nothing to do: the link is learned again
+  from the issuer's next receipt (D254).
+- **Another base, or another value kept as read.** Delete the row
+  (`DELETE FROM learned_links WHERE ruc_emisor = <ruc>`) and run the command
+  again to take the file's link.
 
 Then delete the copy and the clone:
 

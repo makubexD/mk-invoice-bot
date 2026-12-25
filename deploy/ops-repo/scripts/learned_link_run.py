@@ -4,7 +4,8 @@ It runs in the ops repo, from that repo's folder, with the standard library
 only. ``learned_link_pr`` decides; this module's one job is to run the verdict:
 one branch and one pull request per issue, merged by itself only for ``merge``.
 Every command is an argument list, never a shell. What happened is in the
-comments it leaves; the run's log holds only the commands that failed.
+comments it leaves; the run's log holds only the commands that failed and what
+they printed, which can name a branch and with it the issuer's RUC.
 """
 
 from __future__ import annotations

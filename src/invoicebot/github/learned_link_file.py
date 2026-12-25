@@ -2,7 +2,8 @@
 
 The file is data: an approved link or a veto of one issuer, as JSON that the ops
 repo's workflow validates again before it writes anything. A link the rules here
-refuse (a natural person's RUC, a port in the base, over the size limit) is not filed.
+refuse (a natural person's RUC, a kept value that can be a person's document or
+mail address, a port in the base, over the size limit) is not filed.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ import json
 import re
 from datetime import UTC, datetime
 from typing import Any, Self
+from urllib.parse import unquote
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -35,6 +37,10 @@ _CHANGED_AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}
 #: A plain https host and a path of printable ASCII: no user info, no port.
 _BASE = re.compile(r"https://[A-Za-z0-9.-]+(/[!-~]*)?")
 _BASE_REFUSED = ("?", "#", "\\")
+#: A run of exactly 8 digits, which a DNI is: a value kept as read that holds one is not filed (D233).
+_DNI = re.compile(r"(?<![0-9])[0-9]{8}(?![0-9])")
+#: In a value kept as read it can only mean a mail address.
+_MAIL_SIGN = "@"
 _TEMPLATE_KEYS = frozenset(LinkTemplate.model_fields)
 _PARAM_KEYS = frozenset(LinkParam.model_fields)
 
@@ -110,6 +116,13 @@ class LinkFile(BaseModel):
             raise ValueError("base is not a plain https host and path")
         if not is_learnable(value):
             raise ValueError("no serie or no number")
+        literals = [unquote(param.literal) for param in value.params if param.literal is not None]
+        names = [unquote(param.name) for param in value.params]
+        # Read as a browser sends them: a percent-encoded digit is still that digit.
+        if any(has_person_ruc(text) for text in (unquote(value.base), *names, *literals)):
+            raise ValueError("a natural person's RUC")
+        if any(_DNI.search(literal) is not None or _MAIL_SIGN in literal for literal in literals):
+            raise ValueError("a value that can be a person's document or mail address")
         return value
 
     @model_validator(mode="after")

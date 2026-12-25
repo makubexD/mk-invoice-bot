@@ -88,6 +88,12 @@ not (D254 leaves an approved link alone there): delete that row and run the comm
 
 - An issuer whose RUC starts with `10` (a natural person), or a link holding such a RUC, is not filed: database
   only.
+- A link with a value kept as read that holds a run of exactly 8 digits (it can be a buyer's DNI, D233) or an `@`
+  (a mail address) is not filed: database only. These and a person's RUC are also looked for percent-decoded
+  (finish review, 2026-12-25).
+- A person's name or phone number in a value kept as read is not detected. It is filed when the same person is the
+  buyer on both receipts that approve a link whose address carries it. Open for the owner (`05`, "Open
+  (2026-12-25)"), to be answered before the deploy.
 - A link with one proof is not filed. After a rebuild it is learned again from the issuer's next receipt.
 - Proofs and last receipt that grow on an approved link are not filed: the file keeps those of the last change.
 - An approved link that starts again as `worked` with another query keeps its old file until the new one is
@@ -111,21 +117,29 @@ not (D254 leaves an approved link alone there): delete that row and run the comm
   re-run its job, which builds the branch again on the new `main`.
 - An approved link's issue that arrives while a veto's pull request of its issuer is still open (its merge failed)
   is closed with "a veto of this issuer waits": merge the veto's pull request.
+- The runner tells a pull request by its branch name only. One opened from a fork with a branch in the runner's
+  form would count as waiting, and one titled as a veto would close that issuer's approved links unfiled. It
+  cannot be merged by the runner (`--match-head-commit`). The ops repo has no outside collaborator.
+- The `needs-owner` comment that shows both links is not cut to GitHub's comment limit (65,536 characters). Two
+  files near the size limit would pass it, and the run would then fail on every try. A link read from a QR code
+  is far shorter.
+- A veto whose row holds a `last_receipt` the file's rules refuse is not filed (only logged). No read path writes
+  such a value today.
 
 ## Threats
 
-| Threat                                             | Control                                                                                                                                                                                                              |
-| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A hostile QR link inside a learned template        | The file is data and nothing runs it. Both validators require a plain https host and path. A restored link is filled and fetched only through `qr_link`'s own checks (R-5.10).                                       |
-| A token or a person's data in a value kept as read | Only approved links are filed: their kept values were equal on two receipts, so they are the issuer's constants or this company's own data. A natural person's RUC is refused by both sides.                         |
-| A forged issue by another account with repo access | The workflow runs only for the App's bot login (repo variable; unset means no run) and only on `opened`, so a later edit changes nothing. An account with write access could commit anyway.                          |
-| Script injection through the issue                 | The body reaches Python through `env`; no `run:` block holds `${{`; no shell runs its text (argument lists only); the title is not read; branch, commit and titles are built from checked digits.                    |
-| A file that overwrites another issuer's            | The path is built from a checked 11-digit RUC equal to the marker's; the load command requires the file name to be that RUC.                                                                                         |
-| The merged commit is not the judged one            | `gh pr merge --match-head-commit` with the commit the script made.                                                                                                                                                   |
-| A veto undone by a late issue or by a rebuild      | Over a vetoed file every other issue is `stale`; the load applies a file's veto over any row. Two gaps, both in Known limits and the guide: a veto that was never filed, and a vetoed file that no longer validates. |
-| A flood of issues                                  | Only an approval, an approved link's change or a veto queues one, an approval needs two receipts SUNAT knows, the daily write budget caps them, and a run has a time limit.                                          |
-| A stale or repeated message                        | `stale` and `unchanged`, ordered by `changed_at`.                                                                                                                                                                    |
-| A compromised bot                                  | At most it gets validated JSON merged under `learned_links/` of the ops repo. It can already change the database those files copy.                                                                                   |
+| Threat                                             | Control                                                                                                                                                                                                                                                                                                          |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A hostile QR link inside a learned template        | The file is data and nothing runs it. Both validators require a plain https host and path. A restored link is filled and fetched only through `qr_link`'s own checks (R-5.10).                                                                                                                                   |
+| A token or a person's data in a value kept as read | Only approved links are filed: their kept values were equal on two receipts, so they are the issuer's constants or the buyer's own data. A natural person's RUC, a run of exactly 8 digits (a DNI) and an `@` are refused by both sides, also percent-encoded. A name or a phone is not detected (Known limits). |
+| A forged issue by another account with repo access | The workflow runs only for the App's bot login (repo variable; unset means no run) and only on `opened`, so a later edit changes nothing. An account with write access could commit anyway.                                                                                                                      |
+| Script injection through the issue                 | The body reaches Python through `env`; no `run:` block holds `${{`; no shell runs its text (argument lists only); the title is not read; branch, commit and titles are built from checked digits.                                                                                                                |
+| A file that overwrites another issuer's            | The path is built from a checked 11-digit RUC equal to the marker's; the load command requires the file name to be that RUC.                                                                                                                                                                                     |
+| The merged commit is not the judged one            | `gh pr merge --match-head-commit` with the commit the script made.                                                                                                                                                                                                                                               |
+| A veto undone by a late issue or by a rebuild      | Over a vetoed file every other issue is `stale`; the load applies a file's veto over any row. Two gaps, both in Known limits and the guide: a veto that was never filed, and a vetoed file that no longer validates.                                                                                             |
+| A flood of issues                                  | Only an approval, an approved link's change or a veto queues one, an approval needs two receipts SUNAT knows, the daily write budget caps them, and a run has a time limit.                                                                                                                                      |
+| A stale or repeated message                        | `stale` and `unchanged`, ordered by `changed_at`.                                                                                                                                                                                                                                                                |
+| A compromised bot                                  | At most it gets validated JSON merged under `learned_links/` of the ops repo. It can already change the database those files copy.                                                                                                                                                                               |
 
 After a wipe the files are trusted: whoever can write to the ops repo decides what is restored. A new issuer's first
 file merges with no doubt; that is D254's own open question (two crafted receipts approve a link), not a new one.
@@ -492,7 +506,7 @@ the commands that failed.
   ending the branch, `order = (digits, issue as int)` and `veto` (the title is exactly
   `learned link <ruc>: rejected`). This issue's own pull request is left out. None when the command fails.
 - `handle(body: str, issue: int, repo: Path, run: Run, sleep: Callable[[float], None]) -> int`. An `invalid` body
-  is known before any `git`: comment on the issue, add `INVALID_LABEL`, return 0. Otherwise up to `MERGE_TRIES`
+  is known before any `git`: comment on the issue, add `INVALID_LABEL`, return 0 (1 when either failed). Otherwise up to `MERGE_TRIES`
   tries. A try that fails calls `sleep(RETRY_WAIT_S)` and the next one starts at point 1. A command that exits
   non-zero fails the try at once, before any merge, unless the point says it is ignored. "Earlier" and "later"
   compare `order` with this issue's `(digits, issue)`. `handle` stays inside the lint limits (complexity 10, six
@@ -681,6 +695,24 @@ Files: `docs/platform-map.md`, `deploy/README.md`, `CLAUDE.md`.
 - `CLAUDE.md`, Commands: add `deploy/ops-repo` to the two `ruff` paths.
 
 Test: `npx prettier --check docs/platform-map.md deploy/README.md CLAUDE.md && uv run pytest -q tests/unit/test_docs.py`
+
+## Changed by the finish review (2026-12-25)
+
+Full tier, `py-code-reviewer` and `py-security-auditor`: 0 Critical, 0 High.
+
+- Both validators refuse a value kept as read that holds a run of exactly 8 digits or an `@`, and look for these
+  and for a person's RUC in the percent-decoded base, names and values too. Before, a buyer's DNI or mail address
+  equal on two receipts could be filed, and `%31%30…` hid a person's RUC.
+- The parity table has the split form of a person's RUC, the delete character and the new rule's cases. The
+  runner has tests for an issue that does not close after a merge, the earlier pull request closed after a third
+  merge that merged, a `stale` issue that closes nothing else, and a file on `main` that is not UTF-8 or has
+  other line ends.
+- The deploy guide says never to delete a `rejected` row named under `kept, not as in its file`, and removes a
+  leftover folder before the copy.
+- R-5.11 says "written another way" where it said "template changes": a change of query files nothing until it is
+  approved again.
+- Not changed, now in Known limits: a name or a phone in a kept value (open for the owner), a pull request from a
+  fork, the size of the `needs-owner` comment, a veto whose `last_receipt` breaks the rules.
 
 ## Finish
 

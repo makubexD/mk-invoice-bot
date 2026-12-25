@@ -43,6 +43,16 @@ RUC = "20000000001"
 PERSON_RUC = "10000000006"
 #: The person's RUC with its first two digits written as JSON escapes.
 ESCAPED_PERSON_RUC = "\\u0031\\u0030" + PERSON_RUC[2:]
+#: The person's RUC split after its ``10``, and the same shape with a wrong check digit. Neither holds a
+#: run of exactly 8 digits, so only the check digit decides.
+SPLIT_PERSON_RUC = "10-000000006"
+SPLIT_NOT_A_RUC = "10-000000005"
+#: The person's RUC with its first two digits percent-encoded, as a link can carry it.
+ENCODED_PERSON_RUC = "%31%30" + PERSON_RUC[2:]
+#: The person's RUC where the escaped text shows a digit before it (``\u00f1``) and one after.
+HIDDEN_PERSON_RUC = "ñ" + PERSON_RUC + "5"
+#: A synthetic DNI: any run of exactly 8 digits.
+DNI = "12345678"
 PLACEHOLDER = "PLACEHOLDER"
 CHANGED_AT = "2026-12-24T11:00:00.000000Z"
 BASE = "https://portal.example.pe/doc"
@@ -108,6 +118,10 @@ ACCEPTED: dict[str, str] = {
     "rejected with no proof and no receipt": _text(_veto(proofs=0, last_receipt=None)),
     "rejected with 2 proofs": _text(_veto()),
     "a literal parameter": _text(_with_params(SERIE, NUMERO, _kept("abc"))),
+    "a split number that is no person's RUC": _text(_with_params(SERIE, NUMERO, _kept(SPLIT_NOT_A_RUC))),
+    "a literal of 7 digits": _text(_with_params(SERIE, NUMERO, _kept(DNI[:7]))),
+    "a literal of 9 digits": _text(_with_params(SERIE, NUMERO, _kept(DNI + "9"))),
+    "8 digits in a name": _text(_with_params(SERIE, NUMERO, _kept("abc", DNI))),
     "numero_8": _text(_with_params(SERIE, NUMERO_8)),
     "a non-ASCII literal": _text(_with_params(SERIE, NUMERO, _kept("ñandú")), escaped=False),
     "10 literals of 300 emoji": _emoji_text(10),
@@ -139,6 +153,29 @@ REFUSED: dict[str, str] = {
     "a person's RUC in a literal": _text(_with_params(SERIE, NUMERO, _kept(PERSON_RUC))),
     "a person's RUC in a literal, escaped": _text(_with_params(SERIE, NUMERO, _kept(PLACEHOLDER))).replace(
         PLACEHOLDER, ESCAPED_PERSON_RUC
+    ),
+    "a person's RUC in a literal, split after its 10": _text(
+        _with_params(SERIE, NUMERO, _kept(SPLIT_PERSON_RUC))
+    ),
+    "a person's RUC in a literal, after another digit": _text(
+        _with_params(SERIE, NUMERO, _kept("9" + PERSON_RUC))
+    ),
+    "a person's RUC in a literal, percent-encoded": _text(
+        _with_params(SERIE, NUMERO, _kept(ENCODED_PERSON_RUC))
+    ),
+    "a person's RUC in a literal, after a non-ASCII letter and before a digit": _text(
+        _with_params(SERIE, NUMERO, _kept(HIDDEN_PERSON_RUC))
+    ),
+    "a person's RUC in a name, percent-encoded": _text(
+        _with_params(SERIE, NUMERO, _kept("abc", ENCODED_PERSON_RUC))
+    ),
+    "a person's RUC in the base, percent-encoded": _text(_with_base(f"{BASE}/{ENCODED_PERSON_RUC}")),
+    "a DNI in a literal": _text(_with_params(SERIE, NUMERO, _kept(DNI))),
+    "a DNI inside a literal": _text(_with_params(SERIE, NUMERO, _kept(f"dni-{DNI}-x"))),
+    "a DNI in a literal, percent-encoded": _text(_with_params(SERIE, NUMERO, _kept("%31" + DNI[1:]))),
+    "a mail address in a literal": _text(_with_params(SERIE, NUMERO, _kept("ana@example.pe"))),
+    "a mail address in a literal, percent-encoded": _text(
+        _with_params(SERIE, NUMERO, _kept("ana%40example.pe"))
     ),
     "state other": _text(_approved(state="other")),
     "state worked": _text(_approved(state="worked")),
@@ -191,6 +228,7 @@ REFUSED: dict[str, str] = {
         _with_params(SERIE, NUMERO, _kept("a" * (link_template.MAX_VALUE_CHARS + 1)))
     ),
     "a control character in a literal": _text(_with_params(SERIE, NUMERO, _kept("a\x01b"))),
+    "the delete character in a literal": _text(_with_params(SERIE, NUMERO, _kept("a\x7fb"))),
     "a literal written as a lone surrogate": _text(_with_params(SERIE, NUMERO, _kept("\ud800"))),
     "18 literals of 300 emoji": _emoji_text(18),
     "NaN": _text(_approved(proofs=float("nan"))),
