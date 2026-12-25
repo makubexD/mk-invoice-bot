@@ -5,6 +5,9 @@ task the module registers takes it, the owner answers its questions in the chat,
 (the sync, the daily run, the monthly check, a hand attachment and a reimbursement claim) then treats
 the document as filed. The same factura with no bank line is opened on a person's word that it was paid
 in cash (R-G62), or is put on the vendor's expense that waits for its invoice (R-G63).
+
+The last tests are phase 3's worked examples, end to end: a new vendor's boleta paid in cash, and a
+factura whose expense was written with "/gastos" before it arrived.
 """
 
 from __future__ import annotations
@@ -33,11 +36,12 @@ from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from integration.expenses_db import add_party, category_id, clear_expenses
 from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeReader, FakeSheet
 from integration.test_expenses_after import Pool, _World
-from integration.test_live_run_expenses import _At
+from integration.test_live_run_expenses import _At, _pick_category
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.kernel import capture_lookup
 from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.files import FileText
 from invoicebot.kernel.registry import ReadReceipt
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
@@ -84,6 +88,24 @@ CASH_PAID = "Pago: Efectivo el 29/10/2026: S/ 112.80. "
 SOLES, DOLLARS = "Efectivo en soles", "Efectivo en dólares"
 HOME = ["GA-001"]
 ATTACH, OTHER = "Sí, adjuntarla", "No, es otro gasto"
+BOLETA = "B001-457"
+#: PDFs with text: the reader gives each the number and the total in soles, so its currency is read.
+PDF_SOLES = b"%PDF-1.4 the factura, with its text"
+PDF_BOLETA = b"%PDF-1.4 the boleta, with its text"
+#: The proof of a transfer of the total to the vendor, as "Nuevo gasto" reads it.
+PROOF = b"synthetic proof of a transfer"
+
+
+def _pdf_text(title: str, number: str) -> FileText:
+    """The text of a receipt of the issuer, made out to the company, for S/ 112.80."""
+    return FileText(f"{title} {number}\nRUC {RUC}\nCliente RUC {COMPANY_RUC}\nImporte Total: S/ {TOTAL}")
+
+
+TEXTS = {
+    PDF_SOLES: _pdf_text("FACTURA ELECTRÓNICA", "FF02-0002830"),
+    PDF_BOLETA: _pdf_text("BOLETA DE VENTA ELECTRÓNICA", "B001-0000457"),
+    PROOF: FileText(f"Monto: S/ {TOTAL}\nFecha: {ISSUED:%d/%m/%Y}\nPara: {VENDOR.upper()}"),
+}
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -126,7 +148,7 @@ class _Company:
             company_ruc=COMPANY_RUC,
             folders=self.folders,
             sheets=self.sheet,
-            reader=FakeReader({}),
+            reader=FakeReader(TEXTS),
             media=FakeMedia(),
             data_dir=self.tmp_path,
             receipt_release=_no_release,
@@ -176,12 +198,15 @@ class _Company:
             assert await bank_store.save_lines(conn, "BA-PEN", 2026, month, read)
             assert await bank_store.save_matches(conn, "BA-PEN", 2026, month, {})
 
-    async def receipt(self, numero: str) -> int:
-        """Create a delivered factura FF02-``numero`` of the issuer, as capture stores it, with its PDF."""
+    async def receipt(self, numero: str, *, boleta: bool = False, pdf: bytes = PDF) -> int:
+        """Create a delivered factura FF02-``numero`` of the issuer, as capture stores it, with its PDF.
+
+        With ``boleta`` it is the boleta B001-``numero``.
+        """
         values = {
             "ruc_emisor": RUC,
-            "tipo": "01",
-            "serie": "FF02",
+            "tipo": "03" if boleta else "01",
+            "serie": "B001" if boleta else "FF02",
             "numero": numero,
             "fecha_emision": ISSUED.isoformat(),
             "total": str(TOTAL),
@@ -193,7 +218,7 @@ class _Company:
             invoice_id = await create_invoice(conn, CAPTURER, "telegram")
             await save_reading(conn, invoice_id, Reading(fields=fields, document_url=None))
             await set_state(conn, invoice_id, DONE)
-        keep_documents(self.tmp_path, invoice_id, [("factura.pdf", PDF)])
+        keep_documents(self.tmp_path, invoice_id, [("factura.pdf", pdf)])
         return invoice_id
 
     async def rows(self, sql: str, *params: object) -> list[tuple[Any, ...]]:
@@ -908,3 +933,135 @@ async def test_the_sender_does_not_answer_for_an_expense_another_person_created(
     assert (after[0], after[1].invoice_state) == (before, "missing")
     assert set(_rules(filed)) == {"GA-019"}
     assert (await company.expense(expense_id)).invoice_doc == DOC
+
+
+async def test_a_new_vendors_boleta_paid_in_cash_is_an_expense_with_its_row_and_its_pdf(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G61, R-G62: GA-623's "Fue en efectivo", a category and the name: expense 01 of October, in cash."""
+    company = _Company(db_pool, tmp_path)
+    await company.task("capture")
+    invoice_id = await company.receipt("457", boleta=True, pdf=PDF_BOLETA)
+
+    told = await company.task("capture")
+    category = await company.chat.press(_button(told, "Fue en efectivo"))
+    name = await company.chat.press(_first_category(category))
+    opened = await company.chat.press(_button(name, "Usar ese nombre"))
+
+    assert _rules(told) == ["GA-623"]
+    assert "Llegó la boleta B001-457 de RESTAURANTE EJEMPLO SAC: S/ 112.80, del 29/10/2026." in told[0].text
+    assert [button.title for button in told[0].buttons] == ["Fue en efectivo"]
+    assert (_rules(category), _rules(name)) == (["GA-007"], ["GA-614"])
+    assert set(_rules(opened)) == {"GA-617"}
+    assert CASH_PAID in opened.texts_with("GA-617")[0]
+    folder = f"01_{VENDOR}"
+    [expense] = await company.expenses()
+    assert (expense.number, expense.folder_name) == ("G-2026-10-01", folder)
+    assert (expense.invoice_state, expense.invoice_doc, expense.tip) == ("filed", BOLETA, None)
+    [payment] = await company.payments(expense)
+    assert (payment.account_code, payment.amount, payment.currency) == (CASH_CODE, TOTAL, "PEN")
+    assert payment.paid_on == ISSUED
+    assert company.folders.files_in(company.folders.mkdir(f"{MONTH}/{folder}")) == {
+        f"Boleta_{BOLETA}.pdf": PDF_BOLETA
+    }
+    [row] = await company.book_rows()
+    assert row.sheet_row is not None
+    assert company.sheet.grid[BOOK][row.sheet_row][:3] == [
+        "Efectivo",
+        "29/10/2026",
+        f"({folder}) -- {BOLETA}",
+    ]
+    assert (await company.captured(invoice_id)).state == "done"
+
+
+async def _written_with_gastos(company: _Company, *, paid: bool) -> Expense:
+    """Write an expense of the vendor in the chat, with "Nuevo gasto"; its invoice is missing.
+
+    With ``paid`` a proof of a transfer of S/ 112.80 on 29/10/2026 is sent; else the vendor is typed.
+    """
+    async with company.pool.connection() as conn:
+        await add_party(conn, VENDOR, ruc=RUC)
+    chat = company.chat
+    await chat.press(_button(await chat.send("/gastos"), "Nuevo gasto"))
+    asked = await chat.send_file("proof.jpg", "image/jpeg", PROOF) if paid else await chat.send(VENDOR)
+    saved = await _pick_category(chat, asked)
+    assert _rules(saved) == ["GA-008" if paid else "GA-025"]
+    [expense] = await company.expenses()
+    return expense
+
+
+async def _factura_arrives(company: _Company) -> tuple[int, list[OutboundMessage]]:
+    """Capture delivers FF02-2830 with a PDF that says soles; return its id and what the task then said."""
+    await company.task("capture")
+    invoice_id = await company.receipt("2830", pdf=PDF_SOLES)
+    return invoice_id, await company.task("capture")
+
+
+async def test_an_expense_paid_the_total_with_gastos_gets_its_factura_with_no_question(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G63, R-G20: only GA-019; the expense has the invoice, and the daily search then sends nothing."""
+    company = _Company(db_pool, tmp_path)
+    written = await _written_with_gastos(company, paid=True)
+
+    invoice_id, filed = await _factura_arrives(company)
+    daily = await company.task("daily")
+
+    assert (_rules(filed), filed[0].profile_id, filed[0].buttons) == (["GA-019"], OWNER, [])
+    assert f"({written.folder_name}) -- {DOC}" in filed[0].text
+    expense = await company.expense(written.id)
+    assert (expense.invoice_state, expense.invoice_doc, expense.tip) == ("filed", DOC, None)
+    assert company.folders.files_in(written.folder_id) == {f"Factura_{DOC}.pdf": PDF_SOLES}
+    [row] = await company.book_rows()
+    assert (row.out_pen, row.concept) == (TOTAL, f"({written.folder_name}) -- {DOC}")
+    captured = await company.captured(invoice_id)
+    assert (captured.state, captured.expense_id) == ("done", written.id)
+    assert daily == []
+    assert await company.expenses() == [expense]
+
+
+async def test_an_unpaid_expense_written_with_gastos_is_asked_about_then_gets_its_factura(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G63: nothing paid, so GA-631 asks; "Sí, adjuntarla" files the factura on that expense."""
+    company = _Company(db_pool, tmp_path)
+    written = await _written_with_gastos(company, paid=False)
+    invoice_id, asked = await _factura_arrives(company)
+
+    filed = await company.chat.press(_button(asked, ATTACH))
+
+    assert (_rules(asked), asked[0].profile_id) == (["GA-631"], OWNER)
+    assert f"El gasto {written.number} de ese proveedor espera su comprobante" in asked[0].text
+    assert set(_rules(filed)) == {"GA-019"}
+    expense = await company.expense(written.id)
+    assert (expense.invoice_state, expense.invoice_doc) == ("filed", DOC)
+    assert company.folders.files_in(written.folder_id) == {f"Factura_{DOC}.pdf": PDF_SOLES}
+    captured = await company.captured(invoice_id)
+    assert (captured.state, captured.expense_id) == ("done", written.id)
+    assert await company.expenses() == [expense]
+
+
+async def test_a_factura_that_is_not_the_waiting_expenses_gets_its_own_from_the_bank_line(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G63, R-G58: "No, es otro gasto", then a line of 112.80: GA-612, "Registrar", a second expense."""
+    company = _Company(db_pool, tmp_path)
+    written = await _written_with_gastos(company, paid=False)
+    invoice_id, asked = await _factura_arrives(company)
+
+    answer = await company.chat.press(_button(asked, OTHER))
+    # November's statement is not in, and the payment could be there: the line is asked about, not taken.
+    await company.statement(10, Line(ISSUED, "COMPRA POS RESTAURANTE", "out", TOTAL))
+    proposed = await company.task("capture")
+    opened = await company.chat.press(_button(proposed, "Registrar"))
+
+    assert (_rules(answer), _rules(proposed)) == (["GA-634"], ["GA-612"])
+    assert set(_rules(opened)) == {"GA-617"}
+    first, own = await company.expenses()
+    assert (first.id, first.invoice_state, first.invoice_doc) == (written.id, "missing", None)
+    assert (own.number, own.invoice_state, own.invoice_doc) == ("G-2026-10-01", "filed", DOC)
+    [payment] = await company.payments(own)
+    assert (payment.account_code, payment.amount, payment.paid_on) == ("BA-PEN", TOTAL, ISSUED)
+    assert await company.payments(first) == []
+    captured = await company.captured(invoice_id)
+    assert (captured.state, captured.expense_id, captured.refused_expenses) == ("done", own.id, (written.id,))

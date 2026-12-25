@@ -1,4 +1,8 @@
-"""R-G57, R-G58, R-G60: the question of a captured receipt on both channels, against real Postgres."""
+"""R-G57 to R-G63: the questions of a captured receipt on both channels, against real Postgres.
+
+The line's question (R-G58, R-G60), and the buttons the minute task sends with a receipt that has no
+payment (R-G62) or whose vendor has an expense that waits for its invoice (R-G63).
+"""
 
 from __future__ import annotations
 
@@ -28,6 +32,10 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from integration.expenses_db import add_party, category_id, clear_expenses
 from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeSheet
+from integration.test_expenses_after import _World as _Jobs
+from invoicebot.channels.base import OutboundMessage
+from invoicebot.channels.telegram.transport import CALLBACK_DATA_MAX_BYTES
+from invoicebot.channels.whatsapp.payloads import buttons_payload
 from invoicebot.kernel import store
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
@@ -59,6 +67,8 @@ ISSUED = date(2026, 10, 15)
 LINE_KEY = ("BA-PEN", 2026, 10, 1)
 ARG = "BA-PEN:2026-10:1"
 OPENED = {"GA-617"}
+#: A synthetic WhatsApp number to address a payload to.
+WHATSAPP_TO = "51900000000"
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -79,6 +89,7 @@ class _World:
     pool: Pool
     data_dir: Path
     chat: CatalogChat
+    jobs: _Jobs
     sunat: FakeSunat = field(default_factory=catalog_fake_sunat)
 
     async def statement(self, amount: str = WITH_TIP) -> None:
@@ -103,21 +114,27 @@ class _World:
 
     async def asked(self, person: str | None = None) -> int:
         """Save a receipt asked to ``person`` (the chatter) about the statement's line, with its PDF kept."""
+        return await self._receipt(
+            state="asked", currency="PEN", person=person or await self.chat.ready(), line=LINE_KEY
+        )
+
+    async def waiting(self, currency: str | None) -> int:
+        """Save a receipt that waits for its payment, its ``currency`` read or not, with its PDF kept."""
+        return await self._receipt(state="waiting", currency=currency)
+
+    async def _receipt(self, **values: Any) -> int:
         async with self.pool.connection() as conn:
             invoice_id = await create_invoice(conn, CAPTURER, "telegram")
             row = Captured(
                 invoice_id=invoice_id,
-                state="asked",
                 sender=CAPTURER,
                 ruc=RUC,
                 issuer_name=ISSUER,
                 kind="factura",
                 doc=DOC,
                 total=Decimal(TOTAL),
-                currency="PEN",
                 issued_on=ISSUED,
-                person=person or await self.chat.ready(),
-                line=LINE_KEY,
+                **values,
             )
             await capture_store.save(conn, row)
         source = self.data_dir / "capture.pdf"
@@ -149,6 +166,23 @@ class _World:
                 (party, await category_id(conn, "Combustible"), doc, OWNER),
             )
 
+    async def awaiting(self) -> None:
+        """Add the issuer with an expense of September that nothing paid and whose invoice is missing."""
+        async with self.pool.connection() as conn:
+            party = await add_party(conn, PROPOSED, ruc=RUC)
+            await conn.execute(
+                "INSERT INTO expenses_expenses (number, year, month, nn, party_id, category_id, folder_name, "
+                "invoice_state, created_by, created_at) VALUES "
+                "('G-2026-09-03', 2026, 9, 3, %s, %s, '03_Espera', 'missing', %s, now())",
+                (party, await category_id(conn, "Combustible"), OWNER),
+            )
+
+    async def capture_task(self) -> list[OutboundMessage]:
+        """Run the minute task of the captured receipts once; return what it queued."""
+        module = await self.chat.module("expenses")
+        [task] = [each for each in module.periodic if each.key == "capture"]
+        return await self.jobs.run(self.chat, task.run)
+
     async def count(self, table: str) -> int:
         async with self.pool.connection() as conn:
             cur = await conn.execute(f"SELECT count(*) FROM {table}")  # noqa: S608  fixed names at the calls
@@ -169,17 +203,18 @@ class _World:
 
 def _world(pool: Pool, tmp_path: Path, channel: Channel, sender: str = OWNER) -> _World:
     sunat = catalog_fake_sunat()
+    folders, sheet = FakeFolders("root"), FakeSheet()
     deps = ModuleDeps(
         sunat=sunat,
         company_ruc=COMPANY_RUC,
-        folders=FakeFolders("root"),
-        sheets=FakeSheet(),
+        folders=folders,
+        sheets=sheet,
         media=FakeMedia(),
         data_dir=tmp_path,
     )
     chat = CatalogChat(pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=sender)
     chat.erp_modules = {"expenses": SETTINGS, "bank": {"accounts": [ACCOUNT]}}
-    return _World(pool, tmp_path, chat, sunat)
+    return _World(pool, tmp_path, chat, _Jobs(pool, tmp_path, folders, sheet), sunat)
 
 
 def _cap(invoice_id: int, arg: str = ARG) -> str:
@@ -204,6 +239,15 @@ def _first_category(replies: Replies) -> str:
 
 def _button(replies: Replies, title: str) -> str:
     return next(b.id for b in replies[-1].buttons if b.title == title)
+
+
+def _check_limits(channel: Channel, sent: OutboundMessage) -> None:
+    """R-K16: the text of ``sent`` and each button's title and id are within what ``channel`` takes."""
+    if channel == "whatsapp":
+        # Raises ValueError over the body's, a title's or an id's length, and over three buttons.
+        buttons_payload(WHATSAPP_TO, sent.text, sent.buttons)
+    else:
+        assert all(len(button.id.encode()) <= CALLBACK_DATA_MAX_BYTES for button in sent.buttons)
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -566,3 +610,40 @@ async def test_a_tap_that_asks_nothing_leaves_another_flow_open(
 
     assert set(_rules(opened)) == OPENED
     assert await world.focus_step() == "nuevo_comprobante"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_cash_buttons_of_a_receipt_with_no_payment_fit_the_channel(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G62, R-K16: GA-615 with a button for each currency; a tap on the channel asks the category."""
+    world = _world(db_pool, tmp_path, channel)
+    await world.statement("50.00")
+    await world.waiting(currency=None)
+
+    [told] = await world.capture_task()
+    category = await world.chat.press(told.buttons[0].id)
+
+    assert told.rule_id == "GA-615"
+    assert [button.title for button in told.buttons] == ["Efectivo en soles", "Efectivo en dólares"]
+    _check_limits(channel, told)
+    assert _rules(category) == ["GA-007"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_buttons_of_the_waiting_expenses_question_fit_the_channel(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G63, R-K16: GA-631 with its two answers; "No, es otro gasto" on the channel is answered GA-634."""
+    world = _world(db_pool, tmp_path, channel)
+    await world.awaiting()
+    invoice_id = await world.waiting(currency="PEN")
+
+    [asked] = await world.capture_task()
+    answer = await world.chat.press(asked.buttons[1].id)
+
+    assert asked.rule_id == "GA-631"
+    assert [button.title for button in asked.buttons] == ["Sí, adjuntarla", "No, es otro gasto"]
+    _check_limits(channel, asked)
+    assert _rules(answer) == ["GA-634"]
+    assert (await world.row(invoice_id)).told == "GA-634"
