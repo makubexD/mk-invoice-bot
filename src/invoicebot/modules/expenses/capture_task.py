@@ -15,6 +15,7 @@ from typing import Any, Final, TypedDict, Unpack
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
+from invoicebot.kernel.live_settings import LiveSettings
 from invoicebot.kernel.log import error_where
 from invoicebot.kernel.registry import TaskContext, TaskDegraded
 from invoicebot.kernel.report_format import shown_date
@@ -48,9 +49,12 @@ _AWAITED: Final = "GA-616"
 _NO_STATEMENT: Final = "GA-623"
 _NO_PAYMENT: Final = "GA-615"
 _IN_BOOK: Final = "GA-627"
-#: With one of these as the last text told, the person already knows no payment was found: GA-624 and
-#: GA-625 answered a tap on a question.
-_TOLD_NO_PAYMENT: Final = frozenset({_NO_PAYMENT, _IN_BOOK, "GA-624", "GA-625"})
+#: With one of these as the last text told, the person already knows no payment was found. GA-624 and
+#: GA-625 only answered a tap on a question: once the statements are in, one of these follows them.
+_TOLD_NO_PAYMENT: Final = frozenset({_NO_PAYMENT, _IN_BOOK})
+#: GA-623 is said after one of these as the last text told: nothing yet, or a text about the expense that
+#: waited (GA-634 answered "No, es otro gasto"). After GA-624 or GA-625 it is not: they said it waits.
+_BEFORE_NO_STATEMENT: Final = frozenset({None, _AWAITED, capture_store.EXPENSE_QUESTION, "GA-634"})
 #: The catalog parties an expense may be opened for, and the category purposes it may take.
 _PAYEE_KINDS: Final = frozenset({"supplier", "vendor"})
 _PURPOSES: Final = ("catalog", "expenses")
@@ -66,6 +70,14 @@ class _ReceiptValues(TypedDict):
     issuer: str
     total: str
     date: str
+
+
+class BookRowValues(TypedDict):
+    """What GA-627 names of the book row that could already be a receipt's payment."""
+
+    amount: str
+    paid: str
+    row: int
 
 
 class _WaitingValues(TypedDict, total=False):
@@ -235,31 +247,58 @@ async def _tell_no_payment(
     """Tell ``person`` once why a receipt with no payment to propose waits (R-G61).
 
     GA-623 while a statement the payment could be in is missing. Once they are in, GA-627 when the book
-    already has a row that could be the payment, else GA-615.
+    already has a row that could be the payment, else GA-615. Each carries the cash buttons (R-G62).
     """
+    buttons = cash_buttons(task.texts, row)
     if not capture_pick.covered(row.issued_on, _wanted(env, row).codes, await _months_in(conn)):
-        if row.told in (None, _AWAITED):
-            await _say(task, conn, row, person, _NO_STATEMENT)
+        if row.told in _BEFORE_NO_STATEMENT:
+            await _say(task, conn, row, person, _NO_STATEMENT, buttons=buttons)
         return
     if row.told in _TOLD_NO_PAYMENT:
         return
     ceiling = _ceiling(env, row)
     payment = await capture_store.book_payment(conn, row.currency, row.total, ceiling, row.issued_on)
     if payment is None:
-        await _say(task, conn, row, person, _NO_PAYMENT)
-    # A row the bot wrote has no number until it is on the sheet: it is named on a later run. The
-    # query gives no row without a date.
-    elif payment.sheet_row is not None and payment.row_date is not None:
-        await _say(
-            task,
-            conn,
-            row,
-            person,
-            _IN_BOOK,
-            amount=_money_out(payment, row, ceiling),
-            paid=shown_date(task.settings, payment.row_date),
-            row=payment.sheet_row,
-        )
+        await _say(task, conn, row, person, _NO_PAYMENT, buttons=buttons)
+        return
+    # A row the bot wrote has no number until it is on the sheet: it is named on a later run.
+    values = book_row_values(task.settings, payment, row, ceiling)
+    if values is not None:
+        await _say(task, conn, row, person, _IN_BOOK, buttons=buttons, **values)
+
+
+def cash_buttons(texts: Mapping[str, str], row: Captured) -> tuple[Button, ...]:
+    """The "paid in cash" buttons of GA-623, GA-615 and GA-627 (R-G62).
+
+    One when the receipt's currency is known, else one for each currency: the tap then says which.
+    """
+    if row.currency is not None:
+        return (_cash_button(texts, row, "capture_cash", row.currency),)
+    return (
+        _cash_button(texts, row, "capture_cash_pen", "PEN"),
+        _cash_button(texts, row, "capture_cash_usd", "USD"),
+    )
+
+
+def _cash_button(texts: Mapping[str, str], row: Captured, piece: str, currency: str) -> Button:
+    return screens.button("capcash", texts[PIECES[piece]], f"{row.invoice_id}_{currency}")
+
+
+def book_row_values(
+    settings: LiveSettings, payment: BookRow, row: Captured, ceiling: Decimal
+) -> BookRowValues | None:
+    """Return what GA-627 names of ``payment``, the book row that could already pay ``row`` (R-G61).
+
+    None while the row cannot be named: one the bot wrote has no sheet row until it is on the sheet, and
+    a row without a date has no day to show.
+    """
+    if payment.sheet_row is None or payment.row_date is None:
+        return None
+    return {
+        "amount": _money_out(payment, row, ceiling),
+        "paid": shown_date(settings, payment.row_date),
+        "row": payment.sheet_row,
+    }
 
 
 def _money_out(book_row: BookRow, row: Captured, ceiling: Decimal) -> str:
@@ -276,10 +315,12 @@ async def _say(
     receipt: Captured,
     person: str,
     text_id: str,
+    *,
+    buttons: tuple[Button, ...] = (),
     **named: Unpack[_WaitingValues],
 ) -> None:
     """Send ``person`` a waiting text about ``receipt`` and save it as the last one told."""
-    await task.notify(conn, person, text_id, **_receipt_values(task, receipt), **named)
+    await task.notify(conn, person, text_id, buttons=buttons, **_receipt_values(task, receipt), **named)
     await capture_store.save(conn, replace(receipt, told=text_id))
 
 

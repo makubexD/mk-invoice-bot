@@ -291,6 +291,10 @@ def _rules(sent: list[OutboundMessage]) -> list[str | None]:
     return [message.rule_id for message in sent]
 
 
+def _buttons(message: OutboundMessage) -> list[tuple[str, str]]:
+    return [(button.id, button.title) for button in message.buttons]
+
+
 def _body(message: OutboundMessage) -> str:
     """Return the text under the area heading."""
     return message.text.split("\n", 1)[1]
@@ -720,7 +724,8 @@ async def test_an_awaiting_expense_paid_another_amount_does_not_block(world: _Wo
 async def test_a_receipt_is_told_of_the_missing_statement_then_of_no_payment_then_asked(
     world: _World,
 ) -> None:
-    """R-G61: GA-623 once while the month is not in, GA-615 once when it is, and the question for a line."""
+    """R-G61, R-G62: GA-623 once while the month is not in, GA-615 once when it is, each with the cash
+    button of a receipt in soles, and the question for a line."""
     invoice_id = await world.receipt()
 
     [no_statement] = await world.run()
@@ -742,7 +747,9 @@ async def test_a_receipt_is_told_of_the_missing_statement_then_of_no_payment_the
         OWNER,
         NO_STATEMENT,
     )
-    assert (no_payment.rule_id, _body(no_payment), no_payment.buttons) == ("GA-615", NO_PAYMENT, [])
+    cash = [(f"gas_capcash_{invoice_id}_PEN", "Fue en efectivo")]
+    assert _buttons(no_statement) == cash
+    assert (no_payment.rule_id, _body(no_payment), _buttons(no_payment)) == ("GA-615", NO_PAYMENT, cash)
     assert (still_missing, still_none) == ([], [])
     assert _rules(asked) == ["GA-612"]
     assert await world.state(invoice_id) == "asked"
@@ -833,17 +840,61 @@ async def _row_in_the_book(world: _World) -> None:
 
 @pytest.mark.parametrize("told", ["GA-624", "GA-625"])
 @pytest.mark.parametrize(
-    "bank", [_nothing_filed, _statement_in, _row_in_the_book], ids=["no-statement", "month-in", "book-row"]
+    ("bank", "said"),
+    [(_nothing_filed, []), (_statement_in, ["GA-615"]), (_row_in_the_book, ["GA-627"])],
+    ids=["no-statement", "month-in", "book-row"],
 )
-async def test_after_the_answer_to_a_tap_nothing_more_is_said(world: _World, told: str, bank: Any) -> None:
-    """R-G61: GA-624 and GA-625 already said it waits for another payment: no GA-623, GA-615 or GA-627."""
+async def test_after_the_answer_to_a_tap_the_notice_follows_once_the_statements_are_in(
+    world: _World, told: str, bank: Any, said: list[str]
+) -> None:
+    """R-G61: after GA-624 or GA-625, GA-615 or GA-627 once when the statements are in; before, nothing."""
     await bank(world)
+    invoice_id = await world.receipt(told=told)
+
+    first = await world.run()
+    again = await world.run()
+
+    assert (_rules(first), again) == (said, [])
+    assert (await world.row(invoice_id)).told == (said[0] if said else told)
+
+
+@pytest.mark.parametrize("told", ["GA-631", "GA-634"])
+async def test_after_a_text_about_the_waiting_expense_the_missing_statement_is_said(
+    world: _World, told: str
+) -> None:
+    """R-G61, R-G63: a receipt last told GA-631 or GA-634, no longer held by an expense, gets GA-623."""
     invoice_id = await world.receipt(told=told)
 
     sent = await world.run()
 
-    assert sent == []
-    assert (await world.row(invoice_id)).told == told
+    assert _rules(sent) == ["GA-623"]
+    assert (await world.row(invoice_id)).told == "GA-623"
+
+
+async def test_an_unknown_currency_gets_a_cash_button_for_each(world: _World) -> None:
+    """R-G62: with the currency unknown the tap says which: one button for soles, one for dollars."""
+    invoice_id = await world.receipt(currency=None)
+
+    [told] = await world.run()
+
+    assert told.rule_id == "GA-623"
+    assert _buttons(told) == [
+        (f"gas_capcash_{invoice_id}_PEN", "Efectivo en soles"),
+        (f"gas_capcash_{invoice_id}_USD", "Efectivo en dólares"),
+    ]
+
+
+async def test_the_notice_of_a_book_row_carries_the_cash_button(world: _World) -> None:
+    """R-G62: GA-627 carries the cash button too: the row it names may be of another expense."""
+    await _row_in_the_book(world)
+    invoice_id = await world.receipt()
+
+    [told] = await world.run()
+
+    assert (told.rule_id, _buttons(told)) == (
+        "GA-627",
+        [(f"gas_capcash_{invoice_id}_PEN", "Fue en efectivo")],
+    )
 
 
 @pytest.mark.parametrize("linked", [True, False], ids=["linked", "not-linked-yet"])
