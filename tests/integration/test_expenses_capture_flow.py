@@ -25,6 +25,7 @@ import pytest
 import pytest_asyncio
 from psycopg import AsyncConnection
 
+from integration import expenses_pick_screens  # noqa: F401  importing it registers the tests' screens
 from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
     DB_CHATTER,
     DB_PERSON,
@@ -38,12 +39,12 @@ from integration.expenses_db import add_party, category_id, clear_expenses
 from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeReader, FakeSheet
 from integration.test_expenses_after import Pool, _World
 from integration.test_live_run_expenses import _At, _pick_category
-from invoicebot.channels.base import InboundMessage, OutboundMessage
+from invoicebot.channels.base import OutboundMessage
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.kernel import capture_lookup
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.files import FileText
-from invoicebot.kernel.registry import ModuleContext, ReadReceipt
+from invoicebot.kernel.registry import ReadReceipt
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.bank import api as bank_api
@@ -59,8 +60,6 @@ from invoicebot.modules.expenses import (
 )
 from invoicebot.modules.expenses.capture_store import Captured
 from invoicebot.modules.expenses.records import BookRow, Expense, NewExpense, Payment
-from invoicebot.modules.expenses.screens import Seams, screen
-from invoicebot.modules.expenses.screens_proof import new_draft
 from invoicebot.modules.expenses.settings import CASH_CODE
 from invoicebot.modules.receipts import claims
 from invoicebot.pipeline.chat_docs import keep_documents
@@ -1098,28 +1097,6 @@ async def test_the_sender_does_not_answer_for_an_expense_another_person_created(
 #: The second of the two lines ``_listed`` files, as a list's row names it and as the receipt holds it.
 PICKED = "BA-PEN:2026-10:2"
 PICKED_KEY = ("BA-PEN", 2026, 10, 2)
-
-
-def _opens_a_pick_draft(*, hand: bool) -> Any:
-    """Return a screen that opens the draft of a picked line with ``go_on``, as the list's screens do.
-
-    Its arg is ``<invoice id>_<CODE:YYYY-MM:NN>``. It is registered for the tests only: no text carries
-    its button.
-    """
-
-    async def opened(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
-        found = screens_captured.ARG.fullmatch(arg)
-        assert found is not None
-        row = await capture_store.get(ctx.conn, int(found[1]), lock=True)
-        assert row is not None
-        draft = {**new_draft("captured"), "invoice_id": row.invoice_id, "pick": found[2]}
-        await screens_captured.go_on(ctx, seams, {**draft, "hand": True} if hand else draft, row)
-
-    return opened
-
-
-screen("testpick")(_opens_a_pick_draft(hand=False))
-screen("testhand")(_opens_a_pick_draft(hand=True))
 
 
 def _pick(invoice_id: int) -> str:

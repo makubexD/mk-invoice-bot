@@ -49,7 +49,8 @@ from invoicebot.modules.expenses.texts_es import PIECES
 
 logger = logging.getLogger(__name__)
 
-_FLOW: Final = "captured"
+#: The flow of the category and name questions: every draft ``go_on`` is given starts as its new draft.
+FLOW: Final = "captured"
 _CATEGORY_STEP: Final = "capcategory"
 _NAME_STEP: Final = "capname"
 _NOT_THIS: Final = "GA-624"
@@ -107,7 +108,7 @@ async def _is_the_payment(ctx: ModuleContext, seams: Seams, msg: InboundMessage,
     if not await capture_task.line_still_free(seams.env(ctx.timezone), ctx.conn, row):
         await wait(ctx, row, _TAKEN)
         return
-    draft = {**new_draft(_FLOW), "invoice_id": row.invoice_id, "line": _line_text(row)}
+    draft = {**new_draft(FLOW), "invoice_id": row.invoice_id, "line": _line_text(row)}
     await go_on(ctx, seams, draft, row)
 
 
@@ -133,7 +134,7 @@ async def _paid_in_cash(ctx: ModuleContext, seams: Seams, msg: InboundMessage, a
         return
     if row.told != capture_store.IN_BOOK and await book_row_first(ctx, seams, msg, row):
         return
-    await go_on(ctx, seams, {**new_draft(_FLOW), "invoice_id": row.invoice_id, "cash": found[2]}, row)
+    await go_on(ctx, seams, {**new_draft(FLOW), "invoice_id": row.invoice_id, "cash": found[2]}, row)
 
 
 def _cash_stands(ctx: ModuleContext, row: Captured, currency: str) -> bool:
@@ -579,7 +580,7 @@ async def _close_flow(ctx: ModuleContext, invoice_id: int) -> None:
 def _flow_receipt(ctx: ModuleContext) -> int | None:
     """Return the receipt whose category or name the person's focus is asking, or None."""
     focus = ctx.focus
-    if focus is None or focus.module != ctx.module.name or focus.state.get("flow") != _FLOW:
+    if focus is None or focus.module != ctx.module.name or focus.state.get("flow") != FLOW:
         return None
     found = focus.state.get("invoice_id")
     return found if isinstance(found, int) else None
