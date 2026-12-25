@@ -16,8 +16,10 @@ for its invoice puts its PDF on that expense: alone when nothing is in doubt, el
   a new vendor's name are asked; only `ready` rows carry it in the database (`cash`). So these texts do not take
   the "one open question per person" slot of R-G60.
 - **`cash` is read only on a row with no line.** `capture_store.save` writes it true only with `ready`, `opened`
-  or `done`. A previous image does not know the column: it sets a cash row back to `waiting` and may later give it
-  a line, and then the line wins. No database check names `cash`, so a rolled-back image never fails on one.
+  or `done`. A previous image does not know the column: it sets a `ready` cash row back to `waiting` (GA-625 to
+  the person) and may later give it a line, and then the line wins. The one thing it cannot finish is an `opened`
+  cash row not yet told: its telling looks the account up among the bank accounts and fails, so the task ends
+  `TaskDegraded` each minute until the new image is back (host step 1). No database check names `cash`.
 - **No "which account" answer.** With the statements in and no line that fits, an account answer would write a
   book row that no bank line pays. A payment of another amount or day is phase 4's list of lines; another
   currency is phase 5. Before the statements are in, the receipt waits for them, as the owner answered (roadmap,
@@ -26,11 +28,23 @@ for its invoice puts its PDF on that expense: alone when nothing is in doubt, el
   number, files the PDF, rewrites the book rows and sends GA-019. The capture flow gives it a candidate built from
   its own row and Gastos's own copy of the PDF, which has the total and, when read, the currency. Capture's
   invoices carry no currency, so the daily search (`invoices.run`) can never file them alone and asks for the
-  total; it now leaves to the capture flow every document that flow holds, so nobody is asked twice.
+  total. Once the capture flow has asked GA-631 about a receipt and an expense, the daily search no longer offers
+  that document for that expense, from capture or from the mailbox, and never one a person refused for it: that
+  pair is not asked twice. Everything else stays with the daily search as today: an expense paid in part, a
+  receipt that got GA-616, a document that is `known` or `done`. A GA-020 already sent keeps working: the filter
+  is in the daily run only, not in what its buttons read.
 - **Certain** is `invoices.certain` (today `_certain`): not mailed, not declined, the only waiting expense of the
-  vendor, and paid exactly the total, now after the expense's tip is taken off. Anything else is asked (GA-631).
-  When it cannot be filed by a button (no PDF copy, or no currency known and nothing paid), GA-616 stays as it
-  is: attach by hand.
+  vendor, and paid exactly the total, now after the expense's tip is taken off. The capture flow adds R-G20's "no
+  other candidate for that vendor", which the daily search has by counting what it found: no other receipt of
+  the vendor still looks for its payment. Anything else is asked (GA-631). When it cannot be filed by a button
+  (no PDF copy, or no currency known and nothing paid), GA-616 stays as it is: attach by hand.
+- **Who answers GA-631.** Filing changes an expense, and R-G23 lets a person who is no admin change only the
+  expenses they created. GA-631 goes to the receipt's sender when they created that expense, else to the owner,
+  and a tap is checked against the expense's creator too. GA-616 only names the expense and stays with the sender
+  (question 6).
+- **GA-631 remembers its expense** (`asked_expense`). It is said again when another expense of the vendor becomes
+  the one that waits, and a receipt told GA-616 gets GA-631 as soon as a button can file it. Only a repeated
+  GA-616 is kept back.
 - **"No, es otro gasto"** is kept on the receipt (`refused_expenses`). That expense no longer holds the receipt
   back, here and at the opening.
 - **Locks.** `file_candidate` and `open_ready` take `env.lock` themselves, so both run after the decide phase
@@ -74,7 +88,8 @@ are: a cash expense's GA-617 reads "Pago: Efectivo el 29/10: S/ 112.80" (the nam
 5. **No "which account paid" answer** (design note above). The roadmap's line for this phase said "account or
    cash". Default: cash only.
 6. **From phase 2, not asked yet.** GA-627 names a book row and GA-616 or GA-631 an expense number to a sender who
-   holds `gastos` but is no admin, also when another person wrote them. Default: keep.
+   holds `gastos` but is no admin, also when another person wrote them. Default: keep for GA-627 and GA-616.
+   GA-631 can change the expense, so it goes to the sender only when they created it, else to the owner (R-G23).
 7. **To tell, decided in phase 2's review (E-D849):** a receipt is asked, never opened alone, while the book has a
    row that could already be its payment. A vendor that charges the same amount within 3 days is asked each time.
 8. **To tell:** GA-615 sent a cash receipt to `/gastos`, which has no cash option. The new text fixes that.
@@ -82,7 +97,7 @@ are: a cash expense's GA-617 reads "Pago: Efectivo el 29/10: S/ 112.80" (the nam
 ## Step 1: the rules and the texts `[inline: spec wording and user-facing copy]`
 
 Files: `specs/erp/mvp4a/spec.md`, `src/invoicebot/modules/expenses/texts_es.py`,
-`tests/unit/test_expenses_texts.py`.
+`tests/unit/test_expenses_texts.py`, `tests/integration/test_expenses_capture_task.py`.
 
 Apply the owner's corrections to the table first. In the spec:
 
@@ -93,44 +108,54 @@ Apply the owner's corrections to the table first. In the spec:
 - New R-G62 (cash): who may tap (the sender while they hold `gastos`, or an admin), what is written (design note
   1), the category and a new vendor's name asked as in R-G60, GA-617 or GA-618 at the end; a tap on GA-623 while
   the book has a row that could be the payment answers GA-627 first.
-- New R-G63 (the waiting expense): filed alone when certain (R-G20's conditions, the tip taken off), GA-019; else
-  GA-631 once, or GA-616 when it cannot be filed by a button; "Sí, adjuntarla" files it in the person's name;
-  "No, es otro gasto" frees the receipt from that expense; a tap that files nothing answers GA-635.
-- R-G20: the tip is taken off the payments before they are compared; the daily search leaves out the documents
-  of `expenses_captured`.
+- New R-G63 (the waiting expense): filed alone when certain (R-G20's conditions, the tip taken off, and no other
+  receipt of the vendor still looking for its payment), GA-019; else GA-631 once for each expense, to the sender
+  when they created the expense and else to the owner (R-G23), or GA-616 when it cannot be filed by a button;
+  "Sí, adjuntarla" files it in the person's name; "No, es otro gasto" frees the receipt from that expense; a tap
+  that files nothing answers GA-635.
+- R-G20: the tip is taken off the payments before they are compared; the daily search leaves out, for an
+  expense, a document GA-631 asked about for it and one a person refused for it (R-G63).
 - Decisions E-D850 (cash is asked, never assumed; total and date of the receipt), E-D851 (no account answer, and
   why), E-D852 (the waiting expense: alone when certain, else asked; the daily search steps aside), E-D853 (a
   button on a waiting text holds no question slot).
-- Section 4: the three reworded rows and GA-628 to GA-635. The tables' row of `expenses_captured`: `cash` and
-  `refused_expenses`.
+- Section 4: the three reworded rows and GA-628 to GA-635. The tables' row of `expenses_captured`: `cash`,
+  `refused_expenses` and `asked_expense`.
 
 In the catalog: the same texts; `PIECES` gets `capture_cash` (GA-628), `capture_cash_pen` (GA-629),
 `capture_cash_usd` (GA-630), `capture_attach` (GA-632) and `capture_other` (GA-633), kind `LABEL`. A money sample
 for `GA-631.paid`. In `test_expenses_texts.py`, `CAPTURE_IDS` runs to 635.
 
+`test_expenses_capture_task.py` spells out the bodies of GA-615, GA-623 and GA-627 in its expectations (the
+constants near its top and the two GA-627 cases): only those strings change here, to the new wording. No
+assertion about buttons or order changes in this step.
+
 Cases (R-G62, R-G63): each id from GA-612 to GA-635 is in the catalog and equals its spec row; each of the five
-titles fits 20 characters.
+titles fits 20 characters; every case of `test_expenses_capture_task.py` passes with the new wording.
 
-Test: `uv run pytest -q tests/unit/test_expenses_texts.py tests/unit/test_text_style.py`
+Test: `uv run pytest -q tests/unit/test_expenses_texts.py tests/unit/test_text_style.py
+tests/integration/test_expenses_capture_task.py`
 
-## Step 2: two columns on a captured receipt `[worker]`
+## Step 2: three columns on a captured receipt `[worker]`
 
 Files: `migrations/versions/0091_captured_cash.py`, `src/invoicebot/modules/expenses/capture_store.py`,
 `tests/integration/test_expenses_capture_store.py`, `tests/integration/test_expenses_schema.py`.
 
 Migration `0091`, after `0090`, plain SQL: `ALTER TABLE expenses_captured ADD COLUMN cash boolean NOT NULL DEFAULT
-false, ADD COLUMN refused_expenses bigint[] NOT NULL DEFAULT '{}'`. No check constraint. The downgrade drops both.
+false, ADD COLUMN refused_expenses bigint[] NOT NULL DEFAULT '{}', ADD COLUMN asked_expense bigint`. No check
+constraint and no foreign key. The downgrade drops the three.
 
-`Captured` gets `cash: bool = False` and `refused_expenses: tuple[int, ...] = ()`, read by every query that
-builds one. `save` writes `refused_expenses` as given and `cash` as `row.cash and row.state in ("ready", "opened",
-"done")`; its docstring says so.
+`Captured` gets `cash: bool = False`, `refused_expenses: tuple[int, ...] = ()` and `asked_expense: int | None =
+None`, read by every query that builds one. `save` writes `refused_expenses` and `asked_expense` as given and
+`cash` as `row.cash and row.state in ("ready", "opened", "done")`; its docstring says so. The class docstring
+says `asked_expense` is the expense GA-631 last asked about and is read only while `told` is GA-631.
 
 Cases (R-G62, R-G63):
 
 - a `ready` row saved with `cash=True` and no line reads back with `cash` true.
 - a `waiting` row and an `asked` row saved with `cash=True` read back with `cash` false.
 - `refused_expenses=(7, 9)` reads back as `(7, 9)`; a row saved without it reads back `()`.
-- the schema test finds both columns, not null, with their defaults.
+- `asked_expense=7` reads back 7; a row saved without it reads back None.
+- the schema test finds `cash` and `refused_expenses` not null with their defaults, and `asked_expense` nullable.
 
 Test: `uv run pytest -q tests/integration/test_expenses_capture_store.py tests/integration/test_expenses_schema.py`
 
@@ -140,14 +165,14 @@ Files: `src/invoicebot/modules/expenses/capture_store.py`, `src/invoicebot/modul
 `src/invoicebot/modules/expenses/capture_open.py`, `tests/integration/test_expenses_capture_store.py`.
 
 `awaiting_invoice(conn, ruc, currency, total, ceiling, skip: Collection[int] = ())` returns
-`Awaited(expense_id: int, number: str) | None` (a frozen dataclass in `capture_store.py`). `_AWAITING` also
-selects `e.id` and leaves out `e.id = ANY(%(skip)s)`. Both callers pass `row.refused_expenses` and use `.number`
-where they used the string: `capture_task._awaited` and `capture_open._already_there`. Nothing else changes in
-this step.
+`Awaited(expense_id: int, number: str, created_by: str) | None` (a frozen dataclass in `capture_store.py`).
+`_AWAITING` also selects `e.id` and `e.created_by` and leaves out `e.id = ANY(%(skip)s)`. Both callers pass
+`row.refused_expenses` and use `.number` where they used the string: `capture_task._awaited` and
+`capture_open._already_there`. Nothing else changes in this step.
 
 Cases (R-G57, R-G63):
 
-- two waiting expenses of the vendor, unpaid: the older one is returned, with its id and number.
+- two waiting expenses of the vendor, unpaid: the older one is returned, with its id, number and creator.
 - with the older id in `skip`: the newer one. With both: None.
 - paid from the total to the ceiling: returned. Paid below the total, or above the ceiling: not returned.
 - the existing cases of `awaiting_invoice`, GA-616 in the task and `_already_there` still pass.
@@ -173,24 +198,34 @@ Cases (R-G20, R-G59):
 
 Test: `uv run pytest -q tests/integration/test_expenses_invoices.py tests/integration/test_expenses_invoice_pick.py`
 
-## Step 5: the daily search leaves the capture flow's documents alone `[worker]`
+## Step 5: the daily search leaves alone what the capture flow asked `[worker]`
 
 Files: `src/invoicebot/modules/expenses/capture_store.py`, `src/invoicebot/modules/expenses/invoices.py`,
-`tests/integration/test_expenses_invoices.py`.
+`tests/integration/test_expenses_invoices.py`, `tests/integration/test_expenses_invoice_pick.py`.
 
-Add `async def documents(conn, ruc) -> frozenset[str]` to `capture_store.py`: the `doc` of every row of
-`expenses_captured` with that `ruc`, in any state. In `invoices._found`, drop from `candidates.captured(delivered)`
-the candidates whose `doc` is in it, before `candidates.merge`. Mailed candidates are not filtered.
+In `capture_store.py`: `EXPENSE_QUESTION: Final = "GA-631"` (steps 9 and 11 import it), and
+`async def asked_docs(conn, ruc, expense_id) -> frozenset[str]`: the `doc` of every row of that `ruc` that is
+`waiting` with `told = EXPENSE_QUESTION` and `asked_expense = expense_id`, or whose `refused_expenses` holds
+`expense_id` (in any state).
+
+In `invoices._search` only: after `_found`, drop the candidates whose `doc` is in `asked_docs(conn, expense.ruc,
+expense.expense_id)` (one short transaction), captured and mailed alike, then go on as today with what is left.
+`_found` and `_again` do not change, so a GA-020 already sent still lists and files the document.
 
 Cases (R-G20, R-G63):
 
-- a delivered invoice of the vendor that has a row in `expenses_captured` (`waiting`): the daily run sends no
-  GA-020 for the waiting expense and files nothing.
-- the same with the row `known` and with it `done`.
-- a delivered invoice with no row there (it arrived before the task's start) is offered as today.
-- the same number found in the mailbox is still offered, as a mailed candidate.
+- a delivered invoice whose receipt is `waiting`, told GA-631 about the waiting expense: the daily run sends no
+  GA-020 for that expense and files nothing.
+- the same number is also in the mailbox: neither copy is offered for that expense.
+- the receipt was asked about another expense of the vendor: it is offered for this one as today.
+- the expense's id is in the receipt's `refused_expenses`, the row `asked`: not offered for it.
+- the receipt is `waiting` and told GA-616, or `known`, or `done`: offered as today.
+- an expense paid 50.00 of a receipt of 112.80, the receipt `waiting` and told GA-623: offered as today.
+- a delivered invoice with no row in `expenses_captured` (it arrived before the task's start): offered as today.
+- in `test_expenses_invoice_pick.py`: a GA-020 was sent, then the receipt is told GA-631 about that expense; the
+  pick of that number still files it.
 
-Test: `uv run pytest -q tests/integration/test_expenses_invoices.py`
+Test: `uv run pytest -q tests/integration/test_expenses_invoices.py tests/integration/test_expenses_invoice_pick.py`
 
 ## Step 6: open a receipt paid in cash `[worker]`
 
@@ -199,12 +234,16 @@ Files: `src/invoicebot/modules/expenses/capture_open.py`, `tests/integration/tes
 A `ready` row with `cash` true and no line is opened without a bank line:
 
 - `_payment` gives, for such a row: amount `row.total`, day `row.issued_on`, account
-  `settings.account_of(env.settings, CASH_CODE, row.currency)`, no line key, no tip. It still needs the vendor
-  and `row.category_id`, and now `row.currency`; one missing sends the row back to `waiting` with no text.
+  `settings.account_of(env.settings, CASH_CODE, row.currency)`, no line key, no tip. `account_of` takes a
+  `Literal["PEN", "USD"]`: the currency is checked to be one of the two first. It still needs the vendor and
+  `row.category_id`, and now that currency; with one missing, `_open` saves the row `waiting` with `tapped`
+  false and sends nothing. It does not go through `_back_to_waiting`, which would tell the person GA-625.
 - `_create` takes the amount, day and account from that payment, `opened_at` from the day, and calls
   `bank_api.link_line` only when there is a key.
-- `_tell` finds the account with `settings.account_of(env.settings, payment.account_code, payment.currency)`,
-  so GA-617 and GA-618 name cash by `expenses.cash_sheet_code`.
+- `_told` names a payment whose `account_code` is `CASH_CODE` by the `name` of
+  `settings.account_of(env.settings, CASH_CODE, payment.currency)` alone, as `purchases/screens_pay.py` does:
+  "Efectivo", with no currency after it. A bank payment keeps today's lookup and `account_title`: `account_of`
+  refuses an account switched off since the opening, and the telling must still go out.
 - A row with a line opens by its line as today, whatever `cash` says.
 
 `_already_there`, the filing of the PDF, `after.after_message` and the retry order are unchanged.
@@ -213,10 +252,12 @@ Cases (R-G62):
 
 - `ready`, cash, PEN, known vendor, category, a PDF copy: one expense in the month of `issued_on`; one payment
   out, account `CASH`, amount the total, day `issued_on`, no proof document, no tip; one pending book row whose
-  `sheet_code` is the cash name; no bank line linked; the invoice filed; GA-617 with `account` the cash name;
-  the row ends `done` with `expense_id`.
+  `sheet_code` is the cash name; no bank line linked; the invoice filed; GA-617 with `account` exactly the cash
+  name; the row ends `done` with `expense_id`.
 - the same with no PDF copy: GA-618.
-- the vendor is gone, or `category_id` or `currency` is None: `waiting`, `cash` false, no expense, no message.
+- the vendor is gone, or `category_id` or `currency` is None, on a row with `tapped` true: `waiting`, `cash`
+  false, no expense, no message.
+- a bank receipt `opened` and not yet told, its account switched off in the settings: GA-617 still goes out.
 - the document is already in Gastos: `known`, and GA-626 when `tapped` (as today).
 - Drive fails after the opening: the next call files and tells; one expense, one row, one message.
 - a row with a line and `cash` true: opened by its line, the line linked, the payment from the line's account.
@@ -239,10 +280,11 @@ Module docstring: "Put a captured receipt's PDF on the expense of its vendor tha
      the PDF.
   2. `invoices.file_candidate(env, task, expense_id, Candidate(row.doc, row.kind, row.total, currency, data),
 only_if=invoices.certain if person is None else None, person=person)`. False ends it.
-  3. In a transaction, with the row locked and still `waiting`: save it `done` with `expense_id` and the currency.
-     Return True.
+  3. In a transaction, with the row locked: when it is still `waiting`, save it `done` with `expense_id` and the
+     currency. Return True either way: the invoice is filed, and a row the minute task set `known` in between
+     stays as it is.
 
-  `StorageUnavailable` from the filing is not caught.
+  The docstring says True means "filed by this call". `StorageUnavailable` from the filing is not caught.
 
 It takes `env.lock` through `file_candidate`: callers must not hold it.
 
@@ -262,53 +304,82 @@ Cases (R-G63, R-G20):
 
 Test: `uv run pytest -q tests/integration/test_expenses_capture_attach.py`
 
-## Step 8: the minute task offers cash and settles the waiting expense `[worker]`
+## Step 8: the minute task offers cash `[worker]`
 
 Files: `src/invoicebot/modules/expenses/capture_task.py`, `tests/integration/test_expenses_capture_task.py`.
 
-- **Cash buttons.** `def cash_buttons(texts, row) -> tuple[Button, ...]` (public: step 9 uses it): with
+- **Cash buttons.** `def cash_buttons(texts, row) -> tuple[Button, ...]` (public: step 10 uses it): with
   `row.currency`, one `screens.button(f"capcash_{row.invoice_id}_{row.currency}", ...)` titled GA-628; without,
   two, `_PEN` titled GA-629 and `_USD` titled GA-630. `_tell_no_payment` sends GA-623, GA-615 and GA-627 with
   them.
 - **After a refused or lost line.** `_TOLD_NO_PAYMENT` is `{GA-615, GA-627}` only, so a row told GA-624 or GA-625
-  gets GA-615 once the statements are in. GA-623 is also said when the last text was GA-631 or GA-634.
+  gets GA-615 or GA-627 once the statements are in. GA-623 is also said when the last text was GA-631 or GA-634.
 - **The book row's values.** Move the building of GA-627's `amount`, `paid` and `row` to one public function,
   `book_row_values(task_settings, payment, row, ceiling)`, returning None when the row has no sheet row or date;
-  step 9 calls it.
-- **The waiting expense.** `_awaited` takes the result of step 3. With an expense found:
-  - certain (`invoices.certain` with a candidate of the row's doc, kind, total and currency, the currency known,
-    and a PDF copy on disk): nothing is said; the pair `(invoice_id, expense_id)` is returned to `run`.
-  - else, once (the last text is not GA-631 or GA-616): GA-631 with `screens.button(f"capexp_{invoice_id}_
-{expense_id}", GA-632)` and `screens.button(f"capnoexp_{invoice_id}_{expense_id}", GA-633)` when
-    `capture_attach.currency_for` gives a currency and there is a copy; else GA-616 as today. `{paid}` as GA-020
-    builds it.
-- **`run`.** `_decide_each` returns the receipts to open and the pairs to attach. After the lock is released,
-  each pair goes to `capture_attach.attach(env, task, invoice_id, expense_id, person=None)` inside the same
-  `try` as the openings: a failure is listed in `left` and ends in `TaskDegraded`.
-- **Slow runs.** When the decide phase held the lock longer than `_SLOW_SECONDS = 5.0` (`time.monotonic`), one
-  warning: how many receipts were decided and the seconds.
+  step 10 calls it.
 
-Cases (R-G61, R-G62, R-G63):
+Two existing tests change with the behavior, and nothing else in them:
+`test_a_receipt_is_told_of_the_missing_statement_then_of_no_payment_then_asked` expects GA-623 and GA-615 with
+their cash button, and `test_after_the_answer_to_a_tap_nothing_more_is_said` becomes the fourth case below.
+
+Cases (R-G61, R-G62):
 
 - statements not in, PEN receipt, nothing told: GA-623 with one button `capcash_<id>_PEN` titled GA-628.
 - the same with the currency unknown: two buttons, `_PEN` (GA-629) and `_USD` (GA-630).
 - statements in, no book row: GA-615 with the buttons, once. With a book row on the sheet: GA-627 with them.
-- told GA-624, statements in, no other line: GA-615 once. Statements not in: nothing.
-- told GA-634, statements not in: GA-623.
+- told GA-624 or GA-625, statements in, no other line: GA-615 once. Statements not in: nothing.
+- told GA-634 or GA-631, statements not in: GA-623.
+- every other existing case passes, with GA-623, GA-615 and GA-627 now carrying buttons.
+
+Test: `uv run pytest -q tests/integration/test_expenses_capture_task.py`
+
+## Step 9: the minute task settles the waiting expense `[worker]`
+
+Files: `src/invoicebot/modules/expenses/capture_task.py`, `tests/integration/test_expenses_capture_task.py`.
+
+`_awaited` takes the result of step 3. With an expense found the receipt is held back as today, and:
+
+- **Certain**: nothing is said and the pair `(invoice_id, expense_id)` is returned to `run`. It needs all of:
+  `row.currency` known; `invoices.certain` with a candidate of the row's doc, kind, total and currency; no other
+  receipt of that `ruc` in `_SEEKING` among `capture_store.open_rows`; and a PDF copy.
+- **Else, by a button**, when `capture_attach.currency_for` gives a currency and there is a copy: GA-631 with
+  `screens.button(f"capexp_{invoice_id}_{expense_id}", GA-632)` and
+  `screens.button(f"capnoexp_{invoice_id}_{expense_id}", GA-633)`, unless `told` is already GA-631
+  (`capture_store.EXPENSE_QUESTION`) with `asked_expense` that expense. It is saved with `told` and
+  `asked_expense`. It goes to `person` when `person` is the expense's `created_by` or the owner, else to the
+  owner (R-G23). `{paid}` as GA-020 builds it.
+- **Else** GA-616 to `person` as today, unless `told` is already GA-616.
+
+The PDF copy is `drive.read_captured` through `asyncio.to_thread`, read last and at most once for a receipt in
+a run: the decide phase holds `env.lock`.
+
+**`run`.** `_decide_each` returns the receipts to open and the pairs to attach. After the lock is released, each
+pair goes to `capture_attach.attach(env, task, invoice_id, expense_id, person=None)` inside the same `try` as
+the openings: a failure is listed in `left` and ends in `TaskDegraded`.
+
+**Slow runs.** When the decide phase held the lock longer than `_SLOW_SECONDS = 5.0` (`time.monotonic`), one
+warning: how many receipts were decided and the seconds.
+
+Cases (R-G63):
+
 - waiting expense, certain, copy on disk: no text from the decide phase; after the run the expense has the
   invoice, GA-019 was sent, the row is `done`.
-- waiting expense paid nothing, copy on disk, PEN: GA-631 once with both buttons and `{paid}` the piece
-  `no_payments`; the next run says nothing.
-- waiting expense, no copy on disk: GA-616 once, no buttons.
+- the same with a second receipt of the vendor `waiting`: neither is filed alone; each gets GA-631.
+- waiting expense paid nothing, copy on disk, PEN, the sender created the expense: GA-631 once to the sender,
+  with both buttons and `{paid}` the piece `no_payments`; `asked_expense` is saved; the next run says nothing.
+- the same, the expense created by another person: GA-631 goes to the owner.
+- told GA-631 about an expense that no longer waits, and another of the vendor does: GA-631 about the other.
+- told GA-616 with `asked_expense` None, a copy on disk, PEN: GA-631.
+- waiting expense, no copy on disk: GA-616 once, no buttons; the next run says nothing.
 - waiting expense, currency unknown, nothing paid: GA-616.
 - the waiting expense's id is in `refused_expenses`: it is not looked at; the receipt goes on to the bank lines.
 - the attach raises `StorageUnavailable`: the other receipts are still opened and the run ends `TaskDegraded`.
 - with `_SLOW_SECONDS` set to 0 a warning names the count; with the default there is none.
-- every existing case passes, with GA-623, GA-615 and GA-627 now carrying buttons.
+- every existing case passes.
 
 Test: `uv run pytest -q tests/integration/test_expenses_capture_task.py`
 
-## Step 9: the cash button `[inline: conversation design]`
+## Step 10: the cash button `[inline: conversation design]`
 
 Files: `src/invoicebot/modules/expenses/screens_captured.py`, `tests/integration/test_expenses_capture_flow.py`.
 
@@ -346,34 +417,42 @@ Cases (R-G62):
 
 Test: `uv run pytest -q tests/integration/test_expenses_capture_flow.py`
 
-## Step 10: "Sí, adjuntarla" and "No, es otro gasto" `[inline: conversation design]`
+## Step 11: "Sí, adjuntarla" and "No, es otro gasto" `[inline: conversation design]`
 
 Files: `src/invoicebot/modules/expenses/screens_captured.py`, `tests/integration/test_expenses_capture_flow.py`.
 
 Screens `capexp` and `capnoexp`, arg `<invoice id>_<expense id>` (bounded pattern). With the row locked both
-stand only when: the row is `waiting`; its last text is GA-631; `capture_store.awaiting_invoice` with the row's
-`refused_expenses` still gives that expense id; and the same right as step 9. Anything else is the stale screen.
+stand only when: the row is `waiting`; its last text is GA-631 (`capture_store.EXPENSE_QUESTION`) and its
+`asked_expense` is that expense id; `capture_store.awaiting_invoice` with the row's `refused_expenses` still
+gives that expense id; the same right over the receipt as step 10; and the right over the expense,
+`rights.allowed(ctx.areas, "change", person=ctx.person, created_by=<the awaited expense's created_by>)` (R-G23).
+Anything else is the stale screen.
 
 - `capexp`: after the commit, a job runs `capture_attach.attach(env, task, invoice_id, expense_id,
-person=ctx.person)`. False or `StorageUnavailable` sends that person GA-635; the row stays `waiting` and the
-  button works again.
+person=ctx.person)`. True needs no more words: GA-019 said it. `StorageUnavailable` sends that person GA-635.
+  False sends GA-635 too, unless `capture_store.in_gastos` now finds the document: a second tap or the minute
+  task filed it first, and then nothing is said. After GA-635 the row is still `waiting` and the button works
+  again.
 - `capnoexp`: add the id to `refused_expenses`, save GA-634 as the last text and answer GA-634.
 
 Cases (R-G63):
 
 - told GA-631, the expense paid nothing, tap "Sí, adjuntarla": the invoice is on the expense; GA-019 goes to
   the person, the creator and the owner; the row is `done`.
+- two taps in a row on "Sí, adjuntarla": one filing, one GA-019, no GA-635.
 - the expense paid 115.80 for a receipt of 112.80: filed; no tip is kept on the expense.
 - the expense got its invoice by hand before the tap: the stale screen.
 - Drive is unavailable: GA-635; the row is `waiting`; a second tap after Drive is back files it.
 - "No, es otro gasto": `refused_expenses` holds the id; the answer is GA-634; the next task run no longer
   names that expense and says GA-623 (no statement in).
-- an expense id other than the one asked about, a row that is not `waiting`, a person without the right: the
-  stale screen.
+- an expense id other than the one asked about, a row that is not `waiting`, a person without the right over
+  the receipt: the stale screen.
+- the receipt's sender, holding `gastos`, taps a `capexp` of an expense another person created: the stale
+  screen, for both buttons; nothing is filed. The owner's tap on the same button files it.
 
 Test: `uv run pytest -q tests/integration/test_expenses_capture_flow.py`
 
-## Step 11: the worked examples, end to end `[inline: the end-to-end cases]`
+## Step 12: the worked examples, end to end `[inline: the end-to-end cases]`
 
 Files: `tests/integration/test_expenses_capture_flow.py`, `tests/integration/test_expenses_capture_channels.py`.
 
@@ -395,7 +474,7 @@ Cases (the roadmap's "Done when" for phase 3):
 Test: `uv run pytest -q tests/integration/test_expenses_capture_flow.py
 tests/integration/test_expenses_capture_channels.py`
 
-## Step 12: the platform map and the roadmaps `[inline: doc wording]`
+## Step 13: the platform map and the roadmaps `[inline: doc wording]`
 
 Files: `docs/platform-map.md`, `docs/plan-erp-capture-gastos.md`, `docs/plan-erp.md`.
 
@@ -409,8 +488,10 @@ Test: `npx prettier --check docs/platform-map.md docs/plan-erp-capture-gastos.md
 
 The session operator does these. Phase 2's host steps come first if they are still open.
 
-1. Deploy with `deploy/deploy-live.sh`. `0091` only adds two columns with defaults, so the previous image still
-   works if the deploy rolls back.
+1. Deploy with `deploy/deploy-live.sh`. `0091` only adds three columns, two with defaults and one nullable, so
+   the previous image reads and writes the table if the deploy rolls back. It cannot finish a cash expense that
+   is `opened` and not yet told (the capture task then ends degraded each minute): after a roll back, deploy the
+   new image again rather than stay on the old one.
 2. Check the journal for one run of the `capture` task with no warning, then open `/gastos`.
 3. The owner sends a receipt paid in cash. Expect GA-623 with "Fue en efectivo", and after the tap GA-617 with
    "Pago: Efectivo".
