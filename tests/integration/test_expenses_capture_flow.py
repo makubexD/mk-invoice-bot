@@ -15,10 +15,11 @@ from __future__ import annotations
 import copy
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 import pytest_asyncio
@@ -37,12 +38,12 @@ from integration.expenses_db import add_party, category_id, clear_expenses
 from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeReader, FakeSheet
 from integration.test_expenses_after import Pool, _World
 from integration.test_live_run_expenses import _At, _pick_category
-from invoicebot.channels.base import OutboundMessage
+from invoicebot.channels.base import InboundMessage, OutboundMessage
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.kernel import capture_lookup
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.files import FileText
-from invoicebot.kernel.registry import ReadReceipt
+from invoicebot.kernel.registry import ModuleContext, ReadReceipt
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.bank import api as bank_api
@@ -58,6 +59,8 @@ from invoicebot.modules.expenses import (
 )
 from invoicebot.modules.expenses.capture_store import Captured
 from invoicebot.modules.expenses.records import BookRow, Expense, NewExpense, Payment
+from invoicebot.modules.expenses.screens import Seams, screen
+from invoicebot.modules.expenses.screens_proof import new_draft
 from invoicebot.modules.expenses.settings import CASH_CODE
 from invoicebot.modules.receipts import claims
 from invoicebot.pipeline.chat_docs import keep_documents
@@ -1088,6 +1091,177 @@ async def test_the_sender_does_not_answer_for_an_expense_another_person_created(
     assert (after[0], after[1].invoice_state) == (before, "missing")
     assert set(_rules(filed)) == {"GA-019"}
     assert (await company.expense(expense_id)).invoice_doc == DOC
+
+
+# --- A line the person picked, in the questions that follow (R-G64, R-G65) ---
+
+#: The second of the two lines ``_listed`` files, as a list's row names it and as the receipt holds it.
+PICKED = "BA-PEN:2026-10:2"
+PICKED_KEY = ("BA-PEN", 2026, 10, 2)
+
+
+def _opens_a_pick_draft(*, hand: bool) -> Any:
+    """Return a screen that opens the draft of a picked line with ``go_on``, as the list's screens do.
+
+    Its arg is ``<invoice id>_<CODE:YYYY-MM:NN>``. It is registered for the tests only: no text carries
+    its button.
+    """
+
+    async def opened(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+        found = screens_captured.ARG.fullmatch(arg)
+        assert found is not None
+        row = await capture_store.get(ctx.conn, int(found[1]), lock=True)
+        assert row is not None
+        draft = {**new_draft("captured"), "invoice_id": row.invoice_id, "pick": found[2]}
+        await screens_captured.go_on(ctx, seams, {**draft, "hand": True} if hand else draft, row)
+
+    return opened
+
+
+screen("testpick")(_opens_a_pick_draft(hand=False))
+screen("testhand")(_opens_a_pick_draft(hand=True))
+
+
+def _pick(invoice_id: int) -> str:
+    """Return the button that opens the draft of ``PICKED`` for that receipt."""
+    return f"gas_testpick_{invoice_id}_{PICKED}"
+
+
+async def _listed(company: _Company) -> tuple[int, list[OutboundMessage]]:
+    """Take FF02-2830 with two lines of its total on its date in; return its id and the task's list."""
+    line = Line(ISSUED, "COMPRA POS RESTAURANTE", "out", TOTAL)
+    await company.statement(10, line, line)
+    await company.statement(11)
+    await company.task("capture")
+    invoice_id = await company.receipt("2830")
+    return invoice_id, await company.task("capture")
+
+
+async def test_a_picked_line_opens_a_known_vendors_expense(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G64: a pick draft, a vendor with its usual category: the receipt is ready with that line, and its
+    expense opens paid by it, GA-617; the other line stays open."""
+    company = _Company(db_pool, tmp_path)
+    await company.vendor()
+    invoice_id, told = await _listed(company)
+
+    opened = await company.chat.press(_pick(invoice_id))
+
+    assert _rules(told) == ["GA-636"]
+    assert set(_rules(opened)) == {"GA-617"}
+    [_, expense] = await company.expenses()
+    [payment] = await company.payments(expense)
+    assert (payment.account_code, payment.amount, payment.paid_on) == ("BA-PEN", TOTAL, ISSUED)
+    captured = await company.captured(invoice_id)
+    assert (captured.state, captured.line, captured.by_hand) == ("done", PICKED_KEY, False)
+    assert captured.person == OWNER
+    assert await company.rows("SELECT nn FROM bank_lines WHERE book_row_id IS NOT NULL") == [(2,)]
+
+
+async def test_a_line_picked_by_hand_makes_the_receipt_ready_by_hand(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G65: a pick draft with ``hand``, for a line of 130.00 ten days later: the receipt is by hand with
+    that line, and its expense is paid the line's amount."""
+    company = _Company(db_pool, tmp_path)
+    await company.vendor()
+    far = Line(ISSUED + timedelta(days=10), "TRANSFERENCIA A TERCEROS", "out", Decimal("130.00"))
+    await company.statement(10)
+    await company.statement(11, far)
+    invoice_id, told = await _waiting(company, statements=False)
+
+    opened = await company.chat.press(f"gas_testhand_{invoice_id}_BA-PEN:2026-11:1")
+
+    assert _rules(told) == ["GA-615"]
+    assert set(_rules(opened)) == {"GA-617", "GA-643"}
+    [_, expense] = await company.expenses()
+    [payment] = await company.payments(expense)
+    assert (payment.amount, payment.paid_on) == (far.amount, far.day)
+    captured = await company.captured(invoice_id)
+    assert (captured.state, captured.line, captured.by_hand) == ("done", ("BA-PEN", 2026, 11, 1), True)
+
+
+async def test_a_picked_line_of_a_new_vendor_asks_the_category_and_the_name(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G64: the category, then the short name, as in R-G60; then the expense paid by the picked line."""
+    company = _Company(db_pool, tmp_path)
+    invoice_id, _ = await _listed(company)
+
+    category = await company.chat.press(_pick(invoice_id))
+    waiting = await company.captured(invoice_id)
+    name = await company.chat.press(_first_category(category))
+    opened = await company.chat.press(_button(name, "Usar ese nombre"))
+
+    assert (_rules(category), _rules(name)) == (["GA-007"], ["GA-614"])
+    # The draft holds the line: until the last answer the receipt waits with none.
+    assert (waiting.state, waiting.line, waiting.person) == ("waiting", None, None)
+    assert set(_rules(opened)) == {"GA-617"}
+    assert await company.rows("SELECT short_name FROM catalog_parties WHERE ruc = %s", RUC) == [(VENDOR,)]
+    [expense] = await company.expenses()
+    [payment] = await company.payments(expense)
+    assert (payment.account_code, payment.amount) == ("BA-PEN", TOTAL)
+    captured = await company.captured(invoice_id)
+    assert (captured.state, captured.line) == ("done", PICKED_KEY)
+
+
+async def test_despues_at_the_category_leaves_the_picked_line_unused(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G64: GA-601; the receipt waits with no line, as before the pick."""
+    company = _Company(db_pool, tmp_path)
+    invoice_id, _ = await _listed(company)
+    before = await company.captured(invoice_id)
+    category = await company.chat.press(_pick(invoice_id))
+
+    later = await company.chat.press(_button(category, "Después"))
+
+    assert _rules(later) == ["GA-601"]
+    after = await company.captured(invoice_id)
+    assert after == before
+    assert (after.state, after.line) == ("waiting", None)
+    assert await company.expenses() == []
+
+
+async def test_a_picked_line_linked_while_the_category_is_asked_is_lost(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G64: another row takes the line meanwhile: the category answers GA-625, nothing opens and the
+    receipt waits, told GA-625."""
+    company = _Company(db_pool, tmp_path)
+    invoice_id, _ = await _listed(company)
+    category = await company.chat.press(_pick(invoice_id))
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, row_date, date_text, concept, "
+            "out_pen, state, kind) "
+            "VALUES ('owner', %s, 'BA S/', %s, 'x', 'Almuerzo', %s, 'present', 'expense') RETURNING id",
+            (uuid4().hex, ISSUED, TOTAL),
+        )
+        [(row_id,)] = await cur.fetchall()
+        assert await bank_api.link_line(conn, PICKED_KEY, row_id)
+
+    picked = await company.chat.press(_first_category(category))
+
+    assert _rules(picked) == ["GA-625"]
+    assert await company.expenses() == []
+    row = await company.captured(invoice_id)
+    assert (row.state, row.line, row.told) == ("waiting", None, "GA-625")
+
+
+async def test_a_receipt_asked_its_line_while_the_name_is_asked_ends_the_pick(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G64: the task asks about a line meanwhile: the name answers with the home, and nothing opens."""
+    company = _Company(db_pool, tmp_path)
+    invoice_id, _ = await _listed(company)
+    category = await company.chat.press(_pick(invoice_id))
+    name = await company.chat.press(_first_category(category))
+    # As the task leaves a receipt it asks about its one line.
+    await company.change(invoice_id, state="asked", line=LINE_KEY, person=OWNER)
+
+    reply = await company.chat.press(_button(name, "Usar ese nombre"))
+
+    assert (_rules(name), _rules(reply)) == (["GA-614"], HOME)
+    assert await company.expenses() == []
+    assert await company.rows("SELECT id FROM catalog_parties WHERE ruc = %s", RUC) == []
+    row = await company.captured(invoice_id)
+    assert (row.state, row.line) == ("asked", LINE_KEY)
 
 
 async def test_a_new_vendors_boleta_paid_in_cash_is_an_expense_with_its_row_and_its_pdf(
