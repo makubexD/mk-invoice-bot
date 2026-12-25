@@ -20,7 +20,17 @@ its invoice can get the difference written as a tip.
 - **What was offered is kept** (`offered`, the `reconcile.line_key` of each row shown). The list is said again when
   the lines that fit are no longer the ones offered (a statement that arrives later can add one), "Ninguno de
   esos" refuses exactly the lines shown, and a row's tap stands only for a line that was shown. `offered` is read
-  only while `told` is GA-636 or GA-637.
+  only while `told` is GA-636 or GA-637. "Ninguno de esos" carries a mark of the lines its message showed
+  (`capture_pick.offer_mark`): on a message whose list was said again since, it is an old button, so it never
+  refuses a line the person did not see.
+- **A listed line is left to the list.** The statement's own unknown-line question (R-G45, `unknown.ask_next`)
+  skips the lines an asked or ready receipt holds. It also skips the lines a standing list offers: otherwise the
+  sync could ask about one, the list would lose it, and a tap would answer "ya no está libre" for a line nobody
+  took. Other receipts may still use those lines.
+- **A row's title is short.** `{day} {amount}` with the day as `dd/mm` ("29/10 S/ 115.80"): the full date the
+  company's format gives ("29/10/2026") would leave 9 characters for the amount, and a cut amount reads as another
+  amount. The description carries the full date, the account and the bank's text. Two rows that read the same are
+  numbered by the kernel ("29/10 S/ 115.80 2").
 - **A cash button is an old one while any line fits.** `capture_open.line_could_pay` is true when any line that
   the receipt did not refuse fits it, one or several. Phase 3's "with several lines that fit and none in a
   question, GA-615 stands and so does its button" goes: those lines are now asked about.
@@ -33,6 +43,17 @@ its invoice can get the difference written as a tip.
 - **Only GA-615 carries "Elegir el pago".** GA-623 waits for a statement, so there is nothing to list yet. GA-627
   names a book row that may already be the payment: picking a line there would write it twice.
 - **A refused line is in neither list.** R-G60's "never proposed again for that receipt" stays whole.
+- **By hand, the book is looked at first, as cash does.** GA-615 is not said again once told, so a book row that
+  could be the payment may have been typed since. "Elegir el pago" and "Registrar" on GA-642 answer GA-627 first
+  when the book has one, as the cash button does (`screens_captured.book_row_first`). The opening of a by-hand row
+  does not look again: its line must still be unwritten, which already leaves out a line whose own amount was
+  typed.
+- **A line the bank question is asking about is not listed.** `_usable` leaves out a line whose unknown-line
+  question is open, in both lists: two open questions about one line could both write it. Once that question is
+  answered "gasto" or "después" the line is listed. At most one line is hidden at a time (one open question).
+- **With the currency unknown, by hand lists every account.** The expense takes the picked line's currency, as an
+  asked line's does today. A line that does not fit is confirmed by GA-642, which names the amount with its
+  currency and the account: that tap is the person's word for the currency, as the two cash buttons are.
 - **The tip afterwards is one button on a text.** After a by-hand opening, and after "Sí, adjuntarla", when the
   expense has no tip and is paid above its invoice's total in the invoice's currency, the person who tapped gets
   GA-643 with "Es propina". The tap writes the tip (`expenses_tips`), the rows are rewritten with
@@ -41,11 +62,15 @@ its invoice can get the difference written as a tip.
   the bot proposes, and this is a person's answer about an amount the text names.
 - **Previous image.** `0092` adds two columns with defaults, so the previous image reads and writes the table. It
   does not know `by_hand`: a `ready` row picked by hand is set waiting again with GA-625, and the person picks
-  again after the new image is back.
+  again after the new image is back. It leaves the column as it was, so `by_hand` is read as false on any row
+  that is not `ready`, `opened` or `done`.
 - **Still left out.** An expense written with `/gastos` for the same payment during an opening's Drive call is
   not seen (phase 2's note). The tip button is not offered when the daily search (GA-020) or a person by hand
   files the invoice: only the capture flow offers it. The minute task's cost is not changed here: the list reads
-  what the proposal already read, and `_decide_each` already logs a decide phase over 5 seconds.
+  what the proposal already read, and `_decide_each` already logs a decide phase over 5 seconds. A sender who
+  loses `gastos` after a list was sent leaves it unanswered: the owner is not told again while the lines stay the
+  same (GA-615 behaves so today). GA-643 after "Sí, adjuntarla" goes in its own transaction, so a crash between
+  the two loses the offer, not the filing.
 
 ## Texts (proposals, built as written; the owner may overrule any)
 
@@ -57,16 +82,17 @@ its invoice can get the difference written as a tip.
 | GA-638 | Ninguno de esos                                                                                                                                                                                                            | (button title)             |
 | GA-639 | Elegir el pago                                                                                                                                                                                                             | (button title)             |
 | GA-640 | Pagos del banco sin registrar entre el {first} y el {last}. Toca el que pagó la {kind} {doc} ({total}).                                                                                                                    | one row a line, more, back |
-| GA-641 | No hay pagos del banco sin registrar entre el {first} y el {last}.                                                                                                                                                         |                            |
+| GA-641 | En los estados de cuenta que tengo no hay pagos sin registrar entre el {first} y el {last}.                                                                                                                                |                            |
 | GA-642 | La {kind} {doc} es de {total}, del {date}. El pago que elegiste es de {amount}, del {paid}, en {account}. No coinciden. ¿La registro con ese pago?                                                                         | "Registrar" (GA-124), back |
 | GA-643 | El gasto {number} tiene pagado {paid} y su {kind} {doc} es de {total}. Si los {over} de más son propina, toca el botón.                                                                                                    | GA-644                     |
 | GA-644 | Es propina                                                                                                                                                                                                                 | (button title)             |
 | GA-645 | Listo: el gasto {number} queda con {tip} de propina.                                                                                                                                                                       |                            |
 | GA-646 | Entendido: ninguno de esos pagos es de la {kind} {doc}. Si aparece otro que coincida, te pregunto.                                                                                                                         |                            |
 
-GA-615 is reworded; the rest are new. A line's row is titled `{day} {amount}` ("29/10 S/ 115.80", cut to 20
-characters) and described `{account}: {bank description}` (cut to 72). GA-612, GA-613, GA-617, GA-618, GA-624 and
-GA-625 are used as they are.
+GA-615 is reworded; the rest are new. A line's row is titled `{dd/mm} {amount}` ("29/10 S/ 115.80", at most 20
+characters up to USD 999,999.99) and described `{date} · {account}: {bank description}` (the date as
+`shown_date` gives it, cut to 72). GA-612, GA-613, GA-617, GA-618, GA-624, GA-625 and GA-627 are used as they
+are.
 
 ## Questions for the owner (the plan builds the defaults)
 
@@ -83,44 +109,54 @@ built; the last step records them in the roadmap, and the final message lists th
 6. **The tip button has no percent limit.** The text names the amount and the person decides. Default: no limit.
 7. **"Elegir el pago" is on GA-615 only**, not on GA-623 or GA-627 (design note). Default: yes.
 8. **To tell:** with several lines that fit, a cash button of an older message no longer answers; the list's
-   "Ninguno de esos" leads to GA-615 and its cash button.
+   "Ninguno de esos" leads to GA-615 and its cash button once the statements are in, as "No es ese pago" does.
+9. **A payment the bank question is asking about is not in "Elegir el pago"** until that question is answered
+   (design note). Default: yes; the other way two questions could write one line.
+10. **To tell:** GA-627 has no "Elegir el pago". When the row it names is another purchase and the receipt was
+    not paid in cash, the expense is written with `/gastos`.
 
 ## Step 1: the rules and the texts `[inline: spec wording and user-facing copy]`
 
 Files: `specs/erp/mvp4a/spec.md`, `src/invoicebot/modules/expenses/texts_es.py`,
-`tests/unit/test_expenses_texts.py`, `tests/unit/test_text_style.py`,
-`tests/integration/test_expenses_capture_task.py`.
+`tests/unit/test_expenses_texts.py`, `tests/integration/test_expenses_capture_task.py`.
 
 In the spec:
 
 - The section's opening lines: phase 4 adds R-G64 to R-G66.
 - R-G58, last two sentences: with more than one such line the person picks (R-G64).
-- R-G61: GA-615 is said when no line fits; it carries "Elegir el pago" (R-G65) before the cash button. GA-615
-  also follows GA-646.
+- R-G61: GA-615 is said when no line fits; it carries "Elegir el pago" (R-G65) before the cash button. After
+  GA-646, as after GA-624, GA-615 or GA-627 follows once the statements are in and no other line fits.
 - R-G62: drop "With several lines that fit and none in a question, GA-615 stands and so does its button". A cash
   button answers as an old one while any line the receipt did not refuse fits it.
-- New R-G64 (several lines): GA-636, or GA-637 when the lines carry a tip, once, with a row for each of up to 8
-  lines and "Ninguno de esos" (GA-638); said again when the lines that fit are no longer the ones shown; no
-  question slot; who may tap (the sender while they hold `gastos`, or an admin); a row's tap goes on as
-  "Registrar" does; a line no longer free answers GA-625; "Ninguno de esos" refuses the lines shown and answers
-  GA-646.
-- New R-G65 (another payment): "Elegir el pago" (GA-639) on GA-615; GA-640 lists the lines (design note 5), GA-641
-  with none; a line that fits goes on, another is confirmed with GA-642; the expense opens with the line's amount
-  on the line's day, no tip; a payment below the total leaves the expense paid in part.
+- New R-G64 (several lines): GA-636, or GA-637 when the lines carry a tip, once, naming how many fit, with a row
+  for each of up to 8 lines (titled with day and amount, described with the date, the account and the bank's
+  text) and "Ninguno de esos" (GA-638); said again when the lines that fit are no longer the ones shown; no
+  question slot; while the list stands the unknown-line question (R-G45) does not ask about its lines; who may
+  tap (the sender while they hold `gastos`, or an admin); a row's tap goes on as "Registrar" does; a line no
+  longer free answers GA-625; "Ninguno de esos" refuses the lines shown and answers GA-646; on a message whose
+  list was said again since, it is an old button.
+- New R-G65 (another payment): "Elegir el pago" (GA-639) on GA-615; GA-640 lists the lines (the design notes on
+  another amount or day, the bank question's line and the unknown currency), GA-641 with none; when the book now
+  has a row that could be the payment, GA-627 answers first, as for cash; a line that fits goes on, another is
+  confirmed with GA-642; the expense opens with the line's amount on the line's day, in the line's currency, no
+  tip; a payment below the total leaves the expense paid in part.
 - New R-G66 (the tip afterwards): when GA-643 is sent, to whom, what "Es propina" (GA-644) writes, GA-645; the
-  tap stands only while the expense has no tip, the same amount is still paid over and the person may change the
-  expense (R-G23).
+  tap stands only while the expense has no tip, the same amount is still paid over (checked with the expense
+  locked) and the person may change the expense (R-G23).
 - R-G63: "an expense paid above the total shows the difference as paid over, and no tip is written" gains "until
   the person says it is a tip (R-G66)".
-- Decisions E-D855 (the list is a waiting text; what was offered is kept), E-D856 (by hand: 31 days, any amount,
-  confirmed, refused lines left out, only on GA-615), E-D857 (the tip afterwards: a person's word, no percent
-  limit, capture flow only).
-- Section 4: GA-615 reworded and GA-636 to GA-646. The tables' row of `expenses_captured`: `offered`, `by_hand`.
+- Decisions E-D855 (the list is a waiting text; what was offered is kept; its lines are left to it by the
+  unknown-line question; short row titles), E-D856 (by hand: 31 days, any amount, confirmed, refused lines and
+  the bank question's line left out, the book looked at first, the line's currency when the receipt's is
+  unknown, only on GA-615), E-D857 (the tip afterwards: a person's word, no percent limit, capture flow only).
+- Section 4: GA-615 reworded and GA-636 to GA-646. The tables' row of `expenses_captured`: `offered`, `by_hand`;
+  the migrations line names `0092`.
 
 In the catalog: the same texts; `PIECES` gets `capture_none` (GA-638), `capture_pick` (GA-639) and `capture_is_tip`
 (GA-644), kind `LABEL`. Samples for `count`, `first`, `last`, `over` and `tip` where the catalog needs them. In
-`test_expenses_texts.py`, `CAPTURE_IDS` runs to 646. In `test_text_style.py`, the three titles join
-`_RUN_TIME_IDS` if that test asks for them (it did for the cash button).
+`test_expenses_texts.py`, `CAPTURE_IDS` runs to 646 and `CAPTURE_TITLES` gets the three names.
+`test_text_style.py` is run, not changed: a title read with a constant key (`texts[PIECES["capture_pick"]]`)
+needs no entry there, and an entry the code does not use fails.
 
 `test_expenses_capture_task.py` spells out GA-615's body: only that string changes here.
 
@@ -142,7 +178,8 @@ two. Its docstring says, as `0091`'s does, why this is expand-only.
 `Captured` gets `offered: tuple[str, ...] = ()` and `by_hand: bool = False`, in `_COLUMNS`, `_SAVE` and
 `_captured`. `save` writes `offered` as given and `by_hand` as `row.by_hand and row.state in _CASH_STATES`;
 rename `_CASH_STATES` to `_PAID_STATES` ("the states in which a receipt has its payment") since both words
-follow it. The class docstring says `offered` holds the `reconcile.line_key` of the lines GA-636 or GA-637
+follow it. `_captured` reads `by_hand` the same way, false outside `_PAID_STATES`: the previous image does not
+write the column, so a row it set waiting again still has it true in the table. The class docstring says `offered` holds the `reconcile.line_key` of the lines GA-636 or GA-637
 showed and is read only while `told` is one of them, and `by_hand` is a person's word that the line paid it
 although it does not fit (R-G65). New constant `LISTS: Final = frozenset({"GA-636", "GA-637"})`, next to
 `IN_BOOK`.
@@ -152,20 +189,27 @@ Cases (R-G64, R-G65):
 - `offered=("BCP:2026-10:14", "BCP:2026-10:15")` reads back the same; a row saved without it reads back `()`.
 - a `ready` row saved with `by_hand=True` and a line reads back with `by_hand` true.
 - a `waiting` row and an `asked` row saved with `by_hand=True` read back with it false.
+- a `ready` row saved with `by_hand=True`, then set `waiting` by an `UPDATE` of `state` and the line columns alone
+  (the previous image's write): it reads back false, and saved `ready` again without `by_hand` it stays false.
 - the schema test finds both columns not null with their defaults.
 
 Test: `uv run pytest -q tests/integration/test_expenses_capture_store.py tests/integration/test_expenses_schema.py`
 
 ## Step 3: the lines that fit, and the lines a person may pick `[worker]`
 
-Files: `src/invoicebot/modules/expenses/capture_pick.py`, `tests/unit/test_expenses_capture_pick.py`.
+Files: `src/invoicebot/modules/expenses/capture_pick.py`, `src/invoicebot/modules/expenses/capture_open.py`,
+`tests/unit/test_expenses_capture_pick.py`.
 
 Pure functions, no database:
 
 - `def candidates(wanted, lines, limit_percent) -> list[Pick]`: every line that pays `wanted` exactly, or, when
-  none does, every line that pays it with a tip; ordered by day, then `key_of`. `pick_payment` becomes "the only
-  one of `candidates`, else None" and keeps its signature and its tests.
+  none does, every line that pays it with a tip; ordered by day, then `key_of`. It replaces `pick_payment`, which
+  goes: `capture_open.pick_of` (its one caller) returns the only one of `candidates`, else None. The cases of
+  `pick_payment` become cases of `candidates` (a list of one where a pick was expected, more than one or `[]`
+  where None was).
 - `HAND_DAYS: Final = 31` and `LIST_MAX: Final = 8`, each with a `#:` comment (R-G65, R-G64).
+- `def offer_mark(keys) -> str`: 8 hex digits, `zlib.crc32` of the sorted keys joined by a comma. It tells one
+  list's message from the next one's; it is no secret.
 - `def by_hand(line, wanted) -> bool`: `_may_pay(line, wanted)` and the line's day is at most `HAND_DAYS` from
   `wanted.issued_on`, either way. The amount is not looked at.
 - `def hand_order(lines, wanted) -> list[OpenLine]`: the lines for which `by_hand` holds, the nearest amount to
@@ -175,7 +219,8 @@ Cases (R-G58, R-G64, R-G65):
 
 - two exact lines and one with a tip: `candidates` returns the two exact ones, the earlier day first.
 - no exact line, two with a tip on the receipt's date: both, each with its tip.
-- one exact line: a list of one, and `pick_payment` returns it; none: `[]` and None.
+- one exact line: a list of one; none: `[]`.
+- `offer_mark`: the same for the same keys in another order; another for two of three keys; 8 hex digits.
 - `by_hand`: a line of half the total 31 days after is true; 32 days after is false; 31 days before is true; money
   in, an ITF line, a line answered `sale`, a line of another currency's account: false.
 - `hand_order`: totals 112.80; lines of 115.80 (same day), 112.80 (20 days later) and 80.00 (same day) come out
@@ -185,10 +230,12 @@ Test: `uv run pytest -q tests/unit/test_expenses_capture_pick.py`
 
 ## Step 4: the opening reads several lines and a by-hand line `[worker]`
 
-Files: `src/invoicebot/modules/expenses/capture_open.py`, `tests/integration/test_expenses_capture_open.py`.
+Files: `src/invoicebot/modules/expenses/capture_open.py`, `src/invoicebot/modules/expenses/capture_task.py`,
+`tests/integration/test_expenses_capture_open.py`, `tests/integration/test_expenses_capture_flow.py`.
 
 - `def candidates_of(env, row, unwritten, held) -> list[capture_pick.Pick]`: `capture_pick.candidates` over the
-  lines `_usable` lets through. `pick_of` is the only one of it, else None.
+  lines `_usable` lets through. It replaces `pick_of`, which goes: its one caller left, `capture_task._propose`,
+  takes the only one of `candidates_of`, else None (one line changes there; step 5 does the rest).
 - `def hand_lines_of(env, row, unwritten, held) -> list[bank_api.OpenLine]`: `capture_pick.hand_order` over the
   `_usable` lines.
 - `line_could_pay`: true when any line of `unwritten` fits `row` and its `reconcile.line_key` is not in
@@ -199,7 +246,13 @@ Files: `src/invoicebot/modules/expenses/capture_open.py`, `tests/integration/tes
 
 The cases that assert a cash expense opens, or a cash button stands, with several fitting lines now expect the
 receipt set waiting again, untold (`_waiting_untold`): find them with `grep -n "several\|two lines"
-tests/integration/test_expenses_capture_open.py` and change only their expectation.
+tests/integration/test_expenses_capture_open.py` and change only their expectation (one today:
+`test_a_cash_receipt_with_two_fitting_lines_and_none_asked_opens_in_cash`).
+
+In `test_expenses_capture_flow.py`, `test_two_lines_that_fit_leave_the_cash_button_standing` becomes
+`test_two_lines_that_fit_make_the_cash_button_an_old_one`: the receipt is told GA-623 with a statement missing;
+the statements arrive with two fitting lines and the task is not run again; GA-623's cash button answers the
+stale screen and nothing opens. It must hold after step 5 too, so it does not read what the task says next.
 
 Cases (R-G62, R-G65):
 
@@ -212,83 +265,122 @@ Cases (R-G62, R-G65):
   to the person who tapped.
 - a row without `by_hand` holding that 130.00 line: no expense, GA-625 (unchanged).
 
-Test: `uv run pytest -q tests/integration/test_expenses_capture_open.py`
+Test: `uv run pytest -q tests/integration/test_expenses_capture_open.py
+tests/integration/test_expenses_capture_flow.py`
 
 ## Step 5: the minute task lists the lines that fit `[worker]`
 
-Files: `src/invoicebot/modules/expenses/capture_task.py`, `tests/integration/test_expenses_capture_task.py`.
+Files: `src/invoicebot/modules/expenses/capture_task.py`, `tests/integration/test_expenses_capture_task.py`,
+`tests/integration/test_expenses_capture_channels.py`, `tests/unit/test_text_style.py`.
 
 - `_decide_waiting` reads `capture_open.candidates_of` once. One candidate: as today (`_propose` builds its
   `_Proposal` from that pick). More than one: `_offer_lines`, then None. None: as today.
 - `_offer_lines(env, task, conn, row, person, found)`: the first `capture_pick.LIST_MAX` picks; `keys` their
   `reconcile.line_key`. When `row.told in capture_store.LISTS` and `set(row.offered) == set(keys)`, nothing.
-  Else `_say` GA-637 when the picks carry a tip, else GA-636, with `count=len(keys)`, saving `offered=keys`.
-  Buttons: `line_button` for each pick, then `screens.button("capnone", texts[PIECES["capture_none"]],
-row.invoice_id)`. `_WaitingValues` gets `count: int`.
-- `def line_button(task_texts, settings, account, row, line) -> Button` (public: the by-hand list uses it):
-  `screens.button("capline", cut(f"{shown_date(settings, day)} {names.money(amount, account.currency)}"),
+  Else `_say` GA-637 when the picks carry a tip, else GA-636, with `count=len(found)` (every line that fits, also
+  past the eight shown), saving `offered=keys`. Buttons: `line_button` for each pick, then
+  `screens.button("capnone", texts[PIECES["capture_none"]],
+f"{row.invoice_id}_{capture_pick.offer_mark(keys)}")`. `_WaitingValues` gets `count: int`.
+- `def line_button(settings, account, row, line) -> Button` (public: the by-hand list uses it):
+  `screens.button("capline", cut(f"{day:%d/%m} {names.money(amount, account.currency)}"),
 f"{row.invoice_id}_{reconcile.line_key(*capture_pick.key_of(line))}", description=...)`. The description is
-  `account_title(account)`, a colon and the bank's description with each run of white space as one space, cut to
-  `BUTTON_DESCRIPTION_MAX`: the description comes from a file the bank wrote.
+  `shown_date(settings, day)`, " · ", `account_title(account)`, a colon and the bank's description with each run
+  of white space as one space, cut to `BUTTON_DESCRIPTION_MAX`: the description comes from a file the bank wrote.
 - `NO_PAYMENT` replaces the private `_NO_PAYMENT` (the screens read it). GA-615 is sent with
   `screens.button("capmore", texts[PIECES["capture_pick"]], f"{row.invoice_id}_0")` before the cash buttons.
-  GA-623 and GA-627 keep the cash buttons only.
+  GA-623 and GA-627 keep the cash buttons only. `_BEFORE_NO_STATEMENT` is not changed: after GA-646, as after
+  GA-624, nothing is said while a statement is missing.
+
+In `test_text_style.py`, `_DATA_TITLES` gets the row title as the scan prints it, with its reason ("a bank
+line's day and amount; at most 20 up to USD 999,999.99"). In `test_expenses_capture_channels.py`, the cases that
+press GA-615's first button or spell out its titles press the cash button by its title and expect "Elegir el
+pago" first.
 
 Cases (R-G64, R-G61):
 
-- two free exact lines: GA-636 with `count` 2, two `capline` rows titled with day and amount, described with the
-  account and the bank's description, and `capnone`; the row is `waiting`, `told` GA-636, `offered` the two keys.
-  A second run says nothing.
+- two free exact lines of one day: GA-636 with `count` 2, two `capline` rows titled "29/10 S/ 112.80" (as built;
+  the channel numbers the second), described with the full date, the account and the bank's description, and
+  `capnone` with the mark of the two keys; the row is `waiting`, `told` GA-636, `offered` the two keys. A second
+  run says nothing.
+- titles: 1,115.80 and 11,115.80 in soles and 11,115.80 in dollars are whole in the title, each at most 20
+  characters.
 - no exact line and two with a tip on the receipt's date: GA-637.
 - a third exact line arrives: the list is said again with three rows. One of the two is linked by another row:
   the receipt is asked GA-612 about the one left.
 - both lines gone, statements in: GA-615 with `capmore` first, then the cash button.
-- ten exact lines: eight rows; `offered` holds eight keys.
+- ten exact lines: eight rows; `offered` holds eight keys; `count` is 10.
 - a bank description with a line break and 100 characters: one line, 72 characters at most.
-- told GA-646 (after "Ninguno de esos"), statements in, the refused lines still open: GA-615, not the list.
+- told GA-646 (after "Ninguno de esos"), statements in, the refused lines still open: GA-615, not the list. With
+  a statement missing: nothing is said; once it is in, GA-615.
 - every existing case passes; GA-615 now carries `capmore`.
 
-Test: `uv run pytest -q tests/integration/test_expenses_capture_task.py`
+Test: `uv run pytest -q tests/integration/test_expenses_capture_task.py
+tests/integration/test_expenses_capture_channels.py tests/unit/test_text_style.py`
 
-## Step 6: the tip of an expense that already exists `[worker]`
+## Step 6: the statement's own question leaves a listed line alone `[worker]`
+
+Files: `src/invoicebot/modules/expenses/capture_store.py`, `src/invoicebot/modules/expenses/unknown.py`,
+`tests/integration/test_expenses_capture_store.py`, `tests/integration/test_expenses_unknown.py`.
+
+- `capture_store.listed_lines(conn) -> frozenset[str]`: the `offered` keys (`CODE:YYYY-MM:NN`) of every `waiting`
+  row whose `told` is in `LISTS`.
+- `unknown.unheld` also drops the lines whose `reconcile.line_key` is in `listed_lines`; its docstring and
+  `ask_next`'s say so (R-G64). Its other callers (`screens_unknown`) hide those lines the same way, as they hide
+  a held one. `capture_store.held_lines` is not changed: another receipt may still be asked about a listed line.
+
+Cases (R-G64, R-G45):
+
+- `listed_lines`: a `waiting` row told GA-636 with two offered keys gives both; the same row told GA-615 (an old
+  `offered` left on it), and an `asked` row, give nothing.
+- three unknown lines, two of them on a standing list: `ask_next` asks about the third; with only the two, it
+  asks nothing.
+- the receipt is told GA-646 (or is `done`): the next `ask_next` asks about the first of the two.
+
+Test: `uv run pytest -q tests/integration/test_expenses_capture_store.py
+tests/integration/test_expenses_unknown.py`
+
+## Step 7: the tip of an expense that already exists `[worker]`
 
 Files: `src/invoicebot/modules/expenses/changes.py`, `src/invoicebot/modules/expenses/expenses.py`,
 `src/invoicebot/modules/expenses/capture_tip.py` (new), `tests/integration/test_expenses_capture_tip.py` (new).
 
 - `expenses.insert_tip(conn, expense_id, tip)`: the `INSERT INTO expenses_tips` that `expenses.insert` runs
   today, moved to one function both use.
+- `changes.paid_over(conn, expense) -> Decimal | None`, next to `paid`: None when the expense is cancelled, has a
+  tip, or has no invoice total or currency; else what `paid` gives for the invoice's currency less the total,
+  None unless above zero.
 - `changes.set_tip(conn, expense_id, tip, *, actor, now) -> Expense`: `_open` (locked; a cancelled one raises
-  `ExpenseMoved`); raises `ExpenseMoved` when the expense has a tip; `insert_tip`; the pending rows get the
-  new concept as `changes.file_invoice` does it (`_rewrite_pending_concepts` with `book.concept_of` of the
-  expense with its tip); `audit_change(..., "tip_set", expense.number, {"fields": {"tip": str(tip)}})`.
+  `ExpenseMoved`); raises `ExpenseMoved` unless `paid_over` of the locked expense equals `tip` (so also when it
+  has a tip, or a payment was saved meanwhile); `insert_tip`; the pending rows get the new concept as
+  `changes.file_invoice` does it (`_rewrite_pending_concepts` with the concept of the expense with its tip: the
+  same string `file_invoice` builds with `names.concept`); `audit_change(..., "tip_set", expense.number,
+{"fields": {"tip": str(tip)}})`. Rows already on the sheet are rewritten by the after-commit job (step 12).
 - `capture_tip.py`, docstring "The tip offered on an expense paid above its invoice (R-G66)":
-  - `async def over(conn, expense) -> Decimal | None`: None when the expense is cancelled, has a tip, or has no
-    invoice total or currency; else what `changes.paid` gives for the invoice's currency less the total, None
-    unless above zero.
-  - `async def offer(task, conn, expense_id, person) -> None`: when `over` gives an amount, `task.notify` GA-643
-    to `person` with `number`, `kind`, `doc`, `paid`, `total`, `over` as money and the button
-    `screens.button("captip", texts[PIECES["capture_is_tip"]], f"{expense_id}_{cents}")`, `cents` the amount
-    times 100 as an integer. Else nothing.
+  `async def offer(task, conn, expense_id, person) -> None`: when `changes.paid_over` gives an amount,
+  `task.notify` GA-643 to `person` with `number`, `kind`, `doc`, `paid`, `total`, `over` as money and the button
+  `screens.button("captip", texts[PIECES["capture_is_tip"]], f"{expense_id}_{cents}")`, `cents` the amount times
+  100 as an integer. Else nothing.
 
 Cases (R-G66, R-G59):
 
-- an expense with invoice 112.80 PEN and one payment of 115.80: `over` is 3.00. Paid 112.80, paid 100.00, no
-  invoice total, a tip already, cancelled, paid 115.80 in USD only: None.
+- an expense with invoice 112.80 PEN and one payment of 115.80: `paid_over` is 3.00. Paid 112.80, paid 100.00,
+  no invoice total, a tip already, cancelled, paid 115.80 in USD only: None.
 - `offer` on the first: one GA-643 with `over` "S/ 3.00" and a button `captip_<id>_300`. On the others: nothing.
 - `set_tip(…, 3.00)`: `expenses.get` reads the tip; `book.concept_of` ends ` [+3 DE PROPINA]`; a pending row's
-  concept is rewritten; one audit row. A second `set_tip` raises `ExpenseMoved`.
+  concept is rewritten; one audit row. A second `set_tip` raises `ExpenseMoved`; so does `set_tip(…, 2.00)` on a
+  fresh one, and `set_tip(…, 3.00)` after a second payment of 10.00.
 - after `set_tip`, `month_check`'s overpaid list no longer names the expense.
 
 Test: `uv run pytest -q tests/integration/test_expenses_capture_tip.py`
 
-## Step 7: the tip is offered after a by-hand opening and after "Sí, adjuntarla" `[worker]`
+## Step 8: the tip is offered after a by-hand opening and after "Sí, adjuntarla" `[worker]`
 
 Files: `src/invoicebot/modules/expenses/capture_open.py`, `src/invoicebot/modules/expenses/screens_captured.py`,
 `tests/integration/test_expenses_capture_open.py`, `tests/integration/test_expenses_capture_flow.py`.
 
 - `capture_open._told`: after GA-617 or GA-618 is sent, `await capture_tip.offer(task, conn, expense.id,
 _person(task, row))`, in the same transaction. An expense opened with its tip, or paid the total, gets nothing
-  (`over` is None).
+  (`paid_over` is None).
 - `screens_captured._attach_job`: after `capture_attach.attach` returned True, one transaction runs
   `capture_tip.offer(task, conn, awaited.expense_id, person)`.
 
@@ -304,15 +396,15 @@ Cases (R-G66):
 Test: `uv run pytest -q tests/integration/test_expenses_capture_open.py
 tests/integration/test_expenses_capture_flow.py`
 
-## Step 8: a picked line in the questions that follow `[inline: conversation design]`
+## Step 9: a picked line in the questions that follow `[inline: conversation design]`
 
 Files: `src/invoicebot/modules/expenses/screens_captured.py`, `tests/integration/test_expenses_capture_flow.py`.
 
 The category and name questions learn a third draft, next to the asked line's and the cash one: `{"invoice_id",
 "pick": <line key text>}`, with `"hand": True` for a line picked by hand.
 
-- Public names for what the new screens module uses: `go_on` (today `_go_on`), `wait` (`_wait`) and
-  `waits_for(ctx, row) -> bool`: the row is `waiting` with no line and `rights.allowed(ctx.areas, "change",
+- Public names for what the new screens module uses: `go_on` (today `_go_on`), `wait` (`_wait`),
+  `book_row_first` (`_book_row_first`), `ARG` (`_ARG`) and `waits_for(ctx, row) -> bool`: the row is `waiting` with no line and `rights.allowed(ctx.areas, "change",
 person=ctx.person, created_by=row.sender)`. `_cash_stands` is `waits_for` and the currency check.
 - `def pickable(env, row, unwritten, held, key, *, hand) -> bool`: the line of `key` is among
   `capture_open.candidates_of` (not `hand`) or `capture_open.hand_lines_of` (`hand`).
@@ -336,7 +428,7 @@ Cases (R-G64, R-G65), each starting from a draft the test opens itself with `go_
 
 Test: `uv run pytest -q tests/integration/test_expenses_capture_flow.py`
 
-## Step 9: a tap on the list, and "Ninguno de esos" `[inline: conversation design]`
+## Step 10: a tap on the list, and "Ninguno de esos" `[inline: conversation design]`
 
 Files: `src/invoicebot/modules/expenses/screens_captured_pick.py` (new),
 `src/invoicebot/modules/expenses/handler.py`, `tests/integration/test_expenses_capture_pick_flow.py` (new).
@@ -344,15 +436,15 @@ Files: `src/invoicebot/modules/expenses/screens_captured_pick.py` (new),
 New module, docstring "A captured receipt's payment picked from a list: the lines that fit, or any open line
 (R-G64, R-G65)". `handler.py` imports it next to `screens_captured`, with the same comment.
 
-- Screen `capline`, arg `<invoice id>_<CODE:YYYY-MM:NN>` (the bounded pattern `_ARG` of `screens_captured`, made
-  public). With the row locked it stands when `waits_for` holds and either `row.told in capture_store.LISTS` with
+- Screen `capline`, arg `<invoice id>_<CODE:YYYY-MM:NN>` (the bounded pattern `screens_captured.ARG`). With the
+  row locked it stands when `waits_for` holds and either `row.told in capture_store.LISTS` with
   the key in `row.offered`, or `row.told == capture_task.NO_PAYMENT`. Else the stale screen.
   - The line is `pickable` as a candidate: `go_on` with the draft `{**new_draft(flow), "invoice_id", "pick"}`.
   - Told a list and the line no longer a candidate: `wait(ctx, row, GA-625)`.
-  - Told GA-615 and the line is `pickable` by hand only: step 10's confirmation. Neither: the stale screen.
-- Screen `capnone`, arg `<invoice id>` (bounded): stands when `waits_for` holds and `row.told in
-capture_store.LISTS`. It adds every key of `row.offered` to `row.refused` and answers `wait(ctx, <row>,
-"GA-646")`.
+  - Told GA-615 and the line is `pickable` by hand only: step 11's confirmation. Neither: the stale screen.
+- Screen `capnone`, arg `<invoice id>_<mark>` (bounded: 18 digits and 8 hex digits): stands when `waits_for`
+  holds, `row.told in capture_store.LISTS` and the mark is `capture_pick.offer_mark(row.offered)`. It adds every
+  key of `row.offered` to `row.refused` and answers `wait(ctx, <row>, "GA-646")`.
 
 The test file has its own small harness built from `tests/integration/test_expenses_capture_flow.py`'s
 `_Company` (import it; do not copy it).
@@ -368,25 +460,31 @@ Cases (R-G64):
   or `done`, a `gastos` holder who is neither the sender nor an admin: the stale screen.
 - "Ninguno de esos": both keys are in `refused`; the answer is GA-646; with the statements in, the next run says
   GA-615; neither line is proposed again.
+- the list is said again with a third line; "Ninguno de esos" of the first message: the stale screen, nothing
+  refused. The second message's refuses the three.
 - an old cash button (GA-623's) while the list stands: the stale screen.
 
 Test: `uv run pytest -q tests/integration/test_expenses_capture_pick_flow.py`
 
-## Step 10: "Elegir el pago" `[inline: conversation design]`
+## Step 11: "Elegir el pago" `[inline: conversation design]`
 
 Files: `src/invoicebot/modules/expenses/screens_captured_pick.py`,
 `tests/integration/test_expenses_capture_pick_flow.py`.
 
 - Screen `capmore`, arg `<invoice id>_<start>` (bounded: 18 and 4 digits). Stands when `waits_for` holds and
-  `row.told == capture_task.NO_PAYMENT`. `capture_open.hand_lines_of`, eight from `start`: GA-640 with
-  `capture_task.line_button` rows, `first` and `last` the receipt's date less and plus `HAND_DAYS`
-  (`shown_date`), and the turns `page_turns` builds from plain `capmore` buttons titled `PIECES["more"]` and
-  `PIECES["back"]`. No line at all: GA-641. Nothing is saved: `told` stays GA-615.
-- `capline` on a line that is `pickable` by hand only: GA-642 with the line's `amount`, `paid` and `account`
-  (`account_title`), and the buttons `screens.button("caphand", texts[PIECES["register"]], <same arg>)` and
-  `screens.button("capmore", texts[PIECES["back"]], f"{invoice_id}_0")`.
+  `row.told == capture_task.NO_PAYMENT`. First `screens_captured.book_row_first`: when the book now has a row
+  that could be the payment, GA-627 is the answer, as for the cash button. Else `capture_open.hand_lines_of`,
+  eight from `start` (a `start` past the end shows the first page): GA-640 with `capture_task.line_button` rows,
+  `first` and `last` the receipt's date less and plus `HAND_DAYS` (`shown_date`), and the turns `page_turns`
+  builds from plain `capmore` buttons titled `PIECES["more"]` (the next `start`) and `PIECES["back"]` (`start`
+  0, as the purchases list does). No line at all: GA-641. Nothing is saved: `told` stays GA-615.
+- `capline` on a line that is `pickable` by hand only: GA-642 with the line's `amount` (in the account's
+  currency), `paid` and `account` (`account_title`), and the buttons `screens.button("caphand",
+texts[PIECES["register"]], <same arg>)` and `screens.button("capmore", texts[PIECES["back"]],
+f"{invoice_id}_0")`.
 - Screen `caphand`, same arg: stands when `waits_for` holds, `row.told == capture_task.NO_PAYMENT` and the line
-  is `pickable` by hand. `go_on` with the draft `{..., "pick": key, "hand": True}`. Else the stale screen.
+  is `pickable` by hand. `book_row_first` as on `capmore`; else `go_on` with the draft `{..., "pick": key,
+"hand": True}`. Not standing: the stale screen.
 
 Cases (R-G65):
 
@@ -397,26 +495,31 @@ Cases (R-G65):
 - a tap on 130.00, "Registrar": the expense is paid 130.00; GA-617, then GA-643 naming 17.20.
 - a tap on 80.00, "Registrar": the expense is paid 80.00 and shows what is left to pay; no GA-643.
 - "Volver" on GA-642 shows the list again.
-- ten open lines: eight rows and "Más"; the second page has two and "Volver".
+- ten open lines: eight rows and "Más"; the second page has two and "Volver", which shows the first page; a
+  `capmore` with start 50 shows the first page.
 - no open line: GA-641.
-- a line the receipt refused, a line another receipt holds, a line 40 days away: not listed, and a `capline` or
-  `caphand` with its key is the stale screen.
+- a line the receipt refused, a line another receipt holds, a line whose unknown-line question is open, a line
+  40 days away: not listed, and a `capline` or `caphand` with its key is the stale screen.
+- a book row of the receipt's total typed since GA-615: "Elegir el pago" answers GA-627 with the cash button,
+  `told` is GA-627; the same on "Registrar" of a GA-642 shown before the row was typed.
+- a receipt of unknown currency and a dollar line of another amount: GA-642 names "USD" and the dollar account;
+  "Registrar" opens the expense in dollars.
 - told GA-623 or GA-627, or the row not `waiting`: `capmore` is the stale screen.
 - the picked line is linked by another row before "Registrar": the stale screen; after it, during the category:
   GA-625.
 
 Test: `uv run pytest -q tests/integration/test_expenses_capture_pick_flow.py`
 
-## Step 11: "Es propina" `[inline: conversation design]`
+## Step 12: "Es propina" `[inline: conversation design]`
 
 Files: `src/invoicebot/modules/expenses/screens_captured_tip.py` (new),
 `src/invoicebot/modules/expenses/handler.py`, `tests/integration/test_expenses_capture_tip.py`.
 
 Screen `captip`, arg `<expense id>_<cents>` (bounded: 18 and 12 digits). It stands when `door.changeable(ctx.conn,
-ctx.areas, ctx.person, expense_id)` gives the expense and `capture_tip.over` equals the button's amount. Then
-`changes.set_tip(..., actor=ctx.person, now=ctx.now)`, `ctx.after_commit(after.after_message(env, expense.id,
-person=ctx.person, rewrite=True))` and the answer GA-645 with `number` and `tip` as money. `ExpenseMoved` and
-anything else: the stale screen. `handler.py` imports the module as it does `screens_captured`.
+ctx.areas, ctx.person, expense_id)` gives the expense. Then `changes.set_tip(...)` with the button's amount,
+`actor=ctx.person, now=ctx.now`: it compares the amount with what is paid over once the expense is locked. Then
+`ctx.after_commit(after.after_message(env, expense.id, person=ctx.person, rewrite=True))` and the answer GA-645
+with `number` and `tip` as money. `ExpenseMoved`, a missing expense and an amount of 0: the stale screen. `handler.py` imports the module as it does `screens_captured`.
 
 Cases (R-G66, R-G59):
 
@@ -429,7 +532,7 @@ Cases (R-G66, R-G59):
 
 Test: `uv run pytest -q tests/integration/test_expenses_capture_tip.py`
 
-## Step 12: the worked examples, end to end `[inline: the end-to-end cases]`
+## Step 13: the worked examples, end to end `[inline: the end-to-end cases]`
 
 Files: `tests/integration/test_expenses_capture_pick_flow.py`,
 `tests/integration/test_expenses_capture_channels.py`.
@@ -437,31 +540,33 @@ Files: `tests/integration/test_expenses_capture_pick_flow.py`,
 Cases (the roadmap's "Done when" for phase 4):
 
 - **Two equal payments on one day.** A factura of a known vendor arrives; the statement has two lines of its
-  total on its date. The task says GA-636 with two rows. One tap ends with: the expense in the payment's month,
-  that line linked, the other still open and still asked by the unknown-line question, the PDF in the folder,
-  GA-617.
+  total on its date. The task says GA-636 with two rows; a sync run meanwhile asks about neither line. One tap
+  ends with: the expense in the payment's month, that line linked, the other still open and asked by the
+  unknown-line question on the next sync, the PDF in the folder, GA-617.
 - **Two receipts, two equal payments.** Two facturas of the same total and day; both get GA-636. A tap on the
   first row for the first receipt; the next run opens or asks the second receipt with the line left; a tap on the
   first row of the second receipt's old list is the stale screen or GA-625, and nothing is linked twice.
 - **Another day.** GA-615, "Elegir el pago", a line of the total 20 days later, "Registrar": the expense, GA-617.
 - **A bigger tip.** GA-615, "Elegir el pago", a line 20% above the total on the receipt's date, "Registrar",
   then "Es propina": the book row ends with the tip and the expense is not paid over.
-- **Channels.** GA-636 with eight rows and "Ninguno de esos", GA-640 with eight rows and "Más", GA-615 with
-  "Elegir el pago" and two cash buttons, and GA-643 are sent on Telegram and on WhatsApp with every title, id
-  and description within the channel's limits.
+- **Channels.** GA-636 with eight rows and "Ninguno de esos", GA-640's middle page with eight rows, "Más" and
+  "Volver" (ten rows, WhatsApp's most), GA-615 with "Elegir el pago" and two cash buttons (three, WhatsApp's most
+  for plain buttons), and GA-643 are sent on Telegram and on WhatsApp with every title, id and description
+  within the channel's limits; two equal rows arrive numbered.
 
 Test: `uv run pytest -q tests/integration/test_expenses_capture_pick_flow.py
 tests/integration/test_expenses_capture_channels.py`
 
-## Step 13: the platform map and the roadmaps `[inline: doc wording]`
+## Step 14: the platform map and the roadmaps `[inline: doc wording]`
 
 Files: `docs/platform-map.md`, `docs/plan-erp-capture-gastos.md`, `docs/plan-erp.md`.
 
 The map's captured-receipts flow gains the list (R-G64), "Elegir el pago" (R-G65) and the tip afterwards
 (R-G66), and names `screens_captured_pick.py`, `screens_captured_tip.py` and `capture_tip.py`. The roadmap marks
-phase 4 built, records the eight questions under "Questions the owner answered" as "the owner asked for the
-recommended answer", and carries to phase 5 what is left: the `/gastos` race of phase 2, and the tip button for
-an invoice filed by the daily search or by hand.
+phase 4 built, records the ten questions under "Questions the owner answered" as "the owner asked for the
+recommended answer", and carries to phase 5 what is left: the `/gastos` race of phase 2; the tip button for an
+invoice filed by the daily search or by hand; a payment the bank question is asking about, which "Elegir el
+pago" does not list; "Elegir el pago" on GA-627; and a list whose sender lost `gastos`.
 
 Test: `npx prettier --check docs/platform-map.md docs/plan-erp-capture-gastos.md docs/plan-erp.md`
 
