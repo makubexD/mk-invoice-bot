@@ -199,6 +199,7 @@ plain words. Task failure lines hold only the error class and place (`where`). A
 - **A daily job stopped without failing.** The self-check sends BR-O09 when a daily key's last run is over 26 hours
   old, or when it has not run once in 26 hours, both only after the app has been up 26 hours, once per self-alert window for each task. If the self-check
   itself keeps failing, `/health` says so (above).
+- **A restore's learned links load.** `podman exec ... invoicebot learned-links-load` (deploy README) runs outside the app's main process, so `podman logs` does not hold its line. It writes the counts to the terminal and one `learned links load: loaded=.. already=.. vetoed=.. differs=.. invalid=..` JSON line on stderr (a warning when a file is invalid, a row differs or the folder is empty; no issuer or file name). A learned link's issue that never reached the ops repo is a dead `github` outbox row (`is dead` below, BR-O01); a failed workflow run shows in that repo's Actions tab.
 - **The padrón is old.** BR-O10 when the RUC file was last loaded over 9 days ago (never loaded: no alert).
 
 - **Some failures raise no alert; they are log only.** Grep for the words in quotes:
@@ -211,7 +212,6 @@ plain words. Task failure lines hold only the error class and place (`where`). A
     Gmail on purpose; it is not an error, and the person who pressed send is told in chat.
   - `inbox: N held mail(s) cleared`: a filing from the Correo screen was cut off (a restart). The list shows its mail
     again after ten minutes; the inbox task (every ten minutes) clears the leftover `linking` state after half an hour.
-  - `learned links load:` (the `learned-links-load` command after a restore, D255): one line of counts, a warning when a file is invalid or a row differs from its file, or the folder holds no file. It names no issuer; the terminal report does. A learned link's issue that never reached the ops repo is a dead `github` outbox row (`is dead` above, BR-O01); a failed run of the ops repo's workflow shows in that repo's Actions tab.
   - (also) `mail history is gone`, `serving /health only` and the fail-closed channel or SUNAT secret errors at start: the first is
     a mail search since the last check, the others mean no background task runs while `/health` still answers 200 (check the journal after a restart that changed config or secrets).
   - `exports mail ...: N of M offers kept, unverified`: an unverified forwarder's mail raised more offers than the
