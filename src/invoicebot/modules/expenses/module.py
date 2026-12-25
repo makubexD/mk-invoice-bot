@@ -27,6 +27,7 @@ from invoicebot.kernel.registry import (
 )
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.expenses import (
+    capture_task,
     daily,
     handler,
     live,
@@ -82,6 +83,11 @@ async def _month_retry(seams: screens.Seams, erp: ErpConfig, held: asyncio.Event
     checked = await month_message.run(env, erp, task, held) if outcome.read else True
     if not (outcome.complete and checked):
         raise TaskDegraded("the expenses monthly retry left work undone")
+
+
+async def _capture(seams: screens.Seams, task: TaskContext) -> None:
+    """Open the company's receipts that capture delivered, or ask about them (R-G57)."""
+    await capture_task.run(seams.env(task.timezone), task)
 
 
 def build(
@@ -149,6 +155,7 @@ def build(
         periodic=(
             PeriodicTask("sync", every, partial(_sync, seams, erp)),
             PeriodicTask("month_check", timedelta(minutes=10), partial(_month_retry, seams, erp, held)),
+            PeriodicTask("capture", timedelta(minutes=1), partial(_capture, seams)),
         ),
         settings=settings,
         summary=daily.MissingSummary(),
