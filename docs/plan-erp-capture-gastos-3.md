@@ -534,6 +534,15 @@ round, decision E-D854; each fix is on the side of one question more.
   reviewer's Low 2; the minute task says the waiting text again or asks about the line).
 - Tests added for each fix, and for the job's "that expense already holds the number" branch, which had none.
 
+The re-review of that round (Opus, medium) confirmed five fixes and found the cash one partly done: 2 Medium, both
+fixed in `capture_open.py`.
+
+- A line the receipt refused ("No es ese pago") no longer counts as "a line that fits it in a question": while the
+  statement's own question or another receipt asked about it, GA-615 was held back and its cash button answered as
+  an old one, on the button's main path. The minute task follows the same rule.
+- A cash opening that falls back to waiting forgets the text last told, in every case (before, only for a book row
+  typed since): with GA-615 kept, nothing more was said and the person took the expense for registered.
+
 Left, for the owner or a later phase:
 
 - A currency given by the cash tap stays on the receipt when its opening falls back to waiting, and then counts

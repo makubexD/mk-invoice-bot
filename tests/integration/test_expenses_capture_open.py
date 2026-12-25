@@ -641,8 +641,9 @@ async def test_a_cash_receipt_without_a_copy_of_the_pdf_says_the_invoice_is_miss
 async def test_a_cash_receipt_missing_a_part_goes_back_to_waiting_unsaid(
     world: _World, missing: dict[str, Any]
 ) -> None:
-    """R-G62: without the vendor, the category or the currency nothing opens and nothing is said."""
-    await _ready(world, tapped=True, **CASH, **missing)
+    """R-G62: without the vendor, the category or the currency nothing opens and nothing is said; the
+    told text is cleared, so the minute task says the waiting one again."""
+    await _ready(world, tapped=True, told="GA-615", **CASH, **missing)
 
     sent = await world.open()
 
@@ -690,8 +691,9 @@ async def test_drive_down_after_a_cash_opening_is_finished_by_the_next_call(worl
 
 
 async def test_a_cash_receipt_that_a_bank_line_could_pay_waits_again(world: _World) -> None:
-    """R-G62: a free line fits it at the opening: nothing is created, it waits again, unsaid."""
-    await _ready(world, tapped=True, cash=True, line=None)
+    """R-G62: a free line fits it at the opening: nothing is created, it waits again, unsaid, with its
+    told text cleared."""
+    await _ready(world, tapped=True, told="GA-615", cash=True, line=None)
 
     sent = await world.open()
 
@@ -721,18 +723,48 @@ async def test_a_cash_receipt_with_two_fitting_lines_and_none_asked_opens_in_cas
 
 
 async def test_a_cash_receipt_whose_line_is_in_another_receipts_question_waits_again(world: _World) -> None:
-    """R-G62: the only line that fits is asked about another receipt: nothing opens, it waits, unsaid."""
-    await _ready(world, cash=True, line=None)
-    other = replace(await world.receipt(), invoice_id=INVOICE_ID + 1, doc="FF02-2831", cash=False)
-    async with world.pool.connection() as conn:
-        await capture_store.save(conn, replace(other, state="asked", line=LINE_KEY))
+    """R-G62: the only line that fits is asked about another receipt: nothing opens, it waits, unsaid.
+
+    Its GA-615 is forgotten: should the other receipt take the line, the minute task says it again.
+    """
+    await _ready(world, told="GA-615", cash=True, line=None)
+    await _asked_of_another_receipt(world)
 
     sent = await world.open()
 
     assert sent == []
     assert await world.expenses() == []
     receipt = await world.receipt()
-    assert (receipt.state, receipt.cash) == ("waiting", False)
+    assert (receipt.state, receipt.cash, receipt.told) == ("waiting", False, None)
+
+
+async def _asked_of_another_receipt(world: _World) -> None:
+    other = replace(await world.receipt(), invoice_id=INVOICE_ID + 1, doc="FF02-2831", cash=False)
+    async with world.pool.connection() as conn:
+        await capture_store.save(conn, replace(other, state="asked", line=LINE_KEY, told=None, refused=()))
+
+
+async def _asked_by_the_statement(world: _World) -> None:
+    async with world.pool.connection() as conn:
+        await bank_api.mark_asked(conn, LINE_KEY)
+
+
+@pytest.mark.parametrize(
+    "busy", [_asked_of_another_receipt, _asked_by_the_statement], ids=["held", "unknown-line"]
+)
+async def test_a_cash_receipt_whose_refused_line_is_in_another_question_opens_in_cash(
+    world: _World, busy: Any
+) -> None:
+    """R-G62, R-G58: the line it refused is asked about elsewhere; it was never its payment: cash opens."""
+    await _ready(world, **CASH)
+    await busy(world)
+
+    sent = await world.open()
+
+    assert _rules(sent) == ["GA-617"]
+    [payment] = await world.payments()
+    assert payment.account_code == CASH_CODE
+    assert await world.linked_row() is None
 
 
 async def test_a_cash_receipt_with_a_book_row_not_named_yet_waits_to_be_told(world: _World) -> None:

@@ -870,6 +870,21 @@ async def test_a_line_in_another_question_brings_no_message(world: _World, busy:
     assert (sent, row.state, row.told) == ([], "waiting", None)
 
 
+@pytest.mark.parametrize("busy", [_held_by_a_question, _under_question], ids=["held", "unknown-line"])
+async def test_a_refused_line_in_another_question_does_not_hold_the_message_back(
+    world: _World, busy: Any
+) -> None:
+    """R-G61, R-G58: the receipt refused that line, so it can never be its payment: GA-615 is told."""
+    await world.statement([_line()])
+    await busy(world)
+    invoice_id = await world.receipt(refused=(ARG,))
+
+    sent = await world.run()
+
+    assert _rules(sent) == ["GA-615"]
+    assert (await world.row(invoice_id)).told == "GA-615"
+
+
 async def _nothing_filed(world: _World) -> None:
     return None
 

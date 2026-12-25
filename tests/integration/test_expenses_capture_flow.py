@@ -780,6 +780,32 @@ async def test_two_lines_that_fit_leave_the_cash_button_standing(db_pool: Pool, 
     assert (await company.captured(invoice_id)).state == "done"
 
 
+async def test_a_refused_line_asked_about_elsewhere_leaves_the_cash_button_standing(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G62, R-G58: the receipt refused its one line, now under the statement's own question: GA-615
+    is told all the same and its tap opens in cash."""
+    company = _Company(db_pool, tmp_path)
+    await company.vendor()
+    invoice_id, _ = await _waiting(company, statements=False, currency="PEN")
+    # As "No es ese pago" leaves it: the line is free again and the receipt never gets it back.
+    await company.change(invoice_id, refused=("BA-PEN:2026-10:1",))
+    await company.statement(10, Line(ISSUED, "COMPRA POS RESTAURANTE", "out", TOTAL))
+    await company.statement(11)
+    async with company.pool.connection() as conn:
+        await bank_api.mark_asked(conn, LINE_KEY)
+
+    told = await company.task("capture")
+    opened = await company.chat.press(_button(told, "Fue en efectivo"))
+
+    assert _rules(told) == ["GA-615"]
+    assert set(_rules(opened)) == {"GA-617"}
+    [_, expense] = await company.expenses()
+    [payment] = await company.payments(expense)
+    assert (payment.account_code, payment.amount) == (CASH_CODE, TOTAL)
+    assert (await company.captured(invoice_id)).state == "done"
+
+
 async def test_a_tap_on_the_no_payment_notice_names_a_book_row_typed_since(
     db_pool: Pool, tmp_path: Path
 ) -> None:

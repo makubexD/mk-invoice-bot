@@ -148,10 +148,14 @@ def payment_in_question(
     unwritten: Sequence[bank_api.OpenLine],
     held: Collection[bank_api.LineKey],
 ) -> bool:
-    """Say whether a line that pays ``row`` is held by another receipt or under an unknown-line question."""
+    """Say whether a line that pays ``row`` is held by another receipt or under an unknown-line question.
+
+    A line the receipt refused does not count: it is never proposed for it again, whoever answers.
+    """
     wanted = wanted_of(env, row)
     return any(
         capture_pick.fits(line, wanted, env.settings.tip_limit_percent) is not None
+        and reconcile.line_key(*capture_pick.key_of(line)) not in row.refused
         and (capture_pick.key_of(line) in held or capture_pick.under_question(line))
         for line in unwritten
     )
@@ -192,7 +196,7 @@ async def _open(env: ExpensesEnv, task: TaskContext, invoice_id: int) -> None:
             await _create(env, task, conn, row, payment)
         elif _in_cash(row):
             # Nothing was taken from the person: the receipt looks for its payment again, unsaid.
-            await capture_store.save(conn, replace(row, state="waiting", tapped=False))
+            await capture_store.save(conn, _waiting_untold(row))
         else:
             await _back_to_waiting(task, conn, row, _TAKEN)
 
@@ -227,16 +231,24 @@ async def _cash_waits(env: ExpensesEnv, conn: Conn, row: Captured) -> Captured |
     """
     if not _in_cash(row):
         return None
-    waiting = replace(row, state="waiting", tapped=False)
     if await line_could_pay(env, conn, row):
-        return waiting
+        return _waiting_untold(row)
     if row.told == capture_store.IN_BOOK:
         return None
     ceiling = capture_pick.ceiling(row.total, env.settings.tip_limit_percent)
     if await capture_store.book_payment(conn, row.currency, row.total, ceiling, row.issued_on) is None:
         return None
-    # The told text is cleared so the minute task says the waiting one again, now naming the book row.
-    return replace(waiting, told=None)
+    return _waiting_untold(row)
+
+
+def _waiting_untold(row: Captured) -> Captured:
+    """Return ``row`` waiting again after a cash opening that could not be made (R-G62).
+
+    Its told text is cleared: the opening says nothing, so the minute task must say the waiting text
+    again (now naming a book row typed since) unless it asks about a line first. With the old text kept
+    the person would hear nothing more and take the expense for registered.
+    """
+    return replace(row, state="waiting", tapped=False, told=None)
 
 
 async def _payment(env: ExpensesEnv, conn: Conn, row: Captured) -> _Payment | None:
