@@ -80,8 +80,8 @@ NO_STATEMENT = (
     "Si la pagaste en efectivo, toca el botón."
 )
 NO_PAYMENT = (
-    f"{ARRIVED}No encuentro en el banco un pago único que coincida. "
-    "Si aparece, la registro. Si la pagaste en efectivo, toca el botón."
+    f"{ARRIVED}No encuentro en el banco un pago que coincida. Si aparece, la registro. "
+    "Si se pagó con otro monto o en otro día, elige el pago. Si fue en efectivo, toca el botón."
 )
 #: The first row of the book's tab that holds a movement, and one further down.
 SHEET_ROW = 7

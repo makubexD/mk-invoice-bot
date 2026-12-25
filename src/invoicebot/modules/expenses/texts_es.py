@@ -199,8 +199,8 @@ EXPENSES = Catalog(
         "GA-614": '¿Con qué nombre corto guardo a {issuer}? Escríbelo, o toca el botón para usar "{name}".',
         "GA-615": (
             "Llegó la {kind} {doc} de {issuer}: {total}, del {date}. "
-            "No encuentro en el banco un pago único que coincida. "
-            "Si aparece, la registro. Si la pagaste en efectivo, toca el botón."
+            "No encuentro en el banco un pago que coincida. Si aparece, la registro. "
+            "Si se pagó con otro monto o en otro día, elige el pago. Si fue en efectivo, toca el botón."
         ),
         "GA-616": (
             "Llegó la {kind} {doc} de {issuer}: {total}. Si es del gasto {number}, adjúntala ahí. "
@@ -252,6 +252,40 @@ EXPENSES = Catalog(
         "GA-635": (
             "No adjunté la {kind} {doc} al gasto {number}. "
             "Si ese gasto todavía espera su comprobante, vuelve a tocar el botón en un rato."
+        ),
+        # R-G64: several payments that fit. R-G65: a payment picked by hand. R-G66: the tip afterwards.
+        "GA-636": (
+            "Llegó la {kind} {doc} de {issuer}: {total}, del {date}. "
+            "En el banco hay {count} pagos que coinciden. Toca el que la pagó."
+        ),
+        "GA-637": (
+            "Llegó la {kind} {doc} de {issuer}: {total}, del {date}. "
+            "En el banco hay {count} pagos de ese día por un poco más. "
+            "Toca el que la pagó: la diferencia queda como propina."
+        ),
+        "GA-638": "Ninguno de esos",
+        "GA-639": "Elegir el pago",
+        "GA-640": (
+            "Pagos del banco sin registrar entre el {first} y el {last}. "
+            "Toca el que pagó la {kind} {doc} ({total})."
+        ),
+        "GA-641": (
+            "En los estados de cuenta que tengo no hay pagos sin registrar entre el {first} y el {last}."
+        ),
+        "GA-642": (
+            "La {kind} {doc} es de {total}, del {date}. "
+            "El pago que elegiste es de {amount}, del {paid}, en {account}. "
+            "No coinciden. ¿La registro con ese pago?"
+        ),
+        "GA-643": (
+            "El gasto {number} tiene pagado {paid} y su {kind} {doc} es de {total}. "
+            "Si los {over} de más son propina, toca el botón."
+        ),
+        "GA-644": "Es propina",
+        "GA-645": "Listo: el gasto {number} queda con {tip} de propina.",
+        "GA-646": (
+            "Entendido: ninguno de esos pagos es de la {kind} {doc}. "
+            "Si aparece otro que coincida, te pregunto."
         ),
         "GA-128": "Está bien",
         "GA-129": "Corregir",
@@ -308,6 +342,7 @@ EXPENSES = Catalog(
         "GA-608": LABEL,
         **dict.fromkeys(("GA-620", "GA-621", "GA-622"), LABEL),
         **dict.fromkeys(("GA-628", "GA-629", "GA-630", "GA-632", "GA-633"), LABEL),
+        **dict.fromkeys(("GA-638", "GA-639", "GA-644"), LABEL),
         "GA-588": LABEL,
         "GA-590": LABEL,
         "GA-591": LABEL,
@@ -422,9 +457,13 @@ EXPENSES = Catalog(
         "book_url": ("el enlace al libro de bancos", "https://docs.example/libro"),
         "GA-614.name": ("el nombre corto que propongo", "Restaurante Ejemplo"),
         **dict.fromkeys(
-            ("GA-612.paid", "GA-613.paid", "GA-617.paid", "GA-618.paid", "GA-627.paid"),
+            ("GA-612.paid", "GA-613.paid", "GA-617.paid", "GA-618.paid", "GA-627.paid", "GA-642.paid"),
             ("el día del pago", "29/10"),
         ),
+        **dict.fromkeys(("GA-636.count", "GA-637.count"), ("cuántos pagos coinciden", "2")),
+        "first": ("el primer día en que busqué", "28/09"),
+        "last": ("el último día en que busqué", "29/11"),
+        "over": ("lo pagado de más", "S/ 3.00"),
     },
 )
 
@@ -541,4 +580,8 @@ PIECES = {
     "capture_cash_usd": "GA-630",
     "capture_attach": "GA-632",
     "capture_other": "GA-633",
+    # R-G64 to R-G66: none of the listed payments, a payment picked by hand, the tip afterwards.
+    "capture_none": "GA-638",
+    "capture_pick": "GA-639",
+    "capture_is_tip": "GA-644",
 }
