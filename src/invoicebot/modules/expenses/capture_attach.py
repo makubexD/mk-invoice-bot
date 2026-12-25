@@ -31,8 +31,10 @@ async def attach(
 
     With ``person`` it is their choice and is filed in their name. Without one it is the bot's own and is
     filed only when nothing is in doubt (``invoices.certain``). False, with nothing written, when the
-    receipt no longer waits, no currency is known for it, Gastos has no copy of its PDF, or the filing
-    refuses. The filing takes ``env.lock``: the caller must not hold it.
+    receipt no longer waits, a person said it is not that expense's, no currency is known for it, Gastos
+    has no copy of its PDF, or the filing refuses. The first two are read again inside the filing's
+    transaction, so an answer given while it waited for the lock stops it. The filing takes ``env.lock``:
+    the caller must not hold it.
 
     Raises:
         StorageUnavailable: Drive could not save the PDF; nothing is recorded and the receipt still waits.
@@ -47,7 +49,13 @@ async def attach(
     if data is None:
         return False
     candidate = Candidate(row.doc, row.kind, row.total, currency, data)
-    only_if = invoices.certain if person is None else None
+
+    async def only_if(conn: invoices.Conn, expense_id: int, candidate: Candidate) -> bool:
+        held = await capture_store.get(conn, invoice_id, lock=True)
+        if held is None or held.state != "waiting" or expense_id in held.refused_expenses:
+            return False
+        return person is not None or await invoices.certain(conn, expense_id, candidate)
+
     if not await invoices.file_candidate(env, task, expense_id, candidate, only_if=only_if, person=person):
         return False
     async with task.transaction() as conn:

@@ -42,6 +42,8 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 Pool = AsyncConnectionPool[AsyncConnection[Any]]
 
 NOW = datetime(2026, 12, 2, 15, 0, tzinfo=UTC)
+#: When the expense that waits was opened: R-G20's days before it take in the receipts' dates.
+OPENED_AT = datetime(2026, 9, 30, 15, 0, tzinfo=UTC)
 OWNER = CFG.owner.profile
 SENDER = "capture-task-test"
 BANK_PEN = {"code": "BA-PEN", "name": "Banco A", "currency": "PEN", "sheet_code": "BA"}
@@ -695,7 +697,7 @@ async def _awaiting_expense(
                 await category_id(conn, "Combustible"),
                 f"{nn:02d}_Espera",
                 created_by,
-                NOW,
+                OPENED_AT,
             ),
         )
         found = await cur.fetchone()
@@ -1175,3 +1177,37 @@ async def test_a_slow_decide_phase_is_logged_with_its_count(
 
     slow = [record.getMessage() for record in caplog.records if "held the lock" in record.getMessage()]
     assert (len(slow), all("deciding 2 " in message for message in slow)) == (int(warned), True)
+
+
+@pytest.mark.parametrize("state", ["done", "opened"])
+async def test_an_expense_another_receipt_opened_is_asked_about_not_filed_on(
+    world: _World, state: str
+) -> None:
+    """R-G63: another receipt opened that expense and its PDF is not on it yet: GA-631, nothing filed."""
+    expense_id = await _awaiting_expense(world, paid=TOTAL)
+    await world.receipt(OTHER_DOC, state=state, expense_id=expense_id)
+    invoice_id = await _receipt_with_copy(world)
+
+    sent = await world.run()
+
+    assert [message.rule_id for message in sent if message.rule_id in {"GA-019", "GA-631"}] == ["GA-631"]
+    assert await _invoice_of(world, expense_id) == ("missing", None)
+    row = await world.row(invoice_id)
+    assert (row.state, row.told) == ("waiting", "GA-631")
+
+
+@pytest.mark.parametrize(
+    ("issued", "said"),
+    [(date(2026, 9, 14), "GA-631"), (date(2026, 9, 15), "GA-019")],
+    ids=["before-the-window", "first-day-of-it"],
+)
+async def test_a_receipt_is_filed_alone_only_from_the_days_the_daily_search_reads(
+    world: _World, issued: date, said: str
+) -> None:
+    """R-G63, R-G20: the expense opened on 30/09 takes a receipt alone from 15 days before, not earlier."""
+    await _awaiting_expense(world, paid=TOTAL)
+    await _receipt_with_copy(world, issued_on=issued)
+
+    sent = await world.run()
+
+    assert _rules(sent) == [said]

@@ -50,8 +50,6 @@ _NOT_THIS: Final = "GA-624"
 _TAKEN: Final = "GA-625"
 _ALREADY: Final = "GA-626"
 _NO_RUC: Final = "GA-619"
-_NO_STATEMENT: Final = "GA-623"
-_IN_BOOK: Final = "GA-627"
 _NOT_THAT_EXPENSE: Final = "GA-634"
 _NOT_ATTACHED: Final = "GA-635"
 #: ``<invoice id>_<CODE:YYYY-MM:NN>``; the id is bounded because a button's id comes from the channel.
@@ -112,8 +110,9 @@ async def _paid_in_cash(ctx: ModuleContext, seams: Seams, msg: InboundMessage, a
     """ "Fue en efectivo": ask what the expense still lacks, else open it with a cash payment (R-G62).
 
     The button holds nothing, so the tap is read against the row as it is now: still waiting, last told
-    one of the texts that carry the button. A tap on GA-623 is answered with GA-627 first while the book
-    has a row that could be the payment.
+    one of the texts that carry the button. It is an old one while a bank line could pay the receipt. A
+    tap on any of those texts but GA-627 is answered with GA-627 first while the book has a row that
+    could be the payment.
     """
     found = _CASH_ARG.fullmatch(arg)
     row = await capture_store.get(ctx.conn, int(found[1]), lock=True) if found else None
@@ -122,10 +121,11 @@ async def _paid_in_cash(ctx: ModuleContext, seams: Seams, msg: InboundMessage, a
         or row is None
         or row.told not in capture_task.CASH_TEXTS
         or not _cash_stands(ctx, row, found[2])
+        or await capture_open.line_could_pay(seams.env(ctx.timezone), ctx.conn, row)
     ):
         await stale(ctx, seams, msg)
         return
-    if row.told == _NO_STATEMENT and await _book_row_first(ctx, seams, msg, row):
+    if row.told != capture_store.IN_BOOK and await _book_row_first(ctx, seams, msg, row):
         return
     await _go_on(ctx, seams, {**new_draft(_FLOW), "invoice_id": row.invoice_id, "cash": found[2]}, row)
 
@@ -145,8 +145,8 @@ def _cash_stands(ctx: ModuleContext, row: Captured, currency: str) -> bool:
 async def _book_row_first(ctx: ModuleContext, seams: Seams, msg: InboundMessage, row: Captured) -> bool:
     """Answer GA-627 when the book has a row that could already be the payment; say if it has one.
 
-    The person told GA-623 has not seen that row: GA-627 names it, and its own cash button goes on. A
-    row the bot wrote has no number until it is on the sheet: until then the tap is an old one.
+    The person told GA-623 or GA-615 has not seen that row: GA-627 names it, and its own cash button
+    goes on. A row the bot wrote has no number until it is on the sheet: until then the tap is an old one.
     """
     ceiling = capture_pick.ceiling(row.total, seams.env(ctx.timezone).settings.tip_limit_percent)
     payment = await capture_store.book_payment(ctx.conn, row.currency, row.total, ceiling, row.issued_on)
@@ -156,9 +156,9 @@ async def _book_row_first(ctx: ModuleContext, seams: Seams, msg: InboundMessage,
     if values is None:
         await stale(ctx, seams, msg)
         return True
-    await capture_store.save(ctx.conn, replace(row, told=_IN_BOOK))
+    await capture_store.save(ctx.conn, replace(row, told=capture_store.IN_BOOK))
     await ctx.reply(
-        _IN_BOOK,
+        capture_store.IN_BOOK,
         buttons=capture_task.cash_buttons(ctx.texts, row),
         **capture_task.receipt_values(ctx.settings, row),
         **values,
@@ -245,11 +245,16 @@ def _attach_job(env: ExpensesEnv, row: Captured, awaited: Awaited, person: str) 
 async def _why_not_filed(
     env: ExpensesEnv, conn: AsyncConnection[Any], row: Captured, awaited: Awaited
 ) -> str | None:
-    """Return the text for a tap that filed nothing; None when that expense holds the number already.
+    """Return the text for a tap that filed nothing, or None when nothing is to be said.
 
-    Then an earlier tap filed it and GA-019 said so. GA-626 when Gastos has the document somewhere
-    else, GA-635 for anything else: the expense may still wait, and the button works again.
+    Nothing when the person has said since that it is not that expense's, which GA-634 answered, and
+    when that expense holds the number already: an earlier tap filed it and GA-019 said so. GA-626 when
+    Gastos has the document somewhere else, GA-635 for anything else: the expense may still wait, and
+    the button works again.
     """
+    held = await capture_store.get(conn, row.invoice_id)
+    if held is not None and awaited.expense_id in held.refused_expenses:
+        return None
     expense = await expenses.get(conn, awaited.expense_id)
     if expense is not None and expense.invoice_doc == row.doc:
         return None

@@ -187,6 +187,21 @@ async def test_a_receipt_that_cannot_be_filed_is_left_as_it_is(
     assert (await _receipt(search)).state == changes.get("state", "waiting")
 
 
+@pytest.mark.parametrize("by_a_person", [True, False], ids=["a-tap", "alone"])
+async def test_a_receipt_refused_for_that_expense_is_not_filed_on_it(
+    search: _Search, by_a_person: bool
+) -> None:
+    """R-G63: "No, es otro gasto" was said of the pair: nothing is filed, by a tap or alone."""
+    expense = await search.expense()
+    await _waiting(search, refused_expenses=(expense.id,))
+
+    filed, sent = await _attach(search, expense, OWNER if by_a_person else None)
+
+    assert (filed, sent) == (False, [])
+    assert (await search.get(expense)).invoice_state == "missing"
+    assert await _receipt(search) == replace(RECEIPT, refused_expenses=(expense.id,))
+
+
 async def test_a_number_already_on_another_expense_is_not_filed_again(search: _Search) -> None:
     """R-G63, R-G20: the vendor's other expense has that number: nothing is filed on this one."""
     other, expense = await search.expense(), await search.expense()

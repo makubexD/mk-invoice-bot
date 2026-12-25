@@ -26,6 +26,8 @@ Conn = AsyncConnection[Any]
 
 #: The text that asks whether a receipt is the invoice of an expense that waits for one (R-G63).
 EXPENSE_QUESTION: Final = "GA-631"
+#: The text that names the book row that could already be a receipt's payment (R-G61, R-G62).
+IN_BOOK: Final = "GA-627"
 
 _COLUMNS = (
     "capture_id, state, sender, ruc, issuer_name, kind, doc, total, currency, issued_on, person, "
@@ -63,7 +65,7 @@ _RELEASE = """
 #: "Nothing" is no payment out in any currency; the total is compared with the payments of the receipt's.
 #: The expenses in ``skip`` are passed over.
 _AWAITING = """
-    SELECT e.id AS expense_id, e.number, e.created_by
+    SELECT e.id AS expense_id, e.number, e.created_by, e.created_at
     FROM expenses_expenses e
     JOIN catalog_parties p ON p.id = e.party_id
     LEFT JOIN expenses_payments pay ON pay.expense_id = e.id AND pay.direction = 'out'
@@ -139,11 +141,15 @@ class Captured:
 
 @dataclass(frozen=True)
 class Awaited:
-    """An expense that may be waiting for a receipt as its invoice, and who created it (R-G57, R-G63)."""
+    """An expense that may be waiting for a receipt as its invoice (R-G57, R-G63).
+
+    ``created_by`` is who created it and ``created_at`` when it was opened.
+    """
 
     expense_id: int
     number: str
     created_by: str
+    created_at: datetime
 
 
 async def since(conn: Conn) -> datetime:
@@ -265,6 +271,18 @@ async def awaiting_invoice(  # six arguments, the lint limit
     async with conn.cursor(row_factory=class_row(Awaited)) as cur:
         await cur.execute(_AWAITING, values)
         return await cur.fetchone()
+
+
+async def opened_by_another(conn: Conn, expense_id: int, invoice_id: int) -> bool:
+    """Say whether a receipt other than that of ``invoice_id`` has the expense on its row (R-G63).
+
+    Such an expense was opened from that receipt, or got its PDF: it is not filed on without a question.
+    """
+    cur = await conn.execute(
+        "SELECT 1 FROM expenses_captured WHERE expense_id = %s AND capture_id <> %s LIMIT 1",
+        (expense_id, invoice_id),
+    )
+    return await cur.fetchone() is not None
 
 
 async def asked_docs(conn: Conn, ruc: str, expense_id: int) -> frozenset[str]:

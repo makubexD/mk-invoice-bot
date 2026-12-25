@@ -57,6 +57,8 @@ PENDING = f"({FOLDER}) -- FACTURA PENDIENTE [+3 DE PROPINA]"
 OPENED_TEXTS = {"GA-617", "GA-618"}
 CASH_NAME = "Efectivo"
 CASH_FILED = f"({FOLDER}) -- {DOC}"
+#: A receipt a person said was paid in cash, with the statement's line refused: no line could pay it.
+CASH: dict[str, Any] = {"cash": True, "line": None, "refused": ("BA-PEN:2026-10:1",)}
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -173,7 +175,7 @@ def world(db_pool: Pool, tmp_path: Path) -> _World:
 async def _ready(world: _World, *, tapped: bool = False, copy: bool = True, **changes: Any) -> None:
     """A known vendor, a matched October statement with the line of 115.80, and the ready receipt.
 
-    ``changes`` replace fields of the receipt: ``cash=True, line=None`` is one a person said was cash.
+    ``changes`` replace fields of the receipt: ``CASH`` makes it one a person said was cash.
     """
     lines = (Line(PAID_ON, "COMPRA POS RESTAURANTE", "out", Decimal("115.80")),)
     read = Read(lines=lines, total_in=Decimal(0), total_out=Decimal("115.80"), closing=Decimal("-115.80"))
@@ -597,7 +599,7 @@ async def test_an_opened_receipt_finishes_without_captures_invoice_or_the_copy(w
 
 async def test_a_receipt_paid_in_cash_is_opened_with_no_bank_line(world: _World) -> None:
     """R-G62: the receipt's total, on its date, from cash: no proof, no tip, no line linked; GA-617."""
-    await _ready(world, cash=True, line=None)
+    await _ready(world, **CASH)
 
     sent = await world.open()
 
@@ -620,7 +622,7 @@ async def test_a_receipt_paid_in_cash_is_opened_with_no_bank_line(world: _World)
 
 async def test_a_cash_receipt_without_a_copy_of_the_pdf_says_the_invoice_is_missing(world: _World) -> None:
     """R-G62, R-G60: with no PDF kept the cash expense opens with its invoice pending: GA-618."""
-    await _ready(world, copy=False, cash=True, line=None)
+    await _ready(world, copy=False, **CASH)
 
     sent = await world.open()
 
@@ -640,7 +642,7 @@ async def test_a_cash_receipt_missing_a_part_goes_back_to_waiting_unsaid(
     world: _World, missing: dict[str, Any]
 ) -> None:
     """R-G62: without the vendor, the category or the currency nothing opens and nothing is said."""
-    await _ready(world, tapped=True, cash=True, line=None, **missing)
+    await _ready(world, tapped=True, **CASH, **missing)
 
     sent = await world.open()
 
@@ -655,7 +657,7 @@ async def test_a_cash_receipt_whose_document_is_in_gastos_is_closed_as_known(
     world: _World, tapped: bool, told: list[str]
 ) -> None:
     """R-G62, R-G57: the document reached an expense meanwhile: known, no cash expense; GA-626 after a tap."""
-    await _ready(world, tapped=tapped, cash=True, line=None)
+    await _ready(world, tapped=tapped, **CASH)
     await _vendor_expense(world, doc=DOC)
 
     sent = await world.open()
@@ -667,7 +669,7 @@ async def test_a_cash_receipt_whose_document_is_in_gastos_is_closed_as_known(
 
 async def test_drive_down_after_a_cash_opening_is_finished_by_the_next_call(world: _World) -> None:
     """R-G62, R-G60: the upload fails after the opening: the next call files and tells, nothing twice."""
-    await _ready(world, cash=True, line=None)
+    await _ready(world, **CASH)
     world.folders.fail("put_file")
 
     with pytest.raises(StorageUnavailable):
@@ -685,6 +687,77 @@ async def test_drive_down_after_a_cash_opening_is_finished_by_the_next_call(worl
     assert len(await world.payments()) == 1
     assert len(await world.bot_rows()) == 1
     assert (await world.receipt()).state == "done"
+
+
+async def test_a_cash_receipt_that_a_bank_line_could_pay_waits_again(world: _World) -> None:
+    """R-G62: a free line fits it at the opening: nothing is created, it waits again, unsaid."""
+    await _ready(world, tapped=True, cash=True, line=None)
+
+    sent = await world.open()
+
+    assert sent == []
+    assert await world.expenses() == []
+    assert await world.linked_row() is None
+    receipt = await world.receipt()
+    assert (receipt.state, receipt.cash, receipt.tapped, receipt.told) == ("waiting", False, False, None)
+
+
+async def test_a_cash_receipt_with_two_fitting_lines_and_none_asked_opens_in_cash(world: _World) -> None:
+    """R-G62: two lines of 115.80 fit it, so none is proposed: its GA-615 stands and it opens in cash."""
+    await _ready(world, cash=True, line=None)
+    async with world.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO bank_lines (account_code, year, month, nn, day, description, direction, amount) "
+            "VALUES ('BA-PEN', 2026, 10, 2, %s, 'COMPRA POS RESTAURANTE', 'out', 115.80)",
+            (PAID_ON,),
+        )
+
+    sent = await world.open()
+
+    assert _rules(sent) == ["GA-617"]
+    [payment] = await world.payments()
+    assert payment.account_code == CASH_CODE
+    assert await world.linked_row() is None
+
+
+async def test_a_cash_receipt_whose_line_is_in_another_receipts_question_waits_again(world: _World) -> None:
+    """R-G62: the only line that fits is asked about another receipt: nothing opens, it waits, unsaid."""
+    await _ready(world, cash=True, line=None)
+    other = replace(await world.receipt(), invoice_id=INVOICE_ID + 1, doc="FF02-2831", cash=False)
+    async with world.pool.connection() as conn:
+        await capture_store.save(conn, replace(other, state="asked", line=LINE_KEY))
+
+    sent = await world.open()
+
+    assert sent == []
+    assert await world.expenses() == []
+    receipt = await world.receipt()
+    assert (receipt.state, receipt.cash) == ("waiting", False)
+
+
+async def test_a_cash_receipt_with_a_book_row_not_named_yet_waits_to_be_told(world: _World) -> None:
+    """R-G62, R-G61: told GA-623, a row of the payment now in the book: it waits, with no text told."""
+    await _ready(world, tapped=True, told="GA-623", **CASH)
+    _hand_row(world, "Almuerzo", "112.80")
+
+    sent = await world.open()
+
+    assert sent == []
+    assert await world.expenses() == []
+    receipt = await world.receipt()
+    assert (receipt.state, receipt.cash, receipt.tapped, receipt.told) == ("waiting", False, False, None)
+
+
+async def test_a_cash_receipt_that_was_named_the_book_row_opens(world: _World) -> None:
+    """R-G62: told GA-627, so the person said cash with the book row in sight: it opens."""
+    await _ready(world, told="GA-627", **CASH)
+    _hand_row(world, "Almuerzo", "112.80")
+
+    sent = await world.open()
+
+    assert _rules(sent) == ["GA-617"]
+    [payment] = await world.payments()
+    assert payment.account_code == CASH_CODE
 
 
 async def test_a_receipt_with_a_line_is_opened_by_its_line_whatever_cash_says(world: _World) -> None:

@@ -84,7 +84,12 @@ class _Waiting:
     short_name: str
 
     def since(self, env: ExpensesEnv) -> date:
-        return self.created_at.astimezone(env.tz).date() - timedelta(days=env.settings.invoice_days_before)
+        return searched_from(env, self.created_at)
+
+
+def searched_from(env: ExpensesEnv, created_at: datetime) -> date:
+    """Return the earliest date of an invoice of an expense opened at ``created_at`` (R-G20)."""
+    return created_at.astimezone(env.tz).date() - timedelta(days=env.settings.invoice_days_before)
 
 
 async def run(env: ExpensesEnv, task: TaskContext) -> bool:

@@ -510,3 +510,41 @@ The session operator does these. Phase 2's host steps come first if they are sti
    "Pago: Efectivo".
 4. The owner registers an expense with `/gastos` (payment, no invoice) and then sends that vendor's receipt.
    Expect GA-019 with no question when the amounts are equal, else GA-631.
+
+## Changed by the finish review
+
+Full tier, `py-code-reviewer` and `py-security-auditor` on the whole diff: no Critical, 2 High, 3 Medium. One fix
+round, decision E-D854; each fix is on the side of one question more.
+
+- Fixed (High): a receipt's PDF is not put alone on an expense that another captured receipt opened (an expense
+  opened with GA-618 has its invoice missing and so "waits"). GA-631 asks (`capture_store.opened_by_another`).
+- Fixed (High): "certain" keeps R-G20's days. A receipt dated before `invoice_days_before` days before the expense
+  was opened is asked, not filed alone (`invoices.searched_from`, one home with the daily search).
+- Fixed (Medium, both reviewers): "No, es otro gasto" stops a filing of that pair already under way. The receipt
+  is read again, locked, inside the filing's transaction, on both paths; the job then says nothing more (GA-634
+  answered it).
+- Fixed (Medium): no cash expense while the bot has one bank line to ask the receipt about and has not asked yet
+  (the person has another question open), or a fitting line is held by another question. The button answers as an
+  old one, and the opening sets the receipt waiting again. With several fitting lines and none in a question
+  GA-615 and its button stand.
+- Fixed (Medium, and the auditor's Low): a tap on GA-615 shows a book row typed since (GA-627) before it goes on,
+  as a tap on GA-623 does; the opening checks the book again after the sheet is read and, for a row not shown
+  yet, sets the receipt waiting with its told text cleared, so the minute task says it again.
+- Written into R-G62: a cash opening that can no longer be made sets the receipt waiting with no message (the
+  reviewer's Low 2; the minute task says the waiting text again or asks about the line).
+- Tests added for each fix, and for the job's "that expense already holds the number" branch, which had none.
+
+Left, for the owner or a later phase:
+
+- A currency given by the cash tap stays on the receipt when its opening falls back to waiting, and then counts
+  as read (the reviewer's Low 1). Rare; it needs a way to tell a tapped currency from a read one.
+- GA-631 asked of an expense's creator who then loses `gastos` is not asked again of the owner (Low 3). The
+  owner can still attach the invoice by hand.
+- The daily search's "no other candidate" count is taken after the documents GA-631 asked about are left out
+  (Low 4). It cannot go wrong today: capture stores no currency, so the daily search never files a captured
+  invoice alone.
+- The receipt does not record which book row GA-627 showed: a second matching row typed afterwards does not stop
+  the cash opening. Closing it needs a column.
+- Owner points, as the rules say today: a certain receipt is filed with no question on an expense another person
+  created (GA-019 tells the owner and the creator); GA-616 and GA-627 show a non-admin sender another person's
+  expense number or book row (question 6).

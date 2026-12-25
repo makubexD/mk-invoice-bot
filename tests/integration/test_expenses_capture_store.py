@@ -327,7 +327,7 @@ async def test_awaiting_invoice_names_the_expense(conn: Conn, paid: str | None) 
 
     awaited = await capture_store.awaiting_invoice(conn, RUC, "PEN", TOTAL, CEILING)
 
-    assert awaited == Awaited(expense, "G-2026-10-09", "owner")
+    assert awaited == Awaited(expense, "G-2026-10-09", "owner", NOW)
 
 
 async def test_awaiting_invoice_takes_the_oldest_not_refused(conn: Conn) -> None:
@@ -338,8 +338,8 @@ async def test_awaiting_invoice_takes_the_oldest_not_refused(conn: Conn) -> None
     async def awaited(*skip: int) -> Awaited | None:
         return await capture_store.awaiting_invoice(conn, RUC, "PEN", TOTAL, CEILING, skip)
 
-    assert await awaited() == Awaited(older, "G-2026-10-09", "owner")
-    assert await awaited(older) == Awaited(newer, "G-2026-10-10", "owner")
+    assert await awaited() == Awaited(older, "G-2026-10-09", "owner", NOW)
+    assert await awaited(older) == Awaited(newer, "G-2026-10-10", "owner", NOW)
     assert await awaited(older, newer) is None
 
 
@@ -373,8 +373,22 @@ async def test_awaiting_invoice_counts_any_currency_when_unknown(conn: Conn) -> 
 
     awaited = await capture_store.awaiting_invoice(conn, RUC, None, TOTAL, CEILING)
 
-    assert awaited == Awaited(expense, "G-2026-10-09", "owner")
+    assert awaited == Awaited(expense, "G-2026-10-09", "owner", NOW)
     assert await capture_store.awaiting_invoice(conn, RUC, "PEN", TOTAL, CEILING) is None
+
+
+async def test_opened_by_another_counts_only_another_receipts_row(conn: Conn) -> None:
+    """R-G63: the receipt's own row with the expense does not count; another receipt's does."""
+    expense = await _vendor_expense(conn, 9)
+    other = await _vendor_expense(conn, 10)
+    await _save(conn, 1, "waiting", expense_id=expense)
+
+    alone = await capture_store.opened_by_another(conn, expense, 1)
+    await _save(conn, 2, "done", expense_id=expense)
+
+    assert alone is False
+    assert await capture_store.opened_by_another(conn, expense, 1) is True
+    assert await capture_store.opened_by_another(conn, other, 1) is False
 
 
 async def test_in_gastos_for_an_expense_with_the_number(conn: Conn) -> None:
