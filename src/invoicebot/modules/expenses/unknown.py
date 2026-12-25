@@ -11,7 +11,7 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import Button
 from invoicebot.kernel.registry import TaskContext
 from invoicebot.modules.bank import api as bank_api
-from invoicebot.modules.expenses import matching, names, reconcile
+from invoicebot.modules.expenses import capture_store, matching, names, reconcile
 from invoicebot.modules.expenses.format import cut
 from invoicebot.modules.expenses.records import BookRow, ExpensesEnv
 from invoicebot.modules.expenses.settings import Account
@@ -85,14 +85,19 @@ async def _link(
 
 
 async def ask_next(env: ExpensesEnv, task: TaskContext) -> None:
-    """Ask the next unknown line of the expenses accounts, if no question is open (R-G45, E-D736, E-D737)."""
+    """Ask the next unknown line of the expenses accounts, if no question is open (R-G45, E-D736, E-D737).
+
+    A line a captured receipt holds is left to that receipt's own question (R-G58).
+    """
     accounts = {account.code: account for account in env.settings.accounts}
     async with task.transaction() as conn:
         lines = await close_gone_differences(task, conn, accounts)
         skipped = [_key(line) for line in lines if _unanswered(line) and _kind_of(line) != "other"]
         if skipped:
             await bank_api.skip_lines(conn, skipped)
-        candidates = [line for line in lines if _unanswered(line) and _kind_of(line) == "other"]
+        candidates = await unheld(
+            conn, [line for line in lines if _unanswered(line) and _kind_of(line) == "other"]
+        )
         if any(line.asked for line in candidates):
             return
         found = next((line for line in candidates if not line.asked), None)
@@ -100,6 +105,12 @@ async def ask_next(env: ExpensesEnv, task: TaskContext) -> None:
             return
         people = await reconcile.question_holders(task, conn)
         await send_question(env, task, conn, found, people)
+
+
+async def unheld(conn: Conn, lines: Sequence[bank_api.OpenLine]) -> list[bank_api.OpenLine]:
+    """Return ``lines`` without those a captured receipt holds as its payment (R-G58)."""
+    held = await capture_store.held_lines(conn)
+    return [line for line in lines if _key(line) not in held]
 
 
 async def close_gone_differences(
