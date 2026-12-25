@@ -24,6 +24,7 @@ from invoicebot.modules.expenses import pdf_invoice, reading
 _CURRENCIES = frozenset({"PEN", "USD"})
 #: Without an XML, only a number starting with these says what the document is.
 _PDF_MAGIC = b"%PDF-"
+_PDF_MIME = "application/pdf"
 _KIND_BY_LETTER = {"F": "factura", "B": "boleta"}
 #: A credit or debit note's own title line: it ends after the note's name, says "electrónica" (not as a
 #: label before a colon), or goes on to the RUC.
@@ -153,7 +154,7 @@ async def _read(reader: FileReader | None, file: MediaFile) -> FileText:
 
 
 def _is_pdf(file: MediaFile) -> bool:
-    return file.mime == "application/pdf" or PurePath(file.name).suffix.lower() == ".pdf"
+    return file.mime == _PDF_MIME or PurePath(file.name).suffix.lower() == ".pdf"
 
 
 async def _of_message(
@@ -218,6 +219,25 @@ async def first_pdf(
         return await asyncio.to_thread(_from_text, pdfs[0], text, company, ruc)
     issuer = ruc or xml.issuer
     return None if issuer is None else _from_xml(pdfs[0], xml, issuer)
+
+
+async def pdf_currency(  # six arguments, the lint limit
+    reader: FileReader | None, data: bytes, ruc: str, doc: str, total: Decimal, company: Company | None
+) -> str | None:
+    """Return the currency the PDF's own text gives receipt ``doc`` of issuer ``ruc``, or None (R-G58).
+
+    Only a text read whole for that issuer and the company, with that number and that total, answers:
+    a kept file of another receipt must not name this one's currency.
+    """
+    if company is None or not data.startswith(_PDF_MAGIC):
+        return None
+    file = MediaFile(data, _PDF_MIME, "factura.pdf")
+    text = (await _read(reader, file)).text
+    # A crafted text can make the reading slow, so it runs off the event loop.
+    found = await asyncio.to_thread(_from_text, file, text, company, ruc)
+    if found is None or (found.doc, found.total) != (doc, total):
+        return None
+    return found.currency
 
 
 def _xml_of(number: str | None, xmls: Sequence[FileText], *, only_pair: bool) -> FileText | None:
