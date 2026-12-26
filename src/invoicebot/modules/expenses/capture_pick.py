@@ -1,4 +1,4 @@
-"""Which bank line paid a captured receipt, and the texts shown with it (R-G58, R-G60, R-G64, R-G65).
+"""Which bank line paid a captured receipt, and the texts shown with it (R-G58, R-G60, R-G64, R-G65, R-G67).
 
 Pure functions over frozen values: no database, no clock.
 """
@@ -10,7 +10,7 @@ import zlib
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Final
 
 from invoicebot.modules.bank import api as bank_api
@@ -32,6 +32,8 @@ _LEGAL_NAME_MAX: Final = 200
 HAND_DAYS: Final = 31
 #: The most lines one list shows to choose a receipt's payment from (R-G64).
 LIST_MAX: Final = 8
+#: The decimals of the rate shown for a payment in another currency (R-G67).
+_RATE_STEP: Final = Decimal("0.001")
 
 
 @dataclass(frozen=True)
@@ -118,6 +120,38 @@ def hand_order(lines: Iterable[bank_api.OpenLine], wanted: Wanted) -> list[bank_
     return sorted((line for line in lines if by_hand(line, wanted)), key=distance)
 
 
+def day_order(lines: Iterable[bank_api.OpenLine], wanted: Wanted) -> list[bank_api.OpenLine]:
+    """Return the lines a person may name as the payment, the nearest day first (R-G67).
+
+    Of two days equally near the earlier comes first. The amount is not looked at: the lines are of
+    another currency than the receipt's, and amounts in two currencies say nothing about nearness.
+    """
+
+    def distance(line: bank_api.OpenLine) -> tuple[int, date, bank_api.LineKey]:
+        day = line.line.day
+        return (abs((day - wanted.issued_on).days), day, key_of(line))
+
+    return sorted((line for line in lines if by_hand(line, wanted)), key=distance)
+
+
+def soles_per_dollar(total: Decimal, currency: str | None, amount: Decimal) -> Decimal:
+    """Return the rate, to three decimals, that a receipt and its payment in the other currency imply (R-G67).
+
+    ``total`` is the receipt's, in ``currency``, and ``amount`` what was paid, in the other one of soles
+    and dollars. Half a thousandth rounds up.
+
+    Raises:
+        ValueError: ``currency`` is neither PEN nor USD.
+    """
+    if currency == "USD":
+        rate = amount / total
+    elif currency == "PEN":
+        rate = total / amount
+    else:
+        raise ValueError(f"no rate in soles for one dollar for a receipt in {currency}")
+    return rate.quantize(_RATE_STEP, rounding=ROUND_HALF_UP)
+
+
 def silent_line(
     pick: Pick,
     wanted: Wanted,
@@ -162,6 +196,16 @@ def codes_for(accounts: Iterable[Account], currency: str | None) -> frozenset[st
     Only active accounts, of that currency or, when it is None, of any.
     """
     return frozenset(a.code for a in accounts if a.active and currency in (None, a.currency))
+
+
+def other_codes_for(accounts: Iterable[Account], currency: str | None) -> frozenset[str]:
+    """Return the codes of the active accounts of another currency than a receipt's ``currency`` (R-G67).
+
+    Empty when it is None: a receipt of unknown currency already looks at every account.
+    """
+    if currency is None:
+        return frozenset()
+    return frozenset(a.code for a in accounts if a.active and a.currency != currency)
 
 
 def covered(issued_on: date, codes: Collection[str], months_in: Collection[tuple[str, int, int]]) -> bool:
