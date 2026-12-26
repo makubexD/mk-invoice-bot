@@ -158,3 +158,79 @@ async def test_dropped_weights_are_asked_again(db_pool: Pool, tmp_path: Path) ->
         await documents.drop_weights(conn, operation_id)
 
     _one(await chat.press(f"emb_packing_{operation_id}"), "EM-043")
+
+
+@pytest.mark.parametrize(
+    "typed",
+    [
+        "",
+        "   ",
+        "0",
+        "-3",
+        "٧.٥",
+        "1e3",
+        "NaN",
+        "9" * 40,
+        "100000000000",
+        "7.5.1",
+        "siete",
+        "7.5 kg 8",
+        "x" * 3000,
+    ],
+)
+async def test_a_weight_that_is_not_one_is_asked_again_and_keeps_nothing(
+    db_pool: Pool, tmp_path: Path, typed: str
+) -> None:
+    """R-E22, EM-043: empty, oversized, wrong-language or wrong-shape text is asked for again, never kept."""
+    chat, operation_id = await _setup(db_pool, tmp_path)
+    product_id = await _product(db_pool)
+    await _line(db_pool, product_id, "caja")
+    _one(await chat.press(f"emb_packing_{operation_id}"), "EM-043")
+
+    replies = await chat.send(typed)
+
+    _one(replies, "EM-043")
+    assert await _catalog(db_pool, product_id) is None
+    assert await _kept(db_pool, operation_id) == {}
+    _one(await chat.send("7.5 kg"), "EM-045")
+    assert await _catalog(db_pool, product_id) == Decimal("7.5")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Mango " * 400,
+        "文件 マンゴー 🥭" * 20,
+        "وثائق المانجو",
+        "Línea\ncon\tsaltos\x00y nulos",
+        "=SUM(A1:A9)",
+        "A" * 5000,
+    ],
+    ids=["long", "cjk-emoji", "rtl", "control", "formula", "one-word"],
+)
+async def test_a_line_text_of_any_shape_still_prints_the_list(
+    db_pool: Pool, tmp_path: Path, text: str
+) -> None:
+    """R-E22, R-E23: an oversized or odd product text is cut or kept and the list prints, never K-001."""
+    chat, operation_id = await _setup(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE sales_lines SET text = %s", (text.replace("\x00", ""),))
+    _one(await chat.press(f"emb_packing_{operation_id}"), "EM-043")
+
+    replies = await chat.send("7.5")
+
+    assert "K-001" not in [r.rule_id for r in replies]
+    assert [r.rule_id for r in replies if r.rule_id in ("EM-045", "EM-083")] != []
+
+
+async def test_a_weight_with_a_decimal_comma_gets_the_point_hint(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E22, EM-537: "7,5" is not kept; the reply says to write the weight with a decimal point."""
+    chat, operation_id = await _setup(db_pool, tmp_path)
+    product_id = await _product(db_pool)
+    await _line(db_pool, product_id, "caja")
+    _one(await chat.press(f"emb_packing_{operation_id}"), "EM-043")
+
+    _one(await chat.send("7,5"), "EM-537")
+
+    assert await _catalog(db_pool, product_id) is None
+    _one(await chat.send("7.5 kg"), "EM-045")

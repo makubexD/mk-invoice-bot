@@ -819,6 +819,33 @@ async def test_a_row_that_never_saves_is_named_in_the_log(
     assert (record.__dict__["account"], record.__dict__["period"]) == ("BA-PEN", "2026-11")
 
 
+async def test_a_row_saved_by_another_filing_meanwhile_is_kept_not_overwritten(
+    bank: _Bank, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-G33, E-D200: the row alone finds the month already has one; it changes nothing and fails not."""
+    save = bank_store.record_statement
+    calls: list[None] = []
+
+    async def other_filing_wins(*args: Any, **kwargs: Any) -> None:
+        calls.append(None)
+        if len(calls) == 1:
+            async with bank.pool.connection() as other:
+                await save(other, **{**kwargs, "file_name": "otra.pdf", "total_in": Decimal("7")})
+            raise RuntimeError("database away")
+        await save(*args, **kwargs)
+
+    monkeypatch.setattr(bank_store, "record_statement", other_filing_wins)
+    caplog.set_level(logging.INFO, logger=intake.__name__)
+
+    replies = await bank.send(_pen())
+
+    assert [reply.rule_id for reply in replies] == ["K-001"]
+    row = (await bank.rows())["BA-PEN"]
+    assert (row.file_name, row.total_in) == ("otra.pdf", Decimal("7"))
+    assert len(calls) == 2
+    assert not [r for r in caplog.records if r.name == intake.__name__ and r.levelno >= logging.ERROR]
+
+
 async def test_a_row_kept_during_a_shutdown_is_not_reported_missing(
     bank: _Bank, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

@@ -244,3 +244,50 @@ async def test_the_wrong_invoice_result_ends_in_volver_to_the_card(db_pool: Pool
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT count(*) FROM k_focus")
         assert await cur.fetchone() == (0,)
+
+
+async def test_a_second_accept_changes_nothing_more(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E24: "Está bien" pressed twice accepts once; the second finds the invoice already standing."""
+    chat, files, operation_id, _ = await _ready(db_pool, tmp_path)
+    files[_PDF] = FileText("")
+    asked = _one(await _upload(chat, operation_id, _PDF), "EM-049")
+    await chat.press(asked.buttons[2].id)
+    await chat.send("e001-13")
+    first = await _noted(db_pool, operation_id)
+
+    again = await chat.press(asked.buttons[2].id)
+
+    assert "EM-048" not in [r.rule_id for r in again]
+    assert "K-001" not in [r.rule_id for r in again]
+    second = await _noted(db_pool, operation_id)
+    assert (second.invoice_ok_at, second.invoice_ok_by) == (first.invoice_ok_at, first.invoice_ok_by)
+    assert [f.doc for f in await _invoices(db_pool, operation_id)] == ["E001-13"]
+
+
+@pytest.mark.parametrize("typed", ["", "   ", "?", "E0", "E001-" + "9" * 40, "٣٣٣", "E001-12😀", "x" * 2000])
+async def test_a_typed_number_that_is_not_one_is_asked_again_and_keeps_nothing(
+    db_pool: Pool, tmp_path: Path, typed: str
+) -> None:
+    """R-E24, R-E25, EM-066: empty, oversized or wrong-script text leaves the question open."""
+    chat, files, operation_id, matching = await _ready(db_pool, tmp_path)
+    files[_XML] = replace(matching, doc=None)
+    _one(await _upload(chat, operation_id, _XML), "EM-065")
+
+    replies = await chat.send(typed)
+
+    assert "K-001" not in [r.rule_id for r in replies]
+    assert "EM-048" not in [r.rule_id for r in replies]
+    assert [f.doc for f in await _invoices(db_pool, operation_id)] == [None]
+    _one(await chat.send("e001-13"), "EM-048")
+    assert [f.doc for f in await _invoices(db_pool, operation_id)] == ["E001-13"]
+
+
+async def test_a_full_width_number_is_read_as_the_plain_one(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E24, EM-048: full-width letters and digits are folded to plain ones."""
+    chat, files, operation_id, matching = await _ready(db_pool, tmp_path)
+    files[_XML] = replace(matching, doc=None)
+    _one(await _upload(chat, operation_id, _XML), "EM-065")
+
+    _one(await chat.send("ｅ００１-１２"), "EM-048")
+
+    assert [f.doc for f in await _invoices(db_pool, operation_id)] == ["E001-12"]

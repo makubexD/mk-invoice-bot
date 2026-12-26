@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field, replace
@@ -648,3 +649,26 @@ async def test_a_receipt_waiting_for_its_statement_is_offered_for_a_part_payment
 
     assert _rules(sent) == ["GA-020"]
     assert sent[0].buttons[0].id.endswith(f"_{expense.id}_F001-5")
+
+
+async def test_two_filings_of_one_number_at_once_file_it_once(search: _Search) -> None:
+    """R-G20: ``env.lock`` and the row lock serialize two expenses of one vendor taking one number."""
+    first = await search.expense()
+    second = await search.expense()
+    candidate = invoices.Candidate("F001-9", "factura", Decimal("1200.00"), "PEN", b"%PDF-9")
+
+    async def file(expense: Expense) -> bool:
+        sent: list[bool] = []
+
+        async def job(task: TaskContext) -> bool:
+            sent.append(await invoices.file_candidate(search.env, task, expense.id, candidate))
+            return True
+
+        await search.world.run(search.world.chat(), job)
+        return sent[0]
+
+    results = await asyncio.gather(file(first), file(second))
+
+    assert sorted(results) == [False, True]
+    docs = [(await search.get(e)).invoice_doc for e in (first, second)]
+    assert sorted(doc or "" for doc in docs) == ["", "F001-9"]
