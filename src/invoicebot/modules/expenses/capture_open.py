@@ -176,10 +176,9 @@ def other_lines_of(
     """Return the lines of another currency's accounts a person may name as the payment of ``row`` (R-G67).
 
     The nearest day first, among the lines no receipt holds (``held``), with no open question and not
-    refused by the receipt. A line of 0.00 is left out: it pays nothing, and the two amounts would imply
-    no rate.
+    refused by the receipt.
     """
-    usable = [line for line in unwritten if line.line.amount and _usable(line, held, row.refused)]
+    usable = [line for line in unwritten if _usable(line, held, row.refused)]
     return capture_pick.day_order(usable, other_wanted_of(env, row))
 
 

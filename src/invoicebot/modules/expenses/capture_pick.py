@@ -221,11 +221,15 @@ def covered(issued_on: date, codes: Collection[str], months_in: Collection[tuple
 
 
 def _may_pay(line: bank_api.OpenLine, wanted: Wanted) -> bool:
-    """Say whether ``line`` is free money out of one of the receipt's accounts, not an ITF or a fee."""
+    """Say whether ``line`` is free money out of one of the receipt's accounts, not an ITF or a fee.
+
+    A line of 0.00 pays nothing: an expense takes no payment of that amount.
+    """
     paid = line.line
     return (
         line.code in wanted.codes
         and paid.direction == "out"
+        and paid.amount > 0
         and line.difference_row is None
         and line.answer in _PAYABLE_ANSWERS
         and matching.kind_of(matching.Line(paid.nn, paid.day, paid.description, paid.direction, paid.amount))

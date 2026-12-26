@@ -425,7 +425,11 @@ reviewer's; the auditor found nothing). One fix round, no new decision.
   the receipt at the opening (GA-616, the line stays free, the next run asks GA-631).
 - Added (the auditor's optional test): a person who loses `admin` after "Registrar" and before the category
   answer gets the home, and nothing opens.
-- Fixed (Optional): a line of 0.00 was listed in GA-649 though its tap answered with the home. It is left out of
-  the list (`capture_open.other_lines_of`), so the list, the tap and the draft share one rule; R-G67 says so.
+- Fixed (Optional): a line of 0.00 was listed in GA-649 though its tap answered with the home. It is no longer
+  listed (last point below).
 - Fixed (Optional): the `<invoice id>_<line key>` button argument has one home, `capture_task.line_arg`.
 - Fixed (Nit): the map names GA-616 for a receipt without its PDF copy; `capture_open`'s docstring names R-G67.
+- From the re-review (Opus, medium; approved, 1 Medium that predates this phase): under phase 4's "Elegir el
+  pago" a line of 0.00 of the receipt's own currency could be picked and confirmed. A payment of 0 is refused by
+  the database, so the opening failed on every run and the receipt stayed ready. A line of 0.00 now pays nothing
+  in either list (`capture_pick._may_pay`): it is not listed, and its buttons are old ones. R-G65 says so.

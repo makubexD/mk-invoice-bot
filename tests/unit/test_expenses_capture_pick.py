@@ -156,11 +156,13 @@ def test_by_hand_up_to_31_days_whatever_the_amount(days: int, allowed: bool) -> 
         _statement(description="IMPUESTO ITF"),
         _line(answer="sale"),
         replace(_line(), code="ibk-usd"),
+        _line(amount="0.00"),
     ],
-    ids=["money in", "itf", "sale", "other currency's account"],
+    ids=["money in", "itf", "sale", "other currency's account", "nothing paid"],
 )
 def test_by_hand_never_for_a_line_that_cannot_pay(line: bank_api.OpenLine) -> None:
-    """R-G65: money in, an ITF, a sale and a line of another currency's account are not named by hand."""
+    """R-G65: money in, an ITF, a sale, a line of another currency's account and one of 0.00 are not
+    named by hand."""
     assert by_hand(line, WANTED) is False
 
 
@@ -207,11 +209,13 @@ def test_day_order_breaks_a_tie_of_one_day_by_the_key() -> None:
         _statement(direction="in"),
         _statement(description="IMPUESTO ITF"),
         replace(_line(), code="ibk-usd"),
+        _line(amount="0.00"),
     ],
-    ids=["32 days away", "money in", "itf", "a code not wanted"],
+    ids=["32 days away", "money in", "itf", "a code not wanted", "nothing paid"],
 )
 def test_day_order_leaves_out_what_may_not_be_named_by_hand(line: bank_api.OpenLine) -> None:
-    """R-G67: a line 32 days away, money in, an ITF and a line of a code not wanted are left out."""
+    """R-G67: a line 32 days away, money in, an ITF, a line of a code not wanted and one of 0.00 are left
+    out."""
     assert day_order([line], WANTED) == []
 
 
