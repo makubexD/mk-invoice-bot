@@ -41,6 +41,8 @@ RECEIPT = Captured(
 ISSUED = RECEIPT.issued_on
 TOTAL = RECEIPT.total
 CEILING = Decimal("129.72")
+DOLLARS = replace(RECEIPT, currency="USD", total=Decimal("100.00"))
+DOLLARS_CEILING = Decimal("115.00")
 NOW = datetime(2026, 11, 5, 15, 0, tzinfo=UTC)
 SOLES = Account(code="BCP", name="BCP soles", currency="PEN", sheet_code="BCA")
 
@@ -332,11 +334,11 @@ async def _vendor_expense(
     return int(row[0])
 
 
-async def _pay(conn: Conn, expense_id: int, amount: str, currency: str = "PEN") -> None:
+async def _pay(conn: Conn, expense_id: int, amount: str, currency: str = "PEN", *, on: date = ISSUED) -> None:
     await conn.execute(
         "INSERT INTO expenses_payments (expense_id, account_code, paid_on, amount, currency, direction, "
         "created_by, created_at) VALUES (%s, 'BCP', %s, %s, %s, 'out', 'owner', %s)",
-        (expense_id, ISSUED, Decimal(amount), currency, NOW),
+        (expense_id, on, Decimal(amount), currency, NOW),
     )
 
 
@@ -435,9 +437,10 @@ async def test_awaiting_invoice_not_for_other_expenses(conn: Conn, expense: dict
 
 
 async def test_awaiting_invoice_counts_any_currency_when_unknown(conn: Conn) -> None:
-    """R-G57: with the receipt's currency unknown a dollar payment of the total counts.
+    """R-G57, R-G67: with the receipt's currency unknown a dollar payment of the total counts.
 
-    With soles it does not, and the expense is not "paid nothing" either: it has a payment.
+    A receipt in soles gets the expense too, not for the amount: it is paid only in the other currency,
+    on a day near the receipt's.
     """
     expense = await _vendor_expense(conn, 9)
     await _pay(conn, expense, "112.80", "USD")
@@ -445,7 +448,86 @@ async def test_awaiting_invoice_counts_any_currency_when_unknown(conn: Conn) -> 
     awaited = await capture_store.awaiting_invoice(conn, replace(RECEIPT, currency=None), CEILING)
 
     assert awaited == Awaited(expense, "G-2026-10-09", "owner", NOW)
-    assert await capture_store.awaiting_invoice(conn, RECEIPT, CEILING) is None
+    assert await capture_store.awaiting_invoice(conn, RECEIPT, CEILING) == awaited
+
+
+@pytest.mark.parametrize(
+    ("currency", "waits"), [("USD", True), ("PEN", False), (None, False)], ids=["dollars", "soles", "unknown"]
+)
+async def test_awaiting_invoice_names_one_paid_in_the_other_currency(
+    conn: Conn, currency: str | None, waits: bool
+) -> None:
+    """R-G67: an expense paid only in soles waits for a dollar receipt, whatever the amounts.
+
+    For a receipt in soles of another total, or of unknown currency, it does not (R-G57).
+    """
+    expense = await _vendor_expense(conn, 9)
+    await _pay(conn, expense, "375.00", on=date(2026, 10, 30))
+
+    awaited = await capture_store.awaiting_invoice(conn, replace(DOLLARS, currency=currency), DOLLARS_CEILING)
+
+    assert awaited == (Awaited(expense, "G-2026-10-09", "owner", NOW) if waits else None)
+
+
+async def test_awaiting_invoice_passes_over_a_refused_one_of_the_other_currency(conn: Conn) -> None:
+    """R-G63, R-G67: an expense paid in the other currency that a person refused is not named."""
+    expense = await _vendor_expense(conn, 9)
+    await _pay(conn, expense, "375.00", on=date(2026, 10, 30))
+    refused = replace(DOLLARS, refused_expenses=(expense,))
+
+    assert await capture_store.awaiting_invoice(conn, refused, DOLLARS_CEILING) is None
+
+
+@pytest.mark.parametrize(
+    ("paid_on", "waits"),
+    [(date(2026, 9, 28), True), (date(2026, 9, 27), False), (date(2026, 12, 1), False)],
+    ids=["31-days-before", "32-days-before", "33-days-after"],
+)
+async def test_awaiting_invoice_other_currency_within_the_days(
+    conn: Conn, paid_on: date, waits: bool
+) -> None:
+    """R-G67: the payment in the other currency is at most 31 days from the receipt's date."""
+    expense = await _vendor_expense(conn, 9)
+    await _pay(conn, expense, "375.00", on=paid_on)
+
+    awaited = await capture_store.awaiting_invoice(conn, DOLLARS, DOLLARS_CEILING)
+
+    assert awaited == (Awaited(expense, "G-2026-10-09", "owner", NOW) if waits else None)
+
+
+async def test_awaiting_invoice_other_currency_not_held_by_another_receipt(conn: Conn) -> None:
+    """R-G67: an expense on another receipt's row is not named; on the receipt's own row it is."""
+    expense = await _vendor_expense(conn, 9)
+    await _pay(conn, expense, "375.00", on=date(2026, 10, 30))
+    await _save(conn, DOLLARS.invoice_id, "waiting", expense_id=expense)
+
+    own = await capture_store.awaiting_invoice(conn, DOLLARS, DOLLARS_CEILING)
+    await _save(conn, 2, "done", expense_id=expense)
+
+    assert own == Awaited(expense, "G-2026-10-09", "owner", NOW)
+    assert await capture_store.awaiting_invoice(conn, DOLLARS, DOLLARS_CEILING) is None
+
+
+async def test_awaiting_invoice_other_currency_comes_last(conn: Conn) -> None:
+    """R-G57, R-G67: one paid the total in the receipt's currency comes before an older one of the other."""
+    older = await _vendor_expense(conn, 9)
+    newer = await _vendor_expense(conn, 10)
+    await _pay(conn, older, "375.00")
+    await _pay(conn, newer, "100.00", "USD")
+
+    awaited = await capture_store.awaiting_invoice(conn, DOLLARS, DOLLARS_CEILING)
+
+    assert older < newer
+    assert awaited == Awaited(newer, "G-2026-10-10", "owner", NOW)
+
+
+async def test_awaiting_invoice_not_for_another_amount_in_both_currencies(conn: Conn) -> None:
+    """R-G57, R-G67: an expense with a payment in the receipt's currency is judged by its amount alone."""
+    expense = await _vendor_expense(conn, 9)
+    await _pay(conn, expense, "375.00")
+    await _pay(conn, expense, "20.00", "USD")
+
+    assert await capture_store.awaiting_invoice(conn, DOLLARS, DOLLARS_CEILING) is None
 
 
 async def test_opened_by_another_counts_only_another_receipts_row(conn: Conn) -> None:

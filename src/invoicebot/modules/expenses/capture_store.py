@@ -18,7 +18,7 @@ from psycopg.rows import class_row
 
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog
-from invoicebot.modules.expenses import changes, matching, names, reconcile, rights
+from invoicebot.modules.expenses import capture_pick, changes, matching, names, reconcile, rights
 from invoicebot.modules.expenses.records import BookRow
 from invoicebot.modules.expenses.settings import Account
 
@@ -66,21 +66,34 @@ _RELEASE = """
           SELECT 1 FROM expenses_captured o
           WHERE o.ruc = c.ruc AND o.kind = c.kind AND o.doc = c.doc AND o.state IN ('opened', 'done'))
 """
-#: The oldest expense of a vendor that waits for its invoice, paid nothing or about the receipt's total.
-#: "Nothing" is no payment out in any currency; the total is compared with the payments of the receipt's.
-#: The expenses in ``skip`` are passed over.
+#: The oldest expense of a vendor that waits for its invoice, paid nothing or about the receipt's total
+#: (R-G57). "Nothing" is no payment out in any currency; the total is compared with the payments of the
+#: receipt's.
+#: One paid only in another currency (``elsewhere``) also waits when a payment is at most ``days`` from
+#: the receipt's date and no other receipt holds it; the amounts are not compared, and it comes after
+#: the others (R-G67). The expenses in ``skip`` are passed over.
 _AWAITING = """
-    SELECT e.id AS expense_id, e.number, e.created_by, e.created_at
-    FROM expenses_expenses e
-    JOIN catalog_parties p ON p.id = e.party_id
-    LEFT JOIN expenses_payments pay ON pay.expense_id = e.id AND pay.direction = 'out'
-    WHERE p.ruc = %(ruc)s AND e.state <> 'cancelled' AND e.invoice_state = 'missing'
-      AND e.id <> ALL (%(skip)s::bigint[])
-    GROUP BY e.id
-    HAVING COUNT(pay.id) = 0
-        OR SUM(pay.amount) FILTER (WHERE %(currency)s::text IS NULL OR pay.currency = %(currency)s)
-            BETWEEN %(total)s AND %(ceiling)s
-    ORDER BY e.id
+    SELECT w.expense_id, w.number, w.created_by, w.created_at
+    FROM (
+        SELECT e.id AS expense_id, e.number, e.created_by, e.created_at,
+            COUNT(pay.id) AS payments,
+            SUM(pay.amount) FILTER (WHERE %(currency)s::text IS NULL OR pay.currency = %(currency)s) AS paid,
+            %(currency)s::text IS NOT NULL AND COUNT(pay.id) > 0
+                AND COUNT(pay.id) FILTER (WHERE pay.currency = %(currency)s) = 0 AS elsewhere,
+            bool_or(abs(pay.paid_on - %(issued_on)s::date) <= %(days)s) AS near
+        FROM expenses_expenses e
+        JOIN catalog_parties p ON p.id = e.party_id
+        LEFT JOIN expenses_payments pay ON pay.expense_id = e.id AND pay.direction = 'out'
+        WHERE p.ruc = %(ruc)s AND e.state <> 'cancelled' AND e.invoice_state = 'missing'
+          AND e.id <> ALL (%(skip)s::bigint[])
+        GROUP BY e.id
+    ) w
+    WHERE w.payments = 0
+       OR w.paid BETWEEN %(total)s AND %(ceiling)s
+       OR (w.elsewhere AND w.near AND NOT EXISTS (
+              SELECT 1 FROM expenses_captured c
+              WHERE c.expense_id = w.expense_id AND c.capture_id <> %(invoice_id)s))
+    ORDER BY w.elsewhere, w.expense_id
     LIMIT 1
 """
 #: The documents of a vendor that one expense was asked about and still waits for, or was refused for.
@@ -122,7 +135,7 @@ class Captured:
     ``asked_expense`` the expense GA-631 last asked about, read only while ``told`` is GA-631 (R-G63).
     ``offered`` holds the ``reconcile.line_key`` of the lines GA-636 or GA-637 showed, read only while
     ``told`` is one of them (R-G64). ``by_hand`` is a person's word that the line paid it although it
-    does not fit (R-G65).
+    does not fit, or is of another currency's account (R-G65, R-G67).
     """
 
     invoice_id: int
@@ -286,6 +299,10 @@ async def awaiting_invoice(conn: Conn, row: Captured, ceiling: Decimal) -> Await
     whose payments out in the receipt's currency add to between its total and ``ceiling``; with the
     currency unknown, those of any. The expenses a person said the receipt is not of are passed over
     (R-G63).
+
+    An expense paid only in another currency than the receipt's waits too, whatever the amounts, when
+    one of its payments is at most ``capture_pick.HAND_DAYS`` from the receipt's date and no other
+    receipt holds it. It is named only when no expense above is (R-G67).
     """
     values = {
         "ruc": row.ruc,
@@ -293,6 +310,9 @@ async def awaiting_invoice(conn: Conn, row: Captured, ceiling: Decimal) -> Await
         "total": row.total,
         "ceiling": ceiling,
         "skip": list(row.refused_expenses),
+        "issued_on": row.issued_on,
+        "days": capture_pick.HAND_DAYS,
+        "invoice_id": row.invoice_id,
     }
     async with conn.cursor(row_factory=class_row(Awaited)) as cur:
         await cur.execute(_AWAITING, values)

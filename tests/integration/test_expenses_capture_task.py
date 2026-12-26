@@ -1211,6 +1211,39 @@ async def test_a_receipt_of_unknown_currency_and_an_unpaid_expense_is_attached_b
     assert (told.rule_id, told.buttons, again) == ("GA-616", [], [])
 
 
+async def test_an_expense_paid_in_soles_is_asked_about_for_a_dollar_receipt(world: _World) -> None:
+    """R-G67: GA-631 names both amounts; nothing is filed alone, though a dollar line pays it exactly."""
+    world.accounts(BANK_PEN, BANK_USD)
+    await world.statement([_line("100.00")], code="BA-USD")
+    expense_id = await _awaiting_expense(world, paid="375.00")
+    invoice_id = await _receipt_with_copy(world, total="100.00", currency="USD")
+
+    [asked] = await world.run()
+
+    assert asked.rule_id == "GA-631"
+    assert "USD 100.00" in _body(asked)
+    assert "pagado: S/ 375.00" in _body(asked)
+    assert await _invoice_of(world, expense_id) == ("missing", None)
+    row = await world.row(invoice_id)
+    assert (row.state, row.told, row.asked_expense) == ("waiting", "GA-631", expense_id)
+    assert await world.expenses() == 0
+
+
+async def test_a_dollar_receipt_without_its_copy_is_attached_by_hand_to_the_one_paid_in_soles(
+    world: _World,
+) -> None:
+    """R-G67, R-G63: with no copy of the PDF no button can file it: GA-616 once, and the receipt waits."""
+    await _awaiting_expense(world, paid="375.00")
+    invoice_id = await world.receipt(total="100.00", currency="USD")
+
+    [told] = await world.run()
+    again = await world.run()
+
+    assert (told.rule_id, told.buttons, again) == ("GA-616", [], [])
+    row = await world.row(invoice_id)
+    assert (row.state, row.told) == ("waiting", "GA-616")
+
+
 async def test_a_refused_expense_no_longer_holds_the_receipt_back(world: _World) -> None:
     """R-G63: the waiting expense is one a person said it is not of: the receipt goes on to its bank
     line and gets an expense of its own, at the decision and at the opening; the refused one still waits."""

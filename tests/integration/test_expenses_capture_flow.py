@@ -1020,6 +1020,56 @@ async def test_no_es_otro_gasto_frees_the_receipt_from_that_expense(db_pool: Poo
     assert (await company.expense(expense_id)).invoice_state == "missing"
 
 
+async def _asked_about_in_dollars(company: _Company) -> tuple[int, int, list[OutboundMessage]]:
+    """An expense that waits, paid S/ 375.00, then FF02-2830 as a receipt of USD 100.00, no statement in.
+
+    Return the expense's id, the receipt's, and the task's GA-631 about the two (R-G67).
+    """
+    expense_id = await company.awaiting(Decimal("375.00"))
+    invoice_id, _ = await _waiting(company, statements=False)
+    await company.change(invoice_id, currency="USD", total=Decimal("100.00"), told=None)
+    return expense_id, invoice_id, await company.task("capture")
+
+
+async def test_si_adjuntarla_files_a_dollar_receipt_on_an_expense_paid_in_soles(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G67, R-G66: one tap files the invoice as USD 100.00, GA-019; the amounts are of two currencies,
+    so no tip is offered."""
+    company = _Company(db_pool, tmp_path)
+    expense_id, invoice_id, asked = await _asked_about_in_dollars(company)
+
+    filed = await company.chat.press(_button(asked, ATTACH))
+
+    assert _rules(asked) == ["GA-631"]
+    assert set(_rules(filed)) == {"GA-019"}
+    assert await company.sent_to("GA-643") == []
+    expense = await company.expense(expense_id)
+    assert (expense.invoice_state, expense.invoice_doc) == ("filed", DOC)
+    assert (expense.invoice_currency, expense.invoice_total) == ("USD", Decimal("100.00"))
+    assert (await company.captured(invoice_id)).state == "done"
+
+
+async def test_no_es_otro_gasto_frees_a_dollar_receipt_from_the_expense_paid_in_soles(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G67, R-G63: GA-634; the expense is kept as refused and the next run looks for the payment.
+
+    The company has no dollar account whose statement could be missing, so that run says GA-615.
+    """
+    company = _Company(db_pool, tmp_path)
+    expense_id, invoice_id, asked = await _asked_about_in_dollars(company)
+
+    answer = await company.chat.press(_button(asked, OTHER))
+    refused = await company.captured(invoice_id)
+    then = await company.task("capture")
+
+    assert (_rules(asked), _rules(answer)) == (["GA-631"], ["GA-634"])
+    assert (refused.state, refused.refused_expenses, refused.told) == ("waiting", (expense_id,), "GA-634")
+    assert _rules(then) == ["GA-615"]
+    assert (await company.expense(expense_id)).invoice_state == "missing"
+
+
 @pytest.mark.parametrize("button", ["capexp", "capnoexp"])
 async def test_a_button_about_another_expense_than_the_one_asked_does_nothing(
     db_pool: Pool, tmp_path: Path, button: str
