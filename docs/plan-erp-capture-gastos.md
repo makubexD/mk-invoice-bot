@@ -36,7 +36,8 @@ Its finish review also closed a gap of phase 4: a bank line of 0.00 is no longer
 picked from it (R-G65), because the database refuses a payment of 0 and the opening then failed on every run.
 Phase 6 is built on its plan's proposed texts and defaults (below): GA-653 to GA-658 are new, and the owner has not
 read them yet. Its "Done when" is proved by the test suite's worked example until the owner is asked about a receipt
-that is not an expense.
+that is not an expense. Its finish review keeps a dropped receipt out of its expense's daily search whatever
+it was last told (R-G20), and drops a remembered vendor's receipt that is still open when the task decides it.
 
 Still open after phase 6:
 

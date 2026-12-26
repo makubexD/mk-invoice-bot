@@ -494,3 +494,31 @@ still open.
 4. When the owner next gets a question about a receipt that is not an expense, expect "No es un gasto" on it,
    GA-655 after the tap, and no further message about that receipt. Until then the test suite's worked example
    stands in.
+
+## Changed by the finish review
+
+Full tier, `py-code-reviewer` and `py-security-auditor` on the whole diff: no Critical, no High, 1 Medium, 2 Low
+and 1 Nit fixed in one round; no new decision. The re-review of the fixes found nothing to fix.
+
+- Fixed (Medium): the daily search (R-G20) left a dropped receipt's document out for the expense that held it only
+  while the receipt's last text was GA-631 or GA-616. A receipt asked about an expense, told GA-615 after a part
+  payment and then dropped was offered for that expense again. The document now stays out whatever was told since.
+  This replaces step 3's case "a dropped row told GA-615 is not held": the spec (R-G20, R-G68) has no such
+  condition.
+- Fixed (Low): a receipt of a remembered vendor could stay `waiting` or `asked`, when it was taken while "Ninguno
+  es un gasto" was tapped or set waiting again after it. The task now drops it when it decides it, with nobody as
+  its person.
+- Fixed (Low, Nit): the `Captured` docstring says who writes and reads `asked_expense`; the platform map says a
+  purge or a reset leaves `expenses_captured_dropped`.
+
+Left as built, for the owner to overrule:
+
+- A `gastos` holder drops their own receipt and only they are told (question 3); no screen lists dropped receipts.
+- The sender's old "No es un gasto" can end a GA-631 question that was put to the owner about the owner's expense.
+- GA-655 and GA-657 name the vendor, not the RUC it is remembered by.
+- A receipt dropped by itself for a remembered vendor has no person, and "Deshacer" deletes who remembered it.
+- GA-623, GA-627 and GA-647 say "toca el botón" and now carry two buttons ("Fue en efectivo", "No es un gasto").
+- A receipt keeps one expense, the last that GA-631 asked about or GA-616 named. One asked about an expense, then
+  about a second one, and dropped can still be offered for the first by the daily search (the re-review's nit).
+- Not verified: two rows of one vendor whose capture invoice is gone, swept while "Ninguno es un gasto" is tapped,
+  may lock each other; the database ends one of the two and the task runs again a minute later.
