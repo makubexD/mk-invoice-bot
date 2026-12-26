@@ -29,6 +29,7 @@ _COMPANY_FORM: Final = re.compile(
 #: commas or opening parentheses, and the name comes from a file the issuer wrote.
 _LEGAL_NAME_MAX: Final = 200
 #: The most days between a receipt's date and a line a person may name as its payment by hand (R-G65).
+#: Also how far a payment in another currency may be for a waiting expense to hold a receipt (R-G67).
 HAND_DAYS: Final = 31
 #: The most lines one list shows to choose a receipt's payment from (R-G64).
 LIST_MAX: Final = 8
