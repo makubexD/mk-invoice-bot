@@ -70,6 +70,12 @@ Still open after phase 6:
 - A receipt told or asked before the deploy has no button, because each text is said once (host step 3 of
   `plan-erp-capture-gastos-6.md` has them told again).
 - A "Sí, adjuntarla" that fails on Drive while the receipt is being dropped still says GA-635 after GA-654.
+- `/gastos` asks its own short name for a new vendor (GA-028) and saves what is typed with no confirmation: only
+  the captured flow repeats a typed name back (`plan-erp-capture-polish.md`). A vendor saved under a wrong name is
+  still renamed in the catalog.
+- "Abrir libro" opens the book, not the exact row: the text names the row.
+- A ticket whose amount in words is on a line that does not start with "SON" gives no currency, and is asked
+  about as before.
 
 ## Decisions taken (phase 1 writes them into the spec)
 
@@ -230,6 +236,38 @@ the texts GA-653 to GA-658, which were built as the plan proposed them.
 9. Told: what stays open after this last phase is in "Still open after phase 6" above.
 10. Told: the receipts that wait at the deploy were told before the button existed. Host step 3 of the plan counts
     them and, with the owner's GO, has them told again.
+
+## After the first live run (2026-12-26)
+
+On 2026-12-26 the owner sent one real receipt through the whole flow (capture #110, a restaurant factura paid by
+card with a tip) and it ended well. The run showed five things to fix, and the owner took all five.
+`plan-erp-capture-polish.md` builds the four that are code; the fifth is its host step 3.
+
+1. A typed vendor name was saved at once. It is now repeated back (GA-659) and saved by "Sí, guardar" (R-G60).
+2. The receipt's currency was not read from a ticket. A second, narrow reading of the kept PDF now gives it (R-G58).
+3. The category question named no receipt. It is now GA-661, with the receipt's kind, number and issuer (R-G60).
+4. The closing message showed two raw addresses. GA-617, GA-618 and GA-652 now carry two links, "Abrir carpeta"
+   and "Abrir libro" (R-G60, R-G67).
+5. The test category "PRUEBA" is first in the live list: the plan's host step 3 hides it, with the owner's GO.
+
+For the plan's seven questions ("Questions for the owner") the owner's word of 2026-12-25 stands: the recommended
+answer is taken, so every default is built. The owner may still overrule any of them, and any of the texts GA-659
+to GA-663, which were built as the plan proposed them.
+
+1. Only a typed name is confirmed. "Usar ese nombre" saves at once: the button is under the name it saves.
+2. The name is changed by writing another one. There is no "Cambiar" button.
+3. GA-659 and GA-661 are as the plan wrote them.
+4. "Abrir libro" opens the book, and the text names the row. A link to the row itself is left out.
+5. The currency is also read from the amount in words, only when the PDF's text holds both RUCs, the number and
+   the total and names one currency.
+6. Told: `/gastos` still saves a typed short name with no confirmation.
+7. Told: the learned link of an issuer becomes a file in the ops repo only when it is approved, which takes a
+   second receipt of that issuer with another number. Live cannot open that file yet: its `config.yaml` has no
+   `gaps` section, and turning it on needs the GitHub App of D45, which only the owner can create (the plan's host
+   step 6).
+
+What is left is in the plan's "After merge (host steps)": the deploy, the undo of run #110 and the owner's photo,
+sent again.
 
 ## After phase 2 merges (host steps)
 
