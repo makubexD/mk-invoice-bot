@@ -246,7 +246,8 @@ the texts GA-653 to GA-658, which were built as the plan proposed them.
 
 On 2026-12-26 the owner sent one real receipt through the whole flow (capture #110, a restaurant factura paid by
 card with a tip) and it ended well. The run showed five things to fix, and the owner took all five.
-`plan-erp-capture-polish.md` builds the four that are code; the fifth is its host step 3.
+`plan-erp-capture-polish.md` builds the four that are code; the fifth is its host step 3. It is built (2026-12-26),
+and its last section says what its finish review changed.
 
 1. A typed vendor name was saved at once. It is now repeated back (GA-659) and saved by "Sí, guardar" (R-G60).
 2. The receipt's currency was not read from a ticket. A second, narrow reading of the kept PDF now gives it (R-G58).

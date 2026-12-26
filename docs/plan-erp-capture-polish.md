@@ -362,3 +362,24 @@ The session operator runs these, each with the owner's GO. Every removal is name
 6. The learned link's repo file (question 7): with the owner, create or find the GitHub App of D45, add `gaps` to
    the live `config.yaml` and its key to the secret store, and reload. Until then no learned link reaches the ops
    repo. It still needs a second receipt of the issuer to be approved.
+
+## Changed by the finish review
+
+Full tier, `py-code-reviewer` and `py-security-auditor` on the whole diff: no Critical, no High, 2 Medium, 2 Low,
+1 Optional and 1 Nit. One Medium and one Low were the same finding and were fixed; the re-review of that fix found
+1 Medium of the same kind, fixed too, and its own re-review found nothing to fix. No new decision: E-D861 says what
+changed.
+
+- Fixed (Medium, and the audit's Low): step 2 let the symbol of any amount name the currency, so a deduction or an
+  exchange rate in soles named soles for a total in dollars written "(USD)", "USD:" or in words on a line that does
+  not start with "SON". A wrong currency costs more than the design note says: a cash receipt is offered one
+  button, in that currency, and a payment picked by hand files the invoice in it. Now, of the symbols, only that of
+  an amount equal to the total names a currency, and any other currency in the text leaves no answer: a word
+  anywhere, or a symbol with an amount or without one. This replaces step 2's rule "the symbol of any amount" and
+  its design note; R-G58 and E-D861 are reworded.
+- Fixed (Medium): the plan's host step 4 named the vendor's folder. It no longer does, in this file and in the
+  branch's commits, which were not pushed yet.
+- Left open, in the roadmap's "Still open": a "sí" or "ok" written at GA-659 is taken as another name (Optional;
+  it is what R-G60 says), and a tab pasted into the label GA-662 or GA-663 holds the closing messages until the
+  label is fixed (Low, admin only; the fix belongs in `kernel/text_check.check_edit`).
+- Not changed (Nit): the one-second limit of the slow-text test.
