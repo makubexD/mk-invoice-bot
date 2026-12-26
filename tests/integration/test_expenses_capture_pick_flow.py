@@ -855,6 +855,25 @@ async def test_a_book_row_named_since_ends_a_row_of_the_exact_total(db_pool: Poo
     assert await company.expenses() == []
 
 
+async def test_a_list_said_since_ends_a_row_of_the_exact_total(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G65, R-G64: a line of the total was picked under GA-615 and the category asked; then a second
+    line of the total arrives and the task lists both (GA-636). The category answers with the home, and
+    the receipt waits on its list."""
+    company = _Company(db_pool, tmp_path)
+    invoice_id, _ = await _waiting(company)
+    await _new_line(company, 1)
+    category = await company.chat.press(_line_row(invoice_id, FIRST))
+    await _new_line(company, 2)
+    listed = await company.task("capture")
+
+    ended = await company.chat.press(_first_category(category))
+
+    assert (_rules(category), _rules(listed), _rules(ended)) == (["GA-007"], ["GA-636"], HOME)
+    row = await company.captured(invoice_id)
+    assert (row.state, row.line, row.told) == ("waiting", None, "GA-636")
+    assert await company.expenses() == []
+
+
 # --- The worked examples, end to end ---
 
 

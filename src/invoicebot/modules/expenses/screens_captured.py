@@ -7,7 +7,8 @@ the commit. A receipt held back by an expense that waits for its invoice is aske
 its two buttons carry both, and the filing is ``capture_attach``'s, after the commit too (R-G63).
 
 The category and name questions keep one of three drafts: the asked line's, the cash one, or a line the
-person picked, from a list or by hand (``"pick"``, with ``"hand"``; R-G64, R-G65).
+person picked, from a list or under GA-615 (``"pick"``, with ``"chosen"``, and ``"hand"`` for a line that
+does not fit; R-G64, R-G65).
 """
 
 from __future__ import annotations
@@ -524,10 +525,10 @@ async def _still_picked(  # six arguments, the lint limit
     person, and GA-625, the receipt waiting on, when the line was lost. Losing the line writes the row,
     so the line is looked at only with the row ``locked``. A line picked under GA-615, by hand or of the
     exact total, stands only while GA-615 is the last text told and the person may still choose: a list
-    or a book row said since (GA-636, GA-627) is answered first. A list's own pick stands with its list.
+    or a book row said since (GA-636, GA-627) is answered first. A list's own pick stands while its line
+    still fits.
     """
-    chosen = draft.get("hand") or row.told not in capture_store.LISTS
-    if not waits_for(ctx, row) or (chosen and not may_choose(ctx, row)):
+    if not waits_for(ctx, row) or (draft.get("chosen") and not may_choose(ctx, row)):
         # The receipt got a bank line, its expense or another text meanwhile: that one's message says so.
         await ctx.close_focus()
         await SCREENS[HOME](ctx, seams, msg, "")

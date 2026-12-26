@@ -119,7 +119,10 @@ def _row_stands(ctx: ModuleContext, row: Captured, key: bank_api.LineKey) -> boo
 
 
 def _pick_draft(row: Captured, key: bank_api.LineKey) -> Draft:
-    """Return the draft of a person who picked the line of ``key`` as the payment of ``row``."""
+    """Return the draft of a person who picked the line of ``key`` as the payment of ``row``.
+
+    A pick under GA-615 adds ``"chosen"``: it stands only while that text does (R-G65).
+    """
     return {**new_draft(FLOW), "invoice_id": row.invoice_id, "pick": reconcile.line_key(*key)}
 
 
@@ -138,7 +141,7 @@ async def _picked_open_line(
     elif capture_pick.fits(line, capture_open.wanted_of(env, row), env.settings.tip_limit_percent) != 0:
         await _confirm(ctx, env, row, line)
     elif not await book_row_first(ctx, seams, msg, row):
-        await go_on(ctx, seams, _pick_draft(row, capture_pick.key_of(line)), row)
+        await go_on(ctx, seams, {**_pick_draft(row, capture_pick.key_of(line)), "chosen": True}, row)
 
 
 def _hand_line(
@@ -255,4 +258,4 @@ async def _register_by_hand(ctx: ModuleContext, seams: Seams, msg: InboundMessag
         return
     if await book_row_first(ctx, seams, msg, row):
         return
-    await go_on(ctx, seams, {**_pick_draft(row, key), "hand": True}, row)
+    await go_on(ctx, seams, {**_pick_draft(row, key), "chosen": True, "hand": True}, row)
