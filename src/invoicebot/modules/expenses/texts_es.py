@@ -311,6 +311,25 @@ EXPENSES = Catalog(
             "Pago: {account} el {paid}: {amount}. Fila {row} del libro: {concept}. "
             "Carpeta: {folder_url} Libro: {book_url}"
         ),
+        "GA-653": "No es un gasto",
+        "GA-654": (
+            "Entendido: la {kind} {doc} de {issuer} no es un gasto de la empresa. "
+            "No la registro ni pregunto más por ella. Si lo es, regístrala con /gastos."
+        ),
+        "GA-655": (
+            "Entendido: la {kind} {doc} de {issuer} no es un gasto de la empresa. "
+            "No la registro ni pregunto más por ella. Si lo es, regístrala con /gastos. "
+            "Si ningún comprobante de {issuer} es un gasto, toca el botón."
+        ),
+        "GA-656": "Ninguno es un gasto",
+        "GA-657": (
+            "Listo: no registro ni pregunto por los comprobantes de {issuer}, "
+            "tampoco por los que esperaban. Si alguno es un gasto, regístralo con /gastos."
+        ),
+        "GA-658": (
+            "Listo: vuelvo a preguntar por los comprobantes de {issuer} que lleguen. "
+            "Los que dejé de lado siguen así: si alguno es un gasto, regístralo con /gastos."
+        ),
         "GA-128": "Está bien",
         "GA-129": "Corregir",
         "GA-041": "¿De qué embarque es?",
@@ -366,7 +385,7 @@ EXPENSES = Catalog(
         "GA-608": LABEL,
         **dict.fromkeys(("GA-620", "GA-621", "GA-622"), LABEL),
         **dict.fromkeys(("GA-628", "GA-629", "GA-630", "GA-632", "GA-633"), LABEL),
-        **dict.fromkeys(("GA-638", "GA-639", "GA-644", "GA-648"), LABEL),
+        **dict.fromkeys(("GA-638", "GA-639", "GA-644", "GA-648", "GA-653", "GA-656"), LABEL),
         "GA-588": LABEL,
         "GA-590": LABEL,
         "GA-591": LABEL,
@@ -620,4 +639,7 @@ PIECES = {
     "capture_is_tip": "GA-644",
     # R-G67: the payments of the accounts of another currency.
     "capture_currency": "GA-648",
+    # R-G68: the receipt, or every receipt of its vendor, is not a company expense.
+    "capture_drop": "GA-653",
+    "capture_drop_vendor": "GA-656",
 }
