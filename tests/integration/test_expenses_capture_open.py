@@ -1,4 +1,4 @@
-"""R-G57 to R-G65: opening, filing and telling one ready captured receipt, against real Postgres."""
+"""R-G57 to R-G67: opening, filing and telling one ready captured receipt, against real Postgres."""
 
 from __future__ import annotations
 
@@ -73,6 +73,14 @@ TIP_LINE = Line(PAID_ON, "COMPRA POS RESTAURANTE", "out", Decimal("115.80"))
 #: The day and the key of a line that does not fit the receipt, ten days after it (R-G65).
 HAND_DAY = PAID_ON + timedelta(days=10)
 HAND_KEY = ("BA-PEN", 2026, 11, 1)
+BANK_USD = {"code": "BA-USD", "name": "Banco A", "currency": "USD", "sheet_code": "BU"}
+#: A payment in another currency than the receipt's, the day after it, and the keys of its line in the
+#: soles account and in the dollar one (R-G67).
+OTHER_DAY = PAID_ON + timedelta(days=1)
+SOLES_KEY = ("BA-PEN", 2026, 10, 1)
+DOLLARS_KEY = ("BA-USD", 2026, 10, 1)
+#: A receipt of 100.00 dollars whose line a person named by hand.
+IN_DOLLARS: dict[str, Any] = {"total": Decimal("100.00"), "currency": "USD", "by_hand": True}
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -187,11 +195,18 @@ def world(db_pool: Pool, tmp_path: Path) -> _World:
 
 
 async def _ready(
-    world: _World, *, tapped: bool = False, copy: bool = True, paid: Line = TIP_LINE, **changes: Any
+    world: _World,
+    *,
+    tapped: bool = False,
+    copy: bool = True,
+    paid: Line = TIP_LINE,
+    code: str = "BA-PEN",
+    **changes: Any,
 ) -> None:
     """A known vendor, the matched statement of the month of its one line ``paid``, and the ready receipt.
 
-    ``changes`` replace fields of the receipt: ``CASH`` makes it one a person said was cash.
+    The statement is of the account ``code``. ``changes`` replace fields of the receipt: ``CASH`` makes
+    it one a person said was cash.
     """
     year, month = paid.day.year, paid.day.month
     read = Read(lines=(paid,), total_in=Decimal(0), total_out=paid.amount, closing=-paid.amount)
@@ -199,7 +214,7 @@ async def _ready(
         await add_party(conn, VENDOR, ruc=RUC)
         await bank_store.record_statement(
             conn,
-            account_code="BA-PEN",
+            account_code=code,
             year=year,
             month=month,
             file_id="f1",
@@ -209,8 +224,8 @@ async def _ready(
             closing_balance=read.closing,
             filed_by="yo",
         )
-        assert await bank_store.save_lines(conn, "BA-PEN", year, month, read)
-        assert await bank_store.save_matches(conn, "BA-PEN", year, month, {})
+        assert await bank_store.save_lines(conn, code, year, month, read)
+        assert await bank_store.save_matches(conn, code, year, month, {})
         row = Captured(
             invoice_id=INVOICE_ID,
             state="ready",
@@ -277,6 +292,16 @@ async def _vendor_expense(world: _World, *, doc: str | None) -> None:
 def _hand_line(amount: str, days: int = 10) -> Line:
     """Return a line of ``amount`` that many days after the receipt: it does not fit it (R-G65)."""
     return Line(PAID_ON + timedelta(days=days), "TRANSFERENCIA A TERCEROS", "out", Decimal(amount))
+
+
+def _other_line(amount: str) -> Line:
+    """Return a transfer of ``amount`` the day after the receipt (R-G67)."""
+    return Line(OTHER_DAY, "TRANSFERENCIA A TERCEROS", "out", Decimal(amount))
+
+
+def _two_currencies(world: _World) -> None:
+    """Give the company a soles account and a dollar account."""
+    world.env = replace(world.env, settings=_settings(accounts=[BANK_PEN, BANK_USD]))
 
 
 def _rules(sent: list[OutboundMessage]) -> list[str | None]:
@@ -868,6 +893,141 @@ async def test_a_line_that_does_not_fit_is_not_taken_without_the_word_by_hand(wo
     assert await world.expenses() == []
     assert (await world.receipt()).state == "waiting"
     assert await world.linked_row(HAND_KEY) is None
+
+
+async def test_a_receipt_in_dollars_opens_with_the_soles_line_a_person_named(world: _World) -> None:
+    """R-G67: USD 100.00 and a soles line of 375.00 named by hand: the expense of the line's month with one
+    payment in soles linked to the line, the book row in the soles column, the invoice in dollars, the
+    receipt still in dollars, GA-652 with both amounts and no tip offered."""
+    _two_currencies(world)
+    await _ready(world, paid=_other_line("375.00"), line=SOLES_KEY, **IN_DOLLARS)
+
+    sent = await world.open()
+
+    [expense] = await world.expenses()
+    assert (expense.number, expense.month, expense.tip) == ("G-2026-10-01", 10, None)
+    assert (expense.invoice_state, expense.invoice_doc) == ("filed", DOC)
+    assert (expense.invoice_total, expense.invoice_currency) == (Decimal("100.00"), "USD")
+    [payment] = await world.payments()
+    assert (payment.account_code, payment.amount, payment.currency) == ("BA-PEN", Decimal("375.00"), "PEN")
+    assert payment.paid_on == OTHER_DAY
+    [row] = await world.bot_rows()
+    assert (row.out_pen, row.out_usd, row.row_date) == (Decimal("375.00"), None, OTHER_DAY)
+    assert await world.linked_row(SOLES_KEY) == row.id
+    receipt = await world.receipt()
+    assert (receipt.state, receipt.currency, receipt.by_hand) == ("done", "USD", True)
+    [told] = sent
+    assert (told.rule_id, told.profile_id) == ("GA-652", OWNER)
+    assert told.text == (
+        "Gastos · G-2026-10-01\n"
+        f"Registré la factura {DOC} de {VENDOR}, de USD 100.00, "
+        f"en Facturas/2026/10/Compras - Pagos/{FOLDER}. "
+        f"Pago: Banco A · PEN el 30/10/2026: S/ 375.00. Fila {FIRST_ROW} del libro: {CASH_FILED}. "
+        f"Carpeta: https://drive.google.com/drive/folders/{expense.folder_id} "
+        "Libro: https://docs.google.com/spreadsheets/d/book-sheet-id"
+    )
+
+
+async def test_a_receipt_in_soles_opens_with_the_dollar_line_a_person_named(world: _World) -> None:
+    """R-G67: the reverse, S/ 375.00 and a dollar line of 100.00: the payment and the book row in dollars,
+    the invoice in soles, GA-652."""
+    _two_currencies(world)
+    receipt = {"total": Decimal("375.00"), "currency": "PEN", "by_hand": True}
+    await _ready(world, paid=_other_line("100.00"), code="BA-USD", line=DOLLARS_KEY, **receipt)
+
+    sent = await world.open()
+
+    [expense] = await world.expenses()
+    assert (expense.invoice_total, expense.invoice_currency) == (Decimal("375.00"), "PEN")
+    [payment] = await world.payments()
+    assert (payment.account_code, payment.amount, payment.currency) == ("BA-USD", Decimal("100.00"), "USD")
+    [row] = await world.bot_rows()
+    assert (row.out_pen, row.out_usd) == (None, Decimal("100.00"))
+    assert await world.linked_row(DOLLARS_KEY) == row.id
+    [told] = sent
+    assert told.rule_id == "GA-652"
+    assert ", de S/ 375.00, en " in told.text
+    assert "Pago: Banco A · USD el 30/10/2026: USD 100.00." in told.text
+    assert (await world.receipt()).currency == "PEN"
+
+
+async def test_a_payment_in_another_currency_without_the_pdf_is_told_as_any_other(world: _World) -> None:
+    """R-G67: with no copy of the PDF no invoice is filed, so GA-618 is said as it is: no total to show."""
+    _two_currencies(world)
+    await _ready(world, copy=False, paid=_other_line("375.00"), line=SOLES_KEY, **IN_DOLLARS)
+
+    sent = await world.open()
+
+    [expense] = await world.expenses()
+    assert (expense.invoice_state, expense.invoice_total) == ("missing", None)
+    assert _rules(sent) == ["GA-618"]
+    receipt = await world.receipt()
+    assert (receipt.state, receipt.currency) == ("done", "USD")
+
+
+async def test_another_currencys_line_is_not_taken_without_the_word_by_hand(world: _World) -> None:
+    """R-G67: the bot never takes such a line by itself: on a row nobody named it for nothing opens, the
+    receipt waits and who tapped is told GA-625."""
+    _two_currencies(world)
+    receipt = {**IN_DOLLARS, "by_hand": False}
+    await _ready(world, tapped=True, paid=_other_line("375.00"), line=SOLES_KEY, **receipt)
+
+    sent = await world.open()
+
+    assert _rules(sent) == ["GA-625"]
+    assert await world.expenses() == []
+    assert (await world.receipt()).state == "waiting"
+    assert await world.linked_row(SOLES_KEY) is None
+
+
+async def test_a_receipt_of_unknown_currency_named_a_line_takes_the_accounts_currency(world: _World) -> None:
+    """R-G65, R-G67: with the receipt's currency unknown the expense, its invoice and the receipt take the
+    line's, as before, and the text is GA-617."""
+    _two_currencies(world)
+    receipt = {"total": Decimal("100.00"), "currency": None, "by_hand": True}
+    await _ready(world, paid=_other_line("375.00"), line=SOLES_KEY, **receipt)
+
+    sent = await world.open()
+
+    [expense] = await world.expenses()
+    assert (expense.invoice_total, expense.invoice_currency) == (Decimal("100.00"), "PEN")
+    [payment] = await world.payments()
+    assert (payment.amount, payment.currency) == (Decimal("375.00"), "PEN")
+    assert (await world.receipt()).currency == "PEN"
+    # 375.00 paid for an invoice of 100.00 in the same currency: the difference is offered as a tip.
+    assert _rules(sent) == ["GA-617", "GA-643"]
+
+
+async def test_a_line_of_the_receipts_own_currency_named_by_hand_is_told_as_before(world: _World) -> None:
+    """R-G65, R-G67: USD 100.00 and a dollar line of 80.00 named by hand: GA-617, not GA-652."""
+    _two_currencies(world)
+    await _ready(world, paid=_other_line("80.00"), code="BA-USD", line=DOLLARS_KEY, **IN_DOLLARS)
+
+    sent = await world.open()
+
+    [payment] = await world.payments()
+    assert (payment.amount, payment.currency) == (Decimal("80.00"), "USD")
+    assert _rules(sent) == ["GA-617"]
+
+
+async def test_other_lines_are_the_free_lines_of_another_currencys_accounts(world: _World) -> None:
+    """R-G67: for a receipt in dollars the soles line is listed, unless another receipt holds it; for one
+    in soles, or of unknown currency, it is not."""
+    _two_currencies(world)
+    await _ready(world, paid=_other_line("375.00"), state="waiting", line=None, **IN_DOLLARS)
+    row = await world.receipt()
+    async with world.pool.connection() as conn:
+        unwritten = await capture_store.unwritten_lines(conn, capture_open.accounts_of(world.env))
+
+    def listed(row: Captured, *held: bank_api.LineKey) -> list[bank_api.LineKey]:
+        lines = capture_open.other_lines_of(world.env, row, unwritten, frozenset(held))
+        return [capture_pick.key_of(line) for line in lines]
+
+    assert listed(row) == [SOLES_KEY]
+    assert listed(row, SOLES_KEY) == []
+    assert listed(replace(row, currency="PEN")) == []
+    assert listed(replace(row, currency=None)) == []
+    assert capture_open.hand_lines_of(world.env, row, unwritten, frozenset()) == []
 
 
 async def test_hand_lines_are_the_free_lines_near_the_receipt(world: _World) -> None:
