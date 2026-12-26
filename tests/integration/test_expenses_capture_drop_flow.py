@@ -9,6 +9,7 @@ task nor an older button brings it back. The company, its chat and its tasks are
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +28,9 @@ from integration.test_expenses_capture_flow import (  # noqa: F401  _clean is au
     ISSUED,
     ISSUER,
     LINE_KEY,
+    MONTH,
     PDF,
+    PDF_SOLES,
     RUC,
     SOLES,
     TOTAL,
@@ -51,6 +54,12 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 #: The button under an admin's GA-655: the same for every receipt of the vendor.
 EVERY = "Ninguno es un gasto"
 YES, NOT_THIS = "Sí, con propina", "No es ese pago"
+#: The button under GA-657: the vendor's later receipts are asked about again.
+UNDO = "Deshacer"
+#: Another vendor: a word about the issuer leaves its receipts alone.
+OTHER_RUC, OTHER_ISSUER = "20000000002", "FERRETERIA EJEMPLO SAC"
+#: A bank line of the receipt's exact total on its date.
+EXACT = Line(ISSUED, "COMPRA POS RESTAURANTE", "out", TOTAL)
 #: What GA-654 and GA-655 say of the dropped receipt.
 SAID = f"la factura {DOC} de {ISSUER} no es un gasto de la empresa"
 #: A receipt's messages: its id and what the bot last sent about it.
@@ -60,6 +69,21 @@ Told = tuple[int, list[OutboundMessage]]
 def _drop(invoice_id: int) -> str:
     """Return the id of the receipt's "No es un gasto"."""
     return f"gas_capdrop_{invoice_id}"
+
+
+def _never(invoice_id: int) -> str:
+    """Return the id of the "Ninguno es un gasto" under the answer to that receipt's drop."""
+    return f"gas_capnever_{invoice_id}"
+
+
+def _undo(ruc: str) -> str:
+    """Return the id of the "Deshacer" under the answer about that vendor."""
+    return f"gas_capundo_{ruc}"
+
+
+async def _remembered(company: _Company) -> list[tuple[Any, ...]]:
+    """Return the vendors none of whose receipts is an expense, with the name and who said so."""
+    return await company.rows("SELECT ruc, issuer_name, person FROM expenses_captured_dropped")
 
 
 async def _written(company: _Company) -> list[tuple[Any, ...]]:
@@ -438,3 +462,297 @@ async def test_the_next_run_removes_the_copy_and_the_document_sent_again_is_know
     assert said == []
     assert (await company.captured(again_id)).state == "known"
     assert (await company.captured(invoice_id)).state == "dropped"
+
+
+async def _offered(company: _Company, *lines: Line) -> Told:
+    """The owner drops FF02-2829 of the vendor, with October's ``lines`` and November's statement in.
+
+    Return that receipt's id and the GA-655 that answered, whose button is "Ninguno es un gasto".
+    """
+    await company.statement(10, *lines)
+    await company.statement(11)
+    await company.task("capture")
+    invoice_id = await company.receipt("2829")
+    told = await company.task("capture")
+    return invoice_id, list(await company.chat.press(_button(told, DROP)))
+
+
+async def test_ninguno_es_un_gasto_remembers_the_vendor_and_drops_its_open_receipts(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G68: the vendor's RUC is kept with its name and the admin; its receipt told GA-615 and the one
+    asked GA-612 are dropped in the admin's name with no line; one that is ``ready`` and another
+    vendor's are as they were; GA-657 offers "Deshacer"."""
+    company = _Company(db_pool, tmp_path)
+    first, offer = await _offered(company, EXACT)
+    # FF02-2831 refuses the line, so it is told it has no payment; FF02-2830 is then asked about it.
+    told_id = await company.receipt("2831")
+    await company.chat.press(_button(await company.task("capture"), NOT_THIS))
+    told = await company.task("capture")
+    asked_id = await company.receipt("2830")
+    asked = await company.task("capture")
+    ready_id, other_id = [await company.receipt(numero) for numero in ("2832", "2833")]
+    await company.task("capture")
+    before = await company.captured(asked_id)
+    ready = await company.change(ready_id, state="ready", cash=True, person=OWNER)
+    other = await company.change(other_id, ruc=OTHER_RUC, issuer_name=OTHER_ISSUER)
+
+    answer = await company.chat.press(_button(offer, EVERY))
+
+    assert (_rules(asked), before.state, before.line) == (["GA-612"], "asked", LINE_KEY)
+    assert (_rules(told), (await company.captured(other_id)).state) == (["GA-615"], "waiting")
+    assert _rules(answer) == ["GA-657"]
+    assert f"los comprobantes de {ISSUER}" in answer[-1].text
+    assert [(button.id, button.title) for button in answer[-1].buttons] == [(_undo(RUC), UNDO)]
+    assert await _remembered(company) == [(RUC, ISSUER, OWNER)]
+    for invoice_id in (first, asked_id, told_id):
+        row = await company.captured(invoice_id)
+        assert (row.state, row.person, row.line, row.tapped) == ("dropped", OWNER, None, False)
+    assert await company.captured(ready_id) == ready
+    assert await company.captured(other_id) == other
+
+
+async def test_ninguno_es_un_gasto_ends_the_admins_question_about_another_receipt(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G68, R-G60: "Registrar" on another receipt of the vendor, then "Ninguno es un gasto": that
+    receipt is dropped, and the category tap after it shows the home with nothing registered."""
+    company = _Company(db_pool, tmp_path)
+    _, offer = await _offered(company, EXACT)
+    invoice_id = await company.receipt("2830")
+    asked = await company.task("capture")
+    category = await company.chat.press(_button(asked, "Registrar"))
+
+    answer = await company.chat.press(_button(offer, EVERY))
+    tap = await company.chat.press(_first_category(category))
+
+    assert (_rules(asked), _rules(category)) == (["GA-612"], ["GA-007"])
+    assert (_rules(answer), _rules(tap)) == (["GA-657"], HOME)
+    assert (await company.captured(invoice_id)).state == "dropped"
+    assert await company.sent_to("GA-626") == []
+    assert await company.rows("SELECT id FROM catalog_parties WHERE ruc = %s", RUC) == []
+    assert await company.expenses() == []
+
+
+@pytest.mark.parametrize("remembered", [True, False], ids=["remembered", "not remembered"])
+async def test_a_remembered_vendors_receipt_that_would_open_alone_is_taken_in_silence(
+    db_pool: Pool, tmp_path: Path, remembered: bool
+) -> None:
+    """R-G68, R-G60: a factura in soles of a vendor with a usual category, its exact line free: the task
+    opens it alone (GA-617) unless the vendor is remembered; then it is saved ``dropped``, nothing is
+    said, nothing opens, no copy is kept and the line stays free."""
+    company = _Company(db_pool, tmp_path)
+    await company.vendor()
+    _, offer = await _offered(company, EXACT)
+    if remembered:
+        await company.chat.press(_button(offer, EVERY))
+    before = await _written(company)
+    invoice_id = await company.receipt("2830", pdf=PDF_SOLES)
+
+    said = await company.task("capture")
+
+    row = await company.captured(invoice_id)
+    async with db_pool.connection() as conn:
+        held = await capture_store.held_lines(conn)
+    if not remembered:
+        assert (_rules(said), row.state, row.line) == (["GA-617"], "done", LINE_KEY)
+        return
+    assert said == []
+    assert (row.state, row.line, row.expense_id) == ("dropped", None, None)
+    assert drive.read_captured(tmp_path, invoice_id) is None
+    assert held == frozenset()
+    assert await _written(company) == before
+
+
+async def test_a_second_ninguno_es_un_gasto_is_an_old_button(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G68: the vendor is remembered already: the home, and one row in the table."""
+    company = _Company(db_pool, tmp_path)
+    _, offer = await _offered(company)
+    first = await company.chat.press(_button(offer, EVERY))
+
+    second = await company.chat.press(_button(offer, EVERY))
+
+    assert (_rules(first), _rules(second)) == (["GA-657"], HOME)
+    assert await _remembered(company) == [(RUC, ISSUER, OWNER)]
+
+
+@pytest.mark.parametrize(
+    ("sender", "state"),
+    [(DB_CHATTER, "dropped"), (OWNER, "waiting"), (OWNER, "known")],
+    ids=["not an admin", "waiting", "known"],
+)
+async def test_ninguno_es_un_gasto_needs_an_admin_and_a_dropped_receipt(
+    db_pool: Pool, tmp_path: Path, sender: str, state: str
+) -> None:
+    """R-G68: a holder of ``gastos`` who is no admin, or a receipt that waits or is known: the home, no
+    vendor is remembered and the row is as it was."""
+    company = _Company(db_pool, tmp_path, sender=sender)
+    invoice_id, _ = await _waiting(company)
+    changed = await company.change(invoice_id, state=state)
+
+    replies = await company.chat.press(_never(invoice_id))
+
+    assert _rules(replies) == HOME
+    assert await _remembered(company) == []
+    assert await company.captured(invoice_id) == changed
+
+
+async def test_deshacer_forgets_the_vendor_for_the_receipts_that_arrive_later(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G68: the table is empty and GA-658 names the vendor, with no button; the receipts dropped stay
+    dropped; the next factura waits and is told as usual; a second tap is an old button's."""
+    company = _Company(db_pool, tmp_path)
+    first, offer = await _offered(company)
+    open_id = await company.receipt("2831")
+    await company.task("capture")
+    vendor = await company.chat.press(_button(offer, EVERY))
+
+    undone = await company.chat.press(_button(vendor, UNDO))
+    again = await company.chat.press(_button(vendor, UNDO))
+    next_id = await company.receipt("2830")
+    told = await company.task("capture")
+
+    assert (_rules(vendor), _rules(undone), _rules(again)) == (["GA-657"], ["GA-658"], HOME)
+    assert f"los comprobantes de {ISSUER} que lleguen" in undone[-1].text
+    assert not undone[-1].buttons
+    assert await _remembered(company) == []
+    assert [(await company.captured(each)).state for each in (first, open_id)] == ["dropped", "dropped"]
+    assert ((await company.captured(next_id)).state, _rules(told)) == ("waiting", ["GA-615"])
+
+
+@pytest.mark.parametrize(
+    ("sender", "arg"),
+    [(DB_CHATTER, RUC), (OWNER, RUC[:-1]), (OWNER, f"{RUC[:-1]}A"), (OWNER, f"{RUC}0"), (OWNER, OTHER_RUC)],
+    ids=["not an admin", "ten digits", "a letter", "twelve digits", "another vendor"],
+)
+async def test_a_deshacer_that_is_not_an_admins_or_names_no_remembered_vendor_does_nothing(
+    db_pool: Pool, tmp_path: Path, sender: str, arg: str
+) -> None:
+    """R-G68: a tap by a person who is no admin, or an arg that is not a remembered RUC: the home, and
+    the vendor stays remembered."""
+    company = _Company(db_pool, tmp_path, sender=sender)
+    async with db_pool.connection() as conn:
+        await capture_store.drop_vendor(conn, RUC, ISSUER, OWNER)
+
+    replies = await company.chat.press(_undo(arg))
+
+    assert _rules(replies) == HOME
+    assert await _remembered(company) == [(RUC, ISSUER, OWNER)]
+
+
+async def test_after_deshacer_the_first_answers_button_remembers_the_vendor_again(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G68: "Deshacer", a new factura that waits, then the "Ninguno es un gasto" of the first answer:
+    GA-657, the vendor is remembered and that factura is dropped."""
+    company = _Company(db_pool, tmp_path)
+    _, offer = await _offered(company)
+    vendor = await company.chat.press(_button(offer, EVERY))
+    await company.chat.press(_button(vendor, UNDO))
+    invoice_id = await company.receipt("2830")
+    await company.task("capture")
+
+    again = await company.chat.press(_button(offer, EVERY))
+
+    assert _rules(again) == ["GA-657"]
+    assert await _remembered(company) == [(RUC, ISSUER, OWNER)]
+    row = await company.captured(invoice_id)
+    assert (row.state, row.person) == ("dropped", OWNER)
+
+
+@dataclass(frozen=True)
+class _Example:
+    """What R-G68's worked example said on its way; the receipts are named by the order they arrive."""
+
+    first: int
+    asked: list[OutboundMessage]
+    dropped: list[OutboundMessage]
+    quiet: list[list[OutboundMessage]]
+    held: frozenset[Any]
+    resent: tuple[int, list[OutboundMessage]]
+    vendor: list[OutboundMessage]
+    second: tuple[int, list[OutboundMessage]]
+    undone: list[OutboundMessage]
+    third: tuple[int, list[OutboundMessage]]
+
+
+async def _example(company: _Company) -> _Example:
+    """Play the worked example: the drop, the vendor's word and "Deshacer", with a factura after each.
+
+    The vendor is in the catalog and October's statement has one payment of the receipt's total.
+    """
+    await company.vendor()
+    await company.statement(10, EXACT)
+    await company.statement(11)
+    await company.task("capture")
+    first = await company.receipt("2830")
+    asked = await company.task("capture")
+    dropped = list(await company.chat.press(_button(asked, DROP)))
+    quiet = [await company.task("capture") for _ in range(3)]
+    async with company.pool.connection() as conn:
+        held = await capture_store.held_lines(conn)
+    resent = (await company.receipt("2830"), await company.task("capture"))
+    vendor = list(await company.chat.press(_button(dropped, EVERY)))
+    second = (await company.receipt("2831"), await company.task("capture"))
+    undone = list(await company.chat.press(_button(vendor, UNDO)))
+    third = (await company.receipt("2832"), await company.task("capture"))
+    return _Example(first, asked, dropped, quiet, held, resent, vendor, second, undone, third)
+
+
+async def test_the_example_a_dropped_receipt_is_never_asked_about_again(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G68: GA-612 with three buttons, "No es un gasto", GA-655: three more runs say nothing, no
+    receipt holds the bank line, the same document sent again is ``known`` in silence, and the copy of
+    the PDF is gone."""
+    company = _Company(db_pool, tmp_path)
+
+    example = await _example(company)
+
+    assert _rules(example.asked) == ["GA-612"]
+    assert [button.title for button in example.asked[0].buttons] == ["Registrar", NOT_THIS, DROP]
+    assert _rules(example.dropped) == ["GA-655"]
+    assert SAID in example.dropped[-1].text
+    assert (example.quiet, example.held) == ([[], [], []], frozenset())
+    again_id, said = example.resent
+    assert ((await company.captured(again_id)).state, said) == ("known", [])
+    assert (await company.captured(example.first)).state == "dropped"
+    assert drive.read_captured(tmp_path, example.first) is None
+
+
+async def test_the_example_the_vendors_next_factura_is_taken_in_silence(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G68: "Ninguno es un gasto", GA-657: the next factura, its payment in the statement, is saved
+    ``dropped``, nothing is said, and it holds no line."""
+    company = _Company(db_pool, tmp_path)
+
+    example = await _example(company)
+
+    assert _rules(example.vendor) == ["GA-657"]
+    assert [button.title for button in example.vendor[-1].buttons] == [UNDO]
+    second_id, said = example.second
+    row = await company.captured(second_id)
+    assert (row.state, row.line, said) == ("dropped", None, [])
+    assert drive.read_captured(tmp_path, second_id) is None
+
+
+async def test_the_example_after_deshacer_the_next_factura_is_asked_and_nothing_was_written(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G68: "Deshacer", GA-658: the factura after it is asked GA-612 about the payment. In the whole
+    example no expense, payment or book row was written and the month's folder got no order folder."""
+    company = _Company(db_pool, tmp_path)
+
+    example = await _example(company)
+
+    assert _rules(example.undone) == ["GA-658"]
+    third_id, asked = example.third
+    row = await company.captured(third_id)
+    assert (_rules(asked), row.state, row.line) == (["GA-612"], "asked", LINE_KEY)
+    assert [button.title for button in asked[0].buttons] == ["Registrar", NOT_THIS, DROP]
+    # The vendor's expense of September, which gives its usual category, is the only one.
+    assert await _written(company) == [(1, 0, 0)]
+    assert await company.folders.children(company.folders.mkdir(MONTH)) == []
+    assert await company.sent_to("GA-617") == []
