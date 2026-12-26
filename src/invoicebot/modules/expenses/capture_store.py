@@ -7,7 +7,7 @@ expense, book row or payment is already there. No function commits: the caller o
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -279,21 +279,21 @@ async def release_document(conn: Conn, ruc: str, kind: str, doc: str) -> None:
     await conn.execute(_RELEASE, (ruc, kind, doc))
 
 
-async def awaiting_invoice(  # six arguments, the lint limit
-    conn: Conn,
-    ruc: str,
-    currency: str | None,
-    total: Decimal,
-    ceiling: Decimal,
-    skip: Collection[int] = (),
-) -> Awaited | None:
-    """Return the vendor's oldest expense that may be waiting for this receipt (R-G57).
+async def awaiting_invoice(conn: Conn, row: Captured, ceiling: Decimal) -> Awaited | None:
+    """Return the vendor's oldest expense that may be waiting for the receipt ``row`` (R-G57).
 
     That is a standing expense with its invoice missing that has no payment out, in any currency, or
-    whose payments out in ``currency`` add to between ``total`` and ``ceiling``; with None, those of any.
-    ``skip`` holds the ids of the expenses a person said the receipt is not of (R-G63).
+    whose payments out in the receipt's currency add to between its total and ``ceiling``; with the
+    currency unknown, those of any. The expenses a person said the receipt is not of are passed over
+    (R-G63).
     """
-    values = {"ruc": ruc, "currency": currency, "total": total, "ceiling": ceiling, "skip": list(skip)}
+    values = {
+        "ruc": row.ruc,
+        "currency": row.currency,
+        "total": row.total,
+        "ceiling": ceiling,
+        "skip": list(row.refused_expenses),
+    }
     async with conn.cursor(row_factory=class_row(Awaited)) as cur:
         await cur.execute(_AWAITING, values)
         return await cur.fetchone()

@@ -967,7 +967,7 @@ async def _filing_job(company: _Company, invoice_id: int, expense_id: int) -> tu
     row = await company.captured(invoice_id)
     async with company.pool.connection() as conn:
         ceiling = capture_pick.ceiling(row.total, 15)
-        awaited = await capture_store.awaiting_invoice(conn, RUC, row.currency, row.total, ceiling)
+        awaited = await capture_store.awaiting_invoice(conn, row, ceiling)
     assert awaited is not None
     assert awaited.expense_id == expense_id
     env = await jobs.env(company.chat)

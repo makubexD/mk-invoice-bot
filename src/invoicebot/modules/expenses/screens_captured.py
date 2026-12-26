@@ -225,9 +225,7 @@ async def _asked_expense(ctx: ModuleContext, seams: Seams, arg: str) -> tuple[Ca
     if found is None or row is None or row.state != "waiting" or row.told != capture_store.EXPENSE_QUESTION:
         return None
     ceiling = capture_pick.ceiling(row.total, seams.env(ctx.timezone).settings.tip_limit_percent)
-    awaited = await capture_store.awaiting_invoice(
-        ctx.conn, row.ruc, row.currency, row.total, ceiling, row.refused_expenses
-    )
+    awaited = await capture_store.awaiting_invoice(ctx.conn, row, ceiling)
     if awaited is None or not row.asked_expense == awaited.expense_id == int(found[2]):
         return None
     may = all(

@@ -251,9 +251,7 @@ async def _already_there(env: ExpensesEnv, task: TaskContext, conn: Conn, row: C
         if row.tapped:
             await task.notify(conn, _person(task, row), _ALREADY, kind=row.kind, doc=row.doc)
         return True
-    awaited = await capture_store.awaiting_invoice(
-        conn, row.ruc, row.currency, row.total, ceiling, row.refused_expenses
-    )
+    awaited = await capture_store.awaiting_invoice(conn, row, ceiling)
     if awaited is None:
         return False
     await _back_to_waiting(task, conn, row, _AWAITED, number=awaited.number)

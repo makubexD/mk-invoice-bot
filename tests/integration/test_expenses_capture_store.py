@@ -396,7 +396,7 @@ async def test_awaiting_invoice_names_the_expense(conn: Conn, paid: str | None) 
     if paid:
         await _pay(conn, expense, paid)
 
-    awaited = await capture_store.awaiting_invoice(conn, RUC, "PEN", TOTAL, CEILING)
+    awaited = await capture_store.awaiting_invoice(conn, RECEIPT, CEILING)
 
     assert awaited == Awaited(expense, "G-2026-10-09", "owner", NOW)
 
@@ -407,7 +407,7 @@ async def test_awaiting_invoice_takes_the_oldest_not_refused(conn: Conn) -> None
     newer = await _vendor_expense(conn, 10)
 
     async def awaited(*skip: int) -> Awaited | None:
-        return await capture_store.awaiting_invoice(conn, RUC, "PEN", TOTAL, CEILING, skip)
+        return await capture_store.awaiting_invoice(conn, replace(RECEIPT, refused_expenses=skip), CEILING)
 
     assert await awaited() == Awaited(older, "G-2026-10-09", "owner", NOW)
     assert await awaited(older) == Awaited(newer, "G-2026-10-10", "owner", NOW)
@@ -419,7 +419,7 @@ async def test_awaiting_invoice_not_for_another_amount(conn: Conn, paid: str) ->
     """R-G57: an expense paid another amount is not waiting for this receipt."""
     await _pay(conn, await _vendor_expense(conn, 9), paid)
 
-    assert await capture_store.awaiting_invoice(conn, RUC, "PEN", TOTAL, CEILING) is None
+    assert await capture_store.awaiting_invoice(conn, RECEIPT, CEILING) is None
 
 
 @pytest.mark.parametrize(
@@ -431,7 +431,7 @@ async def test_awaiting_invoice_not_for_other_expenses(conn: Conn, expense: dict
     """R-G57: an expense with its invoice, a cancelled one and another vendor's are not waiting."""
     await _vendor_expense(conn, 9, **expense)
 
-    assert await capture_store.awaiting_invoice(conn, RUC, "PEN", TOTAL, CEILING) is None
+    assert await capture_store.awaiting_invoice(conn, RECEIPT, CEILING) is None
 
 
 async def test_awaiting_invoice_counts_any_currency_when_unknown(conn: Conn) -> None:
@@ -442,10 +442,10 @@ async def test_awaiting_invoice_counts_any_currency_when_unknown(conn: Conn) -> 
     expense = await _vendor_expense(conn, 9)
     await _pay(conn, expense, "112.80", "USD")
 
-    awaited = await capture_store.awaiting_invoice(conn, RUC, None, TOTAL, CEILING)
+    awaited = await capture_store.awaiting_invoice(conn, replace(RECEIPT, currency=None), CEILING)
 
     assert awaited == Awaited(expense, "G-2026-10-09", "owner", NOW)
-    assert await capture_store.awaiting_invoice(conn, RUC, "PEN", TOTAL, CEILING) is None
+    assert await capture_store.awaiting_invoice(conn, RECEIPT, CEILING) is None
 
 
 async def test_opened_by_another_counts_only_another_receipts_row(conn: Conn) -> None:

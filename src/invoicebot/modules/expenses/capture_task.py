@@ -236,9 +236,7 @@ async def _decide_waiting(env: ExpensesEnv, task: TaskContext, conn: Conn, row: 
     once (R-G57, R-G61).
     """
     person = row.sender if row.sender in await task.holders(conn, rights.AREA) else task.owner
-    awaited = await capture_store.awaiting_invoice(
-        conn, row.ruc, row.currency, row.total, _ceiling(env, row), row.refused_expenses
-    )
+    awaited = await capture_store.awaiting_invoice(conn, row, _ceiling(env, row))
     if awaited is not None:
         return await _settle_awaited(env, task, conn, row, person, awaited)
     unwritten = await capture_store.unwritten_lines(conn, capture_open.accounts_of(env))
