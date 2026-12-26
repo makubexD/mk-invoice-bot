@@ -46,7 +46,7 @@ async def _present_expense(db_pool: Pool, sheet: FakeSheet) -> int:
     """Open G-2026-11-14, append its row at row 24, and forget that write; return the expense id."""
     for row in range(1, BOT_ROW):
         sheet.seed(
-            "book-sheet-id", "2026", row, ["owner", f"{row}/11/2026", f"concept {row}", None, Decimal(row)]
+            "book-sheet-id", "2026", row, ["owner", f"{row}/10/2026", f"concept {row}", None, Decimal(row)]
         )
     async with db_pool.connection() as conn:
         party_id = await add_party(conn, "Grifo Sur")

@@ -207,7 +207,7 @@ async def test_sync_leaves_equal_rows_alone_when_the_bot_row_cannot_be_told_apar
     await _open_expense(db_pool, sheet)
     bot = (await _rows(db_pool))[0]
     sheet.seed("book-sheet-id", "2026", 7, book.row_values(replace(bot, sheet_row=7)))
-    _owner(sheet, 8, "ITF")
+    _owner(sheet, 8, "ITF", day="01/11/2026")
     await _sync(db_pool, sheet)
     await book.append_pending(db_pool.connection, sheet, BOOK, NOW)
     _insert(sheet, 3, "COMISION")
@@ -227,7 +227,7 @@ async def test_sync_retires_the_bot_row_when_one_of_three_equal_lines_goes(db_po
     bot = (await _rows(db_pool))[0]
     for row in (7, 8):
         sheet.seed("book-sheet-id", "2026", row, book.row_values(replace(bot, sheet_row=row)))
-    _owner(sheet, 9, "ITF")
+    _owner(sheet, 9, "ITF", day="01/11/2026")
     await _sync(db_pool, sheet)
     await book.append_pending(db_pool.connection, sheet, BOOK, NOW)
     _insert(sheet, 3, "COMISION")
