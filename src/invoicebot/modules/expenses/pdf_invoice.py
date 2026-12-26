@@ -107,8 +107,9 @@ _MONEDA_VALUE: Final = re.compile(r"\bmoneda\b\s*:?\s*(.*?)(?=\s{2,}|$)")
 _DOLARES: Final = re.compile(r"\b(?:dolares|dolar|dollars|dollar|usd)\b|(?<!\w)us\$(?!\w)")
 _SOLES: Final = re.compile(r"\b(?:soles|sol|pen)\b")
 #: A currency symbol in a folded text, with an amount after it or without one. A letter right before it
-#: makes it none (``R$``, ``MESAS/12``), and ``S/N`` is an address with no number.
-_DOLLAR_SIGN: Final = re.compile(r"(?<![a-z])(?:us)?\$")
+#: makes it none (``R$``, ``MESAS/12``) unless it spells dollars (``US$``, ``U$S``), and ``S/N`` is an
+#: address with no number.
+_DOLLAR_SIGN: Final = re.compile(r"(?<![a-z])(?:us?)?\$")
 _SOL_SIGN: Final = re.compile(r"(?<![a-z])s/(?!\s*n\b)")
 #: The start of a folded line that writes the amount in words: ``son``, then an optional colon (R-G58).
 _WORDS_LINE: Final = re.compile(r"\s*son\b\s*:?")

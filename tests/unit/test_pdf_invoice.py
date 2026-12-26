@@ -1256,6 +1256,7 @@ def test_stated_currency_of_a_ticket_the_strict_reading_refuses_is_its_words() -
         (NO_WORDS.replace(PAY, "TOTAL $: 112.80") + "\nDETRACCION EN MONEDA: SOLES", None),
         (NO_WORDS.replace(PAY, "TOTAL S/: 112.80") + "\nPROPINA $ 112.80", None),
         (NO_WORDS.replace(PAY, "IMPORTE A PAGAR S/ 112.80") + "\nJR. EJEMPLO S/N", "PEN"),
+        (NO_WORDS.replace(PAY, "TOTAL U$S 112.80") + "\nTARJETA S/ 112.80", None),
     ],
     ids=[
         "words-dollars",
@@ -1285,6 +1286,7 @@ def test_stated_currency_of_a_ticket_the_strict_reading_refuses_is_its_words() -
         "dollar-sign-with-no-amount-and-moneda-soles",
         "sol-sign-with-no-amount-and-dollars-on-an-equal-amount",
         "address-with-no-number-is-no-symbol",
+        "dollars-spelled-with-the-sign-inside",
     ],
 )
 def test_stated_currency_needs_the_receipt_and_one_currency(text: str, currency: str | None) -> None:
