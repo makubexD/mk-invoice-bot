@@ -57,6 +57,29 @@ def test_folder_name_cleans_the_short_name() -> None:
     assert folder_name(3, "A\\B\x00\tC") == "03_A-BC"
 
 
+def test_folder_name_carries_a_label_before_the_short_name() -> None:
+    """R-G9: with a category's label the folder is number, label, short name."""
+    assert folder_name(13, "Pan del Sur", "Comida") == "13_Comida_Pan del Sur"
+    assert folder_name(13, "Pan del Sur", " Co/mi  da ") == "13_Co-mi da_Pan del Sur"
+
+
+@pytest.mark.parametrize("label", ["", "   ", "\t"], ids=["empty", "spaces", "control"])
+def test_folder_name_without_a_label_is_number_and_short_name(label: str) -> None:
+    """R-G9: a label with nothing left adds nothing, as no label does."""
+    assert folder_name(14, "Grifo Sur") == "14_Grifo Sur"
+    assert folder_name(14, "Grifo Sur", label) == "14_Grifo Sur"
+
+
+def test_a_labelled_folder_name_reads_back_as_any_other() -> None:
+    """R-G9: the number is read as before and the label is part of the name that follows it."""
+    name = folder_name(13, "Pan del Sur", "Comida")
+
+    assert short_name_of(name) == "Comida_Pan del Sur"
+    assert nn_prefix(name) == 13
+    parsed = parse_concept(concept(name, "filed", "F001-123"))
+    assert parsed == ParsedConcept(13, "Comida_Pan del Sur", "F001-123")
+
+
 def test_short_name_of_is_the_part_after_the_first_underscore() -> None:
     """R-G8: the folder name's tail is the short name, even when it holds underscores."""
     assert short_name_of("14_Grifo Sur") == "Grifo Sur"

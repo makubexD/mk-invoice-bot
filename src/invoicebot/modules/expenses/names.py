@@ -60,10 +60,20 @@ def number_text(year: int, month: int, nn: int) -> str:
     return f"G-{year}-{month:02d}-{nn_text(nn)}"
 
 
-def folder_name(nn: int, short_name: str) -> str:
-    """Return the payee's folder name ``14_Grifo Sur``: the short name made safe for a file name (R-G8)."""
-    clean = _CONTROL.sub("", short_name.replace("/", "-").replace("\\", "-"))
-    return f"{nn_text(nn)}_{_SPACES.sub(' ', clean).strip()}"
+def _file_safe(text: str) -> str:
+    clean = _CONTROL.sub("", text.replace("/", "-").replace("\\", "-"))
+    return _SPACES.sub(" ", clean).strip()
+
+
+def folder_name(nn: int, short_name: str, label: str = "") -> str:
+    """Return the payee's folder name: ``14_Grifo Sur``, or ``13_Comida_Pan del Sur`` with a label (R-G9).
+
+    The number is the payee's (R-G8). The short name and the label are made safe for a file name; a label
+    with nothing left adds nothing.
+    """
+    word = _file_safe(label)
+    name = _file_safe(short_name)
+    return f"{nn_text(nn)}_{word}_{name}" if word else f"{nn_text(nn)}_{name}"
 
 
 def pending_folder_name(name: str) -> str:
