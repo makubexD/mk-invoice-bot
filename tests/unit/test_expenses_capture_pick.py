@@ -19,12 +19,15 @@ from invoicebot.modules.expenses.capture_pick import (
     ceiling,
     codes_for,
     covered,
+    day_order,
     fits,
     hand_order,
     key_of,
     offer_mark,
+    other_codes_for,
     proposed_name,
     silent_line,
+    soles_per_dollar,
     total_text,
     under_question,
 )
@@ -153,11 +156,13 @@ def test_by_hand_up_to_31_days_whatever_the_amount(days: int, allowed: bool) -> 
         _statement(description="IMPUESTO ITF"),
         _line(answer="sale"),
         replace(_line(), code="ibk-usd"),
+        _line(amount="0.00"),
     ],
-    ids=["money in", "itf", "sale", "other currency's account"],
+    ids=["money in", "itf", "sale", "other currency's account", "nothing paid"],
 )
 def test_by_hand_never_for_a_line_that_cannot_pay(line: bank_api.OpenLine) -> None:
-    """R-G65: money in, an ITF, a sale and a line of another currency's account are not named by hand."""
+    """R-G65: money in, an ITF, a sale, a line of another currency's account and one of 0.00 are not
+    named by hand."""
     assert by_hand(line, WANTED) is False
 
 
@@ -176,6 +181,66 @@ def test_hand_order_breaks_a_tie_by_the_nearest_day_then_the_key() -> None:
     later, sooner, same_day = _line(1, days=5), _line(3, days=-2), _line(2, days=2)
 
     assert hand_order([later, sooner, same_day], WANTED) == [same_day, sooner, later]
+
+
+def test_day_order_puts_the_nearest_day_first_and_the_earlier_of_two() -> None:
+    """R-G67: lines two days after, two before, on the day and a day after come out 0, +1, -2, +2."""
+    after, before, on_the_day, next_day = (
+        _line(1, amount="421.99", days=2),
+        _line(2, amount="9.00", days=-2),
+        _line(3, amount="5000.00"),
+        _line(4, amount="112.80", days=1),
+    )
+
+    assert day_order([after, before, on_the_day, next_day], WANTED) == [on_the_day, next_day, before, after]
+
+
+def test_day_order_breaks_a_tie_of_one_day_by_the_key() -> None:
+    """R-G67: two lines of one day come in the order of their keys, whatever their amounts."""
+    second, first = _line(2, amount="1.00"), _line(1, amount="900.00")
+
+    assert day_order([second, first], WANTED) == [first, second]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        _line(days=32),
+        _statement(direction="in"),
+        _statement(description="IMPUESTO ITF"),
+        replace(_line(), code="ibk-usd"),
+        _line(amount="0.00"),
+    ],
+    ids=["32 days away", "money in", "itf", "a code not wanted", "nothing paid"],
+)
+def test_day_order_leaves_out_what_may_not_be_named_by_hand(line: bank_api.OpenLine) -> None:
+    """R-G67: a line 32 days away, money in, an ITF, a line of a code not wanted and one of 0.00 are left
+    out."""
+    assert day_order([line], WANTED) == []
+
+
+@pytest.mark.parametrize(
+    ("total", "currency", "amount", "rate"),
+    [
+        ("100.00", "USD", "375.00", "3.750"),
+        ("375.00", "PEN", "100.00", "3.750"),
+        ("112.80", "USD", "421.99", "3.741"),
+        ("100.00", "USD", "374.25", "3.743"),
+    ],
+    ids=["dollars paid in soles", "soles paid in dollars", "rounded down", "half rounds up"],
+)
+def test_soles_per_dollar(total: str, currency: str, amount: str, rate: str) -> None:
+    """R-G67: the rate is soles for one dollar whichever side is the receipt, to three decimals."""
+    found = soles_per_dollar(Decimal(total), currency, Decimal(amount))
+
+    assert (found, found.as_tuple().exponent) == (Decimal(rate), -3)
+
+
+@pytest.mark.parametrize("currency", ["EUR", None])
+def test_soles_per_dollar_only_between_soles_and_dollars(currency: str | None) -> None:
+    """R-G67: a receipt in another currency, or of unknown currency, has no such rate."""
+    with pytest.raises(ValueError, match="no rate in soles for one dollar"):
+        soles_per_dollar(Decimal("100.00"), currency, Decimal("375.00"))
 
 
 @pytest.mark.parametrize(
@@ -316,6 +381,19 @@ def test_codes_for() -> None:
     assert codes_for(accounts, "PEN") == frozenset({"bcp-pen"})
     assert codes_for(accounts, "USD") == frozenset({"bcp-usd"})
     assert codes_for(accounts, None) == frozenset({"bcp-pen", "bcp-usd"})
+
+
+def test_other_codes_for() -> None:
+    """R-G67: the active accounts of another currency than the receipt's; none when it is unknown."""
+    accounts = [
+        _account("bcp-pen", "PEN"),
+        _account("bcp-usd", "USD"),
+        _account("old-pen", "PEN", active=False),
+    ]
+
+    assert other_codes_for(accounts, "USD") == frozenset({"bcp-pen"})
+    assert other_codes_for(accounts, "PEN") == frozenset({"bcp-usd"})
+    assert other_codes_for(accounts, None) == frozenset()
 
 
 @pytest.mark.parametrize(

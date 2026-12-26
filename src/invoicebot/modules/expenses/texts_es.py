@@ -292,6 +292,25 @@ EXPENSES = Catalog(
             "No encuentro en el banco un pago que coincida. Si aparece, la registro. "
             "Si fue en efectivo, toca el botón."
         ),
+        "GA-648": "Pagos en otra moneda",
+        "GA-649": (
+            "Pagos del banco sin registrar en otra moneda, entre el {first} y el {last}. "
+            "Toca el que pagó la {kind} {doc} ({total})."
+        ),
+        "GA-650": (
+            "En los estados de cuenta que tengo no hay pagos sin registrar en otra moneda "
+            "entre el {first} y el {last}."
+        ),
+        "GA-651": (
+            "La {kind} {doc} es de {total}, del {date}. "
+            "El pago que elegiste es de {amount}, del {paid}, en {account}: "
+            "otra moneda, a un cambio de {rate} soles por dólar. ¿La registro con ese pago?"
+        ),
+        "GA-652": (
+            "Registré la {kind} {doc} de {vendor}, de {total}, en {path}. "
+            "Pago: {account} el {paid}: {amount}. Fila {row} del libro: {concept}. "
+            "Carpeta: {folder_url} Libro: {book_url}"
+        ),
         "GA-128": "Está bien",
         "GA-129": "Corregir",
         "GA-041": "¿De qué embarque es?",
@@ -347,7 +366,7 @@ EXPENSES = Catalog(
         "GA-608": LABEL,
         **dict.fromkeys(("GA-620", "GA-621", "GA-622"), LABEL),
         **dict.fromkeys(("GA-628", "GA-629", "GA-630", "GA-632", "GA-633"), LABEL),
-        **dict.fromkeys(("GA-638", "GA-639", "GA-644"), LABEL),
+        **dict.fromkeys(("GA-638", "GA-639", "GA-644", "GA-648"), LABEL),
         "GA-588": LABEL,
         "GA-590": LABEL,
         "GA-591": LABEL,
@@ -462,13 +481,23 @@ EXPENSES = Catalog(
         "book_url": ("el enlace al libro de bancos", "https://docs.example/libro"),
         "GA-614.name": ("el nombre corto que propongo", "Restaurante Ejemplo"),
         **dict.fromkeys(
-            ("GA-612.paid", "GA-613.paid", "GA-617.paid", "GA-618.paid", "GA-627.paid", "GA-642.paid"),
+            (
+                "GA-612.paid",
+                "GA-613.paid",
+                "GA-617.paid",
+                "GA-618.paid",
+                "GA-627.paid",
+                "GA-642.paid",
+                "GA-651.paid",
+                "GA-652.paid",
+            ),
             ("el día del pago", "29/10"),
         ),
         **dict.fromkeys(("GA-636.count", "GA-637.count"), ("cuántos pagos coinciden", "2")),
         "first": ("el primer día en que busqué", "28/09"),
         "last": ("el último día en que busqué", "29/11"),
         "over": ("lo pagado de más", "S/ 3.00"),
+        "rate": ("el cambio que resulta", "3.750"),
     },
 )
 
@@ -589,4 +618,6 @@ PIECES = {
     "capture_none": "GA-638",
     "capture_pick": "GA-639",
     "capture_is_tip": "GA-644",
+    # R-G67: the payments of the accounts of another currency.
+    "capture_currency": "GA-648",
 }

@@ -236,9 +236,7 @@ async def _decide_waiting(env: ExpensesEnv, task: TaskContext, conn: Conn, row: 
     once (R-G57, R-G61).
     """
     person = row.sender if row.sender in await task.holders(conn, rights.AREA) else task.owner
-    awaited = await capture_store.awaiting_invoice(
-        conn, row.ruc, row.currency, row.total, _ceiling(env, row), row.refused_expenses
-    )
+    awaited = await capture_store.awaiting_invoice(conn, row, _ceiling(env, row))
     if awaited is not None:
         return await _settle_awaited(env, task, conn, row, person, awaited)
     unwritten = await capture_store.unwritten_lines(conn, capture_open.accounts_of(env))
@@ -477,18 +475,31 @@ async def _offer_lines(  # six arguments, the lint limit
     )
 
 
-def line_button(settings: LiveSettings, account: Account, row: Captured, line: bank_api.OpenLine) -> Button:
+def line_arg(row: Captured, line: bank_api.OpenLine) -> str:
+    """Return ``<invoice id>_<line key>``, how a button names ``line`` as the payment of ``row``."""
+    return f"{row.invoice_id}_{reconcile.line_key(*capture_pick.key_of(line))}"
+
+
+def line_button(
+    settings: LiveSettings,
+    account: Account,
+    row: Captured,
+    line: bank_api.OpenLine,
+    *,
+    name: str = "capline",
+) -> Button:
     """The row of a bank line that may be the payment of ``row``: its day and amount (R-G64, R-G65).
 
     Its description is the whole date, the account and what the bank wrote, as one line: that text
-    comes from a file the bank wrote, so it is cut to what a row holds.
+    comes from a file the bank wrote, so it is cut to what a row holds. ``name`` is the screen the
+    row opens (R-G67).
     """
     day, amount = line.line.day, line.line.amount
     described = " ".join(line.line.description.split())
     return screens.button(
-        "capline",
+        name,
         cut(f"{day:%d/%m} {names.money(amount, account.currency)}"),
-        f"{row.invoice_id}_{reconcile.line_key(*capture_pick.key_of(line))}",
+        line_arg(row, line),
         description=cut(
             f"{shown_date(settings, day)} · {account_title(account)}: {described}", BUTTON_DESCRIPTION_MAX
         ),
@@ -548,7 +559,7 @@ async def _ask(
     """Save the receipt as asked and send its question: GA-613 for a line with a tip, else GA-612."""
     paid = pick.line.line
     account = capture_open.accounts_of(env)[pick.line.code]
-    arg = f"{asked.invoice_id}_{reconcile.line_key(*capture_pick.key_of(pick.line))}"
+    arg = line_arg(asked, pick.line)
     await task.notify(
         conn,
         asked.person or task.owner,

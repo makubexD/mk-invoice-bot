@@ -1,4 +1,4 @@
-"""Open the expense of one ready captured receipt, file its PDF and tell the person (R-G57 to R-G65).
+"""Open the expense of one ready captured receipt, file its PDF and tell the person (R-G57 to R-G67).
 
 The work is three transactions, so a failure between them is finished by the next call and never makes
 a second expense, book row or message: the opening (expense, payment, book row and, unless it was paid
@@ -49,6 +49,7 @@ _ALREADY = "GA-626"
 _AWAITED = "GA-616"
 _OPENED = "GA-617"
 _OPENED_NO_INVOICE = "GA-618"
+_OPENED_OTHER = "GA-652"
 #: An expense opened from a receipt belongs to the month of its payment (E-D839); noon keeps the day
 #: in every time zone.
 _PAID_AT = time(12)
@@ -122,6 +123,15 @@ def wanted_of(env: ExpensesEnv, row: Captured) -> capture_pick.Wanted:
     return capture_pick.Wanted(row.total, row.issued_on, codes)
 
 
+def other_wanted_of(env: ExpensesEnv, row: Captured) -> capture_pick.Wanted:
+    """Return what ``row`` asks of a payment from an account of another currency than its own (R-G67).
+
+    No account when the receipt's currency is unknown: ``wanted_of`` already looks at every one.
+    """
+    codes = capture_pick.other_codes_for(env.settings.accounts, row.currency)
+    return capture_pick.Wanted(row.total, row.issued_on, codes)
+
+
 def accounts_of(env: ExpensesEnv) -> dict[str, Account]:
     """Return the accounts Gastos pays from, by their code."""
     return {account.code: account for account in env.settings.accounts}
@@ -155,6 +165,21 @@ def hand_lines_of(
     """
     usable = [line for line in unwritten if _usable(line, held, row.refused)]
     return capture_pick.hand_order(usable, wanted_of(env, row))
+
+
+def other_lines_of(
+    env: ExpensesEnv,
+    row: Captured,
+    unwritten: Sequence[bank_api.OpenLine],
+    held: Collection[bank_api.LineKey],
+) -> list[bank_api.OpenLine]:
+    """Return the lines of another currency's accounts a person may name as the payment of ``row`` (R-G67).
+
+    The nearest day first, among the lines no receipt holds (``held``), with no open question and not
+    refused by the receipt.
+    """
+    usable = [line for line in unwritten if _usable(line, held, row.refused)]
+    return capture_pick.day_order(usable, other_wanted_of(env, row))
 
 
 def payment_in_question(
@@ -226,9 +251,7 @@ async def _already_there(env: ExpensesEnv, task: TaskContext, conn: Conn, row: C
         if row.tapped:
             await task.notify(conn, _person(task, row), _ALREADY, kind=row.kind, doc=row.doc)
         return True
-    awaited = await capture_store.awaiting_invoice(
-        conn, row.ruc, row.currency, row.total, ceiling, row.refused_expenses
-    )
+    awaited = await capture_store.awaiting_invoice(conn, row, ceiling)
     if awaited is None:
         return False
     await _back_to_waiting(task, conn, row, _AWAITED, number=awaited.number)
@@ -306,10 +329,12 @@ def _tip_of(env: ExpensesEnv, row: Captured, line: bank_api.OpenLine) -> Decimal
     """Return the tip with which ``line`` pays ``row``, or None when it may not be its payment.
 
     A line named by hand has no tip, whatever its amount: nobody said the difference is one (R-G65).
+    It may be of an account of the receipt's currency or of another one (R-G67).
     """
     wanted = wanted_of(env, row)
     if row.by_hand:
-        return Decimal(0) if capture_pick.by_hand(line, wanted) else None
+        named = any(capture_pick.by_hand(line, asked) for asked in (wanted, other_wanted_of(env, row)))
+        return Decimal(0) if named else None
     return capture_pick.fits(line, wanted, env.settings.tip_limit_percent)
 
 
@@ -325,6 +350,11 @@ def _paid_in_cash(env: ExpensesEnv, row: Captured) -> _Paid | None:
 
 
 async def _create(env: ExpensesEnv, task: TaskContext, conn: Conn, row: Captured, payment: _Payment) -> None:
+    """Create the expense with its one payment and save ``row`` as opened.
+
+    The payment is in its account's currency. The receipt keeps its own, in which its invoice is then
+    filed (R-G67); one of unknown currency takes the account's.
+    """
     paid = payment.paid
     account = paid.account
     expense, _ = await api.create_expense(
@@ -345,7 +375,8 @@ async def _create(env: ExpensesEnv, task: TaskContext, conn: Conn, row: Captured
         book_row = (await expenses.book_rows(conn, expense.id))[0]
         if not await bank_api.link_line(conn, payment.key, book_row.id):
             raise LineTaken(f"receipt {row.invoice_id}: its bank line was linked meanwhile")
-    opened = replace(row, state="opened", expense_id=expense.id, currency=account.currency, tapped=False)
+    currency = row.currency or account.currency
+    opened = replace(row, state="opened", expense_id=expense.id, currency=currency, tapped=False)
     await capture_store.save(conn, opened)
 
 
@@ -435,7 +466,8 @@ async def _told(
 ) -> bool:
     """Send GA-617, or GA-618 without the invoice, once the folder and the sheet row exist; say if sent.
 
-    After a payment named by hand, an expense paid above its invoice is then offered its tip (R-G66).
+    GA-652 in place of GA-617 when the payment is in another currency than the invoice (R-G67). After a
+    payment named by hand, an expense paid above its invoice is then offered its tip (R-G66).
     """
     if expense.folder_id is None or book_row.state != "present":
         return False
@@ -444,10 +476,12 @@ async def _told(
     await task.notify(
         conn,
         _person(task, row),
-        _OPENED_NO_INVOICE if expense.invoice_state == "missing" else _OPENED,
+        _closing(row, expense, payment),
         record=expense.number,
         kind=row.kind,
         doc=row.doc,
+        # Only GA-652 names the invoice's total.
+        total=capture_pick.total_text(row.total, row.currency),
         vendor=vendor,
         path=drive.shown_path(expense),
         account=_account_shown(env, payment),
@@ -461,6 +495,19 @@ async def _told(
     if row.by_hand:
         await capture_tip.offer(task, conn, expense.id, _person(task, row))
     return True
+
+
+def _closing(row: Captured, expense: Expense, payment: Payment) -> str:
+    """Return the text that closes an opening.
+
+    GA-618 when no invoice was filed. GA-652, which also names the invoice's total, when the payment is
+    in another currency than the receipt's (R-G67). Else GA-617.
+    """
+    if expense.invoice_state == "missing":
+        return _OPENED_NO_INVOICE
+    if row.currency is not None and payment.currency != row.currency:
+        return _OPENED_OTHER
+    return _OPENED
 
 
 def _account_shown(env: ExpensesEnv, payment: Payment) -> str:

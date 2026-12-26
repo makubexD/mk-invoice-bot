@@ -583,7 +583,8 @@ async def test_ten_open_lines_are_listed_eight_to_a_page(db_pool: Pool, tmp_path
 
 
 async def test_elegir_el_pago_with_no_open_line_says_so(db_pool: Pool, tmp_path: Path) -> None:
-    """R-G65: no line of money out near the receipt's date: GA-641 with the two dates, and no button."""
+    """R-G65: no line of money out near the receipt's date: GA-641 with the two dates, and no button for a
+    receipt of unknown currency."""
     company = _Company(db_pool, tmp_path)
     invoice_id, told = await _no_payment(company)
 
@@ -599,11 +600,13 @@ async def test_a_line_that_may_not_be_named_is_not_listed_and_its_buttons_are_ol
     db_pool: Pool, tmp_path: Path
 ) -> None:
     """R-G65, R-G60: a line the receipt refused, one another receipt holds, one whose unknown-line question
-    is open and one 40 days away are not listed; a row or a "Registrar" that names one answers with the
-    home."""
+    is open, one 40 days away and one of 0.00 are not listed; a row or a "Registrar" that names one answers
+    with the home."""
     company = _Company(db_pool, tmp_path)
     await company.statement(9, Line(ISSUED - timedelta(days=40), "COMPRA POS", "out", Decimal("133.00")))
-    lines = [Line(ISSUED, "COMPRA POS", "out", Decimal(amount)) for amount in ("130", "131", "132", "90")]
+    lines = [
+        Line(ISSUED, "COMPRA POS", "out", Decimal(amount)) for amount in ("130", "131", "132", "90", "0")
+    ]
     invoice_id, told = await _no_payment(company, lines)
     other = await company.receipt("2831")
     await company.task("capture")
@@ -611,7 +614,7 @@ async def test_a_line_that_may_not_be_named_is_not_listed_and_its_buttons_are_ol
     before = await company.change(invoice_id, refused=("BA-PEN:2026-10:1",))
     async with db_pool.connection() as conn:
         await bank_api.mark_asked(conn, ("BA-PEN", 2026, 10, 3))
-    not_listed = ["BA-PEN:2026-10:1", "BA-PEN:2026-10:2", "BA-PEN:2026-10:3", "BA-PEN:2026-09:1"]
+    not_listed = [f"BA-PEN:2026-10:{nn}" for nn in (1, 2, 3, 5)] + ["BA-PEN:2026-09:1"]
 
     listed = await company.chat.press(_button(told, CHOOSE))
     taps = [
@@ -621,7 +624,7 @@ async def test_a_line_that_may_not_be_named_is_not_listed_and_its_buttons_are_ol
     ]
 
     assert _titles(listed) == ["29/10 S/ 90.00"]
-    assert [_rules(tap) for tap in taps] == [HOME] * 8
+    assert [_rules(tap) for tap in taps] == [HOME] * 10
     assert await company.captured(invoice_id) == before
     assert await company.expenses() == []
 

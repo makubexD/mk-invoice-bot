@@ -203,7 +203,7 @@ cliente** the unlinked plain book rows of the same account, direction and amount
 (default 7) are offered (E-D824): a tap links the line to the row in the database only, **Ninguna** leaves the line
 open and **Deshacer** removes the link.
 
-**Captured company receipts** (`modules/expenses/capture_task.py`, R-G57 to R-G66). Every minute Gastos takes the
+**Captured company receipts** (`modules/expenses/capture_task.py`, R-G57 to R-G67). Every minute Gastos takes the
 receipts capture delivered that are made out to the company. The lookup (`kernel/capture_lookup.py`) is read-only
 and goes by the buyer's RUC, never by a flow name; receipts from before the task's first run are never taken. Gastos
 keeps its own copy of the PDF, opens the expense, writes the book row and the order folder with the PDF, and links
@@ -220,6 +220,14 @@ Sheet row are unchanged.
   another amount or on another day. It lists the bank's open lines of money out up to 31 days before or after the
   receipt, the nearest amount first; a line that is not of the exact total is confirmed once more (GA-642). The expense opens in
   the month of the line's day with the line's amount, and no tip is assumed. GA-623 and GA-627 do not carry it, and a person who is not an admin is told GA-647, GA-615 without it: the list shows the bank's open lines.
+- **A payment in another currency (R-G67, `screens_captured_other.py`).** A receipt in dollars paid from a soles
+  account, or the reverse, is a person's word: the bot never proposes or takes such a line by itself. The first page
+  of "Elegir el pago" and GA-641 carry "Pagos en otra moneda" when the receipt's currency is known and an active
+  account has another one. It lists the open lines of money out of those accounts up to 31 days before or after the
+  receipt, the nearest day first. Every pick is confirmed with GA-651, which names both amounts and the rate they
+  imply, with no limit on that rate. The expense opens in the month of the line's day with the line's amount in the
+  line's currency, its invoice is filed in the receipt's currency, and GA-652 closes it with both amounts. No tip is
+  assumed or offered.
 - **The tip afterwards (R-G66, `capture_tip.py`, `screens_captured_tip.py`).** After an opening by hand or "Sí,
   adjuntarla", an expense with no tip that is paid above its invoice's total gets GA-643 with "Es propina". The tap
   writes the difference as the expense's tip (R-G59): the rows are rewritten and it no longer shows as paid over.
@@ -230,7 +238,10 @@ Sheet row are unchanged.
 - **The expense that already waits (R-G63, `capture_attach.py`).** While an expense of the vendor waits for its
   invoice, no second one is opened: the receipt's PDF goes on that expense through the daily invoice search's own
   filing (`invoices.file_candidate`), with no question when nothing is in doubt, else after one tap on GA-631 ("Sí,
-  adjuntarla"). "No, es otro gasto" lets the receipt look for its own payment.
+  adjuntarla"). "No, es otro gasto" lets the receipt look for its own payment. An expense paid only in another
+  currency than the receipt's holds the receipt too (R-G67), when one of its payments is at most 31 days from the
+  receipt's date and no other receipt holds it. No amount is compared, so it is never filed alone: GA-631 asks, or
+  GA-616 is said when Gastos has no copy of the PDF.
 - **The daily invoice search** (`invoices.py`, R-G20) leaves out, for an expense, a document GA-631 asked about for
   it or a person refused for it: that pair is not asked twice.
 

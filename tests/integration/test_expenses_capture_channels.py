@@ -54,6 +54,7 @@ Pool = AsyncConnectionPool[AsyncConnection[Any]]
 
 FACTORIES = {name: AVAILABLE[name] for name in ("admin", "catalog", "expenses")}
 ACCOUNT = {"code": "BA-PEN", "name": "Banco A", "currency": "PEN", "sheet_code": "BA S/"}
+DOLLAR_ACCOUNT = {"code": "BA-USD", "name": "Banco A", "currency": "USD", "sheet_code": "BU"}
 #: Whose capture invoices the receipts hang from; nobody chats as it.
 CAPTURER = "capture-channels-test"
 RUC = "20000000001"
@@ -71,6 +72,7 @@ OPENED = {"GA-617"}
 WHATSAPP_TO = "51900000000"
 TELEGRAM_CHAT = 7
 CHOOSE, MORE, BACK = "Elegir el pago", "Más", "Volver"
+OTHER_CURRENCY = "Pagos en otra moneda"
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -94,10 +96,11 @@ class _World:
     jobs: _Jobs
     sunat: FakeSunat = field(default_factory=catalog_fake_sunat)
 
-    async def statement(self, *amounts: str) -> None:
+    async def statement(self, *amounts: str, code: str = "BA-PEN") -> None:
         """File October's statement, matched to nothing, with a line of money out for each of ``amounts``.
 
         Every line is on the receipt's day. With no amount it has one line, of the total with a tip.
+        The statement is of the soles account unless ``code`` names another.
         """
         lines = tuple(
             Line(ISSUED, "COMPRA POS RESTAURANTE", "out", Decimal(amount))
@@ -108,18 +111,18 @@ class _World:
         async with self.pool.connection() as conn:
             await bank_store.record_statement(
                 conn,
-                account_code="BA-PEN",
+                account_code=code,
                 year=2026,
                 month=10,
-                file_id="BA-PEN-10",
-                file_name="2026-10.pdf",
+                file_id=f"{code}-10",
+                file_name=f"{code}-2026-10.pdf",
                 total_in=read.total_in,
                 total_out=read.total_out,
                 closing_balance=read.closing,
                 filed_by=OWNER,
             )
-            assert await bank_store.save_lines(conn, "BA-PEN", 2026, 10, read)
-            assert await bank_store.save_matches(conn, "BA-PEN", 2026, 10, {})
+            assert await bank_store.save_lines(conn, code, 2026, 10, read)
+            assert await bank_store.save_matches(conn, code, 2026, 10, {})
 
     async def asked(self, person: str | None = None) -> int:
         """Save a receipt asked to ``person`` (the chatter) about the statement's line, with its PDF kept."""
@@ -765,3 +768,75 @@ async def test_the_tip_offer_fits_the_channel_and_its_tap_writes_the_tip(
     _check_limits(channel, offer)
     assert _rules(done) == ["GA-645"]
     assert done[-1].text.endswith("queda con S/ 22.56 de propina.")
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_first_page_of_the_open_lines_with_the_other_currency_fits_the_channel(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G67, R-K16: nine open soles lines and a dollar account: the first page of GA-640 has eight rows,
+    "Más" and "Pagos en otra moneda", the ten rows a WhatsApp list holds. With no open dollar line its tap
+    on the channel answers GA-650, with "Volver"."""
+    world = _world(db_pool, tmp_path, channel)
+    world.chat.erp_modules["bank"] = {"accounts": [ACCOUNT, DOLLAR_ACCOUNT]}
+    await world.statement(*(f"{soles}.00" for soles in range(1, 10)))
+    invoice_id = await world.waiting(currency="PEN")
+    [told] = await world.capture_task()
+
+    first = await world.chat.press(_pressed(told, CHOOSE))
+    page = await world.queued("GA-640")
+    none = await world.chat.press(_pressed(page, OTHER_CURRENCY))
+    empty = await world.queued("GA-650")
+
+    assert (_rules(first), _rules(none)) == (["GA-640"], ["GA-650"])
+    assert [button.title for button in page.buttons] == [
+        *(f"15/10 S/ {soles}.00" for soles in range(9, 1, -1)),
+        MORE,
+        OTHER_CURRENCY,
+    ]
+    assert page.buttons[-1].id == f"gas_capother_{invoice_id}_0"
+    _check_limits(channel, page)
+    assert [button.title for button in empty.buttons] == [BACK]
+    _check_limits(channel, empty)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_pages_of_the_other_currency_and_its_confirmation_fit_the_channel(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G67, R-K16: seventeen open dollar lines for a receipt in soles: the first and the middle page of
+    GA-649 have eight rows, "Más" and "Volver"; a tap on a row of the middle page on the channel asks to
+    confirm that payment, GA-651, with "Registrar" and "Volver"."""
+    world = _world(db_pool, tmp_path, channel)
+    world.chat.erp_modules["bank"] = {"accounts": [ACCOUNT, DOLLAR_ACCOUNT]}
+    await world.statement("50.00")
+    await world.statement(*(f"{dollars}.00" for dollars in range(1, 18)), code="BA-USD")
+    invoice_id = await world.waiting(currency="PEN")
+    [told] = await world.capture_task()
+    chosen = await world.chat.press(_pressed(told, CHOOSE))
+
+    first = await world.chat.press(_button(chosen, OTHER_CURRENCY))
+    first_page = await world.queued("GA-649")
+    middle = await world.chat.press(_button(first, MORE))
+    middle_page = await world.queued("GA-649")
+    confirm = await world.chat.press(middle_page.buttons[0].id)
+    asked = await world.queued("GA-651")
+
+    assert (_rules(first), _rules(middle), _rules(confirm)) == (["GA-649"], ["GA-649"], ["GA-651"])
+    for page, dollars in ((first_page, range(1, 9)), (middle_page, range(9, 17))):
+        assert [button.title for button in page.buttons] == [
+            *(f"15/10 USD {amount}.00" for amount in dollars),
+            MORE,
+            BACK,
+        ]
+        assert {button.description for button in page.buttons[:8]} == {
+            "15/10/2026 · Banco A · USD: COMPRA POS RESTAURANTE"
+        }
+        _check_limits(channel, page)
+    assert middle_page.buttons[0].id == f"gas_capxline_{invoice_id}_BA-USD:2026-10:9"
+    assert [(button.id, button.title) for button in asked.buttons] == [
+        (f"gas_capcross_{invoice_id}_BA-USD:2026-10:9", "Registrar"),
+        (f"gas_capother_{invoice_id}_0", BACK),
+    ]
+    assert "en Banco A · USD: otra moneda, a un cambio de 12.533 soles por dólar." in asked.text
+    _check_limits(channel, asked)
