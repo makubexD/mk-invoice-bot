@@ -9,7 +9,7 @@ no foreign key points to a capture table.
 The book is the owner's real book. A wrong row or a wrongly linked bank line is the worst outcome; one question too
 many is cheap.
 
-Spec: `specs/erp/mvp4a/spec.md`, rules R-G57 to R-G63, decisions E-D838 to E-D854 and texts GA-612 to GA-635.
+Spec: `specs/erp/mvp4a/spec.md`, rules R-G57 to R-G66, decisions E-D838 to E-D857 and texts GA-612 to GA-646.
 
 ## Phases
 
@@ -22,20 +22,29 @@ Spec: `specs/erp/mvp4a/spec.md`, rules R-G57 to R-G63, decisions E-D838 to E-D85
 | 5     | `plan-erp-capture-gastos-5.md` | A receipt in dollars paid from a soles account, or the reverse                                                                                                                                                                             | A USD factura paid in soles is linked, and the invoice and payment amounts both show                                                                                                   |
 | 6     | `plan-erp-capture-gastos-6.md` | "No es un gasto de la empresa": a button that drops one receipt, remembered per vendor when the owner asks for it                                                                                                                          | A dropped receipt is never asked again                                                                                                                                                 |
 
-Phases 1 to 3 are built (2026-12-25); each plan's last section says what its finish review changed. Phase 2's
+Phases 1 to 4 are built (2026-12-25); each plan's last section says what its finish review changed. Phase 2's
 "Done when" waits for its host steps and the owner's photo. Phase 3 is built on its plan's proposed texts and
-defaults, which the owner accepted on 2026-12-25 (below); its "Done when" waits for its host steps. Phase 3 replaces the answer to question 8 below: a receipt paid in cash no
-longer needs `/gastos`, it has a button (R-G62).
+defaults, which the owner accepted on 2026-12-25 (below); its "Done when" waits for its host steps. Phase 3
+replaces the answer to question 8 below: a receipt paid in cash no longer needs `/gastos`, it has a button (R-G62).
+Phase 4 is built on its plan's proposed texts and defaults (below): GA-615 is reworded and GA-636 to GA-646 are
+new, and the owner has not read them yet. Its "Done when" is proved by the test suite's worked example until the
+live book has two payments that fit one receipt.
 
-For phase 4's plan, left by phase 3:
+For phase 5's plan, left by phase 4:
 
-- A payment of another amount or day. Phase 3 has no "which account paid" answer (E-D851): with the statements in
-  and no line that fits, the person picks the payment from phase 4's list of lines.
-- The tip on an expense that already exists. "Sí, adjuntarla" on an expense paid above the receipt's total files
-  the invoice and shows the difference as paid over; no tip is written (R-G63).
+- The `/gastos` race of phase 2: an expense written with `/gastos` for the same payment during an opening's Drive
+  call is not seen.
+- The tip button (R-G66) is offered only by the capture flow. An invoice filed by the daily search (GA-020) or by
+  hand on an expense paid above its total gets no "Es propina".
+- A payment the bank's unknown-line question is asking about is not in "Elegir el pago" until that question is
+  answered (R-G65).
+- GA-627 has no "Elegir el pago". When the book row it names is another purchase and the receipt was not paid in
+  cash, the expense is written with `/gastos`.
+- A sender who loses `gastos` after a list was sent leaves it unanswered: the owner is not told again while the
+  lines that fit stay the same.
 - Still open from phase 2's finish review: measure the minute task once receipts wait for long (each one reads the
-  open lines again under the module's lock, and a receipt told GA-616 reads its PDF copy again); an expense written
-  with `/gastos` during an opening's Drive call is not seen.
+  open lines again under the module's lock, and a receipt told GA-616 reads its PDF copy again). Phase 4 adds no
+  read to it.
 
 ## Decisions taken (phase 1 writes them into the spec)
 
@@ -118,7 +127,29 @@ recommended answer to be taken for each, so every default stands:
 7. Told (E-D849): a receipt is asked, never opened alone, while the book has a row that could be its payment.
 8. Told: GA-615 no longer sends a cash receipt to `/gastos`.
 
+### Phase 4 (2026-12-25)
+
+For the plan's ten questions (`plan-erp-capture-gastos-4.md`, "Questions for the owner") the owner asked for the
+recommended answer to be taken, so every default is built. The owner may still overrule any of them, and any of
+the texts GA-615 and GA-636 to GA-646, which were built as the plan proposed them.
+
+1. The list of lines that fit takes no question slot: it can arrive while another receipt's question is open, as
+   the cash button and GA-631 do.
+2. "Ninguno de esos" refuses every line shown, for that receipt, for good, as "No es ese pago" does.
+3. "Elegir el pago" looks at open lines up to 31 days before or after the receipt's date, of any amount.
+4. A pick by hand of a line that does not fit is confirmed with one more tap (GA-642).
+5. A payment by hand below the total opens the expense as paid in part; nothing more is asked.
+6. The tip button has no percent limit: the text names the amount and the person decides.
+7. "Elegir el pago" is on GA-615 only, not on GA-623 or GA-627.
+8. Told: with several lines that fit, a cash button of an older message no longer answers; "Ninguno de esos" leads
+   to GA-615 and its cash button once the statements are in, as "No es ese pago" does.
+9. A payment the bank question is asking about is not in "Elegir el pago" until that question is answered: the
+   other way two questions could write one line.
+10. Told: GA-627 has no "Elegir el pago". When the row it names is another purchase and the receipt was not paid in
+    cash, the expense is written with `/gastos`.
+
 ## After phase 2 merges (host steps)
 
 The session operator runs these with the owner's GO. They are in the phase 2 plan. Phase 1 needs no host step of its
-own: deploying it runs `0090`, which only adds tables, so a rolled-back image still works.
+own: deploying it runs `0090`, which only adds tables, so a rolled-back image still works. Phases 3 and 4 each have
+their own in their plan's "After merge (host steps)", to run after these.

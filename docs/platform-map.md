@@ -203,15 +203,28 @@ cliente** the unlinked plain book rows of the same account, direction and amount
 (default 7) are offered (E-D824): a tap links the line to the row in the database only, **Ninguna** leaves the line
 open and **Deshacer** removes the link.
 
-**Captured company receipts** (`modules/expenses/capture_task.py`, R-G57 to R-G63). Every minute Gastos takes the
+**Captured company receipts** (`modules/expenses/capture_task.py`, R-G57 to R-G66). Every minute Gastos takes the
 receipts capture delivered that are made out to the company. The lookup (`kernel/capture_lookup.py`) is read-only
 and goes by the buyer's RUC, never by a flow name; receipts from before the task's first run are never taken. Gastos
 keeps its own copy of the PDF, opens the expense, writes the book row and the order folder with the PDF, and links
-the bank line that paid it. A new vendor, its category and a tip are asked first; a receipt with no single matching
-bank line waits and says why once. Capture's own Drive folder and Sheet row are unchanged.
+the bank line that paid it. A new vendor, its category and a tip are asked first; a receipt that several bank lines
+could pay gets a list, and one with no matching bank line waits and says why once. Capture's own Drive folder and
+Sheet row are unchanged.
 
+- **Several payments (R-G64, `screens_captured_pick.py`).** When more than one line fits (several of the exact
+  total, or several with a tip), the receipt is told GA-636 or GA-637 once: a row for each line and "Ninguno de
+  esos". The list is a waiting text: it takes no question slot and holds no line, and it is said again when the
+  lines that fit change. A row's tap goes on as "Registrar" does, with that line. "Ninguno de esos" refuses every
+  line shown, for good. While a list stands, the unknown-line question does not ask about its lines by itself.
+- **Another payment (R-G65, `screens_captured_pick.py`).** GA-615 carries "Elegir el pago" for a receipt paid with
+  another amount or on another day. It lists the bank's open lines of money out up to 31 days before or after the
+  receipt, the nearest amount first; a line that does not fit is confirmed once more (GA-642). The expense opens in
+  the month of the line's day with the line's amount, and no tip is assumed. GA-623 and GA-627 do not carry it.
+- **The tip afterwards (R-G66, `capture_tip.py`, `screens_captured_tip.py`).** After an opening by hand or "Sí,
+  adjuntarla", an expense with no tip that is paid above its invoice's total gets GA-643 with "Es propina". The tap
+  writes the difference as the expense's tip (R-G59): the rows are rewritten and it no longer shows as paid over.
 - **Cash (R-G62).** Each waiting text carries a cash button, and the receipt keeps looking for a bank line until it
-  is tapped. After the tap, and the category and a new vendor's name when they are missing, the expense opens in the
+  is tapped; while any line fits, the button answers as an old one. After the tap, and the category and a new vendor's name when they are missing, the expense opens in the
   month of the receipt's date with one payment from the cash account: the receipt's total on the receipt's date, with
   no proof file and no bank line. Cash is never assumed.
 - **The expense that already waits (R-G63, `capture_attach.py`).** While an expense of the vendor waits for its
