@@ -102,7 +102,8 @@ an edit, the admins are told to check it (BR-D31).
 `<data_dir>/learning/<invoice id>/`, and the extract step adds a record of the reading. Delivery and housekeeping
 leave them; `invoice forget --purge` and a data reset remove them. They never leave the host. The same two
 commands remove Gastos's copy of a captured receipt's PDF (`<data_dir>/expenses/captured/<invoice id>.pdf`, R-G61);
-the rows of `expenses_captured` are left.
+the rows of `expenses_captured` are left, and so are the vendors remembered in `expenses_captured_dropped`
+(R-G68).
 
 **Switches.** There is no per-flow enable flag. A flow is live when it is under `flows:` in `config/example.yaml`
 (shape in `src/invoicebot/config/models.py`, `flows.<name>`), a rule in `routing.rules` points at it, and the
@@ -203,7 +204,7 @@ cliente** the unlinked plain book rows of the same account, direction and amount
 (default 7) are offered (E-D824): a tap links the line to the row in the database only, **Ninguna** leaves the line
 open and **Deshacer** removes the link.
 
-**Captured company receipts** (`modules/expenses/capture_task.py`, R-G57 to R-G67). Every minute Gastos takes the
+**Captured company receipts** (`modules/expenses/capture_task.py`, R-G57 to R-G68). Every minute Gastos takes the
 receipts capture delivered that are made out to the company. The lookup (`kernel/capture_lookup.py`) is read-only
 and goes by the buyer's RUC, never by a flow name; receipts from before the task's first run are never taken. Gastos
 keeps its own copy of the PDF, opens the expense, writes the book row and the order folder with the PDF, and links
@@ -244,6 +245,7 @@ Sheet row are unchanged.
   GA-616 is said when Gastos has no copy of the PDF.
 - **The daily invoice search** (`invoices.py`, R-G20) leaves out, for an expense, a document GA-631 asked about for
   it or a person refused for it: that pair is not asked twice.
+- **Not an expense (R-G68, `screens_captured_drop.py`).** Every text about a receipt that has no expense yet ends with "No es un gasto". The tap drops that receipt: it is never asked about again, nothing is written to the book or to Drive, and its bank line is free. A receipt Gastos has by then is not dropped. An admin's answer carries "Ninguno es un gasto", which remembers the vendor's RUC (`expenses_captured_dropped`) and drops its waiting receipts; a later receipt of that vendor is dropped with no message, until "Deshacer" takes the vendor back. The daily invoice search still leaves a dropped receipt's document out for the expense GA-631 asked about or GA-616 named, and finds it for any other.
 
 ## 4. Sinks and channels
 

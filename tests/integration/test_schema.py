@@ -55,6 +55,7 @@ EXPECTED_TABLES = {
     "exports_weights",
     "expenses_book_rows",
     "expenses_captured",
+    "expenses_captured_dropped",
     "expenses_captured_start",
     "expenses_checks",
     "expenses_documents",

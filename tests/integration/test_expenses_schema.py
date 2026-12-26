@@ -1,7 +1,8 @@
 """Integration tests for the expenses schema.
 
 Migration 0028 (expenses tables, the gastos area, the vendor party kind), 0090 (captured receipts, tips),
-0091 (a captured receipt's cash mark and refused expenses) and 0092 (its offered lines, a line by hand).
+0091 (a captured receipt's cash mark and refused expenses), 0092 (its offered lines, a line by hand) and
+0093 (the state of a receipt that is no expense, the vendors remembered as such).
 """
 
 import asyncio
@@ -45,6 +46,8 @@ INSERT_STATEMENT = (
 )
 INSERT_TIP = "INSERT INTO expenses_tips (expense_id, tip) VALUES (%s, %s)"
 INSERT_START = "INSERT INTO expenses_captured_start DEFAULT VALUES"
+INSERT_DROPPED = "INSERT INTO expenses_captured_dropped (ruc, issuer_name, person) VALUES (%s, %s, %s)"
+DROPPED_VENDOR = ("20000000001", "Restaurante Ejemplo SAC", "owner")
 CAPTURED_STATES = ("waiting", "asked", "ready", "opened", "done", "known")
 CAPTURED_REQUIRED: dict[str, Any] = {
     "capture_id": 1,
@@ -311,6 +314,7 @@ async def test_clear_expenses_empties_every_expenses_table(db_pool: Pool) -> Non
         await conn.execute(INSERT_TIP, (expense, Decimal("3.00")))
         await _captured(conn, expense_id=expense)
         await conn.execute(INSERT_START)
+        await conn.execute(INSERT_DROPPED, DROPPED_VENDOR)
         await clear_expenses(conn)
         counts = [
             await _scalar(conn, f"SELECT count(*) FROM {table}")  # noqa: S608  fixed table names below
@@ -326,9 +330,10 @@ async def test_clear_expenses_empties_every_expenses_table(db_pool: Pool) -> Non
                 "expenses_tips",
                 "expenses_captured",
                 "expenses_captured_start",
+                "expenses_captured_dropped",
             )
         ]
-    assert counts == [0] * 11
+    assert counts == [0] * 12
 
 
 @pytest.mark.parametrize("change", [{"state": "x"}, {"kind": "nota"}, {"total": 0}, {"currency": "EUR"}])
@@ -348,6 +353,41 @@ async def test_captured_receipt_accepts_each_state_and_no_currency(db_pool: Pool
             conn, "SELECT count(*) FROM expenses_captured WHERE currency IS NULL"
         )
     assert without_currency == len(CAPTURED_STATES)
+
+
+async def test_captured_receipt_accepts_dropped_and_refuses_an_unlisted_state(db_pool: Pool) -> None:
+    """R-G68: a captured receipt may be in the state dropped; a state the CHECK does not list is refused."""
+    async with db_pool.connection() as conn:
+        await _captured(conn, state="dropped")
+        dropped = await _scalar(conn, "SELECT count(*) FROM expenses_captured WHERE state = 'dropped'")
+    with pytest.raises(errors.CheckViolation):
+        async with db_pool.connection() as conn:
+            await _captured(conn, capture_id=2, state="gone")
+    assert dropped == 1
+
+
+async def test_dropped_vendor_is_one_row_per_ruc_dated_by_the_database(db_pool: Pool) -> None:
+    """R-G68: a remembered vendor has one row per RUC and the database fills when it was said."""
+    async with db_pool.connection() as conn:
+        await conn.execute(INSERT_DROPPED, DROPPED_VENDOR)
+        recent = await _scalar(
+            conn,
+            "SELECT said_at BETWEEN now() - interval '1 minute' AND now() FROM expenses_captured_dropped",
+        )
+    with pytest.raises(errors.UniqueViolation):
+        async with db_pool.connection() as conn:
+            await conn.execute(INSERT_DROPPED, DROPPED_VENDOR)
+    assert recent is True
+
+
+@pytest.mark.parametrize("missing", [1, 2], ids=["issuer_name", "person"])
+async def test_dropped_vendor_without_name_or_person_is_refused(db_pool: Pool, missing: int) -> None:
+    """R-G68: a remembered vendor needs the issuer's name and the person who said it."""
+    row = [*DROPPED_VENDOR]
+    row[missing] = None
+    with pytest.raises(errors.NotNullViolation):
+        async with db_pool.connection() as conn:
+            await conn.execute(INSERT_DROPPED, row)
 
 
 async def test_captured_receipt_with_only_required_columns_gets_its_defaults(db_pool: Pool) -> None:

@@ -6,7 +6,7 @@ import asyncio
 import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -36,6 +36,7 @@ from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel.storage import StorageRefused
 from invoicebot.modules.expenses import after, api, drive, sync
 from invoicebot.modules.expenses.records import Expense, ExpensesEnv, NewPayment
+from invoicebot.store.ops_state import claim
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -44,6 +45,9 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 async def _no_expenses(db_pool: Pool) -> AsyncIterator[None]:
     async with db_pool.connection() as conn:
         await clear_expenses(conn)
+        # K-033 goes out once a day per module (E-D505) and is not what these tests are about: its window
+        # is taken here, so a run that fails says the same whichever test ran before it.
+        await claim(conn, "K-033:expenses", timedelta(days=1))
     yield
     async with db_pool.connection() as conn:
         await clear_expenses(conn)
@@ -281,7 +285,6 @@ async def test_a_write_whose_read_back_fails_sends_no_ga_056(world: _World) -> N
     world.sheet.after_write = None
     second = await synced.run()
 
-    # The failed run may add its own K-033, held back when an earlier test sent one.
     assert "GA-056" not in _rules(first + second)
     assert await world.book_states() == [("present", PENDING)]
     assert len(world.sheet.writes) == 1

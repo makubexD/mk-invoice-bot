@@ -506,17 +506,21 @@ async def test_a_line_of_an_account_made_inactive_is_not_opened(world: _World) -
 async def test_an_expense_of_the_vendor_awaiting_its_invoice_blocks_the_opening(
     world: _World, tapped: bool, told: list[str]
 ) -> None:
-    """R-G57: the vendor has an expense awaiting its invoice: waiting, no second one; GA-616 after a tap."""
+    """R-G57, R-G68: the vendor has an expense awaiting its invoice: waiting, no second one; GA-616 after
+    a tap, with no button, and the row keeps which expense it named."""
     await _ready(world, tapped=tapped)
     await _vendor_expense(world, doc=None)
 
     sent = await world.open()
 
     assert _rules(sent) == told
-    assert [expense.number for expense in await world.expenses()] == ["G-2026-10-05"]
+    [awaited] = await world.expenses()
+    assert awaited.number == "G-2026-10-05"
     receipt = await world.receipt()
     assert (receipt.state, receipt.told) == ("waiting", "GA-616" if tapped else None)
+    assert receipt.asked_expense == (awaited.id if tapped else None)
     if tapped:
+        assert sent[0].buttons == []
         assert sent[0].text == (
             f"Gastos\nLlegó la factura {DOC} de Restaurante Ejemplo S.A.C.: S/ 112.80. "
             "Si es del gasto G-2026-10-05, adjúntala ahí. "

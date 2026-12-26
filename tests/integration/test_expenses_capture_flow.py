@@ -99,6 +99,10 @@ CASH_PAID = "Pago: Efectivo el 29/10/2026: S/ 112.80. "
 SOLES, DOLLARS = "Efectivo en soles", "Efectivo en dólares"
 HOME = ["GA-001"]
 ATTACH, OTHER = "Sí, adjuntarla", "No, es otro gasto"
+#: The last button of every text about a receipt with no expense yet (R-G68).
+DROP = "No es un gasto"
+#: The "Después" of a first question sent before R-G68 took it off: the id ``later_button`` builds.
+LATER_BEFORE = "gas_caplater"
 BOLETA = "B001-457"
 #: PDFs with text: the reader gives each the number and the total in soles, so its currency is read.
 PDF_SOLES = b"%PDF-1.4 the factura, with its text"
@@ -393,7 +397,8 @@ async def test_a_receipt_from_before_the_first_run_is_never_taken(db_pool: Pool,
 
 
 async def test_one_tap_a_category_and_a_name_open_the_expense(db_pool: Pool, tmp_path: Path) -> None:
-    """R-G58, R-G59: expense 09 of October with its PDF, one row of 115.80 with the tip, the line linked."""
+    """R-G58, R-G59, R-G68: expense 09 of October with its PDF, one row of 115.80 with the tip, the line
+    linked; the question's third button is "No es un gasto"."""
     company = _Company(db_pool, tmp_path)
 
     walk = await _walk(company)
@@ -402,7 +407,7 @@ async def test_one_tap_a_category_and_a_name_open_the_expense(db_pool: Pool, tmp
     assert [button.title for button in walk.asked[0].buttons] == [
         "Sí, con propina",
         "No es ese pago",
-        "Después",
+        DROP,
     ]
     assert (_rules(walk.category), _rules(walk.name)) == (["GA-007"], ["GA-614"])
     assert set(_rules(walk.opened)) == {"GA-617"}
@@ -422,6 +427,27 @@ async def test_one_tap_a_category_and_a_name_open_the_expense(db_pool: Pool, tmp
     card = await company.chat.press(f"gas_card_{expense.id}")
     assert "(pagado)" in card[-1].text
     assert await company.rows("SELECT state FROM expenses_captured") == [("done",)]
+
+
+async def test_the_despues_of_a_first_question_sent_before_still_answers(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G60, R-G68: the first question has no "Después" now; the button of one sent before still answers
+    GA-601 and leaves the receipt asked, and the category question still carries it."""
+    company = _Company(db_pool, tmp_path)
+    await company.october()
+    await company.task("capture")
+    invoice_id = await company.receipt("2830")
+    asked = await company.task("capture")
+
+    later = await company.chat.press(LATER_BEFORE)
+    after = await company.captured(invoice_id)
+    category = await company.chat.press(_button(asked, "Sí, con propina"))
+
+    assert "Después" not in [button.title for button in asked[0].buttons]
+    assert _rules(later) == ["GA-601"]
+    assert after.state == "asked"
+    assert (_rules(category), category[-1].buttons[-1].title) == (["GA-007"], "Después")
 
 
 async def test_the_sync_and_the_daily_run_leave_the_opened_expense_alone(
@@ -551,7 +577,8 @@ async def _waiting(
 async def test_fue_en_efectivo_opens_a_known_vendors_expense_paid_in_cash(
     db_pool: Pool, tmp_path: Path
 ) -> None:
-    """R-G62: told GA-615, one tap: the total on the receipt's date from the cash account, and GA-617."""
+    """R-G62, R-G68: told GA-615, whose cash button "No es un gasto" follows; one tap: the total on the
+    receipt's date from the cash account, and GA-617."""
     company = _Company(db_pool, tmp_path)
     await company.vendor()
     invoice_id, told = await _waiting(company, currency="PEN")
@@ -559,7 +586,7 @@ async def test_fue_en_efectivo_opens_a_known_vendors_expense_paid_in_cash(
     opened = await company.chat.press(_button(told, "Fue en efectivo"))
 
     assert _rules(told) == ["GA-615"]
-    assert [button.title for button in told[0].buttons][-1:] == ["Fue en efectivo"]
+    assert [button.title for button in told[0].buttons][-2:] == ["Fue en efectivo", DROP]
     assert set(_rules(opened)) == {"GA-617"}
     assert CASH_PAID in opened.texts_with("GA-617")[0]
     [_, expense] = await company.expenses()
@@ -581,7 +608,7 @@ async def test_efectivo_en_dolares_opens_the_expense_in_dollars(db_pool: Pool, t
 
     opened = await company.chat.press(_button(told, DOLLARS))
 
-    assert [button.title for button in told[0].buttons][-2:] == [SOLES, DOLLARS]
+    assert [button.title for button in told[0].buttons][-3:] == [SOLES, DOLLARS, DROP]
     assert set(_rules(opened)) == {"GA-617"}
     [_, expense] = await company.expenses()
     [payment] = await company.payments(expense)
@@ -634,7 +661,8 @@ async def test_despues_at_the_category_leaves_the_cash_receipt_waiting(db_pool: 
 
 
 async def test_a_tap_on_the_first_notice_names_the_book_row_first(db_pool: Pool, tmp_path: Path) -> None:
-    """R-G62: told GA-623 while the book has a row of 112.80: GA-627 with the button, then its tap opens."""
+    """R-G62, R-G68: told GA-623 while the book has a row of 112.80: GA-627 with the cash buttons and "No
+    es un gasto", then its tap opens."""
     company = _Company(db_pool, tmp_path)
     await company.vendor()
     invoice_id, told = await _waiting(company, statements=False)
@@ -646,7 +674,7 @@ async def test_a_tap_on_the_first_notice_names_the_book_row_first(db_pool: Pool,
 
     assert (_rules(told), _rules(named)) == (["GA-623"], ["GA-627"])
     assert f"una fila de S/ 112.80 del 29/10/2026 (fila {HAND_ROW})" in named[0].text
-    assert [button.title for button in named[0].buttons] == [SOLES, DOLLARS]
+    assert [button.title for button in named[0].buttons] == [SOLES, DOLLARS, DROP]
     assert (between[0].state, between[0].told, between[1]) == ("waiting", "GA-627", 1)
     assert set(_rules(opened)) == {"GA-617"}
     assert len(await company.expenses()) == 2
@@ -852,7 +880,7 @@ async def test_si_adjuntarla_files_the_receipt_on_the_expense_that_waits(
     filed = await company.chat.press(_button(asked, ATTACH))
 
     assert (_rules(asked), asked[0].profile_id) == (["GA-631"], OWNER)
-    assert [button.title for button in asked[0].buttons] == [ATTACH, OTHER]
+    assert [button.title for button in asked[0].buttons] == [ATTACH, OTHER, DROP]
     assert set(_rules(filed)) == {"GA-019"}
     assert sorted(await company.sent_to("GA-019")) == sorted([OWNER, creator])
     assert await company.sent_to("GA-643") == []
@@ -1306,7 +1334,7 @@ async def test_a_new_vendors_boleta_paid_in_cash_is_an_expense_with_its_row_and_
 
     assert _rules(told) == ["GA-623"]
     assert "Llegó la boleta B001-457 de RESTAURANTE EJEMPLO SAC: S/ 112.80, del 29/10/2026." in told[0].text
-    assert [button.title for button in told[0].buttons] == ["Fue en efectivo"]
+    assert [button.title for button in told[0].buttons] == ["Fue en efectivo", DROP]
     assert (_rules(category), _rules(name)) == (["GA-007"], ["GA-614"])
     assert set(_rules(opened)) == {"GA-617"}
     assert CASH_PAID in opened.texts_with("GA-617")[0]

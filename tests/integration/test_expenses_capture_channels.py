@@ -36,6 +36,7 @@ from integration.reply_shapes import refusal
 from integration.test_expenses_after import _World as _Jobs
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.channels.telegram.transport import _payload as telegram_payload
+from invoicebot.channels.whatsapp.transport import _free_form_payload as whatsapp_payload
 from invoicebot.kernel import store
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
@@ -276,6 +277,42 @@ def _check_limits(channel: Channel, sent: OutboundMessage) -> None:
         assert refusal(WHATSAPP_TO, sent.model_dump(mode="json")) is None
     else:
         telegram_payload(sent, TELEGRAM_CHAT)  # raises PermanentSendError over a limit
+
+
+def _sent_as(channel: Channel, sent: OutboundMessage) -> tuple[str, int]:
+    """Return how ``channel`` shows the buttons of ``sent``, as its transport builds it, and how many.
+
+    WhatsApp shows reply buttons ("button") or the rows of a list ("list"); Telegram only buttons.
+    """
+    if channel == "whatsapp":
+        interactive = whatsapp_payload(WHATSAPP_TO, sent)["interactive"]
+        if interactive["type"] == "list":
+            return "list", len(interactive["action"]["sections"][0]["rows"])
+        return "button", len(interactive["action"]["buttons"])
+    return "button", len(telegram_payload(sent, TELEGRAM_CHAT)["reply_markup"]["inline_keyboard"])
+
+
+def _many(channel: Channel) -> str:
+    """Return how ``channel`` shows more than three buttons."""
+    return "list" if channel == "whatsapp" else "button"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_first_question_is_three_buttons_and_not_a_list(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G58, R-G68, R-K16: GA-612 with "Registrar", "No es ese pago" and "No es un gasto": three
+    buttons on both channels, so "Registrar" is one tap on WhatsApp too."""
+    world = _world(db_pool, tmp_path, channel)
+    await world.statement(TOTAL)
+    await world.waiting(currency="PEN")
+
+    [asked] = await world.capture_task()
+
+    assert asked.rule_id == "GA-612"
+    assert [button.title for button in asked.buttons] == ["Registrar", "No es ese pago", "No es un gasto"]
+    assert _sent_as(channel, asked) == ("button", 3)
+    _check_limits(channel, asked)
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -562,7 +599,8 @@ async def test_a_ruc_sunat_refuses_ends_the_question(db_pool: Pool, tmp_path: Pa
 
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_later_keeps_the_question_open(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
-    """R-G60: "Después" changes nothing, and the question's first button still opens the expense."""
+    """R-G60, R-G68: the "Después" of a first question sent before it lost that button changes nothing,
+    and the question's first button still opens the expense."""
     world = _world(db_pool, tmp_path, channel)
     await world.statement()
     await world.vendor()
@@ -590,7 +628,7 @@ async def test_later_inside_the_question_ends_the_draft(
     if at_name:
         asked = await world.chat.press(_first_category(asked))
 
-    # The first message's "Después" is this same button, so it ends the draft too.
+    # A first question sent before R-G68 carried this same button, so its tap ends the draft too.
     later = await world.chat.press(_button(asked, "Después"))
     step = await world.focus_step()
     await world.chat.send("gracias")
@@ -644,8 +682,8 @@ async def test_a_tap_that_asks_nothing_leaves_another_flow_open(
 async def test_the_cash_buttons_of_a_receipt_with_no_payment_fit_the_channel(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
-    """R-G62, R-G65, R-K16: GA-615 with "Elegir el pago" and a button for each currency; a tap on the
-    cash one on the channel asks the category."""
+    """R-G62, R-G65, R-G68, R-K16: GA-615 with "Elegir el pago", a button for each currency and "No es
+    un gasto", four, so a list on WhatsApp; a tap on the cash one on the channel asks the category."""
     world = _world(db_pool, tmp_path, channel)
     await world.statement("50.00")
     await world.waiting(currency=None)
@@ -660,7 +698,9 @@ async def test_the_cash_buttons_of_a_receipt_with_no_payment_fit_the_channel(
         "Elegir el pago",
         "Efectivo en soles",
         "Efectivo en dólares",
+        "No es un gasto",
     ]
+    assert _sent_as(channel, told) == (_many(channel), 4)
     _check_limits(channel, told)
     assert _rules(category) == ["GA-007"]
 
@@ -669,7 +709,8 @@ async def test_the_cash_buttons_of_a_receipt_with_no_payment_fit_the_channel(
 async def test_the_buttons_of_the_waiting_expenses_question_fit_the_channel(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
-    """R-G63, R-K16: GA-631 with its two answers; "No, es otro gasto" on the channel is answered GA-634."""
+    """R-G63, R-G68, R-K16: GA-631 with its two answers and "No es un gasto", three buttons; "No, es otro
+    gasto" on the channel is answered GA-634."""
     world = _world(db_pool, tmp_path, channel)
     await world.awaiting()
     invoice_id = await world.waiting(currency="PEN")
@@ -678,7 +719,11 @@ async def test_the_buttons_of_the_waiting_expenses_question_fit_the_channel(
     answer = await world.chat.press(asked.buttons[1].id)
 
     assert asked.rule_id == "GA-631"
-    assert [button.title for button in asked.buttons] == ["Sí, adjuntarla", "No, es otro gasto"]
+    assert [button.title for button in asked.buttons] == [
+        "Sí, adjuntarla",
+        "No, es otro gasto",
+        "No es un gasto",
+    ]
     _check_limits(channel, asked)
     assert _rules(answer) == ["GA-634"]
     assert (await world.row(invoice_id)).told == "GA-634"
@@ -690,12 +735,45 @@ def _pressed(sent: OutboundMessage, title: str) -> str:
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_drop_the_vendors_word_and_deshacer_fit_the_channel(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G68, R-G63, R-K16: GA-616 with "No es un gasto" alone; its tap on the channel answers GA-655
+    with "Ninguno es un gasto", that one GA-657 with "Deshacer", and that one GA-658: each as the
+    channel takes it, with one button."""
+    world = _world(db_pool, tmp_path, channel)
+    await world.awaiting()
+    invoice_id = await world.waiting(currency=None)
+
+    [told] = await world.capture_task()
+    dropped = await world.chat.press(_pressed(told, "No es un gasto"))
+    offer = await world.queued("GA-655")
+    remembered = await world.chat.press(_pressed(offer, "Ninguno es un gasto"))
+    vendor = await world.queued("GA-657")
+    undone = await world.chat.press(_pressed(vendor, "Deshacer"))
+
+    assert told.rule_id == "GA-616"
+    assert (_rules(dropped), _rules(remembered), _rules(undone)) == (["GA-655"], ["GA-657"], ["GA-658"])
+    assert [[button.title for button in sent.buttons] for sent in (told, offer, vendor)] == [
+        ["No es un gasto"],
+        ["Ninguno es un gasto"],
+        ["Deshacer"],
+    ]
+    assert vendor.buttons[0].id == f"gas_capundo_{RUC}"
+    for sent in (told, offer, vendor):
+        assert _sent_as(channel, sent) == ("button", 1)
+        _check_limits(channel, sent)
+    assert (await world.row(invoice_id)).state == "dropped"
+    assert await world.count("expenses_captured_dropped") == 0
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
 async def test_a_list_of_eight_equal_payments_fits_the_channel(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
-    """R-G64, R-K16, R-A24: eight lines of the total on the receipt's day: GA-636 with eight rows, the
-    equal titles numbered, and "Ninguno de esos"; a tap on the eighth row on the channel asks the
-    category."""
+    """R-G64, R-G68, R-K16, R-A24: eight lines of the total on the receipt's day: GA-636 with eight rows,
+    the equal titles numbered, "Ninguno de esos" and "No es un gasto", ten rows, the most a list holds;
+    a tap on the eighth row on the channel asks the category."""
     world = _world(db_pool, tmp_path, channel)
     await world.statement(*[TOTAL] * 8)
     invoice_id = await world.waiting(currency="PEN")
@@ -708,11 +786,13 @@ async def test_a_list_of_eight_equal_payments_fits_the_channel(
         "15/10 S/ 112.80",
         *(f"15/10 S/ 112.80 {number}" for number in range(2, 9)),
         "Ninguno de esos",
+        "No es un gasto",
     ]
     assert {button.description for button in told.buttons[:8]} == {
         "15/10/2026 · Banco A · PEN: COMPRA POS RESTAURANTE"
     }
     assert told.buttons[7].id == f"gas_capline_{invoice_id}_BA-PEN:2026-10:8"
+    assert _sent_as(channel, told) == (_many(channel), 10)
     _check_limits(channel, told)
     assert _rules(category) == ["GA-007"]
 

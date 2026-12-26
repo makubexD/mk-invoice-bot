@@ -338,13 +338,19 @@ def _buttons(message: OutboundMessage) -> list[tuple[str, str]]:
     return [(button.id, button.title) for button in message.buttons]
 
 
+def _drop(invoice_id: int) -> tuple[str, str]:
+    """The id and title of "No es un gasto", the last button of a text about a waiting receipt (R-G68)."""
+    return (f"gas_capdrop_{invoice_id}", "No es un gasto")
+
+
 def _body(message: OutboundMessage) -> str:
     """Return the text under the area heading."""
     return message.text.split("\n", 1)[1]
 
 
 async def test_an_unknown_vendor_with_a_tip_line_is_asked_once(world: _World) -> None:
-    """R-G60: one GA-613 with its three buttons, and nothing more on the next run."""
+    """R-G60, R-G68: one GA-613 with its three buttons, the third "No es un gasto" and no "Después", and
+    nothing more on the next run."""
     await world.statement([_line(WITH_TIP)])
     invoice_id = await world.receipt()
 
@@ -355,7 +361,7 @@ async def test_an_unknown_vendor_with_a_tip_line_is_asked_once(world: _World) ->
     assert [(button.id, button.title) for button in asked.buttons] == [
         (f"gas_cap_{invoice_id}_{ARG}", "Sí, con propina"),
         (f"gas_capno_{invoice_id}_{ARG}", "No es ese pago"),
-        ("gas_caplater", "Después"),
+        _drop(invoice_id),
     ]
     assert again == []
     row = await world.row(invoice_id)
@@ -364,7 +370,8 @@ async def test_an_unknown_vendor_with_a_tip_line_is_asked_once(world: _World) ->
 
 @pytest.mark.parametrize("in_catalog", [False, True], ids=["unknown-vendor", "vendor-without-an-expense"])
 async def test_an_exact_line_without_a_usual_category_is_asked(world: _World, in_catalog: bool) -> None:
-    """R-G60: with nothing to take the category from, the exact line is proposed with GA-612."""
+    """R-G60, R-G68: with nothing to take the category from, the exact line is proposed with GA-612; its
+    third button is "No es un gasto", which carries the receipt alone."""
     await world.statement([_line()])
     if in_catalog:
         await _vendor(world, usual_category=False)
@@ -373,7 +380,8 @@ async def test_an_exact_line_without_a_usual_category_is_asked(world: _World, in
     [asked] = await world.run()
 
     assert (asked.rule_id, _body(asked)) == ("GA-612", ASKS)
-    assert [button.title for button in asked.buttons] == ["Registrar", "No es ese pago", "Después"]
+    assert [button.title for button in asked.buttons] == ["Registrar", "No es ese pago", "No es un gasto"]
+    assert asked.buttons[2].id == f"gas_capdrop_{invoice_id}"
     assert await world.state(invoice_id) == "asked"
     assert await world.expenses() == 0
 
@@ -622,6 +630,29 @@ async def test_an_asked_receipt_whose_document_reached_gastos_is_known(world: _W
     assert (row.state, row.line) == ("known", None)
 
 
+@pytest.mark.parametrize(
+    "open_row",
+    [{"state": "waiting"}, {"state": "asked", "person": OWNER, "line": LINE_KEY, "tapped": True}],
+    ids=["waiting", "asked"],
+)
+async def test_an_open_receipt_of_a_remembered_vendor_is_dropped(
+    world: _World, open_row: dict[str, Any]
+) -> None:
+    """R-G68: a receipt still open after "Ninguno es un gasto" is dropped, unasked, and holds no line."""
+    await world.statement([_line()])
+    await _vendor(world)
+    invoice_id = await world.receipt(**open_row)
+    async with world.pool.connection() as conn:
+        await capture_store.drop_vendor(conn, RUC, ISSUER, OWNER)
+
+    sent = await world.run()
+
+    assert sent == []
+    row = await world.row(invoice_id)
+    assert (row.state, row.person, row.line, row.tapped) == ("dropped", None, None, False)
+    assert await world.expenses() == 0
+
+
 @pytest.mark.parametrize("holds_gastos", [True, False])
 async def test_the_sender_is_asked_only_while_holding_gastos(world: _World, holds_gastos: bool) -> None:
     """R-G60: a sender with the area is told; for any other sender the owner is."""
@@ -768,19 +799,21 @@ async def _other_line(world: _World, month: int = 10) -> None:
 
 
 async def test_a_vendor_with_an_expense_awaiting_its_invoice_is_told_once(world: _World) -> None:
-    """R-G57: GA-616 names that expense once; the receipt's line is not asked about and nothing opens."""
+    """R-G57, R-G68: GA-616 names that expense once, with "No es un gasto" alone, and keeps which expense
+    it named; the receipt's line is not asked about and nothing opens."""
     await world.statement([_line()])
-    await _awaiting_expense(world)
+    expense_id = await _awaiting_expense(world)
     invoice_id = await world.receipt()
 
     [told] = await world.run()
     again = await world.run()
 
     assert (told.rule_id, told.profile_id, _body(told)) == ("GA-616", OWNER, AWAITED)
-    assert told.buttons == []
+    assert _buttons(told) == [_drop(invoice_id)]
     assert again == []
     row = await world.row(invoice_id)
     assert (row.state, row.line, row.told) == ("waiting", None, "GA-616")
+    assert row.asked_expense == expense_id
     assert await world.expenses() == 0
 
 
@@ -799,8 +832,8 @@ async def test_an_awaiting_expense_paid_another_amount_does_not_block(world: _Wo
 async def test_a_receipt_is_told_of_the_missing_statement_then_of_no_payment_then_asked(
     world: _World,
 ) -> None:
-    """R-G61, R-G62: GA-623 once while the month is not in, GA-615 once when it is, each with the cash
-    button of a receipt in soles, and the question for a line."""
+    """R-G61, R-G62, R-G68: GA-623 once while the month is not in, GA-615 once when it is, each with the
+    cash button of a receipt in soles and then "No es un gasto", and the question for a line."""
     invoice_id = await world.receipt()
 
     [no_statement] = await world.run()
@@ -822,7 +855,7 @@ async def test_a_receipt_is_told_of_the_missing_statement_then_of_no_payment_the
         OWNER,
         NO_STATEMENT,
     )
-    cash = [(f"gas_capcash_{invoice_id}_PEN", "Fue en efectivo")]
+    cash = [(f"gas_capcash_{invoice_id}_PEN", "Fue en efectivo"), _drop(invoice_id)]
     assert _buttons(no_statement) == cash
     assert (no_payment.rule_id, _body(no_payment)) == ("GA-615", NO_PAYMENT)
     assert _buttons(no_payment) == [(f"gas_capmore_{invoice_id}_0", "Elegir el pago"), *cash]
@@ -865,7 +898,8 @@ async def test_a_sender_holding_gastos_is_the_one_told(world: _World) -> None:
 
 
 async def test_a_sender_who_is_an_admin_gets_elegir_el_pago(world: _World) -> None:
-    """R-G65: a sender who holds ``gastos`` and ``admin`` sees the bank: GA-615, with "Elegir el pago"."""
+    """R-G65, R-G68: a sender who holds ``gastos`` and ``admin`` sees the bank: GA-615, with "Elegir el
+    pago", the cash button and "No es un gasto"."""
     await _other_line(world)
     await _grant_gastos(world)
     async with world.pool.connection() as conn:
@@ -877,12 +911,17 @@ async def test_a_sender_who_is_an_admin_gets_elegir_el_pago(world: _World) -> No
     [told] = await world.run()
 
     assert (told.rule_id, told.profile_id) == ("GA-615", SENDER)
-    assert [button.title for button in told.buttons] == ["Elegir el pago", "Fue en efectivo"]
+    assert [button.title for button in told.buttons] == [
+        "Elegir el pago",
+        "Fue en efectivo",
+        "No es un gasto",
+    ]
 
 
 async def test_a_sender_who_is_not_an_admin_gets_no_elegir_el_pago(world: _World) -> None:
-    """R-G65, R-G61: the bank's open lines are an admin's to see: a sender who only holds ``gastos`` is
-    told GA-647, the text of GA-615 without "Elegir el pago", once, with the cash button alone."""
+    """R-G65, R-G61, R-G68: the bank's open lines are an admin's to see: a sender who only holds
+    ``gastos`` is told GA-647, the text of GA-615 without "Elegir el pago", once, with the cash button and
+    "No es un gasto"."""
     await _other_line(world)
     await _grant_gastos(world)
     await world.receipt()
@@ -894,7 +933,7 @@ async def test_a_sender_who_is_not_an_admin_gets_no_elegir_el_pago(world: _World
         "No encuentro en el banco un pago que coincida. Si aparece, la registro. "
         "Si fue en efectivo, toca el botón."
     )
-    assert [button.title for button in told.buttons] == ["Fue en efectivo"]
+    assert [button.title for button in told.buttons] == ["Fue en efectivo", "No es un gasto"]
     assert again == []
 
 
@@ -997,7 +1036,8 @@ async def test_after_a_text_about_the_waiting_expense_the_missing_statement_is_s
 
 
 async def test_an_unknown_currency_gets_a_cash_button_for_each(world: _World) -> None:
-    """R-G62: with the currency unknown the tap says which: one button for soles, one for dollars."""
+    """R-G62, R-G68: with the currency unknown the tap says which: one button for soles, one for dollars,
+    and "No es un gasto" after them."""
     invoice_id = await world.receipt(currency=None)
 
     [told] = await world.run()
@@ -1006,11 +1046,30 @@ async def test_an_unknown_currency_gets_a_cash_button_for_each(world: _World) ->
     assert _buttons(told) == [
         (f"gas_capcash_{invoice_id}_PEN", "Efectivo en soles"),
         (f"gas_capcash_{invoice_id}_USD", "Efectivo en dólares"),
+        _drop(invoice_id),
+    ]
+
+
+async def test_no_payment_for_an_unknown_currency_carries_four_buttons(world: _World) -> None:
+    """R-G65, R-G68: GA-615 for a receipt of unknown currency: "Elegir el pago", a cash button for each
+    currency and "No es un gasto"."""
+    await _other_line(world)
+    invoice_id = await world.receipt(currency=None)
+
+    [told] = await world.run()
+
+    assert told.rule_id == "GA-615"
+    assert _buttons(told) == [
+        (f"gas_capmore_{invoice_id}_0", "Elegir el pago"),
+        (f"gas_capcash_{invoice_id}_PEN", "Efectivo en soles"),
+        (f"gas_capcash_{invoice_id}_USD", "Efectivo en dólares"),
+        _drop(invoice_id),
     ]
 
 
 async def test_the_notice_of_a_book_row_carries_the_cash_button(world: _World) -> None:
-    """R-G62: GA-627 carries the cash button too: the row it names may be of another expense."""
+    """R-G62, R-G68: GA-627 carries the cash button too, the row it names may be of another expense, and
+    "No es un gasto" after it."""
     await _row_in_the_book(world)
     invoice_id = await world.receipt()
 
@@ -1018,7 +1077,7 @@ async def test_the_notice_of_a_book_row_carries_the_cash_button(world: _World) -
 
     assert (told.rule_id, _buttons(told)) == (
         "GA-627",
-        [(f"gas_capcash_{invoice_id}_PEN", "Fue en efectivo")],
+        [(f"gas_capcash_{invoice_id}_PEN", "Fue en efectivo"), _drop(invoice_id)],
     )
 
 
@@ -1139,7 +1198,8 @@ async def test_a_number_ga_020_already_offered_for_the_expense_makes_it_a_questi
 
 
 async def test_an_unpaid_waiting_expense_is_asked_about_once_to_its_creator(world: _World) -> None:
-    """R-G63: GA-631 to the sender who created the expense, with both buttons; the expense is kept."""
+    """R-G63, R-G68: GA-631 to the sender who created the expense, with both buttons and "No es un
+    gasto"; the expense is kept."""
     await _grant_gastos(world)
     expense_id = await _awaiting_expense(world, created_by=SENDER)
     invoice_id = await _receipt_with_copy(world)
@@ -1155,6 +1215,7 @@ async def test_an_unpaid_waiting_expense_is_asked_about_once_to_its_creator(worl
     assert _buttons(asked) == [
         (f"gas_capexp_{invoice_id}_{expense_id}", "Sí, adjuntarla"),
         (f"gas_capnoexp_{invoice_id}_{expense_id}", "No, es otro gasto"),
+        _drop(invoice_id),
     ]
     assert again == []
     row = await world.row(invoice_id)
@@ -1201,14 +1262,15 @@ async def test_a_receipt_told_to_attach_by_hand_is_asked_once_a_button_can_file_
 
 
 async def test_a_receipt_of_unknown_currency_and_an_unpaid_expense_is_attached_by_hand(world: _World) -> None:
-    """R-G63: nothing says which currency to file it in, so no button can: GA-616, once."""
+    """R-G63, R-G68: nothing says which currency to file it in, so no button can: GA-616, once, with "No
+    es un gasto" alone."""
     await _awaiting_expense(world)
-    await _receipt_with_copy(world, currency=None)
+    invoice_id = await _receipt_with_copy(world, currency=None)
 
     [told] = await world.run()
     again = await world.run()
 
-    assert (told.rule_id, told.buttons, again) == ("GA-616", [], [])
+    assert (told.rule_id, _buttons(told), again) == ("GA-616", [_drop(invoice_id)], [])
 
 
 async def test_an_expense_paid_in_soles_is_asked_about_for_a_dollar_receipt(world: _World) -> None:
@@ -1232,14 +1294,15 @@ async def test_an_expense_paid_in_soles_is_asked_about_for_a_dollar_receipt(worl
 async def test_a_dollar_receipt_without_its_copy_is_attached_by_hand_to_the_one_paid_in_soles(
     world: _World,
 ) -> None:
-    """R-G67, R-G63: with no copy of the PDF no button can file it: GA-616 once, and the receipt waits."""
+    """R-G67, R-G63, R-G68: with no copy of the PDF no button can file it: GA-616 once, which carries
+    only "No es un gasto", and the receipt waits."""
     await _awaiting_expense(world, paid="375.00")
     invoice_id = await world.receipt(total="100.00", currency="USD")
 
     [told] = await world.run()
     again = await world.run()
 
-    assert (told.rule_id, told.buttons, again) == ("GA-616", [], [])
+    assert (told.rule_id, _buttons(told), again) == ("GA-616", [_drop(invoice_id)], [])
     row = await world.row(invoice_id)
     assert (row.state, row.told) == ("waiting", "GA-616")
 
@@ -1331,8 +1394,8 @@ async def test_a_receipt_is_filed_alone_only_from_the_days_the_daily_search_read
 
 
 async def test_two_exact_lines_are_listed_once(world: _World) -> None:
-    """R-G64: two free lines of the total: one GA-636 with a row for each and "Ninguno de esos"; the
-    receipt waits with the lines it was shown, and the next run says nothing.
+    """R-G64, R-G68: two free lines of the total: one GA-636 with a row for each, "Ninguno de esos" and
+    "No es un gasto"; the receipt waits with the lines it was shown, and the next run says nothing.
 
     The rows are of one day and amount, so the message numbers the second title (R-A24)."""
     await world.statement([_line(), _line()])
@@ -1348,6 +1411,7 @@ async def test_two_exact_lines_are_listed_once(world: _World) -> None:
         (f"gas_capline_{invoice_id}_{keys[0]}", f"15/10 S/ {TOTAL}", LINE_ROW),
         (f"gas_capline_{invoice_id}_{keys[1]}", f"15/10 S/ {TOTAL} 2", LINE_ROW),
         (f"gas_capnone_{invoice_id}_{capture_pick.offer_mark(keys)}", "Ninguno de esos", None),
+        (*_drop(invoice_id), None),
     ]
     assert again == []
     row = await world.row(invoice_id)
@@ -1355,7 +1419,8 @@ async def test_two_exact_lines_are_listed_once(world: _World) -> None:
 
 
 async def test_two_lines_with_a_tip_are_listed_as_such(world: _World) -> None:
-    """R-G64: no line of the total and two above it on the receipt's date: GA-637, which names the tip."""
+    """R-G64, R-G68: no line of the total and two above it on the receipt's date: GA-637, which names
+    the tip, in four rows."""
     await world.statement([_line(WITH_TIP), _line("120.00")])
     invoice_id = await world.receipt()
 
@@ -1366,6 +1431,7 @@ async def test_two_lines_with_a_tip_are_listed_as_such(world: _World) -> None:
         f"15/10 S/ {WITH_TIP}",
         "15/10 S/ 120.00",
         "Ninguno de esos",
+        "No es un gasto",
     ]
     assert (await world.row(invoice_id)).told == "GA-637"
 
@@ -1380,7 +1446,7 @@ async def test_a_third_line_makes_the_list_be_said_again(world: _World) -> None:
     [listed] = await world.run()
 
     assert (listed.rule_id, _body(listed)) == ("GA-636", LISTED.format(count=3))
-    assert [button.id.split("_")[1] for button in listed.buttons] == ["capline"] * 3 + ["capnone"]
+    assert [button.id.split("_")[1] for button in listed.buttons] == ["capline"] * 3 + ["capnone", "capdrop"]
     assert (await world.row(invoice_id)).offered == _keys(1, 2, 3)
 
 
@@ -1401,8 +1467,8 @@ async def test_one_line_left_of_the_list_is_asked_about(world: _World) -> None:
 
 
 async def test_a_list_whose_lines_are_all_gone_is_followed_by_the_no_payment_text(world: _World) -> None:
-    """R-G64, R-G65: both lines of the list were answered as sales: GA-615, with "Elegir el pago" before
-    the cash button."""
+    """R-G64, R-G65, R-G68: both lines of the list were answered as sales: GA-615, with "Elegir el pago"
+    before the cash button and "No es un gasto" after it."""
     await world.statement([_line(), _line()])
     invoice_id = await world.receipt()
     await world.run()
@@ -1416,11 +1482,13 @@ async def test_a_list_whose_lines_are_all_gone_is_followed_by_the_no_payment_tex
     assert _buttons(told) == [
         (f"gas_capmore_{invoice_id}_0", "Elegir el pago"),
         (f"gas_capcash_{invoice_id}_PEN", "Fue en efectivo"),
+        _drop(invoice_id),
     ]
 
 
 async def test_ten_lines_are_counted_and_eight_are_shown(world: _World) -> None:
-    """R-G64: ten lines fit: the text says 10, the list has the first eight and "Ninguno de esos"."""
+    """R-G64, R-G68: ten lines fit: the text says 10, the list has the first eight, "Ninguno de esos" and
+    "No es un gasto": ten rows, the most a list holds."""
     await world.statement([_line() for _ in range(10)])
     invoice_id = await world.receipt()
 
@@ -1431,7 +1499,9 @@ async def test_ten_lines_are_counted_and_eight_are_shown(world: _World) -> None:
     assert [button.id for button in listed.buttons] == [
         *(f"gas_capline_{invoice_id}_{key}" for key in shown),
         f"gas_capnone_{invoice_id}_{capture_pick.offer_mark(shown)}",
+        f"gas_capdrop_{invoice_id}",
     ]
+    assert len(listed.buttons) == 10
     assert (await world.row(invoice_id)).offered == shown
 
 

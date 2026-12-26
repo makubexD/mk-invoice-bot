@@ -61,6 +61,8 @@ from invoicebot.queue.worker import HEAVY
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 NONE = "Ninguno de esos"
+#: The last button of every text about a receipt with no expense yet (R-G68).
+DROP = "No es un gasto"
 CHOOSE, REGISTER, BACK, MORE = "Elegir el pago", "Registrar", "Volver", "Más"
 #: October's lines, as a list's row names them and as a receipt holds them.
 FIRST, SECOND, THIRD = (f"BA-PEN:2026-10:{nn}" for nn in (1, 2, 3))
@@ -169,6 +171,7 @@ async def test_a_tap_on_a_row_opens_a_known_vendors_expense(db_pool: Pool, tmp_p
         f"gas_capline_{invoice_id}_{FIRST}",
         f"gas_capline_{invoice_id}_{SECOND}",
         f"gas_capnone_{invoice_id}_{capture_pick.offer_mark((FIRST, SECOND))}",
+        f"gas_capdrop_{invoice_id}",
     ]
     assert set(_rules(opened)) == {"GA-617"}
     assert BANK_PAID in opened.texts_with("GA-617")[0]
@@ -643,7 +646,7 @@ async def test_a_book_row_typed_since_is_named_before_a_payment_is_picked(
     in_book = await company.chat.press(_button(told if tapped == CHOOSE else confirm, tapped))
 
     assert _rules(in_book) == ["GA-627"]
-    assert _titles(in_book) == [SOLES, DOLLARS]
+    assert _titles(in_book) == [SOLES, DOLLARS, DROP]
     row = await company.captured(invoice_id)
     assert (row.state, row.line, row.told) == ("waiting", None, "GA-627")
     assert await company.expenses() == []
@@ -746,7 +749,7 @@ async def test_the_sender_who_is_not_an_admin_still_says_it_was_cash(db_pool: Po
     told = await company.task("capture")
     category = await company.chat.press(_button(told, SOLES))
 
-    assert (_rules(told), _titles(told)) == (["GA-647"], [SOLES, DOLLARS])
+    assert (_rules(told), _titles(told)) == (["GA-647"], [SOLES, DOLLARS, DROP])
     assert _rules(category) == ["GA-007"]
 
 
@@ -921,7 +924,7 @@ async def test_two_equal_payments_on_one_day_from_the_list_to_the_expense(
     after = await company.task("sync")
 
     assert _rules(told) == ["GA-636"]
-    assert _titles(told) == ["29/10 S/ 112.80", "29/10 S/ 112.80 2", NONE]
+    assert _titles(told) == ["29/10 S/ 112.80", "29/10 S/ 112.80 2", NONE, DROP]
     assert meanwhile == []
     assert set(_rules(opened)) == {"GA-617"}
     [_, expense] = await company.expenses()
