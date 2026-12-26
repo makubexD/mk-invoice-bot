@@ -48,14 +48,28 @@ payment in the account's, and every text and the card show both amounts.
   holds a receipt back when it has no payment, or payments in the receipt's currency of about its total. An
   expense paid only in another currency (the transfer was registered with `/gastos` before the invoice came) is
   not seen, and the receipt is told GA-615 although its payment is in Gastos. Now such an expense holds the
-  receipt too. It is never filed alone (`invoices.certain` needs the exact total in the invoice's currency): GA-631
-  asks, naming the receipt's total and what the expense has paid, and "Sí, adjuntarla" files it. An expense that
-  matches by today's rules is taken before one that matches only this way.
+  receipt too, when one of its payments is at most `capture_pick.HAND_DAYS` (31) days from the receipt's date (the
+  reach a pick by hand has) and no other receipt's row holds the expense (an expense that another receipt opened
+  without its PDF, GA-618, waits for that receipt's invoice, not for this one). It is never filed alone
+  (`invoices.certain` needs the exact total in the invoice's currency): GA-631 asks, naming the receipt's total
+  and what the expense has paid, and "Sí, adjuntarla" files it. An expense that matches by today's rules is taken
+  before one that matches only this way.
+- **What that hold costs.** The match looks at no amount, so it asks more than today's does. A vendor with several
+  such expenses gets one GA-631 for each, the oldest first, until one is taken or all are refused. A receipt
+  whose exact payment is in its own currency's statement, and that would have opened with no question, is asked
+  GA-631 first. A receipt without Gastos's copy of the PDF is told GA-616, which has no "No, es otro gasto": it
+  waits until that expense gets its invoice, as a receipt held by today's rules does. The 31 days keep an old
+  forgotten expense from doing any of this to every later receipt of its vendor.
+- **`awaiting_invoice` takes the receipt.** The window needs the receipt's date and the exclusion its invoice id,
+  and the function is at the lint's six arguments. Its three callers all pass the same four values of the
+  receipt's row, so it takes the row (step 4, no change in behavior) before the new way to match is added.
 - **Still left out.** A row typed by hand in the other currency that cites the receipt's number is not taken as
   "already in Gastos": the amount cannot be compared, and a number alone may be another vendor's. Its bank line
   is not listed either (the row accounts for it), so the receipt stays at GA-615 until phase 6's button drops it.
   A receipt whose own currency's statement is not in yet cannot reach the other currency's lines before GA-615 is
-  said. The container cost of such an expense is not looked at. Everything phase 4 left (roadmap, "For phase
+  said. While the bank's unknown-line question is open about the very line that paid, that line is not in GA-649
+  (R-G65's limit, more likely to show here because the bot never holds such a line itself); it is listed once the
+  question is answered "gasto" or "después". The container cost of such an expense is not looked at. Everything phase 4 left (roadmap, "For phase
   5's plan") stays as it is and is carried to phase 6.
 
 ## Texts (proposals, built as written; the owner may overrule any)
@@ -89,8 +103,11 @@ built; the last step records them in the roadmap, and the final message lists th
 6. **No tip across currencies.** "Es propina" is not offered: what was paid above the invoice is not known.
    Default: yes.
 7. **An expense that waits for its invoice and was paid only in the other currency holds the receipt** and is asked
-   with GA-631, never filed alone. What it costs: such an expense holds every receipt of that vendor in the other
-   currency until the question is answered ("No, es otro gasto" frees it). Default: yes.
+   with GA-631, never filed alone, when it was paid within 31 days of the receipt's date and no other receipt
+   holds it. What it costs: such an expense holds every receipt of that vendor in the other currency and of those
+   days until the question is answered ("No, es otro gasto" frees it), one question for each such expense; a
+   receipt that would have opened alone from its own currency's statement is asked first; and a receipt without
+   its PDF copy is told GA-616 and waits, with no button. Default: yes.
 8. **Admins only**, as "Elegir el pago" is (roadmap, phase 4, question 11). Default: yes.
 9. **To tell:** the closing text of such an expense is GA-652, GA-617 with the invoice's total added.
 10. **To tell:** a row typed by hand in the other currency that cites the receipt's number does not close the
@@ -105,7 +122,7 @@ In the spec:
 
 - The section's opening lines: phase 5 adds R-G67.
 - R-G57, last sentence: "paid nothing or about that total" gains "or paid only in another currency than the
-  receipt's (R-G67)".
+  receipt's, a payment at most 31 days from the receipt's date, and held by no other receipt (R-G67)".
 - R-G63: an expense paid only in another currency is never filed alone; GA-631 asks.
 - R-G65: GA-640's first page and GA-641 carry "Pagos en otra moneda" (GA-648) when the receipt's currency is known
   and an active account has another one (R-G67).
@@ -117,13 +134,16 @@ In the spec:
   looked at first as in R-G65; the pick stands only while GA-615 is the last text told; the expense opens in the
   month of the line's day with one payment, the line's amount in the line's currency, linked to the line, and its
   invoice in the receipt's currency; no tip is assumed or offered; GA-652 closes it (GA-618 with no PDF); the bot
-  never proposes or takes such a line by itself.
+  never proposes or takes such a line by itself; which waiting expense paid in another currency holds a receipt
+  (R-G57's words), and what that costs (the design note "What that hold costs", in a sentence).
 - New decision E-D859, dated 2026-12-25: the design notes "Another currency is a person's word", "No new column",
   "The expense keeps both currencies" and "The expense that already waits", each in a sentence.
 - Section 4: GA-648 to GA-652.
 
-In the catalog: the same five texts; `PIECES` gets `capture_currency` (GA-648), kind `LABEL`. Samples for `rate`
-where the catalog needs one. In `test_expenses_texts.py`, `CAPTURE_IDS` runs to 652 and `CAPTURE_TITLES` gets
+In the catalog: the same five texts; `PIECES` gets `capture_currency` (GA-648), and GA-648 joins the ids given
+`LABEL` beside GA-638, GA-639 and GA-644. Samples: `rate` is `("el cambio que resulta", "3.750")`, and
+`GA-651.paid` and `GA-652.paid` join the ids whose `paid` is the day of the payment ("29/10"), or the sample would
+show money where a date goes. In `test_expenses_texts.py`, `CAPTURE_IDS` runs to 652 and `CAPTURE_TITLES` gets
 `capture_currency`. `test_text_style.py` is run, not changed.
 
 Cases (R-G67): each id from GA-612 to GA-652 is in the catalog and equals its spec row; `capture_currency` fits 20
@@ -141,9 +161,10 @@ Pure functions, no database:
   not `currency`; empty when `currency` is None (an unknown currency already looks at every account).
 - `def day_order(lines, wanted) -> list[OpenLine]`: the lines for which `by_hand(line, wanted)` holds, the nearest
   day to `wanted.issued_on` first, then the earlier day, then `key_of`. The amount is not looked at (R-G67).
-- `def soles_per_dollar(total, currency, amount) -> Decimal`: the rate a receipt of `total` in `currency` and a
-  payment of `amount` in the other currency imply: `amount / total` for a receipt in USD, `total / amount` for one
-  in PEN, rounded half up to three decimals. `ValueError` for another `currency`.
+- `def soles_per_dollar(total: Decimal, currency: str | None, amount: Decimal) -> Decimal`: the rate a receipt of
+  `total` in `currency` and a payment of `amount` in the other currency imply: `amount / total` for a receipt in
+  USD, `total / amount` for one in PEN, rounded half up to three decimals. `ValueError` for any other `currency`,
+  None among them (a `Captured` row's currency is `str | None`, and mypy is strict).
 
 Cases (R-G67):
 
@@ -153,7 +174,8 @@ Cases (R-G67):
   line 32 days away, money in, an ITF line and a line of a code not in `wanted.codes` are left out.
 - `soles_per_dollar(Decimal("100.00"), "USD", Decimal("375.00"))` is `Decimal("3.750")`;
   `soles_per_dollar(Decimal("375.00"), "PEN", Decimal("100.00"))` is `Decimal("3.750")`;
-  `soles_per_dollar(Decimal("112.80"), "USD", Decimal("421.99"))` is `Decimal("3.741")`; `"EUR"` raises.
+  `soles_per_dollar(Decimal("112.80"), "USD", Decimal("421.99"))` is `Decimal("3.741")`; `"EUR"` and None
+  raise `ValueError`.
 
 Test: `uv run pytest -q tests/unit/test_expenses_capture_pick.py`
 
@@ -172,6 +194,11 @@ Files: `src/invoicebot/modules/expenses/capture_open.py`, `tests/integration/tes
   text is GA-652 (constant `_OPENED_OTHER`) with `total=names.money(row.total, row.currency)` added; else as
   today. The docstring names it.
 
+Fixtures: the file's settings have only `BANK_PEN` (code `BA-PEN`), and `_ready` writes its statement, lines and
+matches for `"BA-PEN"`. `_ready` gains `code: str = "BA-PEN"` for the statement's account, and these cases set
+`world.env`'s settings to `BANK_PEN` and a `BANK_USD` (`BA-USD`, currency USD, `sheet_code` `BU`, as in
+`test_expenses_capture_task.py`). Below, BCP stands for the soles account and BCPD for the dollar one.
+
 Cases (R-G67, R-G65), each with accounts BCP (PEN) and BCPD (USD):
 
 - a `ready` row of USD 100.00 dated 2026-10-29, `by_hand`, holding a BCP line of 375.00 out on 2026-10-30: the
@@ -189,47 +216,93 @@ Cases (R-G67, R-G65), each with accounts BCP (PEN) and BCPD (USD):
 
 Test: `uv run pytest -q tests/integration/test_expenses_capture_open.py`
 
-## Step 4: the expense that waits, paid in the other currency `[worker]`
+## Step 4: `awaiting_invoice` takes the receipt `[inline: a signature change across its three callers]`
+
+Files: `src/invoicebot/modules/expenses/capture_store.py`, `src/invoicebot/modules/expenses/capture_task.py`,
+`src/invoicebot/modules/expenses/capture_open.py`, `src/invoicebot/modules/expenses/screens_captured.py`,
+`tests/integration/test_expenses_capture_store.py`, `tests/integration/test_expenses_capture_flow.py`.
+
+No change in behavior. `awaiting_invoice(conn, ruc, currency, total, ceiling, skip)` becomes
+`async def awaiting_invoice(conn: Conn, row: Captured, ceiling: Decimal) -> Awaited | None`: it reads `row.ruc`,
+`row.currency`, `row.total` and `row.refused_expenses` (the `skip` of today). The "six arguments" comment goes.
+Its three callers (`capture_task._decide_waiting`, `capture_open._already_there`,
+`screens_captured._asked_expense`) pass their row. The seven calls in the two test files pass a `Captured` built
+by a small helper of the file (the vendor's RUC, a currency, the total, `refused_expenses`); no assertion changes.
+
+Cases: the existing ones, unchanged.
+
+Test: `uv run pytest -q tests/integration/test_expenses_capture_store.py
+tests/integration/test_expenses_capture_flow.py tests/integration/test_expenses_capture_task.py
+tests/integration/test_expenses_capture_open.py`
+
+## Step 5: the expense that waits, paid in the other currency `[worker]`
 
 Files: `src/invoicebot/modules/expenses/capture_store.py`, `tests/integration/test_expenses_capture_store.py`,
-`tests/integration/test_expenses_capture_attach.py`.
+`tests/integration/test_expenses_capture_task.py`, `tests/integration/test_expenses_capture_flow.py`.
 
-`_AWAITING` gains a third way to match, and an order. An expense also matches when `%(currency)s` is not null, it
-has at least one payment out and none of them is in `%(currency)s`. `ORDER BY` puts the expenses that match only
-this way last, then `e.id`. The comment above the query and `awaiting_invoice`'s docstring say so (R-G57, R-G67).
-With `currency` None nothing changes.
+`_AWAITING` gains a third way to match, and an order. An expense also matches when all of these hold:
+`%(currency)s` is not null; it has at least one payment out and none of them is in `%(currency)s`; one of them has
+`paid_on` at most `%(days)s` days from `%(issued_on)s`; and no other receipt holds it,
+`NOT EXISTS (SELECT 1 FROM expenses_captured c WHERE c.expense_id = e.id AND c.capture_id <> %(invoice_id)s)`.
+`awaiting_invoice` passes `row.issued_on`, `row.invoice_id` and `capture_pick.HAND_DAYS` (`capture_pick` imports
+nothing of the store). `ORDER BY` puts the expenses that match only this way last, then `e.id`. The comment above
+the query and `awaiting_invoice`'s docstring say so (R-G57, R-G67). With `currency` None nothing changes.
+`Captured`'s docstring: `by_hand` is a person's word that the line paid it although it does not fit, or is of
+another currency's account (R-G65, R-G67).
 
-Cases (R-G57, R-G63, R-G67), vendor V:
+`test_awaiting_invoice_counts_any_currency_when_unknown` changes on purpose: its last assertion (a PEN receipt,
+the expense paid only USD 112.80) now returns the expense when the payment is within 31 days of the receipt's
+date (R-G67), and its docstring is reworded. No other existing assertion changes.
 
-- an expense of V with the invoice missing and one payment of S/ 375.00: `awaiting_invoice` for a USD receipt of
-  100.00 returns it; for a PEN receipt of 100.00 it returns None (as today); for a receipt of unknown currency
-  and total 100.00, None (as today).
-- that expense in `skip`: None.
+Cases (R-G57, R-G63, R-G67), vendor V, the receipt dated 2026-10-29, in `test_expenses_capture_store.py`:
+
+- an expense of V with the invoice missing and one payment of S/ 375.00 on 2026-10-30: `awaiting_invoice` for a
+  USD receipt of 100.00 returns it; for a PEN receipt of 100.00 it returns None (as today); for a receipt of
+  unknown currency and total 100.00, None (as today).
+- that expense in the receipt's `refused_expenses`: None.
+- that payment on 2026-09-28 (31 days before): returned; on 2026-09-27 (32 days) or on 2026-12-01: None.
+- that expense on another receipt's row (`expenses_captured.expense_id`): None. On the receipt's own row: returned.
 - two expenses of V: the older paid S/ 375.00, the newer paid USD 100.00; a USD receipt of 100.00 gets the newer.
 - an expense of V paid S/ 375.00 and USD 20.00: a USD receipt of 100.00 gets None (it has a payment in dollars
   that is not about the total, as today).
+
+In `test_expenses_capture_task.py`, beside its GA-631 cases:
+
 - the minute task, a USD receipt of 100.00 of V with the PDF copy, and the expense paid S/ 375.00: GA-631 naming
-  "USD 100.00" and "pagado: S/ 375.00"; nothing is filed alone. "Sí, adjuntarla": the invoice is filed as USD
-  100.00, GA-019, no GA-643, the receipt is `done`. "No, es otro gasto": GA-634 and the receipt then looks for its
-  payment.
+  "USD 100.00" and "pagado: S/ 375.00"; nothing is filed alone, although the dollar statement has an exact line.
+- the same receipt without the PDF copy: GA-616 once, and the receipt waits.
+
+In `test_expenses_capture_flow.py`, beside its GA-631 taps:
+
+- "Sí, adjuntarla": the invoice is filed as USD 100.00, GA-019, no GA-643, the receipt is `done`.
+- "No, es otro gasto": GA-634 and the receipt then looks for its payment.
 
 Test: `uv run pytest -q tests/integration/test_expenses_capture_store.py
-tests/integration/test_expenses_capture_attach.py`
+tests/integration/test_expenses_capture_task.py tests/integration/test_expenses_capture_flow.py`
 
-## Step 5: "Pagos en otra moneda" and its list `[inline: conversation design]`
+## Step 6: "Pagos en otra moneda" and its list `[inline: conversation design]`
 
 Files: `src/invoicebot/modules/expenses/capture_task.py`, `src/invoicebot/modules/expenses/screens_captured.py`,
 `src/invoicebot/modules/expenses/screens_captured_pick.py`,
 `src/invoicebot/modules/expenses/screens_captured_other.py` (new), `src/invoicebot/modules/expenses/handler.py`,
-`tests/integration/test_expenses_capture_other_flow.py` (new).
+`tests/integration/test_expenses_capture_other_flow.py` (new),
+`tests/integration/test_expenses_capture_pick_flow.py`.
 
 - `capture_task.line_button` gets a keyword `name: str = "capline"`, the screen its row opens.
 - `screens_captured.pickable`: `hand: bool` becomes `how: Literal["fits", "hand", "other"]`; "other" reads
   `capture_open.other_lines_of`. Its three callers pass "fits", "hand" and, in `_still_picked`, the draft's:
-  "other" with `draft.get("other")`, else "hand" with `draft.get("hand")`, else "fits".
+  "other" with `draft.get("other")`, else "hand" with `draft.get("hand")`, else "fits". Its docstring and the
+  module's (the draft's keys) name "other" (R-G67).
+- `screens_captured_pick.py` shares what the new module needs, as `screens_captured` does with `ARG`, `waits_for`
+  and `may_choose` (no module here imports another's underscore name): `_MORE_ARG`, `_waiting`, `_named`,
+  `_lines_now` and `_pick_draft` lose their underscore, each with a docstring, and the two dates of
+  `_choose_payment` become `def reach_of(settings, row) -> tuple[str, str]`, the shown first and last day a pick
+  by hand reaches. `screens_captured_other.py` imports them; none is copied.
 - `screens_captured_pick._choose_payment`: when `capture_open.other_wanted_of(env, row).codes` is not empty, GA-641
   carries the button `capother`, titled `PIECES["capture_currency"]`, arg `<invoice id>_0`, and so does GA-640 when
-  `start` is 0, after the page turns.
+  `start` is 0, after the page turns. Its docstring says so, and the comment in
+  `test_expenses_capture_pick_flow.py` that GA-641 has "no button" says "no button for a receipt of unknown
+  currency".
 - New module `screens_captured_other.py`, imported by `handler.py` as `screens_captured_pick` is. Its docstring:
   a captured receipt's payment picked from an account of another currency (R-G67). Screen `capother`, arg
   `<invoice id>_<start>` (bounded as `capmore`'s). It stands when the receipt waits for this person
@@ -239,7 +312,9 @@ Files: `src/invoicebot/modules/expenses/capture_task.py`, `src/invoicebot/module
   (`capother`, the next start) while lines are left, and "Volver": `capmore` `<id>_0` on the first page,
   `capother` `<id>_0` on the others. No line: GA-650 with "Volver" to `capmore` `<id>_0`. Nothing is saved.
 
-Cases (R-G67), accounts BCP (PEN) and BCPD (USD), a USD receipt of 100.00 dated 2026-10-29 told GA-615:
+Cases (R-G67), accounts BCP (PEN) and BCPD (USD), which stand for the test file's own soles and dollar accounts
+(`BA-PEN` and `BA-USD` with `sheet_code` `BU`, as in `test_expenses_capture_task.py`), a USD receipt of 100.00
+dated 2026-10-29 told GA-615:
 
 - BCPD has one open line: "Elegir el pago" shows it, "Pagos en otra moneda" is the last row. BCPD has none: GA-641
   with that button.
@@ -251,7 +326,7 @@ Cases (R-G67), accounts BCP (PEN) and BCPD (USD), a USD receipt of 100.00 dated 
   page; a `capother` with start 50 shows the first page.
 - no BCP line: GA-650 with "Volver".
 - a BCP line the receipt refused, one another receipt holds, one whose unknown-line question is open, one 40 days
-  away, money in, an ITF line: not listed.
+  away, money in, an ITF line: not listed. The line whose question was answered "después": listed.
 - a person who holds `gastos` and not `admin`; the receipt told GA-623 or GA-627; the row not `waiting`: the
   stale screen.
 - a book row of USD 100.00 typed since GA-615: `capother` answers GA-627 with the cash button and `told` is GA-627.
@@ -260,7 +335,7 @@ Cases (R-G67), accounts BCP (PEN) and BCPD (USD), a USD receipt of 100.00 dated 
 Test: `uv run pytest -q tests/integration/test_expenses_capture_other_flow.py
 tests/integration/test_expenses_capture_pick_flow.py`
 
-## Step 6: the pick, its confirmation and "Registrar" `[inline: conversation design]`
+## Step 7: the pick, its confirmation and "Registrar" `[inline: conversation design]`
 
 Files: `src/invoicebot/modules/expenses/screens_captured_other.py`,
 `tests/integration/test_expenses_capture_other_flow.py`.
@@ -274,7 +349,7 @@ Files: `src/invoicebot/modules/expenses/screens_captured_other.py`,
 - Screen `capcross`, same arg and conditions. `book_row_first`; else `screens_captured.go_on` with the draft
   `{..., "pick": key, "chosen": True, "hand": True, "other": True}`.
 
-Cases (R-G67), the receipt and the accounts of step 5, a BCP line of 375.00 out on 2026-10-30:
+Cases (R-G67), the receipt and the accounts of step 6, a BCP line of 375.00 out on 2026-10-30:
 
 - a tap on its row: GA-651 naming "USD 100.00", "S/ 375.00", the soles account and "3.750 soles por dólar".
   "Volver" shows GA-649 again.
@@ -292,7 +367,7 @@ Cases (R-G67), the receipt and the accounts of step 5, a BCP line of 375.00 out 
 
 Test: `uv run pytest -q tests/integration/test_expenses_capture_other_flow.py`
 
-## Step 7: the worked examples, end to end `[inline: the end-to-end cases]`
+## Step 8: the worked examples, end to end `[inline: the end-to-end cases]`
 
 Files: `tests/integration/test_expenses_capture_other_flow.py`,
 `tests/integration/test_expenses_capture_channels.py`.
@@ -315,7 +390,7 @@ Cases (the roadmap's "Done when" for phase 5):
 Test: `uv run pytest -q tests/integration/test_expenses_capture_other_flow.py
 tests/integration/test_expenses_capture_channels.py`
 
-## Step 8: the platform map and the roadmaps `[inline: doc wording]`
+## Step 9: the platform map and the roadmaps `[inline: doc wording]`
 
 Files: `docs/platform-map.md`, `docs/plan-erp-capture-gastos.md`, `docs/plan-erp.md`.
 
@@ -323,7 +398,8 @@ The map's captured-receipts flow gains the payment in another currency (R-G67) a
 `screens_captured_other.py`. The roadmap marks phase 5 built, records the ten questions under "Questions the owner
 answered" as "the owner asked for the recommended answer", and carries to phase 6 what is left: phase 4's six
 notes as they stand, and this phase's "Still left out" (a hand-typed row in the other currency that cites the
-number; the other currency's lines before GA-615 is said).
+number; the other currency's lines before GA-615 is said; a line the bank still asks about is not in GA-649; a
+receipt without its PDF copy held by GA-616 has no button).
 
 Test: `npx prettier --check docs/platform-map.md docs/plan-erp-capture-gastos.md docs/plan-erp.md`
 
@@ -336,5 +412,6 @@ still open.
    currencies and not yet opened is set waiting again (GA-625) and is picked again after the new image is back.
 2. Check the journal for one run of the `capture` task with no warning, then open `/gastos`.
 3. When the owner next has a receipt in dollars paid from the soles account (or the reverse), expect GA-615,
-   "Elegir el pago", "Pagos en otra moneda", GA-651 with a believable rate, and GA-652. Until then the test
-   suite's worked example stands in.
+   "Elegir el pago", "Pagos en otra moneda", GA-651 with a believable rate, and GA-652. If the payment is not in
+   the list, the bank's question about that line may still be open: answer it "gasto" or "después" first. Until
+   then the test suite's worked example stands in.
