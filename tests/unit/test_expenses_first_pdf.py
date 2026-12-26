@@ -219,3 +219,37 @@ async def test_pdf_currency_of_the_receipt_asked_for_is_its_own(total_line: str,
 async def test_pdf_currency_of_anything_else_is_none(ask: _Ask) -> None:
     """R-G58: a text of another receipt, or none that is read whole, names no currency."""
     assert await ask.currency() is None
+
+
+#: A ticket the strict reading refuses: its title runs past the number and its amounts have no symbol.
+_TICKET = FileText(
+    "\n".join(
+        [
+            "RESTAURANTE EJEMPLO",
+            "RESTAURANTE EJEMPLO S.A.C.",
+            f": {ISSUER}",
+            "AV. EJEMPLO 123",
+            "URB. EJEMPLO",
+            "DISTRITO EJEMPLO",
+            "LIMA - LIMA",
+            "TELF: 555 0100",
+            "FACTURA",
+            "FF02-00002830",
+            "CLIENTE: EMPRESA EJEMPLO S.A.C.",
+            f": {BUYER}",
+            "IMPORTE A PAGAR 112.80",
+            "SON: CIENTO DOCE CON 80/100 Soles",
+        ]
+    )
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("total", "currency"), [("112.80", "PEN"), ("112.90", None)], ids=["its-total", "another"]
+)
+async def test_pdf_currency_of_a_ticket_is_what_its_text_states(total: str, currency: str | None) -> None:
+    """R-G58: a ticket the strict reading refuses names its currency for its own number and total only."""
+    ask = _Ask(text=_TICKET, doc="FF02-2830", total=Decimal(total))
+
+    assert await ask.currency() == currency

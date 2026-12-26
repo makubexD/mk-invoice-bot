@@ -12,7 +12,7 @@ from code_key import CODE_KEY
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
-from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.channels.base import Button, InboundMessage, Link
 from invoicebot.config.loader import load_config
 from invoicebot.kernel import store
 from invoicebot.kernel.access import Roles
@@ -208,6 +208,31 @@ async def test_notify_carries_the_buttons_into_the_outbox_row(db_pool: Db) -> No
     (_, first), (_, second) = await _sent(db_pool)
     assert [(b["id"], b["title"]) for b in first["buttons"]] == [("de_a", "Sí"), ("de_b", "No")]
     assert not second["buttons"]
+
+
+async def test_notify_links_carries_the_links_into_the_outbox_row(db_pool: Db) -> None:
+    """E-D861 a notice with two links holds both, title and address, in the order given, with no
+    button, under the area's heading with the record."""
+    links = (
+        Link(title="Abrir carpeta", url="https://example.com/carpeta"),
+        Link(title="Abrir libro", url="https://example.com/libro"),
+    )
+
+    async def with_links(ctx: TaskContext) -> None:
+        async with ctx.transaction() as conn:
+            await ctx.notify_links(conn, ctx.owner, TEXT_ID, links, record="Demo", name="Ana")
+
+    (task,) = _tasks(db_pool, with_links)
+
+    await task.run()
+
+    ((to, payload),) = await _sent(db_pool)
+    assert [(link["title"], link["url"]) for link in payload["links"]] == [
+        ("Abrir carpeta", "https://example.com/carpeta"),
+        ("Abrir libro", "https://example.com/libro"),
+    ]
+    assert not payload["buttons"]
+    assert (to, payload["rule_id"], payload["text"]) == (OWNER, TEXT_ID, "Ventas · Demo\nHola Ana")
 
 
 async def _focus_row(pool: Db) -> tuple[str, str, dict[str, Any]] | None:

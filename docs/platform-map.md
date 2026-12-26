@@ -212,6 +212,19 @@ the bank line that paid it. A new vendor, its category and a tip are asked first
 could pay gets a list, and one with no matching bank line waits and says why once. Capture's own Drive folder and
 Sheet row are unchanged.
 
+- **The currency (R-G58, `candidates.pdf_currency`).** It is capture's when capture read one. Else it is the kept
+  PDF's, by either of two readings: the one that files a PDF with no XML, or, when that finds no invoice, a
+  narrower one that answers only when the text holds both RUCs, the receipt's number and its total, names one
+  currency (in the amount in words, a "moneda" line or the total's own symbol) and writes no other
+  (`pdf_invoice.stated_currency`). With neither, the currency stays unknown and a line of any
+  account may pay the receipt.
+- **The questions (R-G60, `screens_captured.py`).** The category question names the receipt (GA-661). A new vendor's
+  short name is proposed with "Usar ese nombre"; a name the person writes is repeated back first (GA-659) and saved
+  only by "Sí, guardar", and writing another name changes it.
+- **The closing message (R-G60, R-G67, `capture_open.py`).** GA-617, GA-618 and GA-652 name the folder, the payment
+  and the book row, and carry two links, "Abrir carpeta" and "Abrir libro", in place of written addresses
+  (`TaskContext.notify_links`). The book linked is the spreadsheet the row is on.
+
 - **Several payments (R-G64, `screens_captured_pick.py`).** When more than one line fits (several of the exact
   total, or several with a tip), the receipt is told GA-636 or GA-637 once: a row for each line and "Ninguno de
   esos". The list is a waiting text: it takes no question slot and holds no line, and it is said again when the

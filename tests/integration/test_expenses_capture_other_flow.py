@@ -391,7 +391,7 @@ async def test_the_admin_right_lost_while_the_category_is_asked_ends_the_pick(
 
     ended = await company.chat.press(_first_category(category))
 
-    assert (_rules(category), _rules(ended)) == (["GA-007"], HOME)
+    assert (_rules(category), _rules(ended)) == (["GA-661"], HOME)
     row = await company.captured(invoice_id)
     assert (row.state, row.line) == ("waiting", None)
     assert await company.expenses() == []
@@ -523,7 +523,7 @@ async def test_registrar_asks_a_new_vendors_category_and_name(db_pool: Pool, tmp
     name = await company.chat.press(_first_category(category))
     opened = await company.chat.press(_button(name, "Usar ese nombre"))
 
-    assert (_rules(category), _rules(name)) == (["GA-007"], ["GA-614"])
+    assert (_rules(category), _rules(name)) == (["GA-661"], ["GA-614"])
     assert (waiting.state, waiting.line) == ("waiting", None)
     assert set(_rules(opened)) == {"GA-652"}
     [expense] = await company.expenses()
@@ -620,7 +620,7 @@ async def test_a_line_linked_while_the_category_is_asked_is_lost(db_pool: Pool, 
 
     lost = await company.chat.press(_first_category(category))
 
-    assert (_rules(category), _rules(lost)) == (["GA-007"], ["GA-625"])
+    assert (_rules(category), _rules(lost)) == (["GA-661"], ["GA-625"])
     row = await company.captured(invoice_id)
     assert (row.state, row.line, row.told) == ("waiting", None, "GA-625")
     assert await company.expenses() == []
@@ -641,7 +641,7 @@ async def test_a_list_said_since_ends_a_payment_picked_in_the_other_currency(
 
     ended = await company.chat.press(_first_category(category))
 
-    assert (_rules(category), _rules(listed), _rules(ended)) == (["GA-007"], ["GA-636"], HOME)
+    assert (_rules(category), _rules(listed), _rules(ended)) == (["GA-661"], ["GA-636"], HOME)
     row = await company.captured(invoice_id)
     assert (row.state, row.line, row.told) == ("waiting", None, "GA-636")
     assert await company.expenses() == []
@@ -703,8 +703,8 @@ async def test_a_dollar_factura_paid_in_soles_from_the_no_payment_text_to_the_ex
     """R-G67: a factura of USD 100.00 of a known vendor, no dollar line that fits, and S/ 375.00 out of the
     soles account two days later. GA-615, "Elegir el pago", "Pagos en otra moneda", the row, "Registrar":
     the expense of October with its PDF, the soles line linked, 375.00 in the book's soles column with the
-    usual concept, GA-652 with both amounts, the card with both, and October's check names nothing paid
-    over."""
+    usual concept, GA-652 with both amounts and the folder's and the book's links, the card with both, and
+    October's check names nothing paid over."""
     company = _Company(db_pool, tmp_path)
     await company.vendor()
     invoice_id, told = await _receipt(company, [_out("375.00", TWO_DAYS_LATER)], [_out("50.00")])
@@ -730,9 +730,14 @@ async def test_a_dollar_factura_paid_in_soles_from_the_no_payment_text_to_the_ex
         f"Gastos · {expense.number}\n"
         f"Registré la factura {DOC} de Restaurante Ejemplo, de USD 100.00, "
         f"en Facturas/2026/10/Compras - Pagos/{expense.folder_name}. "
-        f"Pago: Banco A · PEN el 31/10/2026: S/ 375.00. Fila {row.sheet_row} del libro: {concept}. "
-        f"Carpeta: https://drive.google.com/drive/folders/{expense.folder_id} "
-        "Libro: https://docs.google.com/spreadsheets/d/book-sheet-id"
+        f"Pago: Banco A · PEN el 31/10/2026: S/ 375.00. Fila {row.sheet_row} del libro: {concept}."
+    ]
+    [(payload,)] = await company.rows(
+        "SELECT payload_json FROM outbox WHERE payload_json->>'rule_id' = %s", "GA-652"
+    )
+    assert [(link.title, link.url) for link in OutboundMessage.model_validate(payload).links] == [
+        ("Abrir carpeta", f"https://drive.google.com/drive/folders/{expense.folder_id}"),
+        ("Abrir libro", "https://docs.google.com/spreadsheets/d/book-sheet-id"),
     ]
     assert expense.number.startswith("G-2026-10-")
     assert (expense.invoice_state, expense.invoice_doc) == ("filed", DOC)

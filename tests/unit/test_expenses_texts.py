@@ -32,7 +32,7 @@ NOTICE_IDS = ["GA-055", "GA-056"]
 SUMMARY_SPEC = SPEC.parents[1] / "mvp2b" / "spec.md"
 SUMMARY_IDS = ["GA-039", "GA-040"]
 #: A captured company receipt's questions and notices (R-G57 to R-G68).
-CAPTURE_IDS = [f"GA-{n}" for n in range(612, 659)]
+CAPTURE_IDS = [f"GA-{n}" for n in range(612, 664)]
 CAPTURE_TITLES = [
     "capture_tip",
     "capture_name",
@@ -48,6 +48,9 @@ CAPTURE_TITLES = [
     "capture_currency",
     "capture_drop",
     "capture_drop_vendor",
+    "capture_save",
+    "open_folder",
+    "open_book",
 ]
 NOW = datetime(2026, 11, 14, 15, 0, tzinfo=UTC)
 

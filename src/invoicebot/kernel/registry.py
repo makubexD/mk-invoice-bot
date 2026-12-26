@@ -291,6 +291,21 @@ class TaskContext(Protocol):
         ``buttons`` travel with the message (R-G20).
         """
 
+    async def notify_links(
+        self,
+        conn: AsyncConnection[Any],
+        profile_id: str,
+        text_id: str,
+        links: tuple[Link, ...],
+        *,
+        record: str | None = None,
+        **values: object,
+    ) -> None:
+        """Queue the catalog text with the area (and ``record``) heading to ``profile_id``'s channel.
+
+        ``links`` travel with the message, as the one of ``ModuleContext.reply_link`` does (D194, E-D861).
+        """
+
     async def open_focus(
         self, conn: AsyncConnection[Any], profile_id: str, step: str, state: dict[str, Any]
     ) -> bool:

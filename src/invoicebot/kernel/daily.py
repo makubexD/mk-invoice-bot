@@ -13,7 +13,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.channels.base import Button, InboundMessage, Link
 from invoicebot.kernel import store
 from invoicebot.kernel.access import Roles, areas_for
 from invoicebot.kernel.context import KernelServices, context_for, fit, fit_buttons, heading
@@ -29,7 +29,7 @@ from invoicebot.kernel.texts import LiveTexts
 from invoicebot.logging import error_where
 from invoicebot.ops.daily import DailyTask, StuckHook
 from invoicebot.pipeline.intake import LOCK_PREFIX
-from invoicebot.pipeline.outgoing import Addressee, queue_message
+from invoicebot.pipeline.outgoing import Addressee, outbound, queue_message, queue_outbound
 from invoicebot.store.db import Pool
 
 logger = logging.getLogger(__name__)
@@ -98,6 +98,24 @@ class KernelTaskContext:
         body = f"{heading(self.module.area, record)}\n{self.texts[text_id].format(**values)}"
         buttons = fit_buttons(buttons)
         await queue_message(conn, to, fit(body, buttons), rule_id=text_id, buttons=buttons)
+
+    async def notify_links(
+        self,
+        conn: AsyncConnection[Any],
+        profile_id: str,
+        text_id: str,
+        links: tuple[Link, ...],
+        *,
+        record: str | None = None,
+        **values: object,
+    ) -> None:
+        """Queue the catalog text as ``notify`` does, with ``links`` under it (R-K10, D194, E-D861).
+
+        The links travel with the message, as the one of ``ModuleContext.reply_link`` does.
+        """
+        to = Addressee(self.services.recipient_channel(profile_id), profile_id)
+        body = f"{heading(self.module.area, record)}\n{self.texts[text_id].format(**values)}"
+        await queue_outbound(conn, outbound(to, fit(body, ()), rule_id=text_id, links=links))
 
     async def open_focus(
         self, conn: AsyncConnection[Any], profile_id: str, step: str, state: dict[str, Any]

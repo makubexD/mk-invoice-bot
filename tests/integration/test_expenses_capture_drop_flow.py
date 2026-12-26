@@ -363,7 +363,7 @@ async def test_the_drop_ends_the_category_question_of_who_dropped(db_pool: Pool,
     typed = await company.chat.send("Restaurante Ejemplo")
     tap = await company.chat.press(_first_category(category))
 
-    assert (_rules(category), _rules(answer), focus) == (["GA-007"], ["GA-655"], None)
+    assert (_rules(category), _rules(answer), focus) == (["GA-661"], ["GA-655"], None)
     assert typed == []
     assert _rules(tap) == HOME
     assert (await company.captured(invoice_id)).state == "dropped"
@@ -384,7 +384,7 @@ async def test_an_admins_drop_ends_the_category_question_of_the_sender(db_pool: 
     dropped = await company.chat_of(OWNER).press(_button(asked, DROP))
     tap = await company.chat.press(_first_category(category))
 
-    assert (_rules(category), _rules(dropped), _rules(tap)) == (["GA-007"], ["GA-655"], HOME)
+    assert (_rules(category), _rules(dropped), _rules(tap)) == (["GA-661"], ["GA-655"], HOME)
     assert await company.sent_to("GA-626") == []
     row = await company.captured(invoice_id)
     assert (row.state, row.person) == ("dropped", OWNER)
@@ -526,7 +526,7 @@ async def test_ninguno_es_un_gasto_ends_the_admins_question_about_another_receip
     answer = await company.chat.press(_button(offer, EVERY))
     tap = await company.chat.press(_first_category(category))
 
-    assert (_rules(asked), _rules(category)) == (["GA-612"], ["GA-007"])
+    assert (_rules(asked), _rules(category)) == (["GA-612"], ["GA-661"])
     assert (_rules(answer), _rules(tap)) == (["GA-657"], HOME)
     assert (await company.captured(invoice_id)).state == "dropped"
     assert await company.sent_to("GA-626") == []

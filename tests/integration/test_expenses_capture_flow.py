@@ -409,7 +409,7 @@ async def test_one_tap_a_category_and_a_name_open_the_expense(db_pool: Pool, tmp
         "No es ese pago",
         DROP,
     ]
-    assert (_rules(walk.category), _rules(walk.name)) == (["GA-007"], ["GA-614"])
+    assert (_rules(walk.category), _rules(walk.name)) == (["GA-661"], ["GA-614"])
     assert set(_rules(walk.opened)) == {"GA-617"}
     expense = walk.expense
     assert (expense.number, expense.folder_name) == ("G-2026-10-09", FOLDER)
@@ -447,7 +447,241 @@ async def test_the_despues_of_a_first_question_sent_before_still_answers(
     assert "Después" not in [button.title for button in asked[0].buttons]
     assert _rules(later) == ["GA-601"]
     assert after.state == "asked"
-    assert (_rules(category), category[-1].buttons[-1].title) == (["GA-007"], "Después")
+    assert (_rules(category), category[-1].buttons[-1].title) == (["GA-661"], "Después")
+
+
+async def test_the_category_question_names_the_receipt_on_every_page(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G60: GA-661 holds the receipt's kind, number and issuer, with "Después" last; the next page of
+    categories and text written at the question ask the same."""
+    company = _Company(db_pool, tmp_path)
+    await company.october()
+    await company.task("capture")
+    await company.receipt("2830")
+    asked = await company.task("capture")
+
+    category = await company.chat.press(_button(asked, "Sí, con propina"))
+    more = await company.chat.press(_button(category, "Más"))
+    typed = await company.chat.send("comida")
+
+    assert (_rules(category), category[-1].buttons[-1].title) == (["GA-661"], "Después")
+    assert (_rules(more), _rules(typed)) == (["GA-661"], ["GA-661"])
+    for sent in (category, more, typed):
+        assert f"la factura {DOC} de {ISSUER}?" in sent[-1].text
+
+
+async def test_a_category_question_opened_before_it_named_the_receipt_goes_on(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G60: a draft without the receipt, as one opened before GA-661, is asked GA-007 again, and a
+    category picked from it goes on to the name."""
+    company = _Company(db_pool, tmp_path)
+    await company.october()
+    await company.task("capture")
+    await company.receipt("2830")
+    asked = await company.task("capture")
+    await company.chat.press(_button(asked, "Sí, con propina"))
+    await company.rows(
+        "UPDATE k_focus SET state = state - ARRAY['kind', 'doc', 'issuer'] WHERE profile_id = %s "
+        "RETURNING profile_id",
+        OWNER,
+    )
+
+    again = await company.chat.send("comida")
+    name = await company.chat.press(_first_category(again))
+
+    assert (_rules(again), _rules(name)) == (["GA-007"], ["GA-614"])
+
+
+# --- A name the person writes is repeated back before it is saved (R-G60) ---
+
+#: Two names a person writes for the new vendor, and a text that can be no name: it has parentheses.
+TYPED, RETYPED, NO_NAME = "Resto Lima", "Resto Centro", "Resto (Lima)"
+SAVE, USE, LATER = "Sí, guardar", "Usar ese nombre", "Después"
+
+
+@dataclass(frozen=True)
+class _NameAsked:
+    """The worked example up to the name question: the receipt, its first question and the name question."""
+
+    invoice_id: int
+    asked: list[OutboundMessage]
+    name: Replies
+
+
+async def _name_asked(company: _Company, *, issuer: str = ISSUER) -> _NameAsked:
+    """Play the worked example up to the name question, for a receipt whose issuer is named ``issuer``."""
+    await company.october()
+    await company.task("capture")
+    invoice_id = await company.receipt("2830")
+    asked = await company.task("capture")
+    await company.change(invoice_id, issuer_name=issuer)
+    category = await company.chat.press(_button(asked, "Sí, con propina"))
+    return _NameAsked(invoice_id, asked, await company.chat.press(_first_category(category)))
+
+
+async def _vendors(company: _Company) -> list[str]:
+    """Return the short names the catalog holds for the issuer's RUC."""
+    found = await company.rows("SELECT short_name FROM catalog_parties WHERE ruc = %s", RUC)
+    return [name for (name,) in found]
+
+
+async def test_a_written_name_is_repeated_back_and_not_saved(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G60: GA-659 with the issuer and the name written, "Sí, guardar" and "Después"; the catalog has
+    no vendor yet and the receipt is still asked."""
+    company = _Company(db_pool, tmp_path)
+    at = await _name_asked(company)
+
+    confirm = await company.chat.send(TYPED)
+
+    assert _rules(confirm) == ["GA-659"]
+    assert f'Voy a guardar a {ISSUER} como "{TYPED}".' in confirm[-1].text
+    assert [button.title for button in confirm[-1].buttons] == [SAVE, LATER]
+    assert await _vendors(company) == []
+    assert (await company.captured(at.invoice_id)).state == "asked"
+
+
+async def test_si_guardar_saves_the_written_name_and_opens_the_expense(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G60: the vendor is in the catalog under the name written, and the expense is opened (GA-617)."""
+    company = _Company(db_pool, tmp_path)
+    at = await _name_asked(company)
+    confirm = await company.chat.send(TYPED)
+
+    opened = await company.chat.press(_button(confirm, SAVE))
+
+    assert set(_rules(opened)) == {"GA-617"}
+    assert await _vendors(company) == [TYPED]
+    [expense] = await company.expenses()
+    assert expense.folder_name == f"09_{TYPED}"
+    assert (await company.captured(at.invoice_id)).state == "done"
+
+
+async def test_another_name_written_at_the_confirmation_is_the_one_saved(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G60: a second name is repeated back the same way, and its "Sí, guardar" saves that one."""
+    company = _Company(db_pool, tmp_path)
+    await _name_asked(company)
+    await company.chat.send(TYPED)
+
+    second = await company.chat.send(RETYPED)
+    opened = await company.chat.press(_button(second, SAVE))
+
+    assert _rules(second) == ["GA-659"]
+    assert f'como "{RETYPED}"' in second[-1].text
+    assert set(_rules(opened)) == {"GA-617"}
+    assert await _vendors(company) == [RETYPED]
+
+
+async def test_the_si_guardar_of_an_earlier_name_saves_nothing(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G60: the button under the first name, pressed after a second was written, shows the second
+    confirmation again."""
+    company = _Company(db_pool, tmp_path)
+    at = await _name_asked(company)
+    first = await company.chat.send(TYPED)
+    await company.chat.send(RETYPED)
+
+    again = await company.chat.press(_button(first, SAVE))
+
+    assert _rules(again) == ["GA-659"]
+    assert f'como "{RETYPED}"' in again[-1].text
+    assert await _vendors(company) == []
+    assert (await company.captured(at.invoice_id)).state == "asked"
+
+
+async def test_text_that_is_no_name_at_the_confirmation_asks_the_name_again(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G60: GA-614 again and nothing saved; the "Sí, guardar" of the name written before is then an
+    old button."""
+    company = _Company(db_pool, tmp_path)
+    await _name_asked(company)
+    confirm = await company.chat.send(TYPED)
+
+    asked_again = await company.chat.send(NO_NAME)
+    pressed = await company.chat.press(_button(confirm, SAVE))
+
+    assert (_rules(asked_again), _rules(pressed)) == (["GA-614"], ["GA-614"])
+    assert await _vendors(company) == []
+
+
+async def test_a_receipt_that_lost_its_line_at_the_confirmation_gets_no_vendor(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G60: the receipt stops being asked meanwhile: "Sí, guardar" answers GA-625 and saves no vendor."""
+    company = _Company(db_pool, tmp_path)
+    at = await _name_asked(company)
+    confirm = await company.chat.send(TYPED)
+    # As a tap or a run leaves a receipt whose line went to another row.
+    await company.change(at.invoice_id, state="waiting", line=None)
+
+    reply = await company.chat.press(_button(confirm, SAVE))
+
+    assert _rules(reply) == ["GA-625"]
+    assert await _vendors(company) == []
+    assert await company.expenses() == []
+
+
+async def test_usar_ese_nombre_pressed_at_the_confirmation_shows_it_again(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G60: the name question's button is an old one once a name was written: GA-659 again, nothing
+    saved."""
+    company = _Company(db_pool, tmp_path)
+    at = await _name_asked(company)
+    await company.chat.send(TYPED)
+
+    again = await company.chat.press(_button(at.name, USE))
+
+    assert _rules(again) == ["GA-659"]
+    assert f'como "{TYPED}"' in again[-1].text
+    assert await _vendors(company) == []
+
+
+async def test_despues_at_the_confirmation_ends_the_question(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G60: GA-601, nothing saved and the receipt still asked; text written next is not read as a name."""
+    company = _Company(db_pool, tmp_path)
+    at = await _name_asked(company)
+    confirm = await company.chat.send(TYPED)
+
+    later = await company.chat.press(_button(confirm, LATER))
+    written = await company.chat.send(RETYPED)
+
+    assert _rules(later) == ["GA-601"]
+    assert not {"GA-659", "GA-614"} & set(_rules(written))
+    assert await _vendors(company) == []
+    assert (await company.captured(at.invoice_id)).state == "asked"
+
+
+async def test_no_es_un_gasto_at_the_confirmation_drops_the_receipt(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G60, R-G68: the first question's button still drops the receipt; text written next is not read
+    as a name."""
+    company = _Company(db_pool, tmp_path)
+    at = await _name_asked(company)
+    await company.chat.send(TYPED)
+
+    await company.chat.press(_button(at.asked, DROP))
+    written = await company.chat.send(RETYPED)
+
+    assert (await company.captured(at.invoice_id)).state == "dropped"
+    assert not {"GA-659", "GA-614"} & set(_rules(written))
+    assert await _vendors(company) == []
+
+
+async def test_a_name_written_for_an_issuer_with_no_proposed_name_is_confirmed(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G60: asked GA-028, with no name to propose; the name written is repeated back, the issuer shown
+    by its RUC, and "Sí, guardar" saves it."""
+    company = _Company(db_pool, tmp_path)
+    at = await _name_asked(company, issuer="")
+
+    confirm = await company.chat.send(TYPED)
+    opened = await company.chat.press(_button(confirm, SAVE))
+
+    assert (_rules(at.name), _rules(confirm)) == (["GA-028"], ["GA-659"])
+    assert f'Voy a guardar a {RUC} como "{TYPED}".' in confirm[-1].text
+    assert set(_rules(opened)) == {"GA-617"}
+    assert await _vendors(company) == [TYPED]
 
 
 async def test_the_sync_and_the_daily_run_leave_the_opened_expense_alone(
@@ -631,7 +865,7 @@ async def test_a_new_vendors_cash_receipt_asks_the_category_and_the_name(
     name = await company.chat.press(_first_category(category))
     opened = await company.chat.press(_button(name, "Usar ese nombre"))
 
-    assert (_rules(category), _rules(name)) == (["GA-007"], ["GA-614"])
+    assert (_rules(category), _rules(name)) == (["GA-661"], ["GA-614"])
     # The button holds nothing: until the last answer the receipt still looks for a bank line.
     assert (waiting.state, waiting.cash, waiting.person) == ("waiting", False, None)
     assert set(_rules(opened)) == {"GA-617"}
@@ -656,7 +890,7 @@ async def test_despues_at_the_category_leaves_the_cash_receipt_waiting(db_pool: 
     assert _rules(later) == ["GA-601"]
     assert after == before
     assert (after.state, after.cash, after.told) == ("waiting", False, "GA-615")
-    assert _rules(again) == ["GA-007"]
+    assert _rules(again) == ["GA-661"]
     assert await company.expenses() == []
 
 
@@ -727,7 +961,7 @@ async def test_the_sender_who_holds_gastos_says_it_was_cash(db_pool: Pool, tmp_p
 
     replies = await company.chat.press(_button(told, SOLES))
 
-    assert _rules(replies) == ["GA-007"]
+    assert _rules(replies) == ["GA-661"]
 
 
 async def test_a_dollar_button_on_a_soles_receipt_does_nothing(db_pool: Pool, tmp_path: Path) -> None:
@@ -760,7 +994,7 @@ async def test_a_bank_line_that_arrives_while_the_category_is_asked_wins(
     assert (_rules(asked), _rules(picked)) == (["GA-613"], HOME)
     assert (after.state, after.line, after.cash, after.category_id) == ("asked", LINE_KEY, False, None)
     assert await company.expenses() == []
-    assert _rules(line) == ["GA-007"]
+    assert _rules(line) == ["GA-661"]
 
 
 async def test_a_receipt_behind_another_question_with_its_line_in_cannot_be_said_cash(
@@ -1245,7 +1479,7 @@ async def test_a_picked_line_of_a_new_vendor_asks_the_category_and_the_name(
     name = await company.chat.press(_first_category(category))
     opened = await company.chat.press(_button(name, "Usar ese nombre"))
 
-    assert (_rules(category), _rules(name)) == (["GA-007"], ["GA-614"])
+    assert (_rules(category), _rules(name)) == (["GA-661"], ["GA-614"])
     # The draft holds the line: until the last answer the receipt waits with none.
     assert (waiting.state, waiting.line, waiting.person) == ("waiting", None, None)
     assert set(_rules(opened)) == {"GA-617"}
@@ -1319,6 +1553,26 @@ async def test_a_receipt_asked_its_line_while_the_name_is_asked_ends_the_pick(
     assert (row.state, row.line) == ("asked", LINE_KEY)
 
 
+async def test_a_receipt_asked_its_line_at_the_confirmation_ends_the_pick(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G60, R-G64: the task asks about a line while a written name waits for "Sí, guardar": it answers
+    with the home, and no vendor is saved."""
+    company = _Company(db_pool, tmp_path)
+    invoice_id, _ = await _listed(company)
+    category = await company.chat.press(_pick(invoice_id))
+    await company.chat.press(_first_category(category))
+    confirm = await company.chat.send(TYPED)
+    # As the task leaves a receipt it asks about its one line.
+    await company.change(invoice_id, state="asked", line=LINE_KEY, person=OWNER)
+
+    reply = await company.chat.press(_button(confirm, SAVE))
+
+    assert (_rules(confirm), _rules(reply)) == (["GA-659"], HOME)
+    assert await _vendors(company) == []
+    assert await company.expenses() == []
+
+
 async def test_a_new_vendors_boleta_paid_in_cash_is_an_expense_with_its_row_and_its_pdf(
     db_pool: Pool, tmp_path: Path
 ) -> None:
@@ -1335,7 +1589,7 @@ async def test_a_new_vendors_boleta_paid_in_cash_is_an_expense_with_its_row_and_
     assert _rules(told) == ["GA-623"]
     assert "Llegó la boleta B001-457 de RESTAURANTE EJEMPLO SAC: S/ 112.80, del 29/10/2026." in told[0].text
     assert [button.title for button in told[0].buttons] == ["Fue en efectivo", DROP]
-    assert (_rules(category), _rules(name)) == (["GA-007"], ["GA-614"])
+    assert (_rules(category), _rules(name)) == (["GA-661"], ["GA-614"])
     assert set(_rules(opened)) == {"GA-617"}
     assert CASH_PAID in opened.texts_with("GA-617")[0]
     folder = f"01_{VENDOR}"
