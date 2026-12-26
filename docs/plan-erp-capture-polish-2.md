@@ -61,7 +61,13 @@ as it is with the reason, and undoes the proof so the same receipt is sent once 
   renumbers the rows under it, in one transaction, before it marks the row present; a landed mark is there from then
   on, so it cannot happen twice. Without this, two inserts with lost answers, the second above the first, would
   leave the first with a stale number, and the next run would clear it and insert it again. The owner sync waits
-  while a pending row has a place (`_append_unresolved`), so it has not moved those numbers in between.
+  while a pending row has a place (`_append_unresolved`), so it has not moved those numbers in between. A rewrite or
+  a correction that finds one of those rows by its values in that window stores its true place, and the renumber
+  then adds one: such a row was found alone by its values, so the next write to it finds it again.
+- **A placed row is settled before a new one is placed** (plan re-review, 2026-12-26). A row with a lower id can
+  become pending later (an ITF row of zero that gets its amount). Placed first, it would take a number from the
+  sheet as it is now, and the lost insert settled after it would add one to it. So a run takes the pending rows
+  that have a place first, then the others, each group in id order: at most one lost insert is open at a time.
 - **The rows under it are renumbered with the landed mark.** In the transaction that stores
   `book_row_append_landed`, every stored row of that tab at or under the place, except `gone` ones, gets its number
   plus one. Without it two equal bot rows under the insert (two fees of one day) would keep a stale number: the sync
@@ -256,6 +262,8 @@ Files: `src/invoicebot/modules/expenses/book.py`, `tests/integration/test_expens
   `last` or when there is no `later`; otherwise `(later's sheet row, True)`.
 - `_choose_row` gains `inserted: bool`; the started mark's detail carries `"inserted": true` when it is, and no such
   key otherwise.
+- `_pending` orders by `(sheet_row IS NULL), id`, in place of `id`: the rows an earlier attempt placed are settled
+  before any new row is placed. `append_pending`'s docstring says so in place of "in id order".
 - `_append_one`: `_place` in place of `next_free_row`; `sheets.insert_row(book.spreadsheet_id, book.tab, target,
 row_values(chosen_row))` when a row is inserted, else `sheets.write` as today; then `_mark_landed`. If lint's
   complexity cap is reached, the write-or-insert pair moves to a helper; nothing is silenced.
@@ -265,8 +273,8 @@ row_values(chosen_row))` when a row is inserted, else `sheets.write` as today; t
 - `_mark_landed` gains `inserted: bool`. With it, in the same transaction as the audit row:
   `UPDATE expenses_book_rows SET sheet_row = sheet_row + 1 WHERE id <> %s AND state <> 'gone' AND sheet_row >= %s
 AND spreadsheet_id = %s AND lower(tab) = lower(%s)`, and the audit detail carries `"inserted": true`. The
-  `shortcut:` comment above it gains one sentence: after an insert whose answer was lost, the rows under it keep
-  their old numbers until the owner sync follows them.
+  `shortcut:` comment above it gains one sentence: after an insert whose answer was lost and whose row was then
+  moved or edited, the rows under it keep their old numbers until the owner sync follows them.
 - The module docstring and `append_pending`'s say "written once, where its date belongs" and cite R-G15 and E-D862.
   The held path and `old_book_archived` do not change. `AppendResult`'s docstring says a number in `written` is
   the row's place when it was written, and a later insert of the same run may have moved it.
@@ -296,8 +304,9 @@ and the same rows stored as present owner rows.
 - the insert lands and the run dies before its mark (the fake's `after_write` raises once): the next run finds the
   row at its place, marks it present and inserts nothing more; the stored rows under it, two equal bot rows among
   them, each have their number plus one, and the landed mark has `inserted` true.
-- two inserts whose marks were both lost, the second (a lower id, made pending later) above the first: after the
-  next run both are `present`, each is on the sheet once, and every stored number is its place.
+- an insert whose mark was lost, then a row of a lower id becomes pending and belongs under it: after the next run
+  both are `present`, each is on the sheet once, and every stored number is its place. The same with the lower id
+  belonging above it.
 - the insert lands with its mark and the read-back fails with `StorageUnavailable`: the next run marks the row
   present and the rows under it are not renumbered a second time.
 - an append (no insert) whose mark was lost is found at its place and marked present; no row is renumbered.
@@ -345,7 +354,9 @@ The session operator runs these, each with the owner's GO. Every removal is name
    totals of rows 2 to 5 changed only by the new amount, and a new row under a hidden row is not hidden. Before it,
    two reads of the live book: the configured tab name is the tab's title letter for letter (the insert looks the
    tab up by its exact title, the writes do not), and the rows the owner sync reports as `unreadable`, with how
-   many rows of the book have no date the bot reads in column B. Nothing goes on until this passes. The copy is
+   many rows of the book have no date the bot reads in column B, and which of those sit right above a dated row. If
+   one of them is a heading or a separator (a month's title), stop and ask the owner: a new row would go under it.
+   Nothing goes on until this passes. The copy is
    trashed.
 4. The label: read the food category's id on live, add `folder_labels: {<id>: "Comida"}` to `modules.expenses` of
    the live `erp.yaml`, reload, and check the journal.
