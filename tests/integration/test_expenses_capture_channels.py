@@ -346,7 +346,8 @@ async def test_an_unknown_vendor_is_asked_the_category_and_the_name(
 async def test_a_typed_name_is_taken_once_it_can_be_a_folder_name(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
-    """R-G60: a name with parentheses is asked again; the next one names the new vendor."""
+    """R-G60: a name with parentheses is asked again; the next one is repeated back (GA-659), and
+    "Sí, guardar" names the new vendor."""
     world = _world(db_pool, tmp_path, channel)
     await world.statement()
     invoice_id = await world.asked()
@@ -354,9 +355,12 @@ async def test_a_typed_name_is_taken_once_it_can_be_a_folder_name(
     await world.chat.press(_first_category(category))
 
     again = await world.chat.send("Resto (Lima)")
-    opened = await world.chat.send("Resto Lima")
+    confirm = await world.chat.send("Resto Lima")
+    opened = await world.chat.press(_button(confirm, "Sí, guardar"))
 
     assert _rules(again) == ["GA-614"]
+    assert _rules(confirm) == ["GA-659"]
+    assert _titles(confirm) == ["Sí, guardar", "Después"]
     assert set(_rules(opened)) == OPENED
     assert await world.vendor_names() == ["Resto Lima"]
     assert (await world.row(invoice_id)).state == "done"
