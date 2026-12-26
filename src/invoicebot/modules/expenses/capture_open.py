@@ -1,4 +1,4 @@
-"""Open the expense of one ready captured receipt, file its PDF and tell the person (R-G57 to R-G65).
+"""Open the expense of one ready captured receipt, file its PDF and tell the person (R-G57 to R-G67).
 
 The work is three transactions, so a failure between them is finished by the next call and never makes
 a second expense, book row or message: the opening (expense, payment, book row and, unless it was paid
@@ -176,9 +176,10 @@ def other_lines_of(
     """Return the lines of another currency's accounts a person may name as the payment of ``row`` (R-G67).
 
     The nearest day first, among the lines no receipt holds (``held``), with no open question and not
-    refused by the receipt.
+    refused by the receipt. A line of 0.00 is left out: it pays nothing, and the two amounts would imply
+    no rate.
     """
-    usable = [line for line in unwritten if _usable(line, held, row.refused)]
+    usable = [line for line in unwritten if line.line.amount and _usable(line, held, row.refused)]
     return capture_pick.day_order(usable, other_wanted_of(env, row))
 
 

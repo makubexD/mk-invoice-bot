@@ -240,7 +240,8 @@ Sheet row are unchanged.
   filing (`invoices.file_candidate`), with no question when nothing is in doubt, else after one tap on GA-631 ("Sí,
   adjuntarla"). "No, es otro gasto" lets the receipt look for its own payment. An expense paid only in another
   currency than the receipt's holds the receipt too (R-G67), when one of its payments is at most 31 days from the
-  receipt's date and no other receipt holds it: no amount is compared, so GA-631 always asks.
+  receipt's date and no other receipt holds it. No amount is compared, so it is never filed alone: GA-631 asks, or
+  GA-616 is said when Gastos has no copy of the PDF.
 - **The daily invoice search** (`invoices.py`, R-G20) leaves out, for an expense, a document GA-631 asked about for
   it or a person refused for it: that pair is not asked twice.
 

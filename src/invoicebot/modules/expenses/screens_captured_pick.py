@@ -165,7 +165,7 @@ async def _confirm(ctx: ModuleContext, env: ExpensesEnv, row: Captured, line: ba
     is also the person's word for the currency. Nothing is saved.
     """
     account = capture_open.accounts_of(env)[line.code]
-    arg = f"{row.invoice_id}_{reconcile.line_key(*capture_pick.key_of(line))}"
+    arg = capture_task.line_arg(row, line)
     await ctx.reply(
         _CONFIRM,
         buttons=(

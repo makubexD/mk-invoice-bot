@@ -475,6 +475,11 @@ async def _offer_lines(  # six arguments, the lint limit
     )
 
 
+def line_arg(row: Captured, line: bank_api.OpenLine) -> str:
+    """Return ``<invoice id>_<line key>``, how a button names ``line`` as the payment of ``row``."""
+    return f"{row.invoice_id}_{reconcile.line_key(*capture_pick.key_of(line))}"
+
+
 def line_button(
     settings: LiveSettings,
     account: Account,
@@ -494,7 +499,7 @@ def line_button(
     return screens.button(
         name,
         cut(f"{day:%d/%m} {names.money(amount, account.currency)}"),
-        f"{row.invoice_id}_{reconcile.line_key(*capture_pick.key_of(line))}",
+        line_arg(row, line),
         description=cut(
             f"{shown_date(settings, day)} · {account_title(account)}: {described}", BUTTON_DESCRIPTION_MAX
         ),
@@ -554,7 +559,7 @@ async def _ask(
     """Save the receipt as asked and send its question: GA-613 for a line with a tip, else GA-612."""
     paid = pick.line.line
     account = capture_open.accounts_of(env)[pick.line.code]
-    arg = f"{asked.invoice_id}_{reconcile.line_key(*capture_pick.key_of(pick.line))}"
+    arg = line_arg(asked, pick.line)
     await task.notify(
         conn,
         asked.person or task.owner,

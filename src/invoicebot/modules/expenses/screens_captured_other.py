@@ -17,7 +17,7 @@ from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.report_format import shown_date
 from invoicebot.modules.bank import api as bank_api
-from invoicebot.modules.expenses import capture_open, capture_pick, capture_task, names, reconcile
+from invoicebot.modules.expenses import capture_open, capture_pick, capture_task, names
 from invoicebot.modules.expenses.capture_store import Captured
 from invoicebot.modules.expenses.format import account_title
 from invoicebot.modules.expenses.records import ExpensesEnv
@@ -69,8 +69,7 @@ async def _named(ctx: ModuleContext, env: ExpensesEnv, arg: str) -> tuple[Captur
     row, key = named
     lines = capture_open.other_lines_of(env, row, *await lines_now(ctx, env))
     line = next((line for line in lines if capture_pick.key_of(line) == key), None)
-    # A line of 0.00 pays nothing, and the two amounts would imply no rate.
-    return (row, line) if line is not None and line.line.amount else None
+    return None if line is None else (row, line)
 
 
 @screen("capother")
@@ -145,7 +144,7 @@ async def _picked_other_line(ctx: ModuleContext, seams: Seams, msg: InboundMessa
     await ctx.reply(
         _CONFIRM,
         buttons=(
-            button("capcross", ctx.texts[PIECES["register"]], _line_arg(row, line)),
+            button("capcross", ctx.texts[PIECES["register"]], capture_task.line_arg(row, line)),
             button("capother", ctx.texts[PIECES["back"]], f"{row.invoice_id}_0"),
         ),
         amount=names.money(line.line.amount, account.currency),
@@ -154,11 +153,6 @@ async def _picked_other_line(ctx: ModuleContext, seams: Seams, msg: InboundMessa
         rate=f"{rate:.3f}",
         **capture_task.receipt_values(ctx.settings, row),
     )
-
-
-def _line_arg(row: Captured, line: bank_api.OpenLine) -> str:
-    """Return ``<invoice id>_<line key>``, how a button names ``line`` as the payment of ``row``."""
-    return f"{row.invoice_id}_{reconcile.line_key(*capture_pick.key_of(line))}"
 
 
 @screen("capcross")

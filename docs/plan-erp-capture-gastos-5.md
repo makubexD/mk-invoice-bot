@@ -414,3 +414,18 @@ still open.
    "Elegir el pago", "Pagos en otra moneda", GA-651 with a believable rate, and GA-652. If the payment is not in
    the list, the bank's question about that line may still be open: answer it "gasto" or "después" first. Until
    then the test suite's worked example stands in.
+
+## Changed by the finish review
+
+Full tier, `py-code-reviewer` and `py-security-auditor` on the whole diff: no Critical, no High, 1 Medium (the
+reviewer's; the auditor found nothing). One fix round, no new decision.
+
+- Fixed (Medium): two guards on the money path had no test in the new flow. Added: a second tap on GA-651's
+  "Registrar" opens nothing more; an expense paid only in soles, written between GA-651 and "Registrar", holds
+  the receipt at the opening (GA-616, the line stays free, the next run asks GA-631).
+- Added (the auditor's optional test): a person who loses `admin` after "Registrar" and before the category
+  answer gets the home, and nothing opens.
+- Fixed (Optional): a line of 0.00 was listed in GA-649 though its tap answered with the home. It is left out of
+  the list (`capture_open.other_lines_of`), so the list, the tap and the draft share one rule; R-G67 says so.
+- Fixed (Optional): the `<invoice id>_<line key>` button argument has one home, `capture_task.line_arg`.
+- Fixed (Nit): the map names GA-616 for a receipt without its PDF copy; `capture_open`'s docstring names R-G67.

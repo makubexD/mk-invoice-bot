@@ -52,6 +52,7 @@ from integration.test_expenses_capture_pick_flow import (
     _titles,
 )
 from invoicebot.channels.base import OutboundMessage
+from invoicebot.kernel.store import db_now, grant, revoke
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.bank.lines import Line
 from invoicebot.modules.expenses.records import Expense, Payment
@@ -69,6 +70,8 @@ SOLES_PAID = Decimal("375.00")
 #: October's first line of each account, as a row names it and as a receipt holds it.
 SOLES_AT, DOLLARS_AT = "BA-PEN:2026-10:1", "BA-USD:2026-10:1"
 SOLES_KEY = ("BA-PEN", 2026, 10, 1)
+#: The bank lines that have a book row.
+LINKED = "SELECT account_code, nn FROM bank_lines WHERE book_row_id IS NOT NULL"
 
 
 def _out(amount: str, day: date = ISSUED) -> Line:
@@ -128,14 +131,19 @@ def _other(invoice_id: int, start: int = 0) -> str:
 
 
 async def _soles_line(
-    company: _Company, nn: int, description: str = "COMPRA POS", direction: str = "out"
+    company: _Company,
+    nn: int,
+    description: str = "COMPRA POS",
+    direction: str = "out",
+    amount: Decimal | None = None,
 ) -> None:
-    """Add an open line of S/ 10.00 times ``nn`` on the receipt's date to October's soles statement."""
+    """Add an open line on the receipt's date to October's soles statement: of ``amount``, or of S/ 10.00
+    times ``nn``."""
     async with company.pool.connection() as conn:
         await conn.execute(
             "INSERT INTO bank_lines (account_code, year, month, nn, day, description, direction, amount) "
             "VALUES ('BA-PEN', 2026, 10, %s, %s, %s, %s, %s)",
-            (nn, ISSUED, description, direction, Decimal(10 * nn)),
+            (nn, ISSUED, description, direction, Decimal(10 * nn) if amount is None else amount),
         )
 
 
@@ -295,7 +303,8 @@ async def test_pagos_en_otra_moneda_with_no_soles_line_says_so(db_pool: Pool, tm
 
 async def test_a_soles_line_that_may_not_be_named_is_not_listed(db_pool: Pool, tmp_path: Path) -> None:
     """R-G67, R-G65: a line the receipt refused, one another receipt holds, one whose unknown-line
-    question is open, one 40 days away, money in and an ITF are not listed. One answered "después" is."""
+    question is open, one 40 days away, money in, an ITF and a line of 0.00 are not listed. One answered
+    "después" is."""
     company = _Company(db_pool, tmp_path)
     await company.statement(9, _out("70.00", ISSUED - timedelta(days=40)))
     invoice_id, _ = await _receipt(company)
@@ -303,6 +312,7 @@ async def test_a_soles_line_that_may_not_be_named_is_not_listed(db_pool: Pool, t
         await _soles_line(company, nn)
     await _soles_line(company, 4, direction="in")
     await _soles_line(company, 5, "IMPUESTO ITF")
+    await _soles_line(company, 7, amount=Decimal("0.00"))
     other = await company.receipt("2831")
     await company.task("capture")
     await company.change(other, state="asked", line=("BA-PEN", 2026, 10, 2), person=OWNER)
@@ -359,6 +369,29 @@ async def test_the_sender_who_is_not_an_admin_does_not_see_the_other_currency(
 
     assert [_rules(tap) for tap in taps] == [HOME] * 3
     assert await company.captured(invoice_id) == before
+    assert await company.expenses() == []
+
+
+async def test_the_admin_right_lost_while_the_category_is_asked_ends_the_pick(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G67: the person picked a soles line as an admin and lost ``admin`` before answering the category:
+    the home, and nothing opens."""
+    company = _Company(db_pool, tmp_path, sender=DB_CHATTER)
+    invoice_id, _ = await _receipt(company, [_out("375.00", PAID_ON)])
+    profile_id = await company.chat.ready()
+    await company.change(invoice_id, sender=profile_id)
+    async with db_pool.connection() as conn:
+        await grant(conn, profile_id, "admin", OWNER, await db_now(conn))
+    category = await company.chat.press(_pick(invoice_id, "capcross"))
+    async with db_pool.connection() as conn:
+        assert await revoke(conn, profile_id, "admin")
+
+    ended = await company.chat.press(_first_category(category))
+
+    assert (_rules(category), _rules(ended)) == (["GA-007"], HOME)
+    row = await company.captured(invoice_id)
+    assert (row.state, row.line) == ("waiting", None)
     assert await company.expenses() == []
 
 
@@ -454,8 +487,27 @@ async def test_registrar_opens_a_known_vendors_expense_paid_in_soles(db_pool: Po
         True,
         "USD",
     )
-    linked = "SELECT account_code, nn FROM bank_lines WHERE book_row_id IS NOT NULL"
-    assert await company.rows(linked) == [("BA-PEN", 1)]
+    assert await company.rows(LINKED) == [("BA-PEN", 1)]
+
+
+async def test_a_second_tap_on_registrar_opens_nothing_more(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G67: "Registrar" tapped twice: the second tap answers with the home, and there is one expense
+    with one payment and one linked line."""
+    company = _Company(db_pool, tmp_path)
+    await company.vendor()
+    invoice_id, _ = await _receipt(company, [_out("375.00", PAID_ON)])
+    confirm = await company.chat.press(_pick(invoice_id))
+    await company.chat.press(_button(confirm, REGISTER))
+    opened = await company.expenses()
+
+    again = await company.chat.press(_button(confirm, REGISTER))
+
+    assert _rules(again) == HOME
+    assert await company.expenses() == opened
+    _, payment = await _opened(company)
+    assert (payment.amount, payment.currency) == (SOLES_PAID, "PEN")
+    assert await company.rows(LINKED) == [("BA-PEN", 1)]
+    assert await company.sent_to("GA-652") == [OWNER]
 
 
 async def test_registrar_asks_a_new_vendors_category_and_name(db_pool: Pool, tmp_path: Path) -> None:
@@ -611,6 +663,29 @@ async def test_a_book_row_typed_since_is_named_before_registrar_takes_the_line(
     row = await company.captured(invoice_id)
     assert (row.state, row.line, row.told) == ("waiting", None, "GA-627")
     assert await company.expenses() == []
+
+
+async def test_an_expense_paid_in_soles_since_holds_the_receipt_at_registrar(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G67, R-G57: an expense of the vendor, paid only in soles and without its invoice, is written
+    between GA-651 and "Registrar": nothing opens, GA-616 names that expense, the line stays free, and
+    the next run asks GA-631."""
+    company = _Company(db_pool, tmp_path)
+    invoice_id, _ = await _receipt(company, [_out("375.00", PAID_ON)])
+    confirm = await company.chat.press(_pick(invoice_id))
+    await company.awaiting(SOLES_PAID)
+
+    held = await company.chat.press(_button(confirm, REGISTER))
+    row = await company.captured(invoice_id)
+    asked = await company.task("capture")
+
+    assert _rules(held) == ["GA-616"]
+    assert "G-2026-09-03" in held[-1].text
+    assert (row.state, row.line, row.told) == ("waiting", None, "GA-616")
+    assert len(await company.expenses()) == 1
+    assert await company.rows(LINKED) == []
+    assert _rules(asked) == ["GA-631"]
 
 
 # --- The worked examples, end to end ---
