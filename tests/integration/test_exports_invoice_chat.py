@@ -264,9 +264,7 @@ async def test_a_second_accept_changes_nothing_more(db_pool: Pool, tmp_path: Pat
     assert [f.doc for f in await _invoices(db_pool, operation_id)] == ["E001-13"]
 
 
-@pytest.mark.parametrize(
-    "typed", ["", "   ", "?", "E0", "E001-" + "9" * 40, "٣٣٣", "ｅ００１-１２", "E001-12😀", "x" * 2000]
-)
+@pytest.mark.parametrize("typed", ["", "   ", "?", "E0", "E001-" + "9" * 40, "٣٣٣", "E001-12😀", "x" * 2000])
 async def test_a_typed_number_that_is_not_one_is_asked_again_and_keeps_nothing(
     db_pool: Pool, tmp_path: Path, typed: str
 ) -> None:
@@ -282,3 +280,14 @@ async def test_a_typed_number_that_is_not_one_is_asked_again_and_keeps_nothing(
     assert [f.doc for f in await _invoices(db_pool, operation_id)] == [None]
     _one(await chat.send("e001-13"), "EM-048")
     assert [f.doc for f in await _invoices(db_pool, operation_id)] == ["E001-13"]
+
+
+async def test_a_full_width_number_is_read_as_the_plain_one(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E24, EM-048: full-width letters and digits are folded to plain ones."""
+    chat, files, operation_id, matching = await _ready(db_pool, tmp_path)
+    files[_XML] = replace(matching, doc=None)
+    _one(await _upload(chat, operation_id, _XML), "EM-065")
+
+    _one(await chat.send("ｅ００１-１２"), "EM-048")
+
+    assert [f.doc for f in await _invoices(db_pool, operation_id)] == ["E001-12"]

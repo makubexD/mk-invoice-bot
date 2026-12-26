@@ -167,7 +167,6 @@ async def test_dropped_weights_are_asked_again(db_pool: Pool, tmp_path: Path) ->
         "   ",
         "0",
         "-3",
-        "7,5",
         "٧.٥",
         "1e3",
         "NaN",
@@ -222,3 +221,16 @@ async def test_a_line_text_of_any_shape_still_prints_the_list(
 
     assert "K-001" not in [r.rule_id for r in replies]
     assert [r.rule_id for r in replies if r.rule_id in ("EM-045", "EM-083")] != []
+
+
+async def test_a_weight_with_a_decimal_comma_gets_the_point_hint(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E22, EM-537: "7,5" is not kept; the reply says to write the weight with a decimal point."""
+    chat, operation_id = await _setup(db_pool, tmp_path)
+    product_id = await _product(db_pool)
+    await _line(db_pool, product_id, "caja")
+    _one(await chat.press(f"emb_packing_{operation_id}"), "EM-043")
+
+    _one(await chat.send("7,5"), "EM-537")
+
+    assert await _catalog(db_pool, product_id) is None
+    _one(await chat.send("7.5 kg"), "EM-045")
