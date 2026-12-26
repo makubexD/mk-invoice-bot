@@ -150,7 +150,9 @@ the texts GA-615 and GA-636 to GA-646, which were built as the plan proposed the
 11. From the finish review, not asked before (E-D858): "Elegir el pago" shows every unregistered payment of the
     bank, so only an admin gets it. A person who holds `gastos` and is not an admin is told GA-647, the same text
     with the cash button alone, and still gets the list of the payments that fit their own receipt. Default: admins
-    only, as the bank's own questions are (R-G44). Say so to open it to everyone who holds `gastos`.
+    only, as the bank's own questions are (R-G44). What it costs: when such a person's receipt was paid with
+    another amount or on another day, nobody gets a button for it, the owner included, and the expense is written
+    with `/gastos`. Say so to open it to everyone who holds `gastos`.
 
 ## After phase 2 merges (host steps)
 

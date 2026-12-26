@@ -616,6 +616,9 @@ round, decision E-D858; each fix is on the side of one question more.
   do.
 - Fixed (Nit): GA-625 has one home, `capture_store.TAKEN`.
 - Tests added for each fix; each fails on the code before it.
+- From the re-review (Opus, medium; no Critical or High): a row of the exact total picked under GA-615 ends as
+  a by-hand pick does once the receipt is told something else; a test for an admin who is not the owner; R-G62
+  names GA-647; question 11 says what admins-only costs.
 - Left as it is, both accepted by E-D856 or too narrow to build for: the opening of a by-hand pick does not look
   at the book again; and after a rollback to the previous image and back, a row made `ready` again by the old
   image can still read `by_hand` as true, so a confirmed tip is offered with GA-643, not written (no wrong link).

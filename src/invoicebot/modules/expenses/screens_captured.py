@@ -188,7 +188,7 @@ def pickable(  # six arguments, the lint limit
 async def book_row_first(ctx: ModuleContext, seams: Seams, msg: InboundMessage, row: Captured) -> bool:
     """Answer GA-627 when the book has a row that could already be the payment; say if it has one.
 
-    The person told GA-623 or GA-615 has not seen that row: GA-627 names it, and its own cash button
+    The person told GA-623, GA-615 or GA-647 has not seen that row: GA-627 names it, and its own cash button
     goes on. A row the bot wrote has no number until it is on the sheet: until then the tap is an old one.
     """
     ceiling = capture_pick.ceiling(row.total, seams.env(ctx.timezone).settings.tip_limit_percent)
@@ -522,10 +522,12 @@ async def _still_picked(  # six arguments, the lint limit
 
     Else the question is over and None is returned: the home when the receipt no longer waits for this
     person, and GA-625, the receipt waiting on, when the line was lost. Losing the line writes the row,
-    so the line is looked at only with the row ``locked``. A line named by hand stands only while GA-615
-    is the last text told: a list or a book row said since (GA-636, GA-627) is answered first.
+    so the line is looked at only with the row ``locked``. A line picked under GA-615, by hand or of the
+    exact total, stands only while GA-615 is the last text told and the person may still choose: a list
+    or a book row said since (GA-636, GA-627) is answered first. A list's own pick stands with its list.
     """
-    if not waits_for(ctx, row) or (draft.get("hand") and not may_choose(ctx, row)):
+    chosen = draft.get("hand") or row.told not in capture_store.LISTS
+    if not waits_for(ctx, row) or (chosen and not may_choose(ctx, row)):
         # The receipt got a bank line, its expense or another text meanwhile: that one's message says so.
         await ctx.close_focus()
         await SCREENS[HOME](ctx, seams, msg, "")

@@ -864,6 +864,22 @@ async def test_a_sender_holding_gastos_is_the_one_told(world: _World) -> None:
     assert (told.rule_id, told.profile_id) == ("GA-647", SENDER)
 
 
+async def test_a_sender_who_is_an_admin_gets_elegir_el_pago(world: _World) -> None:
+    """R-G65: a sender who holds ``gastos`` and ``admin`` sees the bank: GA-615, with "Elegir el pago"."""
+    await _other_line(world)
+    await _grant_gastos(world)
+    async with world.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO k_grants (profile_id, area, granted_by) VALUES (%s, 'admin', %s)", (SENDER, OWNER)
+        )
+    await world.receipt()
+
+    [told] = await world.run()
+
+    assert (told.rule_id, told.profile_id) == ("GA-615", SENDER)
+    assert [button.title for button in told.buttons] == ["Elegir el pago", "Fue en efectivo"]
+
+
 async def test_a_sender_who_is_not_an_admin_gets_no_elegir_el_pago(world: _World) -> None:
     """R-G65, R-G61: the bank's open lines are an admin's to see: a sender who only holds ``gastos`` is
     told GA-647, the text of GA-615 without "Elegir el pago", once, with the cash button alone."""

@@ -838,6 +838,23 @@ async def test_a_book_row_named_since_ends_a_payment_picked_by_hand(db_pool: Poo
     assert await company.expenses() == []
 
 
+async def test_a_book_row_named_since_ends_a_row_of_the_exact_total(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G65, R-G61: a line of the total was picked under GA-615 and the category asked; then 115.80 is
+    typed in the book and "Elegir el pago" answers GA-627. The category answers with the home."""
+    company = _Company(db_pool, tmp_path)
+    invoice_id, told = await _waiting(company)
+    await _new_line(company, 1)
+    category = await company.chat.press(_line_row(invoice_id, FIRST))
+    company.sheet.seed(*BOOK, HAND_ROW, ["BA S/", "29/10/2026", "Almuerzo", None, PAID, None, None])
+    await company.task("sync")
+    in_book = await company.chat.press(_button(told, CHOOSE))
+
+    ended = await company.chat.press(_first_category(category))
+
+    assert (_rules(category), _rules(in_book), _rules(ended)) == (["GA-007"], ["GA-627"], HOME)
+    assert await company.expenses() == []
+
+
 # --- The worked examples, end to end ---
 
 
