@@ -1252,6 +1252,10 @@ def test_stated_currency_of_a_ticket_the_strict_reading_refuses_is_its_words() -
         (NO_WORDS.replace(PAY, "IMPORTE A PAGAR S/ 112.80") + "\nPAGO EN DOLARES", None),
         (TICKET + "\nIMPORTE EN LETRAS: CIENTO DOCE CON 80/100 DOLARES AMERICANOS", None),
         (NO_WORDS.replace(PAY, "IMPORTE A PAGAR S/ 112.80") + "\nPROPINA S/ 10.00", "PEN"),
+        (NO_WORDS.replace(PAY, "TOTAL $\nVUELTO S/\n112.80\n5.00"), None),
+        (NO_WORDS.replace(PAY, "TOTAL $: 112.80") + "\nDETRACCION EN MONEDA: SOLES", None),
+        (NO_WORDS.replace(PAY, "TOTAL S/: 112.80") + "\nPROPINA $ 112.80", None),
+        (NO_WORDS.replace(PAY, "IMPORTE A PAGAR S/ 112.80") + "\nJR. EJEMPLO S/N", "PEN"),
     ],
     ids=[
         "words-dollars",
@@ -1277,6 +1281,10 @@ def test_stated_currency_of_a_ticket_the_strict_reading_refuses_is_its_words() -
         "symbol-of-the-total-and-dollars-in-a-word",
         "words-in-soles-and-dollars-on-another-line",
         "symbol-of-the-total-and-of-another-amount-agree",
+        "labels-before-their-amounts",
+        "dollar-sign-with-no-amount-and-moneda-soles",
+        "sol-sign-with-no-amount-and-dollars-on-an-equal-amount",
+        "address-with-no-number-is-no-symbol",
     ],
 )
 def test_stated_currency_needs_the_receipt_and_one_currency(text: str, currency: str | None) -> None:
@@ -1294,6 +1302,15 @@ def test_stated_currency_of_another_number_or_total_is_none(doc: str, total: str
 def test_stated_currency_finds_a_total_with_or_without_commas(written: str) -> None:
     """R-G58: thousands are found written with a comma and without."""
     assert _stated(TICKET.replace("112.80", written), total="1234.50") == "PEN"
+
+
+@pytest.mark.parametrize("written", ["1,234.50", "1234.50"])
+def test_stated_currency_is_the_symbol_of_a_total_with_or_without_commas(written: str) -> None:
+    """R-G58: the total's own symbol names the currency when thousands have a comma and when not."""
+    text = NO_WORDS.replace("112.80", written).replace(
+        f"IMPORTE A PAGAR {written}", f"IMPORTE A PAGAR US$ {written}"
+    )
+    assert _stated(text, total="1234.50") == "USD"
 
 
 def test_stated_currency_of_a_text_made_to_be_slow_is_answered_at_once() -> None:

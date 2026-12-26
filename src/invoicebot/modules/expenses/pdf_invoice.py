@@ -106,6 +106,10 @@ _APOSTROPHE_THOUSANDS: Final = re.compile(r"\d'\d{3}")
 _MONEDA_VALUE: Final = re.compile(r"\bmoneda\b\s*:?\s*(.*?)(?=\s{2,}|$)")
 _DOLARES: Final = re.compile(r"\b(?:dolares|dolar|dollars|dollar|usd)\b|(?<!\w)us\$(?!\w)")
 _SOLES: Final = re.compile(r"\b(?:soles|sol|pen)\b")
+#: A currency symbol in a folded text, with an amount after it or without one. A letter right before it
+#: makes it none (``R$``, ``MESAS/12``), and ``S/N`` is an address with no number.
+_DOLLAR_SIGN: Final = re.compile(r"(?<![a-z])(?:us)?\$")
+_SOL_SIGN: Final = re.compile(r"(?<![a-z])s/(?!\s*n\b)")
 #: The start of a folded line that writes the amount in words: ``son``, then an optional colon (R-G58).
 _WORDS_LINE: Final = re.compile(r"\s*son\b\s*:?")
 
@@ -497,6 +501,17 @@ def _named_in(field: str) -> set[Literal["PEN", "USD"]]:
     return named
 
 
+def _currencies_written(text: str) -> set[Literal["PEN", "USD"]]:
+    """Return every currency the text writes anywhere, as a word or as a symbol with or without an amount."""
+    folded = reading.fold(text)
+    written = _named_in(folded)
+    if _SOL_SIGN.search(folded) is not None:
+        written.add("PEN")
+    if _DOLLAR_SIGN.search(folded) is not None:
+        written.add("USD")
+    return written
+
+
 def _currencies_in_words(text: str) -> set[Literal["PEN", "USD"]]:
     """Return the currencies named by the amount in words and by a ``moneda`` line."""
     named: set[Literal["PEN", "USD"]] = set()
@@ -534,9 +549,9 @@ def stated_currency(
     receipt whose issuer, number and total are already known, when that reading finds no invoice in
     its PDF, as with a ticket. The text must hold both RUCs, that number and that total, and name
     one currency: in the amount in words (a line that starts with "SON"), in a ``moneda`` line or
-    in the symbol of the total itself. Any other currency in the text, as a word anywhere or as the
-    symbol of any amount, leaves no answer: a deduction in soles does not name a total in dollars.
-    A credit or debit note names none.
+    in the symbol of an amount equal to the total. Any other currency in the text, as a word or as
+    a symbol anywhere, with an amount or without one, leaves no answer: a deduction in soles does
+    not name a total in dollars. A credit or debit note names none.
     """
     if _is_credit_note(text) or not {issuer, buyer} <= set(_RUC.findall(text)):
         return None
@@ -545,5 +560,5 @@ def stated_currency(
     symbols = _symbol_amounts(text)
     total_written = {f"{total:.2f}", f"{total:,.2f}"}
     named = _currencies_in_words(text) | {currency for currency, amount in symbols if amount in total_written}
-    seen = named | {currency for currency, _ in symbols} | _named_in(reading.fold(text))
+    seen = named | {currency for currency, _ in symbols} | _currencies_written(text)
     return next(iter(seen)) if named and len(seen) == 1 else None
