@@ -222,6 +222,8 @@ _DATA_TITLES = frozenset(
         "kernel.screens: title",
         "kernel.summary: item.title",
         "modules.admin.handler: AREA_TITLES[area]",
+        # A bank line's day and amount; at most 20 up to USD 999,999.99.
+        "modules.expenses.capture_task: cut(f'{day:%d/%m} {names.money(amount, account.currency)}')",
         # A month's name and its count of open lines, cut to fit a button.
         "modules.expenses.screens_unknown: cut(f'{bank_api.month_name(month).capitalize()} ({count})')",
         # The phone number itself, to choose among a card's numbers.

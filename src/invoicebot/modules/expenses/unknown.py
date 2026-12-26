@@ -87,7 +87,9 @@ async def _link(
 async def ask_next(env: ExpensesEnv, task: TaskContext) -> None:
     """Ask the next unknown line of the expenses accounts, if no question is open (R-G45, E-D736, E-D737).
 
-    A line a captured receipt holds is left to that receipt's own question (R-G58).
+    A line a captured receipt holds is left to that receipt's own question (R-G58). A line on a
+    receipt's standing list of payments is not picked either, though an open question on one still
+    counts as the open question (R-G64).
     """
     accounts = {account.code: account for account in env.settings.accounts}
     async with task.transaction() as conn:
@@ -100,7 +102,11 @@ async def ask_next(env: ExpensesEnv, task: TaskContext) -> None:
         )
         if any(line.asked for line in candidates):
             return
-        found = next((line for line in candidates if not line.asked), None)
+        listed = await capture_store.listed_lines(conn)
+        found = next(
+            (line for line in candidates if not line.asked and reconcile.line_key(*_key(line)) not in listed),
+            None,
+        )
         if found is None:
             return
         people = await reconcile.question_holders(task, conn)

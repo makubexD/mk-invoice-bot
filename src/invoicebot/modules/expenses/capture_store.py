@@ -28,21 +28,26 @@ Conn = AsyncConnection[Any]
 EXPENSE_QUESTION: Final = "GA-631"
 #: The text that names the book row that could already be a receipt's payment (R-G61, R-G62).
 IN_BOOK: Final = "GA-627"
+#: The texts that list several bank lines that could be a receipt's payment (R-G64, R-G65).
+LISTS: Final = frozenset({"GA-636", "GA-637"})
+#: The text that says a receipt's bank line is no longer free: the receipt waits on (R-G60).
+TAKEN: Final = "GA-625"
 
 _COLUMNS = (
     "capture_id, state, sender, ruc, issuer_name, kind, doc, total, currency, issued_on, person, "
     "account_code, year, month, nn, refused, category_id, expense_id, tapped, told, "
-    "cash, refused_expenses, asked_expense"
+    "cash, refused_expenses, asked_expense, offered, by_hand"
 )
-#: The states in which a receipt has its payment, so the word "cash" stands (R-G62).
-_CASH_STATES = frozenset({"ready", "opened", "done"})
+#: The states in which a receipt has its payment, so "cash" and "by hand" stand (R-G62, R-G65).
+_PAID_STATES = frozenset({"ready", "opened", "done"})
 _SELECT = "SELECT " + _COLUMNS + " FROM expenses_captured"  # noqa: S608  # nosec B608  # fixed text above
 _SAVE = """
     INSERT INTO expenses_captured (
         capture_id, state, sender, ruc, issuer_name, kind, doc, total, currency, issued_on, person,
         account_code, year, month, nn, refused, category_id, expense_id, tapped, told,
-        cash, refused_expenses, asked_expense)
-    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        cash, refused_expenses, asked_expense, offered, by_hand)
+    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+        %s, %s)
     ON CONFLICT (capture_id) DO UPDATE SET
         state = EXCLUDED.state, sender = EXCLUDED.sender, ruc = EXCLUDED.ruc,
         issuer_name = EXCLUDED.issuer_name, kind = EXCLUDED.kind, doc = EXCLUDED.doc,
@@ -51,7 +56,7 @@ _SAVE = """
         month = EXCLUDED.month, nn = EXCLUDED.nn, refused = EXCLUDED.refused,
         category_id = EXCLUDED.category_id, expense_id = EXCLUDED.expense_id, tapped = EXCLUDED.tapped,
         told = EXCLUDED.told, cash = EXCLUDED.cash, refused_expenses = EXCLUDED.refused_expenses,
-        asked_expense = EXCLUDED.asked_expense
+        asked_expense = EXCLUDED.asked_expense, offered = EXCLUDED.offered, by_hand = EXCLUDED.by_hand
 """
 #: Deletes the ``known`` rows of a document unless a row of it made, or is making, an expense.
 _RELEASE = """
@@ -115,6 +120,9 @@ class Captured:
     lines a person said no to. ``cash`` is a person's word that it was paid in cash (R-G62).
     ``refused_expenses`` are the ids of the expenses a person said it is not the invoice of, and
     ``asked_expense`` the expense GA-631 last asked about, read only while ``told`` is GA-631 (R-G63).
+    ``offered`` holds the ``reconcile.line_key`` of the lines GA-636 or GA-637 showed, read only while
+    ``told`` is one of them (R-G64). ``by_hand`` is a person's word that the line paid it although it
+    does not fit (R-G65).
     """
 
     invoice_id: int
@@ -137,6 +145,8 @@ class Captured:
     cash: bool = False
     refused_expenses: tuple[int, ...] = ()
     asked_expense: int | None = None
+    offered: tuple[str, ...] = ()
+    by_hand: bool = False
 
 
 @dataclass(frozen=True)
@@ -174,8 +184,9 @@ async def get(conn: Conn, invoice_id: int, *, lock: bool = False) -> Captured | 
 async def save(conn: Conn, row: Captured) -> None:
     """Insert the receipt, or replace every column of the one with its invoice id.
 
-    ``cash`` is kept only on a row that is ``ready``, ``opened`` or ``done``: a receipt that waits or is
-    asked again has no payment yet, and a bank line may still be found for it (R-G62).
+    ``cash`` and ``by_hand`` are kept only on a row that is ``ready``, ``opened`` or ``done``: a receipt
+    that waits or is asked again has no payment yet, and a bank line may still be found for it (R-G62,
+    R-G65).
     """
     account_code, year, month, nn = row.line or (None, None, None, None)
     await conn.execute(
@@ -201,9 +212,11 @@ async def save(conn: Conn, row: Captured) -> None:
             row.expense_id,
             row.tapped,
             row.told,
-            row.cash and row.state in _CASH_STATES,
+            row.cash and row.state in _PAID_STATES,
             list(row.refused_expenses),
             row.asked_expense,
+            list(row.offered),
+            row.by_hand and row.state in _PAID_STATES,
         ),
     )
 
@@ -242,6 +255,19 @@ async def held_lines(conn: Conn) -> frozenset[bank_api.LineKey]:
         "WHERE state IN ('asked', 'ready') AND account_code IS NOT NULL"
     )
     return frozenset((row[0], row[1], row[2], row[3]) for row in await cur.fetchall())
+
+
+async def listed_lines(conn: Conn) -> frozenset[str]:
+    """Return the ``reconcile.line_key`` of the bank lines a standing list shows (R-G64).
+
+    A list stands while its receipt is ``waiting`` and told one of ``LISTS``; ``offered`` left on any
+    other row is not read.
+    """
+    cur = await conn.execute(
+        "SELECT unnest(offered) FROM expenses_captured WHERE state = 'waiting' AND told = ANY (%s)",
+        (sorted(LISTS),),
+    )
+    return frozenset(row[0] for row in await cur.fetchall())
 
 
 async def release_document(conn: Conn, ruc: str, kind: str, doc: str) -> None:
@@ -372,7 +398,7 @@ def _citation(doc: str) -> re.Pattern[str]:
 def _captured(values: tuple[Any, ...]) -> Captured:
     (invoice_id, state, sender, ruc, issuer_name, kind, doc, total, currency, issued_on, person) = values[:11]
     (account_code, year, month, nn, refused, category_id, expense_id, tapped, told) = values[11:20]
-    (cash, refused_expenses, asked_expense) = values[20:]
+    (cash, refused_expenses, asked_expense, offered, by_hand) = values[20:]
     return Captured(
         invoice_id=invoice_id,
         state=state,
@@ -394,4 +420,7 @@ def _captured(values: tuple[Any, ...]) -> Captured:
         cash=cash,
         refused_expenses=tuple(refused_expenses),
         asked_expense=asked_expense,
+        offered=tuple(offered),
+        # The previous image does not write the column: a row it set waiting again still has it true.
+        by_hand=by_hand and state in _PAID_STATES,
     )

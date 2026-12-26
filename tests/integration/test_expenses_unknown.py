@@ -763,3 +763,105 @@ async def test_a_held_line_is_still_linked_to_a_new_row_of_its_amount(
 
     assert await _sent(db_pool, before) == []
     assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == (None, False, row_id, None)
+
+
+_THREE_LINES = (*_TWO_LINES, Line(DAY, "TRANSFERENCIA TRES", "out", Decimal("300.00")))
+_LISTED = ("BA-PEN:2026-11:1", "BA-PEN:2026-11:2")
+
+
+async def _list_row(db_pool: Any, *, state: str = "waiting", told: str = "GA-636") -> None:
+    """Store a captured receipt in ``state``, told ``told``, that was offered the lines ``_LISTED``."""
+    row = capture_store.Captured(
+        invoice_id=1,
+        state=state,
+        sender=OWNER,
+        ruc="20000000001",
+        issuer_name="Restaurante Ejemplo S.A.C.",
+        kind="factura",
+        doc="F001-45",
+        total=Decimal("100.00"),
+        currency="PEN",
+        issued_on=DAY,
+        person=OWNER,
+        told=told,
+        offered=_LISTED,
+    )
+    async with db_pool.connection() as conn:
+        await capture_store.save(conn, row)
+        await conn.commit()
+
+
+async def test_lines_on_a_standing_list_are_passed_over_for_the_next_one(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G64, R-G45: two lines a receipt's list shows are left to it; the third line is asked."""
+    await _matched(db_pool, "BA-PEN", 2026, 11, _THREE_LINES)
+    await _list_row(db_pool)
+    before = await _max_outbox(db_pool)
+
+    await unknown.ask_next(env, task)
+
+    [question] = await _sent(db_pool, before)
+    assert question.buttons[0].id == "gas_lin_x:BA-PEN:2026-11:3"
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == (None, False, None, None)
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 2)) == (None, False, None, None)
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 3)) == (None, True, None, None)
+
+
+async def test_with_only_listed_lines_nothing_is_asked(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G64, R-G45: when every unknown line is on a standing list, no question is sent."""
+    await _matched(db_pool, "BA-PEN", 2026, 11, _TWO_LINES)
+    await _list_row(db_pool)
+    before = await _max_outbox(db_pool)
+
+    await unknown.ask_next(env, task)
+
+    assert await _sent(db_pool, before) == []
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == (None, False, None, None)
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 2)) == (None, False, None, None)
+
+
+async def test_a_listed_line_is_still_unheld(db_pool: Any) -> None:
+    """R-G64, R-G58: a standing list holds no line, so the bank screens still reach a listed one."""
+    await _matched(db_pool, "BA-PEN", 2026, 11, _TWO_LINES)
+    await _list_row(db_pool)
+
+    async with db_pool.connection() as conn:
+        lines = await unknown.unheld(conn, await bank_api.open_lines(conn))
+
+    assert [line.line.nn for line in lines] == [1, 2]
+
+
+async def test_a_listed_line_asked_from_the_bank_screens_is_the_open_question(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G64, R-G45: a listed line a person asked about is the one open question; no other is sent."""
+    await _matched(db_pool, "BA-PEN", 2026, 11, _THREE_LINES)
+    await _list_row(db_pool)
+    async with db_pool.connection() as conn:
+        await bank_api.mark_asked(conn, ("BA-PEN", 2026, 11, 1))
+        await conn.commit()
+    before = await _max_outbox(db_pool)
+
+    await unknown.ask_next(env, task)
+
+    assert await _sent(db_pool, before) == []
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 3)) == (None, False, None, None)
+
+
+@pytest.mark.parametrize(("state", "told"), [("waiting", "GA-646"), ("done", "GA-636")])
+async def test_a_list_that_no_longer_stands_frees_its_lines(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext, state: str, told: str
+) -> None:
+    """R-G64, R-G45: once the receipt is told GA-646, or is done, the first of its lines is asked."""
+    await _matched(db_pool, "BA-PEN", 2026, 11, _TWO_LINES)
+    await _list_row(db_pool, state=state, told=told)
+    before = await _max_outbox(db_pool)
+
+    await unknown.ask_next(env, task)
+
+    [question] = await _sent(db_pool, before)
+    assert question.buttons[0].id == "gas_lin_x:BA-PEN:2026-11:1"
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == (None, True, None, None)

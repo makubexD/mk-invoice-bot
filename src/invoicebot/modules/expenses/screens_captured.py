@@ -5,12 +5,17 @@ never acts on another line. A receipt with no payment has "Fue en efectivo" in t
 carries the receipt and the currency (R-G62). The expense itself is opened by ``capture_open``, after
 the commit. A receipt held back by an expense that waits for its invoice is asked about that expense:
 its two buttons carry both, and the filing is ``capture_attach``'s, after the commit too (R-G63).
+
+The category and name questions keep one of three drafts: the asked line's, the cash one, or a line the
+person picked, from a list or under GA-615 (``"pick"``, with ``"chosen"``, and ``"hand"`` for a line that
+does not fit; R-G64, R-G65).
 """
 
 from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Collection, Sequence
 from dataclasses import replace
 from typing import Any, Final
 
@@ -20,6 +25,7 @@ from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.screens import HOME
 from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog
 from invoicebot.modules.expenses import (
     capture_attach,
@@ -27,6 +33,7 @@ from invoicebot.modules.expenses import (
     capture_pick,
     capture_store,
     capture_task,
+    capture_tip,
     expenses,
     names,
     queries,
@@ -43,20 +50,20 @@ from invoicebot.modules.expenses.texts_es import PIECES
 
 logger = logging.getLogger(__name__)
 
-_FLOW: Final = "captured"
+#: The flow of the category and name questions: every draft ``go_on`` is given starts as its new draft.
+FLOW: Final = "captured"
 _CATEGORY_STEP: Final = "capcategory"
 _NAME_STEP: Final = "capname"
 _NOT_THIS: Final = "GA-624"
-_TAKEN: Final = "GA-625"
 _ALREADY: Final = "GA-626"
 _NO_RUC: Final = "GA-619"
 _NOT_THAT_EXPENSE: Final = "GA-634"
 _NOT_ATTACHED: Final = "GA-635"
 #: ``<invoice id>_<CODE:YYYY-MM:NN>``; the id is bounded because a button's id comes from the channel.
-_ARG: Final = re.compile(r"([0-9]{1,18})_(.+)")
-#: ``<invoice id>_<currency>`` of a cash button, bounded as ``_ARG`` is.
+ARG: Final = re.compile(r"([0-9]{1,18})_(.+)")
+#: ``<invoice id>_<currency>`` of a cash button, bounded as ``ARG`` is.
 _CASH_ARG: Final = re.compile(r"([0-9]{1,18})_(PEN|USD)")
-#: ``<invoice id>_<expense id>`` of GA-631's buttons, both bounded as in ``_ARG``.
+#: ``<invoice id>_<expense id>`` of GA-631's buttons, both bounded as in ``ARG``.
 _EXPENSE_ARG: Final = re.compile(r"([0-9]{1,18})_([0-9]{1,18})")
 #: A receipt in one of these states has no expense yet and may still get another payment.
 _SEEKING: Final = ("waiting", "asked")
@@ -68,7 +75,7 @@ async def _asked(ctx: ModuleContext, arg: str) -> Captured | None:
     The row must be ``asked`` with the very line the button names, and the presser the person asked,
     still holding the area, or an admin.
     """
-    found = _ARG.fullmatch(arg)
+    found = ARG.fullmatch(arg)
     key = reconcile.parse_difference(found[2]) if found else None
     if found is None or key is None:
         return None
@@ -88,7 +95,7 @@ async def _not_this_payment(ctx: ModuleContext, seams: Seams, msg: InboundMessag
     if row is None:
         await stale(ctx, seams, msg)
         return
-    await _wait(ctx, replace(row, refused=(*row.refused, _line_text(row))), _NOT_THIS)
+    await wait(ctx, replace(row, refused=(*row.refused, _line_text(row))), _NOT_THIS)
 
 
 @screen("cap")
@@ -99,10 +106,10 @@ async def _is_the_payment(ctx: ModuleContext, seams: Seams, msg: InboundMessage,
         await stale(ctx, seams, msg)
         return
     if not await capture_task.line_still_free(seams.env(ctx.timezone), ctx.conn, row):
-        await _wait(ctx, row, _TAKEN)
+        await wait(ctx, row, capture_store.TAKEN)
         return
-    draft = {**new_draft(_FLOW), "invoice_id": row.invoice_id, "line": _line_text(row)}
-    await _go_on(ctx, seams, draft, row)
+    draft = {**new_draft(FLOW), "invoice_id": row.invoice_id, "line": _line_text(row)}
+    await go_on(ctx, seams, draft, row)
 
 
 @screen("capcash")
@@ -125,27 +132,64 @@ async def _paid_in_cash(ctx: ModuleContext, seams: Seams, msg: InboundMessage, a
     ):
         await stale(ctx, seams, msg)
         return
-    if row.told != capture_store.IN_BOOK and await _book_row_first(ctx, seams, msg, row):
+    if row.told != capture_store.IN_BOOK and await book_row_first(ctx, seams, msg, row):
         return
-    await _go_on(ctx, seams, {**new_draft(_FLOW), "invoice_id": row.invoice_id, "cash": found[2]}, row)
+    await go_on(ctx, seams, {**new_draft(FLOW), "invoice_id": row.invoice_id, "cash": found[2]}, row)
 
 
 def _cash_stands(ctx: ModuleContext, row: Captured, currency: str) -> bool:
     """Say whether this person's word "paid in cash, in ``currency``" may still open ``row`` (R-G62).
 
-    The receipt still waits with no bank line, in that currency or in none known, and the person is
-    its sender, still holding the area, or an admin.
+    The receipt is in that currency, or in none known, and still waits for this person's word.
     """
-    if row.state != "waiting" or row.line is not None or row.currency not in (None, currency):
+    return row.currency in (None, currency) and waits_for(ctx, row)
+
+
+def waits_for(ctx: ModuleContext, row: Captured) -> bool:
+    """Say whether ``row`` still waits for a payment this person may give it (R-G62, R-G64, R-G65).
+
+    The receipt waits with no bank line, and the person is its sender, still holding the area, or an
+    admin.
+    """
+    if row.state != "waiting" or row.line is not None:
         return False
     # "change" is the creator's right, or an admin's: the creator here is who sent the receipt.
     return rights.allowed(ctx.areas, "change", person=ctx.person, created_by=row.sender)
 
 
-async def _book_row_first(ctx: ModuleContext, seams: Seams, msg: InboundMessage, row: Captured) -> bool:
+def may_choose(ctx: ModuleContext, row: Captured) -> bool:
+    """Say whether this person may name any open bank line as the payment of ``row`` (R-G65).
+
+    The receipt was last told GA-615, the text that carries "Elegir el pago", and the person sees the
+    bank's lines (R-G44): a list of every open line is not for the others who hold ``gastos``.
+    """
+    return row.told == capture_task.NO_PAYMENT and bank_api.AREA in ctx.areas
+
+
+def pickable(  # six arguments, the lint limit
+    env: ExpensesEnv,
+    row: Captured,
+    unwritten: Sequence[bank_api.OpenLine],
+    held: Collection[bank_api.LineKey],
+    key: bank_api.LineKey,
+    *,
+    hand: bool,
+) -> bool:
+    """Say whether the line of ``key`` may be the payment a person picks for ``row`` (R-G64, R-G65).
+
+    It is one of the lines that fit the receipt, or with ``hand`` one of those a person may name.
+    """
+    if hand:
+        lines = capture_open.hand_lines_of(env, row, unwritten, held)
+    else:
+        lines = [pick.line for pick in capture_open.candidates_of(env, row, unwritten, held)]
+    return any(capture_pick.key_of(line) == key for line in lines)
+
+
+async def book_row_first(ctx: ModuleContext, seams: Seams, msg: InboundMessage, row: Captured) -> bool:
     """Answer GA-627 when the book has a row that could already be the payment; say if it has one.
 
-    The person told GA-623 or GA-615 has not seen that row: GA-627 names it, and its own cash button
+    The person told GA-623, GA-615 or GA-647 has not seen that row: GA-627 names it, and its own cash button
     goes on. A row the bot wrote has no number until it is on the sheet: until then the tap is an old one.
     """
     ceiling = capture_pick.ceiling(row.total, seams.env(ctx.timezone).settings.tip_limit_percent)
@@ -223,12 +267,15 @@ async def _attach_to_expense(ctx: ModuleContext, seams: Seams, msg: InboundMessa
 def _attach_job(env: ExpensesEnv, row: Captured, awaited: Awaited, person: str) -> Job:
     """Return the after-commit job that files ``row`` on the awaited expense and tells ``person`` a failure.
 
-    Drive failing leaves the receipt waiting, told GA-631: GA-635 says to tap again.
+    Drive failing leaves the receipt waiting, told GA-631: GA-635 says to tap again. Once filed, an
+    expense paid above the receipt's total is offered its tip, in a transaction of its own (R-G66).
     """
 
     async def job(task: TaskContext) -> None:
         try:
             if await capture_attach.attach(env, task, row.invoice_id, awaited.expense_id, person=person):
+                async with task.transaction() as conn:
+                    await capture_tip.offer(task, conn, awaited.expense_id, person)
                 return
             unavailable = False
         except StorageUnavailable:
@@ -267,7 +314,7 @@ async def _why_not_filed(
 # --- What the expense still lacks: the category, a new vendor's name ---
 
 
-async def _go_on(ctx: ModuleContext, seams: Seams, draft: Draft, row: Captured) -> None:
+async def go_on(ctx: ModuleContext, seams: Seams, draft: Draft, row: Captured) -> None:
     """Ask for the category, then for a new vendor's name; with neither missing, finish (R-G60).
 
     A party that already holds the RUC is the vendor, whatever its kind: the catalog would answer
@@ -284,7 +331,7 @@ async def _go_on(ctx: ModuleContext, seams: Seams, draft: Draft, row: Captured) 
         proposed = capture_pick.proposed_name(row.issuer_name)
         await _ask_name(ctx, seams, {**draft, "category_id": category_id, "issuer": issuer, "name": proposed})
     else:
-        await _finish(ctx, seams, row, category_id, draft.get("cash"))
+        await _finish(ctx, seams, row, category_id, draft)
 
 
 async def _usual_category(ctx: ModuleContext, party_id: int) -> int | None:
@@ -348,7 +395,7 @@ async def _picked_category(ctx: ModuleContext, seams: Seams, msg: InboundMessage
     draft = {**draft_of(ctx), "category_id": int(value)}
     row = await _still_asked(ctx, seams, msg, draft)
     if row is not None:
-        await _go_on(ctx, seams, draft, row)
+        await go_on(ctx, seams, draft, row)
 
 
 # --- A new vendor's short name ---
@@ -408,10 +455,10 @@ async def _add_vendor(ctx: ModuleContext, seams: Seams, msg: InboundMessage, dra
     if row is None:
         return
     if isinstance(result, catalog.VendorCreated | catalog.VendorExisting):
-        await _finish(ctx, seams, row, draft["category_id"], draft.get("cash"))
+        await _finish(ctx, seams, row, draft["category_id"], draft)
         return
     # The periodic run leaves a receipt told GA-619 alone: it is registered by hand, without the RUC.
-    await _wait(ctx, row, _NO_RUC)
+    await wait(ctx, row, _NO_RUC)
 
 
 REASK[_CATEGORY_STEP] = _ask_category
@@ -427,12 +474,15 @@ async def _still_asked(
     """Return the draft's receipt, its row locked, while the draft's question still stands for this person.
 
     A cash draft stands while the receipt waits with no line (R-G62); when it no longer does, or the
-    receipt is gone, the home is shown. A line's draft is over with GA-625 or GA-626, or the home.
+    receipt is gone, the home is shown. A line's draft is over with GA-625 or GA-626, or the home. A
+    picked line's draft is ``_still_picked``'s.
     """
     row = await capture_store.get(ctx.conn, draft["invoice_id"], lock=lock)
     if row is None:
         await SCREENS[HOME](ctx, seams, msg, "")
         return None
+    if draft.get("pick") is not None:
+        return await _still_picked(ctx, seams, msg, row, draft, locked=lock)
     cash = draft.get("cash")
     if cash is None:
         return await _still_asked_line(ctx, seams, msg, row, draft)
@@ -460,22 +510,55 @@ async def _still_asked_line(
     if asked:
         await SCREENS[HOME](ctx, seams, msg, "")
     else:
-        await ctx.reply(_TAKEN if row.state in _SEEKING else _ALREADY, kind=row.kind, doc=row.doc)
+        await ctx.reply(
+            capture_store.TAKEN if row.state in _SEEKING else _ALREADY, kind=row.kind, doc=row.doc
+        )
     return None
 
 
-async def _finish(
-    ctx: ModuleContext, seams: Seams, row: Captured, category_id: int, cash: str | None
-) -> None:
+async def _still_picked(  # six arguments, the lint limit
+    ctx: ModuleContext, seams: Seams, msg: InboundMessage, row: Captured, draft: Draft, *, locked: bool
+) -> Captured | None:
+    """Return ``row`` while the line this person picked may still be its payment (R-G64, R-G65).
+
+    Else the question is over and None is returned: the home when the receipt no longer waits for this
+    person, and GA-625, the receipt waiting on, when the line was lost. Losing the line writes the row,
+    so the line is looked at only with the row ``locked``. A line picked under GA-615, by hand or of the
+    exact total, stands only while GA-615 is the last text told and the person may still choose: a list
+    or a book row said since (GA-636, GA-627) is answered first. A list's own pick stands while its line
+    still fits.
+    """
+    if not waits_for(ctx, row) or (draft.get("chosen") and not may_choose(ctx, row)):
+        # The receipt got a bank line, its expense or another text meanwhile: that one's message says so.
+        await ctx.close_focus()
+        await SCREENS[HOME](ctx, seams, msg, "")
+        return None
+    if not locked:
+        return row
+    env = seams.env(ctx.timezone)
+    key = reconcile.parse_difference(draft["pick"])
+    unwritten = await capture_store.unwritten_lines(ctx.conn, capture_open.accounts_of(env))
+    held = await capture_store.held_lines(ctx.conn)
+    if key is not None and pickable(env, row, unwritten, held, key, hand=bool(draft.get("hand"))):
+        return row
+    await wait(ctx, row, capture_store.TAKEN)
+    return None
+
+
+async def _finish(ctx: ModuleContext, seams: Seams, row: Captured, category_id: int, draft: Draft) -> None:
     """Make the receipt ready, for the person who tapped; its expense is opened after the commit (R-G60).
 
-    ``cash`` is the currency of a receipt the person said was paid in cash, None for one with a bank
-    line (R-G62). That person is told the outcome. A job that fails leaves the receipt ready or opened,
+    A cash draft holds the currency of a receipt the person said was paid in cash (R-G62), and a pick
+    draft the line the person picked, by hand or not (R-G64, R-G65); an asked line's draft adds nothing
+    to the row. That person is told the outcome. A job that fails leaves the receipt ready or opened,
     and the periodic run finishes it.
     """
     ready = replace(row, state="ready", person=ctx.person, category_id=category_id, tapped=True)
+    cash, pick = draft.get("cash"), draft.get("pick")
     if cash is not None:
         ready = replace(ready, cash=True, currency=cash)
+    if pick is not None:
+        ready = replace(ready, line=reconcile.parse_difference(pick), by_hand=bool(draft.get("hand")))
     await capture_store.save(ctx.conn, ready)
     ctx.after_commit(_open_job(seams.env(ctx.timezone), row.invoice_id))
     await _close_flow(ctx, row.invoice_id)
@@ -495,7 +578,7 @@ def _open_job(env: ExpensesEnv, invoice_id: int) -> Job:
     return job
 
 
-async def _wait(ctx: ModuleContext, row: Captured, text_id: str) -> None:
+async def wait(ctx: ModuleContext, row: Captured, text_id: str) -> None:
     """Set the receipt waiting with no line and answer the tap with ``text_id``, the last text told."""
     await capture_store.save(ctx.conn, replace(row, state="waiting", line=None, tapped=False, told=text_id))
     await ctx.reply(text_id, kind=row.kind, doc=row.doc, issuer=row.issuer_name or row.ruc)
@@ -511,7 +594,7 @@ async def _close_flow(ctx: ModuleContext, invoice_id: int) -> None:
 def _flow_receipt(ctx: ModuleContext) -> int | None:
     """Return the receipt whose category or name the person's focus is asking, or None."""
     focus = ctx.focus
-    if focus is None or focus.module != ctx.module.name or focus.state.get("flow") != _FLOW:
+    if focus is None or focus.module != ctx.module.name or focus.state.get("flow") != FLOW:
         return None
     found = focus.state.get("invoice_id")
     return found if isinstance(found, int) else None

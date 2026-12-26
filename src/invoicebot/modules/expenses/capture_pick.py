@@ -1,4 +1,4 @@
-"""Which bank line paid a captured receipt, and the texts shown with it (R-G58, R-G60).
+"""Which bank line paid a captured receipt, and the texts shown with it (R-G58, R-G60, R-G64, R-G65).
 
 Pure functions over frozen values: no database, no clock.
 """
@@ -6,6 +6,7 @@ Pure functions over frozen values: no database, no clock.
 from __future__ import annotations
 
 import re
+import zlib
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -27,6 +28,10 @@ _COMPANY_FORM: Final = re.compile(
 #: No legal name is this long. The two patterns above take quadratic time on a long run of spaces,
 #: commas or opening parentheses, and the name comes from a file the issuer wrote.
 _LEGAL_NAME_MAX: Final = 200
+#: The most days between a receipt's date and a line a person may name as its payment by hand (R-G65).
+HAND_DAYS: Final = 31
+#: The most lines one list shows to choose a receipt's payment from (R-G64).
+LIST_MAX: Final = 8
 
 
 @dataclass(frozen=True)
@@ -76,15 +81,41 @@ def fits(line: bank_api.OpenLine, wanted: Wanted, limit_percent: int) -> Decimal
     return None
 
 
-def pick_payment(wanted: Wanted, lines: Sequence[bank_api.OpenLine], limit_percent: int) -> Pick | None:
-    """Return the only line that pays ``wanted``, an exact one before one with a tip, or None (R-G58)."""
-    tips = [(line, tip) for line in lines if (tip := fits(line, wanted, limit_percent)) is not None]
-    exact = [found for found in tips if found[1] == 0]
-    candidates = exact or tips
-    if len(candidates) != 1:
-        return None
-    line, tip = candidates[0]
-    return Pick(line, tip)
+def candidates(wanted: Wanted, lines: Sequence[bank_api.OpenLine], limit_percent: int) -> list[Pick]:
+    """Return the lines that pay ``wanted``, the earliest day first (R-G58, R-G64).
+
+    Every line of the exact total or, when there is none, every line that pays it with a tip.
+    """
+    picks = [Pick(line, tip) for line in lines if (tip := fits(line, wanted, limit_percent)) is not None]
+    exact = [pick for pick in picks if pick.tip == 0]
+    return sorted(exact or picks, key=lambda pick: (pick.line.line.day, key_of(pick.line)))
+
+
+def offer_mark(keys: Iterable[str]) -> str:
+    """Return eight hex digits that tell the list of those line keys from another list's (R-G64).
+
+    The same whatever the order of ``keys``. It is no secret: it only says which message was answered.
+    """
+    return f"{zlib.crc32(','.join(sorted(keys)).encode()):08x}"
+
+
+def by_hand(line: bank_api.OpenLine, wanted: Wanted) -> bool:
+    """Say whether a person may name ``line`` as the payment of ``wanted`` (R-G65).
+
+    It is free money out of one of the receipt's accounts, up to ``HAND_DAYS`` before or after its
+    date. The amount is not looked at.
+    """
+    return _may_pay(line, wanted) and abs((line.line.day - wanted.issued_on).days) <= HAND_DAYS
+
+
+def hand_order(lines: Iterable[bank_api.OpenLine], wanted: Wanted) -> list[bank_api.OpenLine]:
+    """Return the lines a person may name as the payment, the nearest amount first, then day (R-G65)."""
+
+    def distance(line: bank_api.OpenLine) -> tuple[Decimal, int, bank_api.LineKey]:
+        paid = line.line
+        return (abs(paid.amount - wanted.total), abs((paid.day - wanted.issued_on).days), key_of(line))
+
+    return sorted((line for line in lines if by_hand(line, wanted)), key=distance)
 
 
 def silent_line(

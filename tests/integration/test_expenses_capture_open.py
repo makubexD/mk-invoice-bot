@@ -1,11 +1,11 @@
-"""R-G57 to R-G62: opening, filing and telling one ready captured receipt, against real Postgres."""
+"""R-G57 to R-G65: opening, filing and telling one ready captured receipt, against real Postgres."""
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -30,10 +30,19 @@ from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.bank import store as bank_store
 from invoicebot.modules.bank.lines import Line, Read
-from invoicebot.modules.expenses import book_owner, capture_open, capture_store, drive, expenses, module
+from invoicebot.modules.expenses import (
+    book_owner,
+    capture_open,
+    capture_pick,
+    capture_store,
+    changes,
+    drive,
+    expenses,
+    module,
+)
 from invoicebot.modules.expenses.capture_store import Captured
-from invoicebot.modules.expenses.records import BookRow, Expense, ExpensesEnv, Payment
-from invoicebot.modules.expenses.settings import CASH_CODE, ExpenseSettings
+from invoicebot.modules.expenses.records import BookRow, Expense, ExpensesEnv, NewPayment, Payment
+from invoicebot.modules.expenses.settings import CASH_CODE, Account, ExpenseSettings
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -59,6 +68,11 @@ CASH_NAME = "Efectivo"
 CASH_FILED = f"({FOLDER}) -- {DOC}"
 #: A receipt a person said was paid in cash, with the statement's line refused: no line could pay it.
 CASH: dict[str, Any] = {"cash": True, "line": None, "refused": ("BA-PEN:2026-10:1",)}
+#: The statement's usual line: the receipt's 112.80 with a tip of 3.00, on its date.
+TIP_LINE = Line(PAID_ON, "COMPRA POS RESTAURANTE", "out", Decimal("115.80"))
+#: The day and the key of a line that does not fit the receipt, ten days after it (R-G65).
+HAND_DAY = PAID_ON + timedelta(days=10)
+HAND_KEY = ("BA-PEN", 2026, 11, 1)
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -136,13 +150,13 @@ class _World:
             ids = {int(row[0]) for row in await cur.fetchall() if row[0] is not None}
             return [row for expense_id in sorted(ids) for row in await expenses.book_rows(conn, expense_id)]
 
-    async def linked_row(self) -> int | None:
-        """Return the book row the receipt's bank line is linked to."""
+    async def linked_row(self, key: bank_api.LineKey = LINE_KEY) -> int | None:
+        """Return the book row the bank line ``key``, the receipt's usual one, is linked to."""
         async with self.pool.connection() as conn:
             cur = await conn.execute(
                 "SELECT book_row_id FROM bank_lines "
                 "WHERE account_code = %s AND year = %s AND month = %s AND nn = %s",
-                LINE_KEY,
+                key,
             )
             row = await cur.fetchone()
         assert row is not None
@@ -172,29 +186,31 @@ def world(db_pool: Pool, tmp_path: Path) -> _World:
     return _World(db_pool, folders, sheet, env, task_context(db_pool, built, NOW))
 
 
-async def _ready(world: _World, *, tapped: bool = False, copy: bool = True, **changes: Any) -> None:
-    """A known vendor, a matched October statement with the line of 115.80, and the ready receipt.
+async def _ready(
+    world: _World, *, tapped: bool = False, copy: bool = True, paid: Line = TIP_LINE, **changes: Any
+) -> None:
+    """A known vendor, the matched statement of the month of its one line ``paid``, and the ready receipt.
 
     ``changes`` replace fields of the receipt: ``CASH`` makes it one a person said was cash.
     """
-    lines = (Line(PAID_ON, "COMPRA POS RESTAURANTE", "out", Decimal("115.80")),)
-    read = Read(lines=lines, total_in=Decimal(0), total_out=Decimal("115.80"), closing=Decimal("-115.80"))
+    year, month = paid.day.year, paid.day.month
+    read = Read(lines=(paid,), total_in=Decimal(0), total_out=paid.amount, closing=-paid.amount)
     async with world.pool.connection() as conn:
         await add_party(conn, VENDOR, ruc=RUC)
         await bank_store.record_statement(
             conn,
             account_code="BA-PEN",
-            year=2026,
-            month=10,
+            year=year,
+            month=month,
             file_id="f1",
-            file_name="2026-10.pdf",
+            file_name=f"{year}-{month}.pdf",
             total_in=read.total_in,
             total_out=read.total_out,
             closing_balance=read.closing,
             filed_by="yo",
         )
-        assert await bank_store.save_lines(conn, "BA-PEN", 2026, 10, read)
-        assert await bank_store.save_matches(conn, "BA-PEN", 2026, 10, {})
+        assert await bank_store.save_lines(conn, "BA-PEN", year, month, read)
+        assert await bank_store.save_matches(conn, "BA-PEN", year, month, {})
         row = Captured(
             invoice_id=INVOICE_ID,
             state="ready",
@@ -256,6 +272,11 @@ async def _vendor_expense(world: _World, *, doc: str | None) -> None:
             ),
         )
         await conn.commit()
+
+
+def _hand_line(amount: str, days: int = 10) -> Line:
+    """Return a line of ``amount`` that many days after the receipt: it does not fit it (R-G65)."""
+    return Line(PAID_ON + timedelta(days=days), "TRANSFERENCIA A TERCEROS", "out", Decimal(amount))
 
 
 def _rules(sent: list[OutboundMessage]) -> list[str | None]:
@@ -704,22 +725,163 @@ async def test_a_cash_receipt_that_a_bank_line_could_pay_waits_again(world: _Wor
     assert (receipt.state, receipt.cash, receipt.tapped, receipt.told) == ("waiting", False, False, None)
 
 
-async def test_a_cash_receipt_with_two_fitting_lines_and_none_asked_opens_in_cash(world: _World) -> None:
-    """R-G62: two lines of 115.80 fit it, so none is proposed: its GA-615 stands and it opens in cash."""
-    await _ready(world, cash=True, line=None)
+@pytest.mark.parametrize("more", [("115.80",), ("112.80", "112.80")], ids=["two-with-a-tip", "two-exact"])
+async def test_a_cash_receipt_with_two_fitting_lines_waits_again(
+    world: _World, more: tuple[str, ...]
+) -> None:
+    """R-G62, R-G64: two free lines fit it and one of them may be its payment: no cash expense opens, it
+    waits again, untold."""
+    await _ready(world, told="GA-615", cash=True, line=None)
     async with world.pool.connection() as conn:
-        await conn.execute(
-            "INSERT INTO bank_lines (account_code, year, month, nn, day, description, direction, amount) "
-            "VALUES ('BA-PEN', 2026, 10, 2, %s, 'COMPRA POS RESTAURANTE', 'out', 115.80)",
-            (PAID_ON,),
-        )
+        for nn, amount in enumerate(more, start=2):
+            await conn.execute(
+                "INSERT INTO bank_lines (account_code, year, month, nn, day, description, direction, amount) "
+                "VALUES ('BA-PEN', 2026, 10, %s, %s, 'COMPRA POS RESTAURANTE', 'out', %s)",
+                (nn, PAID_ON, Decimal(amount)),
+            )
+
+    sent = await world.open()
+
+    assert sent == []
+    assert await world.expenses() == []
+    assert await world.linked_row() is None
+    receipt = await world.receipt()
+    assert (receipt.state, receipt.cash, receipt.told) == ("waiting", False, None)
+
+
+async def test_a_cash_receipt_whose_one_exact_line_it_refused_opens_in_cash(world: _World) -> None:
+    """R-G62: the only line of its total is one the receipt refused: it was never its payment, cash opens."""
+    await _ready(world, paid=Line(PAID_ON, "COMPRA POS RESTAURANTE", "out", Decimal("112.80")), **CASH)
 
     sent = await world.open()
 
     assert _rules(sent) == ["GA-617"]
     [payment] = await world.payments()
-    assert payment.account_code == CASH_CODE
+    assert (payment.account_code, payment.amount) == (CASH_CODE, Decimal("112.80"))
     assert await world.linked_row() is None
+
+
+@pytest.mark.parametrize(
+    ("amount", "told"),
+    [("130.00", ["GA-617", "GA-643"]), ("80.00", ["GA-617"])],
+    ids=["more-than-the-total", "less-than-the-total"],
+)
+async def test_a_line_named_by_hand_pays_with_its_own_amount_on_its_own_day(
+    world: _World, amount: str, told: list[str]
+) -> None:
+    """R-G65, R-G66: a line that does not fit, named by hand: the expense of the line's month with one
+    payment of the line's amount on its day, no tip, and the line linked. Only the one paid above the
+    receipt's total is then offered its tip."""
+    await _ready(world, paid=_hand_line(amount), line=HAND_KEY, by_hand=True)
+
+    sent = await world.open()
+
+    [expense] = await world.expenses()
+    assert (expense.number, expense.month, expense.tip) == ("G-2026-11-01", 11, None)
+    [payment] = await world.payments()
+    assert (payment.account_code, payment.amount, payment.paid_on) == ("BA-PEN", Decimal(amount), HAND_DAY)
+    [row] = await world.bot_rows()
+    assert (row.out_pen, row.row_date) == (Decimal(amount), HAND_DAY)
+    assert await world.linked_row(HAND_KEY) == row.id
+    assert _rules(sent) == told
+    receipt = await world.receipt()
+    assert (receipt.state, receipt.by_hand, receipt.line) == ("done", True, HAND_KEY)
+
+
+async def test_a_by_hand_opening_above_the_total_offers_the_tip_to_who_tapped(world: _World) -> None:
+    """R-G66: 130.00 named by hand for 112.80: after GA-617, GA-643 names the 17.20 with "Es propina"."""
+    await _ready(world, paid=_hand_line("130.00"), line=HAND_KEY, by_hand=True)
+
+    _, offer = await world.open()
+
+    [expense] = await world.expenses()
+    assert (offer.rule_id, offer.profile_id) == ("GA-643", OWNER)
+    assert offer.text == (
+        f"Gastos\nEl gasto G-2026-11-01 tiene pagado S/ 130.00 y su factura {DOC} es de S/ 112.80. "
+        "Si los S/ 17.20 de más son propina, toca el botón."
+    )
+    assert [(button.id, button.title) for button in offer.buttons] == [
+        (f"gas_captip_{expense.id}_1720", "Es propina")
+    ]
+
+
+@pytest.mark.parametrize("amount", ["115.80", "112.80"], ids=["a-confirmed-tip", "the-exact-total"])
+async def test_an_opening_with_its_tip_or_the_exact_total_offers_no_tip(world: _World, amount: str) -> None:
+    """R-G66: an expense opened with its confirmed tip, or paid the receipt's total, gets no GA-643."""
+    await _ready(world, paid=Line(PAID_ON, "COMPRA POS RESTAURANTE", "out", Decimal(amount)))
+
+    sent = await world.open()
+
+    assert _rules(sent) == ["GA-617"]
+
+
+async def test_an_opening_not_by_hand_paid_over_since_offers_no_tip(world: _World) -> None:
+    """R-G66: the row could not be written, and a second payment was saved before the next call: GA-617
+    alone, since nobody named that payment by hand."""
+    await _ready(world, paid=Line(PAID_ON, "COMPRA POS RESTAURANTE", "out", Decimal("112.80")))
+    world.sheet.fail("write")
+    assert await world.open() == []
+    [expense] = await world.expenses()
+    second = NewPayment(Decimal("20.00"), "PEN", PAID_ON, Account(**BANK_PEN), None)
+    async with world.pool.connection() as conn:
+        await changes.add_payment(conn, expense.id, second, actor=OWNER, now=NOW)
+
+    sent = await world.open()
+
+    assert _rules(sent) == ["GA-617"]
+    assert (await world.receipt()).state == "done"
+
+
+@pytest.mark.parametrize(
+    ("days", "linked"), [(10, True), (40, False)], ids=["linked-meanwhile", "40-days-away"]
+)
+async def test_a_line_named_by_hand_that_is_taken_or_too_far_sends_the_receipt_back(
+    world: _World, days: int, linked: bool
+) -> None:
+    """R-G65: the line named by hand was linked meanwhile, or is more than 31 days from the receipt: no
+    expense, the receipt waits and who tapped is told GA-625."""
+    line = _hand_line("130.00", days)
+    key = ("BA-PEN", line.day.year, line.day.month, 1)
+    await _ready(world, tapped=True, paid=line, line=key, by_hand=True)
+    if linked:
+        _hand_row(world, "ALMUERZO", "130.00")
+        row_id = await _import_hand_rows(world)
+        async with world.pool.connection() as conn:
+            assert await bank_api.link_line(conn, key, row_id)
+            await conn.commit()
+
+    sent = await world.open()
+
+    assert [(told.rule_id, told.profile_id) for told in sent] == [("GA-625", OWNER)]
+    assert await world.expenses() == []
+    receipt = await world.receipt()
+    assert (receipt.state, receipt.line, receipt.by_hand) == ("waiting", None, False)
+
+
+async def test_a_line_that_does_not_fit_is_not_taken_without_the_word_by_hand(world: _World) -> None:
+    """R-G58, R-G65: the same line of 130.00 on a row nobody named it for: no expense, GA-625."""
+    await _ready(world, tapped=True, paid=_hand_line("130.00"), line=HAND_KEY)
+
+    sent = await world.open()
+
+    assert _rules(sent) == ["GA-625"]
+    assert await world.expenses() == []
+    assert (await world.receipt()).state == "waiting"
+    assert await world.linked_row(HAND_KEY) is None
+
+
+async def test_hand_lines_are_the_free_lines_near_the_receipt(world: _World) -> None:
+    """R-G65: a line of 130.00 ten days later may be named by hand, unless another receipt holds it."""
+    await _ready(world, paid=_hand_line("130.00"), state="waiting", line=None)
+    row = await world.receipt()
+    async with world.pool.connection() as conn:
+        unwritten = await capture_store.unwritten_lines(conn, capture_open.accounts_of(world.env))
+
+    free = capture_open.hand_lines_of(world.env, row, unwritten, frozenset())
+    held = capture_open.hand_lines_of(world.env, row, unwritten, frozenset({HAND_KEY}))
+
+    assert [capture_pick.key_of(line) for line in free] == [HAND_KEY]
+    assert held == []
 
 
 async def test_a_cash_receipt_whose_line_is_in_another_receipts_question_waits_again(world: _World) -> None:

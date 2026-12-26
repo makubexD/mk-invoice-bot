@@ -32,7 +32,7 @@ NOTICE_IDS = ["GA-055", "GA-056"]
 SUMMARY_SPEC = SPEC.parents[1] / "mvp2b" / "spec.md"
 SUMMARY_IDS = ["GA-039", "GA-040"]
 #: A captured company receipt's questions and notices (R-G57 to R-G63).
-CAPTURE_IDS = [f"GA-{n}" for n in range(612, 636)]
+CAPTURE_IDS = [f"GA-{n}" for n in range(612, 648)]
 CAPTURE_TITLES = [
     "capture_tip",
     "capture_name",
@@ -42,6 +42,9 @@ CAPTURE_TITLES = [
     "capture_cash_usd",
     "capture_attach",
     "capture_other",
+    "capture_none",
+    "capture_pick",
+    "capture_is_tip",
 ]
 NOW = datetime(2026, 11, 14, 15, 0, tzinfo=UTC)
 
@@ -173,13 +176,13 @@ def test_each_label_and_fragment_equals_its_spec_row(text_id: str) -> None:
 
 @pytest.mark.parametrize("text_id", CAPTURE_IDS)
 def test_each_capture_text_is_in_the_catalog_as_the_spec_writes_it(text_id: str) -> None:
-    """R-G60, R-G62, R-G63: a captured receipt's texts are in the catalog and equal their spec rows."""
+    """R-G60, R-G62 to R-G66: a captured receipt's texts are in the catalog and equal their spec rows."""
     assert EXPENSES.entries[text_id] == spec_rows(SPEC, "GA-")[text_id]
 
 
 @pytest.mark.parametrize("key", CAPTURE_TITLES)
 def test_each_capture_title_fits_a_button(key: str) -> None:
-    """R-G60, R-G62, R-G63, R-K16: a captured receipt's button titles are at most 20 characters."""
+    """R-G60, R-G62 to R-G66, R-K16: a captured receipt's button titles are at most 20 characters."""
     assert len(EXPENSES.entries[PIECES[key]]) <= 20
 
 
