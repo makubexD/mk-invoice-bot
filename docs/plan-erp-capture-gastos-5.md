@@ -161,6 +161,7 @@ Pure functions, no database:
   not `currency`; empty when `currency` is None (an unknown currency already looks at every account).
 - `def day_order(lines, wanted) -> list[OpenLine]`: the lines for which `by_hand(line, wanted)` holds, the nearest
   day to `wanted.issued_on` first, then the earlier day, then `key_of`. The amount is not looked at (R-G67).
+- The comment of `HAND_DAYS` also says it is how far a payment in another currency may be for a waiting expense to hold a receipt (R-G67).
 - `def soles_per_dollar(total: Decimal, currency: str | None, amount: Decimal) -> Decimal`: the rate a receipt of
   `total` in `currency` and a payment of `amount` in the other currency imply: `amount / total` for a receipt in
   USD, `total / amount` for one in PEN, rounded half up to three decimals. `ValueError` for any other `currency`,
@@ -226,8 +227,7 @@ No change in behavior. `awaiting_invoice(conn, ruc, currency, total, ceiling, sk
 `async def awaiting_invoice(conn: Conn, row: Captured, ceiling: Decimal) -> Awaited | None`: it reads `row.ruc`,
 `row.currency`, `row.total` and `row.refused_expenses` (the `skip` of today). The "six arguments" comment goes.
 Its three callers (`capture_task._decide_waiting`, `capture_open._already_there`,
-`screens_captured._asked_expense`) pass their row. The seven calls in the two test files pass a `Captured` built
-by a small helper of the file (the vendor's RUC, a currency, the total, `refused_expenses`); no assertion changes.
+`screens_captured._asked_expense`) pass their row. The seven calls in the two test files pass a `Captured`: in the store file `RECEIPT` with `replace` (the currency, `refused_expenses`), in the flow file the `row` the test already has; no assertion changes.
 
 Cases: the existing ones, unchanged.
 
@@ -272,7 +272,7 @@ In `test_expenses_capture_task.py`, beside its GA-631 cases:
   "USD 100.00" and "pagado: S/ 375.00"; nothing is filed alone, although the dollar statement has an exact line.
 - the same receipt without the PDF copy: GA-616 once, and the receipt waits.
 
-In `test_expenses_capture_flow.py`, beside its GA-631 taps:
+In `test_expenses_capture_flow.py`, beside its GA-631 taps (the file's receipt is of 112.80 and `_asked_about` sets PEN: these cases call `company.awaiting(Decimal("375.00"))`, take the receipt, then `company.change(invoice_id, currency="USD", total=Decimal("100.00"), told=None)` and run the task again):
 
 - "Sí, adjuntarla": the invoice is filed as USD 100.00, GA-019, no GA-643, the receipt is `done`.
 - "No, es otro gasto": GA-634 and the receipt then looks for its payment.
@@ -294,8 +294,7 @@ Files: `src/invoicebot/modules/expenses/capture_task.py`, `src/invoicebot/module
   "other" with `draft.get("other")`, else "hand" with `draft.get("hand")`, else "fits". Its docstring and the
   module's (the draft's keys) name "other" (R-G67).
 - `screens_captured_pick.py` shares what the new module needs, as `screens_captured` does with `ARG`, `waits_for`
-  and `may_choose` (no module here imports another's underscore name): `_MORE_ARG`, `_waiting`, `_named`,
-  `_lines_now` and `_pick_draft` lose their underscore, each with a docstring, and the two dates of
+  and `may_choose` (no module here imports another's underscore name): `_MORE_ARG`, `_lines_now` and `_pick_draft` lose their underscore, `_waiting` becomes `waiting_receipt` and `_named` becomes `named_line` (its two callers keep a local called `named`, which a function of that name would shadow), each function with a docstring and `MORE_ARG` with its comment, and the two dates of
   `_choose_payment` become `def reach_of(settings, row) -> tuple[str, str]`, the shown first and last day a pick
   by hand reaches. `screens_captured_other.py` imports them; none is copied.
 - `screens_captured_pick._choose_payment`: when `capture_open.other_wanted_of(env, row).codes` is not empty, GA-641
