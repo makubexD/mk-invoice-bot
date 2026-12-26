@@ -308,8 +308,21 @@ def _rules(sent: list[OutboundMessage]) -> list[str | None]:
     return [message.rule_id for message in sent]
 
 
+def _links(told: OutboundMessage) -> list[tuple[str, str]]:
+    return [(link.title, link.url) for link in told.links]
+
+
+def _two_links(expense: Expense, book_id: str = BOOK[0]) -> list[tuple[str, str]]:
+    """The links of a closing message: the expense's folder, then the book its row is in (R-G60)."""
+    return [
+        ("Abrir carpeta", f"https://drive.google.com/drive/folders/{expense.folder_id}"),
+        ("Abrir libro", f"https://docs.google.com/spreadsheets/d/{book_id}"),
+    ]
+
+
 async def test_a_ready_receipt_with_a_tip_line_is_opened_filed_and_told(world: _World) -> None:
-    """R-G58: the expense of the payment's month, its row, the linked line, the PDF and one GA-617."""
+    """R-G58, R-G60: the expense of the payment's month, its row, the linked line, the PDF and one GA-617,
+    which ends with the row's concept and carries the folder's link and the book's."""
     await _ready(world)
 
     sent = await world.open()
@@ -330,10 +343,10 @@ async def test_a_ready_receipt_with_a_tip_line_is_opened_filed_and_told(world: _
     assert told.text == (
         "Gastos · G-2026-10-01\n"
         f"Registré la factura {DOC} de {VENDOR} en Facturas/2026/10/Compras - Pagos/{FOLDER}. "
-        f"Pago: Banco A · PEN el 29/10/2026: S/ 115.80. Fila {FIRST_ROW} del libro: {FILED}. "
-        f"Carpeta: https://drive.google.com/drive/folders/{expense.folder_id} "
-        "Libro: https://docs.google.com/spreadsheets/d/book-sheet-id"
+        f"Pago: Banco A · PEN el 29/10/2026: S/ 115.80. Fila {FIRST_ROW} del libro: {FILED}."
     )
+    assert _links(told) == _two_links(expense)
+    assert not told.buttons
     assert (await world.receipt()).state == "done"
 
 
@@ -352,7 +365,8 @@ async def test_a_second_call_after_the_opening_changes_nothing(world: _World) ->
 
 
 async def test_without_a_copy_of_the_pdf_the_invoice_stays_missing(world: _World) -> None:
-    """R-G60: with no PDF kept the expense opens with its invoice pending and GA-618 says so."""
+    """R-G60: with no PDF kept the expense opens with its invoice pending and GA-618 says so, with the
+    same two links."""
     await _ready(world, copy=False)
 
     sent = await world.open()
@@ -367,10 +381,9 @@ async def test_without_a_copy_of_the_pdf_the_invoice_stays_missing(world: _World
         "Gastos · G-2026-10-01\n"
         f"Registré el gasto de {VENDOR} en Facturas/2026/10/Compras - Pagos/{FOLDER} -- FACTURA PENDIENTE. "
         f"Pago: Banco A · PEN el 29/10/2026: S/ 115.80. Fila {FIRST_ROW} del libro: {PENDING}. "
-        "La factura quedó sin adjuntar: adjúntala desde el gasto. "
-        f"Carpeta: https://drive.google.com/drive/folders/{expense.folder_id} "
-        "Libro: https://docs.google.com/spreadsheets/d/book-sheet-id"
+        "La factura quedó sin adjuntar: adjúntala desde el gasto."
     )
+    assert _links(told) == _two_links(expense)
     assert (await world.receipt()).state == "done"
 
 
@@ -926,10 +939,9 @@ async def test_a_receipt_in_dollars_opens_with_the_soles_line_a_person_named(wor
         "Gastos · G-2026-10-01\n"
         f"Registré la factura {DOC} de {VENDOR}, de USD 100.00, "
         f"en Facturas/2026/10/Compras - Pagos/{FOLDER}. "
-        f"Pago: Banco A · PEN el 30/10/2026: S/ 375.00. Fila {FIRST_ROW} del libro: {CASH_FILED}. "
-        f"Carpeta: https://drive.google.com/drive/folders/{expense.folder_id} "
-        "Libro: https://docs.google.com/spreadsheets/d/book-sheet-id"
+        f"Pago: Banco A · PEN el 30/10/2026: S/ 375.00. Fila {FIRST_ROW} del libro: {CASH_FILED}."
     )
+    assert _links(told) == _two_links(expense)
 
 
 async def test_a_receipt_in_soles_opens_with_the_dollar_line_a_person_named(world: _World) -> None:
@@ -1145,3 +1157,25 @@ async def test_an_opened_bank_receipt_is_told_after_its_account_was_switched_off
     assert _rules(sent) == ["GA-617"]
     assert "Pago: Banco A · PEN el 29/10/2026: S/ 115.80. " in sent[0].text
     assert (await world.receipt()).state == "done"
+
+
+async def test_the_closing_links_the_spreadsheet_the_row_is_on(world: _World) -> None:
+    """R-G60: the book moved to another spreadsheet between the row's writing and the message: "Abrir
+    libro" opens the one the row was written on."""
+    earlier = "earlier-book-id"
+    world.env = replace(world.env, settings=_settings(book={"spreadsheet_id": earlier, "tab": BOOK[1]}))
+    await _ready(world)
+    await world.open()
+    # As a stop between the row's writing and the message leaves the receipt: opened, not told.
+    async with world.pool.connection() as conn:
+        await capture_store.save(conn, replace(await world.receipt(), state="opened"))
+    world.env = replace(world.env, settings=_settings())
+
+    [told] = await world.open()
+
+    [expense] = await world.expenses()
+    [row] = await world.bot_rows()
+    assert (row.state, row.spreadsheet_id) == ("present", earlier)
+    assert told.rule_id == "GA-617"
+    assert _links(told) == _two_links(expense, earlier)
+    assert "http" not in told.text

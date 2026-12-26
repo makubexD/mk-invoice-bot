@@ -18,6 +18,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from invoicebot.channels.base import Link
 from invoicebot.kernel import drive_links
 from invoicebot.kernel.registry import TaskContext
 from invoicebot.kernel.report_format import shown_date
@@ -42,6 +43,7 @@ from invoicebot.modules.expenses.capture_store import Awaited, Captured
 from invoicebot.modules.expenses.format import account_title
 from invoicebot.modules.expenses.records import BookRow, Expense, ExpensesEnv, NewPayment, Payment
 from invoicebot.modules.expenses.settings import CASH_CODE, Account, account_of
+from invoicebot.modules.expenses.texts_es import PIECES
 
 Conn = AsyncConnection[Any]
 
@@ -469,17 +471,24 @@ async def _told(
 ) -> bool:
     """Send GA-617, or GA-618 without the invoice, once the folder and the sheet row exist; say if sent.
 
-    GA-652 in place of GA-617 when the payment is in another currency than the invoice (R-G67). After a
+    GA-652 in place of GA-617 when the payment is in another currency than the invoice (R-G67). Each
+    carries two links, the expense's folder and then the book its row is in (R-G60, E-D861). After a
     payment named by hand, an expense paid above its invoice is then offered its tip (R-G66).
     """
     if expense.folder_id is None or book_row.state != "present":
         return False
     payment = (await expenses.payments(conn, expense.id))[0]
     vendor, _ = await queries.labels(conn, expense)
-    await task.notify(
+    book_id = book_row.spreadsheet_id or env.settings.book.spreadsheet_id
+    links = (
+        Link(title=task.texts[PIECES["open_folder"]], url=drive_links.folder_url(expense.folder_id)),
+        Link(title=task.texts[PIECES["open_book"]], url=drive_links.spreadsheet_url(book_id)),
+    )
+    await task.notify_links(
         conn,
         _person(task, row),
         _closing(row, expense, payment),
+        links,
         record=expense.number,
         kind=row.kind,
         doc=row.doc,
@@ -492,8 +501,6 @@ async def _told(
         amount=names.money(payment.amount, payment.currency),
         row=book_row.sheet_row,
         concept=book.concept_of(expense),
-        folder_url=drive_links.folder_url(expense.folder_id),
-        book_url=drive_links.spreadsheet_url(book_row.spreadsheet_id or env.settings.book.spreadsheet_id),
     )
     if row.by_hand:
         await capture_tip.offer(task, conn, expense.id, _person(task, row))

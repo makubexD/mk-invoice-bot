@@ -208,12 +208,11 @@ EXPENSES = Catalog(
         ),
         "GA-617": (
             "Registré la {kind} {doc} de {vendor} en {path}. Pago: {account} el {paid}: {amount}. "
-            "Fila {row} del libro: {concept}. Carpeta: {folder_url} Libro: {book_url}"
+            "Fila {row} del libro: {concept}."
         ),
         "GA-618": (
             "Registré el gasto de {vendor} en {path}. Pago: {account} el {paid}: {amount}. "
-            "Fila {row} del libro: {concept}. La factura quedó sin adjuntar: adjúntala desde el gasto. "
-            "Carpeta: {folder_url} Libro: {book_url}"
+            "Fila {row} del libro: {concept}. La factura quedó sin adjuntar: adjúntala desde el gasto."
         ),
         "GA-619": (
             "SUNAT no reconoce el RUC de {issuer}. "
@@ -308,8 +307,7 @@ EXPENSES = Catalog(
         ),
         "GA-652": (
             "Registré la {kind} {doc} de {vendor}, de {total}, en {path}. "
-            "Pago: {account} el {paid}: {amount}. Fila {row} del libro: {concept}. "
-            "Carpeta: {folder_url} Libro: {book_url}"
+            "Pago: {account} el {paid}: {amount}. Fila {row} del libro: {concept}."
         ),
         "GA-653": "No es un gasto",
         "GA-654": (
@@ -505,8 +503,6 @@ EXPENSES = Catalog(
         "kind": ("si es factura o boleta", "factura"),
         "issuer": ("quién emitió el comprobante", "Restaurante Ejemplo S.A.C."),
         "tip": ("la propina", "S/ 3.00"),
-        "folder_url": ("el enlace a la carpeta del gasto", "https://drive.example/carpeta"),
-        "book_url": ("el enlace al libro de bancos", "https://docs.example/libro"),
         "GA-614.name": ("el nombre corto que propongo", "Restaurante Ejemplo"),
         "GA-659.name": ("el nombre corto que escribiste", "Restaurante Ejemplo"),
         **dict.fromkeys(
