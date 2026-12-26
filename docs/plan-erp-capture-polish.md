@@ -28,15 +28,22 @@ is a host step.
   text holds the issuer's RUC, the company's RUC, the receipt's number (zeros before the number allowed) and its
   total, and names exactly one currency. A currency is named by the amount in words (a line that starts with
   "SON"), by a "moneda" line, or by the symbol of any amount. Two currencies anywhere in the text, or none, is no
-  answer, and the receipt is asked about as today. A strict reading that finds another receipt still answers None:
-  a kept file of another receipt must not name this one's currency.
+  answer, and the receipt is asked about as today. A strict reading that finds this issuer's invoice with another
+  number or total still answers None, and so does the text of a credit or debit note: a kept file of another
+  receipt must not name this one's currency.
+- **The second reading stays linear on a crafted text.** The number is found with the pattern the module already
+  has (`reading.DOC`, which needs the hyphen), not with a new one: "an optional hyphen with spaces around it"
+  written as a pattern took seconds on a few thousand spaces (plan review, 2026-12-26), and a PDF's text may be
+  256 KB.
 - **What a wrong currency would cost.** The receipt would look for its payment in the other currency's accounts,
   find none and wait at GA-623 or GA-615, where a person picks the payment. It cannot open a wrong expense by
   itself: that needs a line of the exact total in that currency's account within three days.
 - **The typed name is confirmed, the proposed one is not.** "Usar ese nombre" shows the name on the message it is
   under, so the tap is the confirmation. A typed name is repeated back (GA-659) with "Sí, guardar" (GA-660) and
   "Después". To change it the person writes another name: the text says so, and each name written is repeated
-  back again. No "Cambiar" button: it would only ask the same question again.
+  back again. No "Cambiar" button: it would only ask the same question again. Each confirmation has its own
+  token (`new_token`), so the "Sí, guardar" under an earlier name is an old button and saves nothing: a draft's
+  token is otherwise made once, when the flow starts.
 - **The confirmation is a third step of the same flow** (`capconfirm`, after `capcategory` and `capname`). The draft
   keeps the typed name as `typed`. Text written at this step is read as another name. A button of the earlier
   name question shows the confirmation again (`stale` asks the open step again). "Después", "No es un gasto" and a
@@ -54,9 +61,11 @@ is a host step.
 - **"Abrir libro", not "Abrir fila".** The link opens the spreadsheet; the text keeps "Fila {row} del libro". A link
   to the row needs the tab's numeric id, which Gastos does not keep: it would be one more call to Google while the
   notice is written, with its own failure to handle. Left out.
-- **The kernel's task notice gets `links`.** A module's answer can already carry one link (`reply_link`, D194). The
-  closing message is sent by a task, after the commit, and `TaskContext.notify` takes only buttons. It gains a
-  keyword `links`, beside `buttons`, and nothing else changes for its other callers.
+- **A task's notice with links is a method of its own.** A module's answer can already carry one link
+  (`reply_link`, D194). The closing message is sent by a task, after the commit, and `TaskContext.notify` takes
+  only buttons. The task context gains `notify_links`, beside `notify`, as `reply_link` is beside `reply`. A
+  keyword `links` on `notify` itself was the first idea and fails `mypy src` in eight files: every caller that
+  passes its values as `**values` could then fill `links` with one (plan review, 2026-12-26).
 - **No migration, no config key, no new dependency.**
 - **Still left out.** `/gastos` asks its own short name for a new vendor (GA-028) and saves what is typed with no
   confirmation: it is not part of this flow and the owner did not ask. A vendor saved under a wrong name is still
@@ -117,8 +126,8 @@ In the spec:
   addresses.
 - R-G67: GA-652 carries the same two links.
 - New decision E-D861, dated 2026-12-26, in a sentence each: the design notes "A second, narrow reading, only for
-  the currency", "The typed name is confirmed, the proposed one is not", "Abrir libro, not Abrir fila" and "The
-  kernel's task notice gets `links`".
+  the currency", "The typed name is confirmed, the proposed one is not", "Abrir libro, not Abrir fila" and "A
+  task's notice with links is a method of its own".
 - Section 4: the rows GA-659 to GA-663. The rows of GA-617, GA-618 and GA-652 change in step 6, with the catalog.
 
 In the catalog: the five texts; GA-660, GA-662 and GA-663 join the ids given `LABEL`; `PIECES` gets
@@ -138,21 +147,25 @@ Files: `src/invoicebot/modules/expenses/pdf_invoice.py`, `src/invoicebot/modules
 - `pdf_invoice.stated_currency(text: str, issuer: str, buyer: str, doc: str, total: Decimal) -> Literal["PEN",
 "USD"] | None`, public, with a docstring that cites R-G58 and says what it is not (it files nothing). It answers
   None unless all of these hold:
+  - the text is no credit or debit note (`_is_credit_note`);
   - `issuer` and `buyer` are both among the `_RUC` matches of the text;
-  - `doc` splits at its one hyphen into a series and a number, and the upper-cased text holds the series, an
-    optional hyphen with spaces around it, any zeros and the number, with no letter or digit right before the
-    series and no digit right after the number (`FF02-2830` is found in `FF02-00002830` and in `FF02 - 2830`, not
-    in `FF02-00012830` or `XFF02-2830`);
+  - one `reading.DOC` match of the upper-cased text gives `doc` (`doc_text` of its series and number, as
+    `_is_credit_note` walks them): `FF02-2830` is found in `FF02-00002830` and in `FF02 - 2830`, not in
+    `FF02-00012830` or `XFF02-2830`. No new pattern for the number;
   - the text holds the total with two decimals, with or without commas between thousands (`1234.50` and
-    `1,234.50`), with no digit, dot or comma right before it and no digit right after it;
+    `1,234.50`), with no digit or comma right before it, no digit and dot right before it (`S/.112.80` counts,
+    `1.112.80` does not) and no digit right after it;
   - the currencies named are exactly one. Named means: `_SOLES` or `_DOLARES` found in a folded line
     (`reading.fold`) that starts with the word `son`, an optional colon after it; the same two patterns in the
-    value of a `moneda` line (`_MONEDA_VALUE`, as `_currency_disagrees` reads it); and every `_MONEY` match, whose
-    symbol `S/` is soles and any other is dollars. A line or value that names both counts as both.
+    value of a `moneda` line (`_MONEDA_VALUE`, as `_currency_disagrees` reads it); and every `_MONEY` match with
+    no letter right before it, whose symbol `S/` is soles and any other is dollars (`MESAS/12` and `R$ 5` name
+    nothing). A line or value that names both counts as both.
 - `candidates.pdf_currency`: when `_from_text` returns None, answer
   `pdf_invoice.stated_currency(text, ruc, company.ruc, doc, total)`, in the same thread call as the strict reading
   (a crafted text can make either slow). When `_from_text` finds an invoice, the answer is as today: its currency
-  when number and total are the receipt's, else None, with no second reading. The docstring says both.
+  when number and total are the receipt's, else None, with no second reading. `_from_text` is also None for an
+  invoice of another issuer; the second reading then finds no RUC of the one asked and answers None. The
+  docstring says both readings.
 - `candidates.py` keeps its six-argument limit: a private helper takes what the thread call needs.
 
 The fixture is a synthetic ticket in `test_pdf_invoice.py`, with the layout that failed and no real value: the
@@ -176,6 +189,11 @@ Cases (R-G58), in `test_pdf_invoice.py`, each on that ticket unless said:
 - the words line in soles and the total written "S/ 112.80": PEN.
 - the words line in soles and an item line with "$ 5.00": None.
 - no words line and the total written "S/ 112.80": PEN (the symbol alone names it).
+- no words line and the total written "S/.112.80": PEN (the dot of the symbol is not a digit's).
+- no words line and an item line "MESAS/12": None. The words line in soles and an item line "R$ 5.00": PEN.
+- the ticket with a line "NOTA DE CREDITO" added: None.
+- `FF02`, 20,000 spaces and no number after it, added to the ticket: PEN, answered in under a second (a text
+  made to be slow).
 
 Cases (R-G58), in `test_expenses_first_pdf.py`, beside the `_Ask` cases:
 
@@ -216,15 +234,17 @@ tests/integration/test_expenses_capture_other_flow.py tests/integration/test_exp
 
 ## Step 4: a typed name is confirmed `[inline: conversation design]`
 
-Files: `src/invoicebot/modules/expenses/screens_captured.py`, `tests/integration/test_expenses_capture_flow.py`.
+Files: `src/invoicebot/modules/expenses/screens_captured.py`, `tests/integration/test_expenses_capture_flow.py`,
+`tests/integration/test_expenses_capture_channels.py`.
 
 - A new step `_CONFIRM_STEP = "capconfirm"`.
 - `_typed_name` is the text handler of both `_NAME_STEP` and `_CONFIRM_STEP`. A text that
   `names.clean_short_name` refuses asks the name again (`_ask_name`), as today. A name goes to the confirmation
-  and is not saved.
+  and is not saved: `_confirm_name` is given `{**draft, "typed": name, "ask": new_token()}` (`new_token` from
+  `screens_proof`), so each name written has its own buttons.
 - `_confirm_name(ctx, seams, draft)`: `ask_at(ctx, _CONFIRM_STEP, draft)`, then GA-659 with the draft's `issuer`
   and `typed`, and the buttons `choice("capsave", "si", draft["ask"], <capture_save>)` and the flow's "Después".
-  It is the `REASK` of the step.
+  It is the `REASK` of the step, so it never renews the token itself.
 - A new screen `capsave`: stale unless `pressed(ctx, _CONFIRM_STEP, arg)` answers and the draft has `typed`; then
   `_add_vendor` with that name, which ends as today (the expense, or GA-619 for a RUC SUNAT refuses).
 - `_use_proposed` is unchanged: it answers only at `_NAME_STEP`, so its button pressed during the confirmation is
@@ -239,7 +259,10 @@ Cases (R-G60), in `test_expenses_capture_flow.py`, each from the worked example 
 - another name written at the confirmation: GA-659 again with the second name; "Sí, guardar" saves the second.
 - the "Sí, guardar" of the first confirmation pressed after the second name was written: the second confirmation
   is shown again and nothing is saved.
-- text that cleans to nothing written at the confirmation ("()"): the name question again (GA-614), nothing saved.
+- text that is no name written at the confirmation ("Resto (Lima)", refused for its parentheses): the name
+  question again (GA-614), nothing saved.
+- the receipt stops being asked during the confirmation (as the existing test of the name question does it), then
+  "Sí, guardar": the answer that test expects, and no vendor saved.
 - "Usar ese nombre" of the name question pressed during the confirmation: GA-659 again, nothing saved.
 - "Después" at the confirmation: GA-601, nothing saved, the receipt still `asked`, and text written next is not
   read as a name.
@@ -248,28 +271,34 @@ Cases (R-G60), in `test_expenses_capture_flow.py`, each from the worked example 
 - a receipt whose issuer has no proposed name (GA-028): a name written there is confirmed the same way.
 - "Usar ese nombre" with nothing typed still opens the expense with no GA-659 (the worked example, unchanged).
 
-Test: `uv run pytest -q tests/integration/test_expenses_capture_flow.py`
+In `test_expenses_capture_channels.py`, `test_a_typed_name_is_taken_once_it_can_be_a_folder_name` changes, on both
+channels: "Resto Lima" is answered GA-659, and "Sí, guardar" pressed on it opens the expense (`OPENED`) with the
+vendor "Resto Lima".
+
+Test: `uv run pytest -q tests/integration/test_expenses_capture_flow.py
+tests/integration/test_expenses_capture_channels.py`
 
 ## Step 5: a task's notice can carry links `[worker]`
 
 Files: `src/invoicebot/kernel/registry.py`, `src/invoicebot/kernel/daily.py`,
 `tests/integration/test_kernel_daily.py`.
 
-- `TaskContext.notify` (the `Protocol` in `registry.py`) and `KernelTaskContext.notify` (`daily.py`) gain the
-  keyword `links: tuple[Link, ...] = ()` after `buttons`. The docstrings say the links travel with the message
-  (D194, E-D861).
-- `KernelTaskContext.notify` builds the message with `outbound(to, fit(body, buttons), rule_id=text_id,
-buttons=buttons, links=links)` and queues it with `queue_outbound`, as `ModuleContext.reply_link` does. Without
-  links the outbox row is what it is today.
-- No other `notify` changes: `ModuleContext.notify` and the bank module's own ports have no caller with links.
+- `TaskContext` (the `Protocol` in `registry.py`) and `KernelTaskContext` (`daily.py`) gain
+  `notify_links(self, conn, profile_id, text_id, links: tuple[Link, ...], *, record: str | None = None,
+**values: object) -> None`, after `notify`. The docstrings say the links travel with the message, as one does
+  with `reply_link` (D194, E-D861).
+- `KernelTaskContext.notify_links` builds the same headed body as `notify` and queues
+  `outbound(to, fit(body, ()), rule_id=text_id, links=links)` with `queue_outbound`, as `ModuleContext.reply_link`
+  does.
+- `notify` does not change, and neither does any of its callers.
 
 Cases (E-D861), in `test_kernel_daily.py`, beside `test_notify_carries_the_buttons_into_the_outbox_row`:
 
-- a notice with two links: the outbox row holds both, title and address, in the order given, and no button.
-- a notice with one button and one link: the row holds both.
-- the existing test still passes unchanged: with no links the row has none.
+- a notice with two links: the outbox row holds both, title and address, in the order given, no button, the
+  text id as its rule and the area's heading with the record over the text.
+- the existing test still passes unchanged.
 
-Test: `uv run pytest -q tests/integration/test_kernel_daily.py`
+Test: `uv run pytest -q tests/integration/test_kernel_daily.py`, then `uv run mypy src`
 
 ## Step 6: the closing messages carry two links `[inline: user-facing copy]`
 
@@ -277,10 +306,12 @@ Files: `specs/erp/mvp4a/spec.md`, `src/invoicebot/modules/expenses/texts_es.py`,
 `src/invoicebot/modules/expenses/capture_open.py`, `tests/integration/test_expenses_capture_open.py`,
 `tests/integration/test_expenses_capture_other_flow.py`.
 
-- Spec section 4 and the catalog: GA-617, GA-618 and GA-652 as in "Texts" above.
-- `capture_open._told`: no `folder_url` and `book_url` values; `links=` two `Link`s, the folder's first, with the
-  titles `task.texts[PIECES["open_folder"]]` and `task.texts[PIECES["open_book"]]` and the two addresses
-  `drive_links` gives today. Its docstring says the two links.
+- Spec section 4 and the catalog: GA-617, GA-618 and GA-652 as in "Texts" above. The catalog's samples
+  `folder_url` and `book_url` go: no text uses them any more.
+- `capture_open._told`: `task.notify_links` in place of `task.notify`, with no `folder_url` and `book_url`
+  values and two `Link`s, the folder's first, with the titles `task.texts[PIECES["open_folder"]]` and
+  `task.texts[PIECES["open_book"]]` and the two addresses `drive_links` gives today. Its docstring says the two
+  links.
 - The tests that compare the closing text drop its last sentence and compare the message's links.
 
 Cases (R-G60, R-G67):
