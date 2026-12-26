@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from datetime import date
 from decimal import Decimal
 
@@ -13,6 +14,7 @@ from invoicebot.modules.expenses.pdf_invoice import (
     PdfUnreadable,
     read_invoice,
     read_pdf,
+    stated_currency,
 )
 
 TODAY = date(2026, 11, 30)
@@ -1178,3 +1180,116 @@ def test_english_invoice_with_series_and_rucs_is_not_foreign() -> None:
     text = f"INVOICE F001-5\nRUC {ISSUER}\nRUC {BUYER}\nTotal a pagar: S/ 30.00"
 
     assert read_invoice(text, BUYER, TODAY) != PdfUnreadable("foreign invoice")
+
+
+# --- The currency a ticket states (R-G58) ---
+
+WORDS = "SON: CIENTO DOCE CON 80/100 Soles"
+PAY = "IMPORTE A PAGAR 112.80"
+#: A ticket as the one that failed: the title runs past the number, and no amount has a symbol.
+TICKET = "\n".join(
+    [
+        "RESTAURANTE EJEMPLO",
+        "RESTAURANTE EJEMPLO S.A.C.",
+        f": {ISSUER}",
+        "AV. EJEMPLO 123",
+        "URB. EJEMPLO",
+        "DISTRITO EJEMPLO",
+        "LIMA - LIMA",
+        "TELF: 555 0100",
+        "FACTURA",
+        "FF02-00002830",
+        "FECHA: 07/10/2026 13:45",
+        "CLIENTE: EMPRESA EJEMPLO S.A.C.",
+        f": {BUYER}",
+        "2 MENU EJECUTIVO 90.00",
+        "1 JUGO 12.80",
+        "1 POSTRE 10.00",
+        "SUB TOTAL 112.80",
+        "OP. GRAVADA 102.08",
+        "IGV 10.5% 10.72",
+        PAY,
+        WORDS,
+        "TARJETA 112.80",
+    ]
+)
+NO_WORDS = TICKET.replace(f"{WORDS}\n", "")
+
+
+def _stated(text: str = TICKET, doc: str = "FF02-2830", total: str = "112.80") -> str | None:
+    return stated_currency(text, ISSUER, BUYER, doc, Decimal(total))
+
+
+def test_stated_currency_of_a_ticket_the_strict_reading_refuses_is_its_words() -> None:
+    """R-G58: a ticket with its number after the title is unreadable; its amount in words names soles."""
+    assert read_pdf(TICKET, BUYER, TODAY) == PdfUnreadable("number")
+    assert _stated() == "PEN"
+
+
+@pytest.mark.parametrize(
+    ("text", "currency"),
+    [
+        (TICKET.replace(WORDS, "SON: CIENTO DOCE CON 80/100 DOLARES AMERICANOS"), "USD"),
+        (TICKET.replace(PAY, "IMPORTE A PAGAR S/ 112.80"), "PEN"),
+        (NO_WORDS.replace(PAY, "IMPORTE A PAGAR S/ 112.80"), "PEN"),
+        (NO_WORDS.replace(PAY, "IMPORTE A PAGAR S/.112.80"), "PEN"),
+        (TICKET + "\nCUPON R$ 5.00", "PEN"),
+        (TICKET.replace("FF02-00002830", "FF02 - 2830"), "PEN"),
+        (TICKET.replace("FF02-00002830", "FF02-00012830"), None),
+        (TICKET.replace("FF02-00002830", "XFF02-2830"), None),
+        (TICKET.replace("112.80", "1112.80"), None),
+        (TICKET.replace("112.80", "112.805"), None),
+        (TICKET.replace(ISSUER, OTHER), None),
+        (TICKET.replace(BUYER, OTHER), None),
+        (NO_WORDS, None),
+        (TICKET.replace(WORDS, "SON: CIENTO DOCE CON 80/100"), None),
+        (TICKET + "\nMONEDA: DOLARES", None),
+        (TICKET.replace("1 POSTRE 10.00", "1 POSTRE $ 5.00"), None),
+        (NO_WORDS + "\nMESAS/12", None),
+        (TICKET + "\nNOTA DE CREDITO", None),
+    ],
+    ids=[
+        "words-dollars",
+        "words-and-symbol-agree",
+        "symbol-alone",
+        "symbol-with-dot",
+        "symbol-after-a-letter-is-none",
+        "number-with-spaces",
+        "another-number",
+        "number-inside-a-word",
+        "amount-with-a-digit-before",
+        "amount-with-a-digit-after",
+        "no-issuer-ruc",
+        "no-buyer-ruc",
+        "no-words-line",
+        "words-with-no-currency",
+        "words-and-moneda-disagree",
+        "words-and-symbol-disagree",
+        "slash-after-a-letter",
+        "credit-note",
+    ],
+)
+def test_stated_currency_needs_the_receipt_and_one_currency(text: str, currency: str | None) -> None:
+    """R-G58: both RUCs, the number, the total and exactly one currency named, or no answer."""
+    assert _stated(text) == currency
+
+
+@pytest.mark.parametrize(("doc", "total"), [("FF02-2831", "112.80"), ("FF02-2830", "112.90")])
+def test_stated_currency_of_another_number_or_total_is_none(doc: str, total: str) -> None:
+    """R-G58: a text that does not hold the number and the total asked names no currency."""
+    assert _stated(doc=doc, total=total) is None
+
+
+@pytest.mark.parametrize("written", ["1,234.50", "1234.50"])
+def test_stated_currency_finds_a_total_with_or_without_commas(written: str) -> None:
+    """R-G58: thousands are found written with a comma and without."""
+    assert _stated(TICKET.replace("112.80", written), total="1234.50") == "PEN"
+
+
+def test_stated_currency_of_a_text_made_to_be_slow_is_answered_at_once() -> None:
+    """R-G58: a series followed by thousands of spaces and no number costs no time."""
+    text = f"{TICKET}\nFF02{' ' * 20_000}"
+    started = time.perf_counter()
+
+    assert _stated(text) == "PEN"
+    assert time.perf_counter() - started < 1

@@ -106,6 +106,8 @@ _APOSTROPHE_THOUSANDS: Final = re.compile(r"\d'\d{3}")
 _MONEDA_VALUE: Final = re.compile(r"\bmoneda\b\s*:?\s*(.*?)(?=\s{2,}|$)")
 _DOLARES: Final = re.compile(r"\b(?:dolares|dolar|dollars|dollar|usd)\b|(?<!\w)us\$(?!\w)")
 _SOLES: Final = re.compile(r"\b(?:soles|sol|pen)\b")
+#: The start of a folded line that writes the amount in words: ``son``, then an optional colon (R-G58).
+_WORDS_LINE: Final = re.compile(r"\s*son\b\s*:?")
 
 
 @dataclass(frozen=True)
@@ -467,3 +469,75 @@ def read_pdf(text: str, buyer_ruc: str, today: date) -> PdfInvoice | PdfGuia | P
     if number is None:
         return PdfUnreadable("guia number")
     return PdfGuia(number)
+
+
+def _number_stated(text: str, doc: str) -> bool:
+    """Return True when the text writes the document ``doc``, zeros before its number or not."""
+    found = reading.DOC.finditer(text.upper())
+    return any(doc_text(match.group(1), match.group(2)) == doc for match in found)
+
+
+def _total_stated(text: str, total: Decimal) -> bool:
+    """Return True when the text writes ``total`` with two decimals, as a whole amount.
+
+    ``1234.50`` and ``1,234.50`` both count. No digit or comma comes right before it and no digit
+    right after; a dot before it counts only as a symbol's (``S/.112.80``), never after a digit.
+    """
+    written = "|".join(re.escape(shape) for shape in (f"{total:.2f}", f"{total:,.2f}"))
+    return re.search(rf"(?<![\d,])(?<!\d\.)(?:{written})(?!\d)", text) is not None
+
+
+def _named_in(field: str) -> set[Literal["PEN", "USD"]]:
+    """Return the currencies a folded piece of text names by word."""
+    named: set[Literal["PEN", "USD"]] = set()
+    if _SOLES.search(field) is not None:
+        named.add("PEN")
+    if _DOLARES.search(field) is not None:
+        named.add("USD")
+    return named
+
+
+def _currencies_in_words(text: str) -> set[Literal["PEN", "USD"]]:
+    """Return the currencies named by the amount in words and by a ``moneda`` line."""
+    named: set[Literal["PEN", "USD"]] = set()
+    for line in text.splitlines():
+        folded = reading.fold(line)
+        words = _WORDS_LINE.match(folded)
+        if words is not None:
+            named |= _named_in(folded[words.end() :])
+        moneda = _MONEDA_VALUE.search(folded)
+        if moneda is not None:
+            named |= _named_in(moneda.group(1))
+    return named
+
+
+def _currencies_in_symbols(text: str) -> set[Literal["PEN", "USD"]]:
+    """Return the currencies of the amounts written with a symbol.
+
+    A symbol right after a letter is none: ``MESAS/12`` is no amount in soles, ``R$ 5`` none in dollars.
+    """
+    named: set[Literal["PEN", "USD"]] = set()
+    for money in _MONEY.finditer(text):
+        if money.start() > 0 and text[money.start() - 1].isalpha():
+            continue
+        named.add("PEN" if money.group(0)[:2].upper() == "S/" else "USD")
+    return named
+
+
+def stated_currency(
+    text: str, issuer: str, buyer: str, doc: str, total: Decimal
+) -> Literal["PEN", "USD"] | None:
+    """Return the one currency the text of a known receipt states, or None (R-G58, E-D861).
+
+    This files nothing: what goes on an expense is ``read_pdf``'s alone to decide. It answers for a
+    receipt whose issuer, number and total are already known, when that reading finds no invoice in
+    its PDF, as with a ticket. The text must hold both RUCs, that number and that total, and name
+    exactly one currency: in the amount in words (a line that starts with "SON"), in a ``moneda``
+    line or in the symbol of an amount. A credit or debit note names none.
+    """
+    if _is_credit_note(text) or not {issuer, buyer} <= set(_RUC.findall(text)):
+        return None
+    if not _number_stated(text, doc) or not _total_stated(text, total):
+        return None
+    named = _currencies_in_words(text) | _currencies_in_symbols(text)
+    return next(iter(named)) if len(named) == 1 else None

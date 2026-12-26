@@ -226,18 +226,27 @@ async def pdf_currency(  # six arguments, the lint limit
 ) -> str | None:
     """Return the currency the PDF's own text gives receipt ``doc`` of issuer ``ruc``, or None (R-G58).
 
-    Only a text read whole for that issuer and the company, with that number and that total, answers:
-    a kept file of another receipt must not name this one's currency.
+    Two readings of the text. The one that files a PDF (D242), when it reads the text whole for that
+    issuer and the company, answers alone: its currency with that number and that total, else None,
+    since a kept file of another receipt must not name this one's currency. When it finds no such
+    invoice, as with a ticket, what the text itself states answers (``pdf_invoice.stated_currency``).
     """
     if company is None or not data.startswith(_PDF_MAGIC):
         return None
     file = MediaFile(data, _PDF_MIME, "factura.pdf")
     text = (await _read(reader, file)).text
-    # A crafted text can make the reading slow, so it runs off the event loop.
-    found = await asyncio.to_thread(_from_text, file, text, company, ruc)
-    if found is None or (found.doc, found.total) != (doc, total):
-        return None
-    return found.currency
+    # A crafted text can make either reading slow, so both run off the event loop.
+    return await asyncio.to_thread(_text_currency, file, text, company, ruc, doc, total)
+
+
+def _text_currency(  # six arguments, the lint limit
+    file: MediaFile, text: str, company: Company, ruc: str, doc: str, total: Decimal
+) -> str | None:
+    """Return ``pdf_currency``'s answer from the PDF's text: the strict reading's, else what it states."""
+    found = _from_text(file, text, company, ruc)
+    if found is None:
+        return pdf_invoice.stated_currency(text, ruc, company.ruc, doc, total)
+    return found.currency if (found.doc, found.total) == (doc, total) else None
 
 
 def _xml_of(number: str | None, xmls: Sequence[FileText], *, only_pair: bool) -> FileText | None:
