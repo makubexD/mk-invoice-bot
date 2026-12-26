@@ -35,13 +35,14 @@ from invoicebot.modules.expenses import (
     capture_open,
     capture_pick,
     capture_store,
+    changes,
     drive,
     expenses,
     module,
 )
 from invoicebot.modules.expenses.capture_store import Captured
-from invoicebot.modules.expenses.records import BookRow, Expense, ExpensesEnv, Payment
-from invoicebot.modules.expenses.settings import CASH_CODE, ExpenseSettings
+from invoicebot.modules.expenses.records import BookRow, Expense, ExpensesEnv, NewPayment, Payment
+from invoicebot.modules.expenses.settings import CASH_CODE, Account, ExpenseSettings
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -812,6 +813,23 @@ async def test_an_opening_with_its_tip_or_the_exact_total_offers_no_tip(world: _
     sent = await world.open()
 
     assert _rules(sent) == ["GA-617"]
+
+
+async def test_an_opening_not_by_hand_paid_over_since_offers_no_tip(world: _World) -> None:
+    """R-G66: the row could not be written, and a second payment was saved before the next call: GA-617
+    alone, since nobody named that payment by hand."""
+    await _ready(world, paid=Line(PAID_ON, "COMPRA POS RESTAURANTE", "out", Decimal("112.80")))
+    world.sheet.fail("write")
+    assert await world.open() == []
+    [expense] = await world.expenses()
+    second = NewPayment(Decimal("20.00"), "PEN", PAID_ON, Account(**BANK_PEN), None)
+    async with world.pool.connection() as conn:
+        await changes.add_payment(conn, expense.id, second, actor=OWNER, now=NOW)
+
+    sent = await world.open()
+
+    assert _rules(sent) == ["GA-617"]
+    assert (await world.receipt()).state == "done"
 
 
 @pytest.mark.parametrize(

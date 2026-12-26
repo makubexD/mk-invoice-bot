@@ -595,3 +595,27 @@ still open.
    stage this on the live book without two real payments: the test suite's worked example stands in until then.
 4. The owner sends a receipt paid on another day or with a bigger tip. Expect GA-615 with "Elegir el pago", the
    list, GA-642, GA-617 and, for the tip, GA-643 and GA-645.
+
+## Changed by the finish review
+
+Full tier, `py-code-reviewer` and `py-security-auditor` on the whole diff: no Critical, 1 High, 2 Medium. One fix
+round, decision E-D858; each fix is on the side of one question more.
+
+- Fixed (High): under GA-615 a row whose line would fit with a tip opened the expense with that tip, though
+  GA-640 never says the difference becomes one. Only a line of the exact total goes straight on; any other is
+  confirmed with GA-642 and opens by hand with no tip, and GA-643 offers it (`_picked_open_line`).
+- Fixed (Medium): a line named by hand stood after the receipt was told something else. A by-hand draft now ends
+  with the home once GA-615 is no longer the last text told: a list said since (GA-636), or a book row named since
+  (GA-627) (`screens_captured.may_choose`).
+- Decided (the auditor's Medium, question 11 in the roadmap): "Elegir el pago" lists every open line of the bank,
+  which until now only an admin saw (R-G44). It is an admin's alone. A sender who holds only `gastos` is told
+  GA-647, GA-615 without the button and its sentence, and keeps the list of the lines that fit the receipt and the
+  cash button. The three taps check the area too. The owner may overrule it.
+- Fixed (Low): GA-643 follows only an opening by hand, as R-G66 says, not every opening.
+- Fixed (Low): a row of the exact total under GA-615 looks at the book first, as "Elegir el pago" and "Registrar"
+  do.
+- Fixed (Nit): GA-625 has one home, `capture_store.TAKEN`.
+- Tests added for each fix; each fails on the code before it.
+- Left as it is, both accepted by E-D856 or too narrow to build for: the opening of a by-hand pick does not look
+  at the book again; and after a rollback to the previous image and back, a row made `ready` again by the old
+  image can still read `by_hand` as true, so a confirmed tip is offered with GA-643, not written (no wrong link).

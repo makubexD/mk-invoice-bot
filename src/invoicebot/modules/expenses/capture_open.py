@@ -47,7 +47,6 @@ Conn = AsyncConnection[Any]
 
 _ALREADY = "GA-626"
 _AWAITED = "GA-616"
-_TAKEN = "GA-625"
 _OPENED = "GA-617"
 _OPENED_NO_INVOICE = "GA-618"
 #: An expense opened from a receipt belongs to the month of its payment (E-D839); noon keeps the day
@@ -216,7 +215,7 @@ async def _open(env: ExpensesEnv, task: TaskContext, invoice_id: int) -> None:
             # Nothing was taken from the person: the receipt looks for its payment again, unsaid.
             await capture_store.save(conn, _waiting_untold(row))
         else:
-            await _back_to_waiting(task, conn, row, _TAKEN)
+            await _back_to_waiting(task, conn, row, capture_store.TAKEN)
 
 
 async def _already_there(env: ExpensesEnv, task: TaskContext, conn: Conn, row: Captured) -> bool:
@@ -436,7 +435,7 @@ async def _told(
 ) -> bool:
     """Send GA-617, or GA-618 without the invoice, once the folder and the sheet row exist; say if sent.
 
-    An expense paid above its invoice, as a payment named by hand may be, is then offered its tip (R-G66).
+    After a payment named by hand, an expense paid above its invoice is then offered its tip (R-G66).
     """
     if expense.folder_id is None or book_row.state != "present":
         return False
@@ -459,7 +458,8 @@ async def _told(
         folder_url=drive_links.folder_url(expense.folder_id),
         book_url=drive_links.spreadsheet_url(book_row.spreadsheet_id or env.settings.book.spreadsheet_id),
     )
-    await capture_tip.offer(task, conn, expense.id, _person(task, row))
+    if row.by_hand:
+        await capture_tip.offer(task, conn, expense.id, _person(task, row))
     return True
 
 

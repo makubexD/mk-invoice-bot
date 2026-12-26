@@ -1,8 +1,9 @@
 """A captured receipt's payment picked from a list: the lines that fit, or any open line (R-G64, R-G65).
 
 A row of a list carries the receipt and its bank line, and "Ninguno de esos" the receipt and a mark of
-the lines its message showed. "Elegir el pago" lists the bank's open lines near the receipt's date; a
-line that does not fit the receipt is confirmed once more before it is taken (GA-642). No button holds
+the lines its message showed. "Elegir el pago" lists the bank's open lines near the receipt's date, for a
+person who sees the bank; a line that is not of the receipt's exact total is confirmed once more
+before it is taken (GA-642). No button holds
 anything: a tap is read against the receipt and the lines as they are now. The category and the name
 that may follow are ``screens_captured``'s.
 """
@@ -37,14 +38,14 @@ from invoicebot.modules.expenses.screens_captured import (
     FLOW,
     book_row_first,
     go_on,
+    may_choose,
     pickable,
     wait,
     waits_for,
 )
-from invoicebot.modules.expenses.screens_proof import new_draft, stale
+from invoicebot.modules.expenses.screens_proof import Draft, new_draft, stale
 from invoicebot.modules.expenses.texts_es import PIECES
 
-_TAKEN: Final = "GA-625"
 _NONE_OF_THOSE: Final = "GA-646"
 _OPEN_LINES: Final = "GA-640"
 _NO_OPEN_LINES: Final = "GA-641"
@@ -89,35 +90,55 @@ async def _picked_line(ctx: ModuleContext, seams: Seams, msg: InboundMessage, ar
 
     It is the "Registrar" of GA-612 for that line. A listed line that no longer fits the receipt, or
     that another receipt or question took meanwhile, is answered with GA-625, and the receipt waits on.
-    Under GA-615 a line that does not fit is confirmed first, GA-642 (R-G65).
+    A row of the bank's open lines, under GA-615, is ``_picked_open_line``'s (R-G65).
     """
     named = await _named(ctx, arg)
-    if named is None or not _row_stands(*named):
+    if named is None or not _row_stands(ctx, *named):
         await stale(ctx, seams, msg)
         return
     row, key = named
     env = seams.env(ctx.timezone)
     unwritten, held = await _lines_now(ctx, env)
-    if pickable(env, row, unwritten, held, key, hand=False):
-        draft = {**new_draft(FLOW), "invoice_id": row.invoice_id, "pick": reconcile.line_key(*key)}
-        await go_on(ctx, seams, draft, row)
-    elif row.told in capture_store.LISTS:
-        await wait(ctx, row, _TAKEN)
-    elif (line := _hand_line(env, row, unwritten, held, key)) is not None:
-        await _confirm(ctx, env, row, line)
+    if row.told not in capture_store.LISTS:
+        await _picked_open_line(ctx, seams, msg, row, _hand_line(env, row, unwritten, held, key))
+    elif pickable(env, row, unwritten, held, key, hand=False):
+        await go_on(ctx, seams, _pick_draft(row, key), row)
     else:
-        await stale(ctx, seams, msg)
+        await wait(ctx, row, capture_store.TAKEN)
 
 
-def _row_stands(row: Captured, key: bank_api.LineKey) -> bool:
+def _row_stands(ctx: ModuleContext, row: Captured, key: bank_api.LineKey) -> bool:
     """Say whether a row that names the line of ``key`` is of the last text ``row`` was told.
 
     A list's row stands for a line that list showed. GA-615 leads to the bank's open lines, so a row
-    under it may name any line (R-G65).
+    under it may name any line, for a person who may choose the payment (R-G65).
     """
     if row.told in capture_store.LISTS:
         return reconcile.line_key(*key) in row.offered
-    return row.told == capture_task.NO_PAYMENT
+    return may_choose(ctx, row)
+
+
+def _pick_draft(row: Captured, key: bank_api.LineKey) -> Draft:
+    """Return the draft of a person who picked the line of ``key`` as the payment of ``row``."""
+    return {**new_draft(FLOW), "invoice_id": row.invoice_id, "pick": reconcile.line_key(*key)}
+
+
+async def _picked_open_line(
+    ctx: ModuleContext, seams: Seams, msg: InboundMessage, row: Captured, line: bank_api.OpenLine | None
+) -> None:
+    """A row of "Elegir el pago": ``line`` paid the receipt, on the person's word (R-G65).
+
+    A line of the receipt's exact total goes on as a list's row does, once the book was looked at, as
+    on "Elegir el pago" itself. Any other is confirmed first, GA-642, and so is one that would fit with
+    a tip: nobody said the difference is one, so it opens by hand and the tip is offered (R-G66).
+    """
+    env = seams.env(ctx.timezone)
+    if line is None:
+        await stale(ctx, seams, msg)
+    elif capture_pick.fits(line, capture_open.wanted_of(env, row), env.settings.tip_limit_percent) != 0:
+        await _confirm(ctx, env, row, line)
+    elif not await book_row_first(ctx, seams, msg, row):
+        await go_on(ctx, seams, _pick_draft(row, capture_pick.key_of(line)), row)
 
 
 def _hand_line(
@@ -188,7 +209,7 @@ async def _choose_payment(ctx: ModuleContext, seams: Seams, msg: InboundMessage,
     """
     found = _MORE_ARG.fullmatch(arg)
     row = await _waiting(ctx, int(found[1])) if found else None
-    if found is None or row is None or row.told != capture_task.NO_PAYMENT:
+    if found is None or row is None or not may_choose(ctx, row):
         await stale(ctx, seams, msg)
         return
     if await book_row_first(ctx, seams, msg, row):
@@ -224,7 +245,7 @@ async def _register_by_hand(ctx: ModuleContext, seams: Seams, msg: InboundMessag
     "Elegir el pago", a book row that could already be the payment is answered with GA-627 first.
     """
     named = await _named(ctx, arg)
-    if named is None or named[0].told != capture_task.NO_PAYMENT:
+    if named is None or not may_choose(ctx, named[0]):
         await stale(ctx, seams, msg)
         return
     row, key = named
@@ -234,5 +255,4 @@ async def _register_by_hand(ctx: ModuleContext, seams: Seams, msg: InboundMessag
         return
     if await book_row_first(ctx, seams, msg, row):
         return
-    picked = {"invoice_id": row.invoice_id, "pick": reconcile.line_key(*key), "hand": True}
-    await go_on(ctx, seams, {**new_draft(FLOW), **picked}, row)
+    await go_on(ctx, seams, {**_pick_draft(row, key), "hand": True}, row)

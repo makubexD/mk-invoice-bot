@@ -32,7 +32,7 @@ NOTICE_IDS = ["GA-055", "GA-056"]
 SUMMARY_SPEC = SPEC.parents[1] / "mvp2b" / "spec.md"
 SUMMARY_IDS = ["GA-039", "GA-040"]
 #: A captured company receipt's questions and notices (R-G57 to R-G63).
-CAPTURE_IDS = [f"GA-{n}" for n in range(612, 647)]
+CAPTURE_IDS = [f"GA-{n}" for n in range(612, 648)]
 CAPTURE_TITLES = [
     "capture_tip",
     "capture_name",

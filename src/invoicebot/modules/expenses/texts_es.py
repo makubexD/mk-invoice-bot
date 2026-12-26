@@ -287,6 +287,11 @@ EXPENSES = Catalog(
             "Entendido: ninguno de esos pagos es de la {kind} {doc}. "
             "Si aparece otro que coincida, te pregunto."
         ),
+        "GA-647": (
+            "Llegó la {kind} {doc} de {issuer}: {total}, del {date}. "
+            "No encuentro en el banco un pago que coincida. Si aparece, la registro. "
+            "Si fue en efectivo, toca el botón."
+        ),
         "GA-128": "Está bien",
         "GA-129": "Corregir",
         "GA-041": "¿De qué embarque es?",

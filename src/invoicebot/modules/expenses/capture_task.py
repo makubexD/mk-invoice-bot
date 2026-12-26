@@ -57,14 +57,16 @@ _AWAITED: Final = "GA-616"
 _NO_STATEMENT: Final = "GA-623"
 #: No bank line fits the receipt: the text that carries "Elegir el pago" and the cash buttons (R-G65).
 NO_PAYMENT: Final = "GA-615"
+#: GA-615 for a person who does not see the bank's lines: the cash buttons alone (R-G65).
+_NO_PAYMENT_NO_BANK: Final = "GA-647"
 #: The list of the lines that fit a receipt, of its exact total or, GA-637, with a tip (R-G64).
 _LIST: Final = "GA-636"
 _LIST_TIP: Final = "GA-637"
 #: With one of these as the last text told, the person already knows no payment was found. GA-624 and
 #: GA-625 only answered a tap on a question: once the statements are in, one of these follows them.
-_TOLD_NO_PAYMENT: Final = frozenset({NO_PAYMENT, capture_store.IN_BOOK})
+_TOLD_NO_PAYMENT: Final = frozenset({NO_PAYMENT, _NO_PAYMENT_NO_BANK, capture_store.IN_BOOK})
 #: The texts that carry the cash buttons (R-G62): a tap stands only on a receipt last told one of them.
-CASH_TEXTS: Final = frozenset({_NO_STATEMENT, NO_PAYMENT, capture_store.IN_BOOK})
+CASH_TEXTS: Final = frozenset({_NO_STATEMENT, NO_PAYMENT, _NO_PAYMENT_NO_BANK, capture_store.IN_BOOK})
 #: GA-623 is said after one of these as the last text told: nothing yet, or a text about the expense that
 #: waited (GA-634 answered "No, es otro gasto"). After GA-624 or GA-625 it is not: they said it waits.
 _BEFORE_NO_STATEMENT: Final = frozenset({None, _AWAITED, capture_store.EXPENSE_QUESTION, "GA-634"})
@@ -345,7 +347,8 @@ async def _tell_no_payment(
 
     GA-623 while a statement the payment could be in is missing. Once they are in, GA-627 when the book
     already has a row that could be the payment, else GA-615. Each carries the cash buttons (R-G62), and
-    GA-615 "Elegir el pago" before them (R-G65).
+    GA-615 "Elegir el pago" before them (R-G65). That button lists the bank's open lines, which only an
+    admin sees (R-G44): anyone else is told GA-647, the same without it.
     """
     buttons = cash_buttons(task.texts, row)
     if not capture_pick.covered(
@@ -358,6 +361,9 @@ async def _tell_no_payment(
         return
     ceiling = _ceiling(env, row)
     payment = await capture_store.book_payment(conn, row.currency, row.total, ceiling, row.issued_on)
+    if payment is None and not await _sees_bank(task, conn, person):
+        await _say(task, conn, row, person, _NO_PAYMENT_NO_BANK, buttons=buttons)
+        return
     if payment is None:
         more = screens.button("capmore", task.texts[PIECES["capture_pick"]], f"{row.invoice_id}_0")
         await _say(task, conn, row, person, NO_PAYMENT, buttons=(more, *buttons))
@@ -368,8 +374,13 @@ async def _tell_no_payment(
         await _say(task, conn, row, person, capture_store.IN_BOOK, buttons=buttons, **values)
 
 
+async def _sees_bank(task: TaskContext, conn: Conn, person: str) -> bool:
+    """Say whether ``person`` sees the bank's lines: the owner, or a holder of the bank's area (R-G44)."""
+    return person == task.owner or person in await task.holders(conn, bank_api.AREA)
+
+
 def cash_buttons(texts: Mapping[str, str], row: Captured) -> tuple[Button, ...]:
-    """The "paid in cash" buttons of GA-623, GA-615 and GA-627 (R-G62).
+    """The "paid in cash" buttons of GA-623, GA-615, GA-647 and GA-627 (R-G62).
 
     One when the receipt's currency is known, else one for each currency: the tap then says which.
     """

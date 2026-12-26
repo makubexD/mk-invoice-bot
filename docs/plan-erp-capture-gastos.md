@@ -9,7 +9,7 @@ no foreign key points to a capture table.
 The book is the owner's real book. A wrong row or a wrongly linked bank line is the worst outcome; one question too
 many is cheap.
 
-Spec: `specs/erp/mvp4a/spec.md`, rules R-G57 to R-G66, decisions E-D838 to E-D857 and texts GA-612 to GA-646.
+Spec: `specs/erp/mvp4a/spec.md`, rules R-G57 to R-G66, decisions E-D838 to E-D858 and texts GA-612 to GA-647.
 
 ## Phases
 
@@ -27,7 +27,7 @@ Phases 1 to 4 are built (2026-12-25); each plan's last section says what its fin
 defaults, which the owner accepted on 2026-12-25 (below); its "Done when" waits for its host steps. Phase 3
 replaces the answer to question 8 below: a receipt paid in cash no longer needs `/gastos`, it has a button (R-G62).
 Phase 4 is built on its plan's proposed texts and defaults (below): GA-615 is reworded and GA-636 to GA-646 are
-new, and the owner has not read them yet. Its "Done when" is proved by the test suite's worked example until the
+new, as is GA-647 from its finish review, and the owner has not read them yet. Its "Done when" is proved by the test suite's worked example until the
 live book has two payments that fit one receipt.
 
 For phase 5's plan, left by phase 4:
@@ -147,6 +147,10 @@ the texts GA-615 and GA-636 to GA-646, which were built as the plan proposed the
    other way two questions could write one line.
 10. Told: GA-627 has no "Elegir el pago". When the row it names is another purchase and the receipt was not paid in
     cash, the expense is written with `/gastos`.
+11. From the finish review, not asked before (E-D858): "Elegir el pago" shows every unregistered payment of the
+    bank, so only an admin gets it. A person who holds `gastos` and is not an admin is told GA-647, the same text
+    with the cash button alone, and still gets the list of the payments that fit their own receipt. Default: admins
+    only, as the bank's own questions are (R-G44). Say so to open it to everyone who holds `gastos`.
 
 ## After phase 2 merges (host steps)
 

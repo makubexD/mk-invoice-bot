@@ -54,7 +54,6 @@ FLOW: Final = "captured"
 _CATEGORY_STEP: Final = "capcategory"
 _NAME_STEP: Final = "capname"
 _NOT_THIS: Final = "GA-624"
-_TAKEN: Final = "GA-625"
 _ALREADY: Final = "GA-626"
 _NO_RUC: Final = "GA-619"
 _NOT_THAT_EXPENSE: Final = "GA-634"
@@ -106,7 +105,7 @@ async def _is_the_payment(ctx: ModuleContext, seams: Seams, msg: InboundMessage,
         await stale(ctx, seams, msg)
         return
     if not await capture_task.line_still_free(seams.env(ctx.timezone), ctx.conn, row):
-        await wait(ctx, row, _TAKEN)
+        await wait(ctx, row, capture_store.TAKEN)
         return
     draft = {**new_draft(FLOW), "invoice_id": row.invoice_id, "line": _line_text(row)}
     await go_on(ctx, seams, draft, row)
@@ -155,6 +154,15 @@ def waits_for(ctx: ModuleContext, row: Captured) -> bool:
         return False
     # "change" is the creator's right, or an admin's: the creator here is who sent the receipt.
     return rights.allowed(ctx.areas, "change", person=ctx.person, created_by=row.sender)
+
+
+def may_choose(ctx: ModuleContext, row: Captured) -> bool:
+    """Say whether this person may name any open bank line as the payment of ``row`` (R-G65).
+
+    The receipt was last told GA-615, the text that carries "Elegir el pago", and the person sees the
+    bank's lines (R-G44): a list of every open line is not for the others who hold ``gastos``.
+    """
+    return row.told == capture_task.NO_PAYMENT and bank_api.AREA in ctx.areas
 
 
 def pickable(  # six arguments, the lint limit
@@ -501,7 +509,9 @@ async def _still_asked_line(
     if asked:
         await SCREENS[HOME](ctx, seams, msg, "")
     else:
-        await ctx.reply(_TAKEN if row.state in _SEEKING else _ALREADY, kind=row.kind, doc=row.doc)
+        await ctx.reply(
+            capture_store.TAKEN if row.state in _SEEKING else _ALREADY, kind=row.kind, doc=row.doc
+        )
     return None
 
 
@@ -512,10 +522,11 @@ async def _still_picked(  # six arguments, the lint limit
 
     Else the question is over and None is returned: the home when the receipt no longer waits for this
     person, and GA-625, the receipt waiting on, when the line was lost. Losing the line writes the row,
-    so the line is looked at only with the row ``locked``.
+    so the line is looked at only with the row ``locked``. A line named by hand stands only while GA-615
+    is the last text told: a list or a book row said since (GA-636, GA-627) is answered first.
     """
-    if not waits_for(ctx, row):
-        # The receipt got a bank line, or its expense, meanwhile: that one's own message says so.
+    if not waits_for(ctx, row) or (draft.get("hand") and not may_choose(ctx, row)):
+        # The receipt got a bank line, its expense or another text meanwhile: that one's message says so.
         await ctx.close_focus()
         await SCREENS[HOME](ctx, seams, msg, "")
         return None
@@ -527,7 +538,7 @@ async def _still_picked(  # six arguments, the lint limit
     held = await capture_store.held_lines(ctx.conn)
     if key is not None and pickable(env, row, unwritten, held, key, hand=bool(draft.get("hand"))):
         return row
-    await wait(ctx, row, _TAKEN)
+    await wait(ctx, row, capture_store.TAKEN)
     return None
 
 

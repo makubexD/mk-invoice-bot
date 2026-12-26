@@ -30,6 +30,8 @@ EXPENSE_QUESTION: Final = "GA-631"
 IN_BOOK: Final = "GA-627"
 #: The texts that list several bank lines that could be a receipt's payment (R-G64, R-G65).
 LISTS: Final = frozenset({"GA-636", "GA-637"})
+#: The text that says a receipt's bank line is no longer free: the receipt waits on (R-G60).
+TAKEN: Final = "GA-625"
 
 _COLUMNS = (
     "capture_id, state, sender, ruc, issuer_name, kind, doc, total, currency, issued_on, person, "

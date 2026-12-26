@@ -216,10 +216,10 @@ Sheet row are unchanged.
   esos". The list is a waiting text: it takes no question slot and holds no line, and it is said again when the
   lines that fit change. A row's tap goes on as "Registrar" does, with that line. "Ninguno de esos" refuses every
   line shown, for good. While a list stands, the unknown-line question does not ask about its lines by itself.
-- **Another payment (R-G65, `screens_captured_pick.py`).** GA-615 carries "Elegir el pago" for a receipt paid with
+- **Another payment (R-G65, `screens_captured_pick.py`).** For an admin, GA-615 carries "Elegir el pago" for a receipt paid with
   another amount or on another day. It lists the bank's open lines of money out up to 31 days before or after the
-  receipt, the nearest amount first; a line that does not fit is confirmed once more (GA-642). The expense opens in
-  the month of the line's day with the line's amount, and no tip is assumed. GA-623 and GA-627 do not carry it.
+  receipt, the nearest amount first; a line that is not of the exact total is confirmed once more (GA-642). The expense opens in
+  the month of the line's day with the line's amount, and no tip is assumed. GA-623 and GA-627 do not carry it, and a person who is not an admin is told GA-647, GA-615 without it: the list shows the bank's open lines.
 - **The tip afterwards (R-G66, `capture_tip.py`, `screens_captured_tip.py`).** After an opening by hand or "Sí,
   adjuntarla", an expense with no tip that is paid above its invoice's total gets GA-643 with "Es propina". The tap
   writes the difference as the expense's tip (R-G59): the rows are rewritten and it no longer shows as paid over.

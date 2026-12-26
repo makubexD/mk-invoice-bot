@@ -861,7 +861,25 @@ async def test_a_sender_holding_gastos_is_the_one_told(world: _World) -> None:
 
     [told] = await world.run()
 
-    assert (told.rule_id, told.profile_id) == ("GA-615", SENDER)
+    assert (told.rule_id, told.profile_id) == ("GA-647", SENDER)
+
+
+async def test_a_sender_who_is_not_an_admin_gets_no_elegir_el_pago(world: _World) -> None:
+    """R-G65, R-G61: the bank's open lines are an admin's to see: a sender who only holds ``gastos`` is
+    told GA-647, the text of GA-615 without "Elegir el pago", once, with the cash button alone."""
+    await _other_line(world)
+    await _grant_gastos(world)
+    await world.receipt()
+
+    [told] = await world.run()
+    again = await world.run()
+
+    assert told.text.endswith(
+        "No encuentro en el banco un pago que coincida. Si aparece, la registro. "
+        "Si fue en efectivo, toca el botón."
+    )
+    assert [button.title for button in told.buttons] == ["Fue en efectivo"]
+    assert again == []
 
 
 async def test_a_receipt_at_the_month_end_waits_for_the_next_statement(world: _World) -> None:
