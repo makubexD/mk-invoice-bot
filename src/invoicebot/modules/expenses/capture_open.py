@@ -38,7 +38,7 @@ from invoicebot.modules.expenses import (
     reconcile,
     rights,
 )
-from invoicebot.modules.expenses.capture_store import Captured
+from invoicebot.modules.expenses.capture_store import Awaited, Captured
 from invoicebot.modules.expenses.format import account_title
 from invoicebot.modules.expenses.records import BookRow, Expense, ExpensesEnv, NewPayment, Payment
 from invoicebot.modules.expenses.settings import CASH_CODE, Account, account_of
@@ -46,7 +46,7 @@ from invoicebot.modules.expenses.settings import CASH_CODE, Account, account_of
 Conn = AsyncConnection[Any]
 
 _ALREADY = "GA-626"
-_AWAITED = "GA-616"
+_AWAITED = capture_store.ATTACH_BY_HAND
 _OPENED = "GA-617"
 _OPENED_NO_INVOICE = "GA-618"
 _OPENED_OTHER = "GA-652"
@@ -254,7 +254,7 @@ async def _already_there(env: ExpensesEnv, task: TaskContext, conn: Conn, row: C
     awaited = await capture_store.awaiting_invoice(conn, row, ceiling)
     if awaited is None:
         return False
-    await _back_to_waiting(task, conn, row, _AWAITED, number=awaited.number)
+    await _back_to_waiting(task, conn, row, _AWAITED, awaited=awaited)
     return True
 
 
@@ -381,11 +381,12 @@ async def _create(env: ExpensesEnv, task: TaskContext, conn: Conn, row: Captured
 
 
 async def _back_to_waiting(
-    task: TaskContext, conn: Conn, row: Captured, text_id: str, *, number: str = ""
+    task: TaskContext, conn: Conn, row: Captured, text_id: str, *, awaited: Awaited | None = None
 ) -> None:
     """Save ``row`` as waiting with no line; the person who tapped is told why with ``text_id``, once.
 
-    ``number`` is the expense GA-616 names.
+    ``awaited`` is the expense GA-616 names, kept on the row with that text (R-G68). The text carries no
+    "No es un gasto": the person had just asked to register the receipt.
     """
     waiting = replace(row, state="waiting", line=None, tapped=False)
     if row.tapped:
@@ -397,9 +398,11 @@ async def _back_to_waiting(
             doc=row.doc,
             issuer=row.issuer_name or row.ruc,
             total=capture_pick.total_text(row.total, row.currency),
-            number=number,
+            number=awaited.number if awaited else "",
         )
         waiting = replace(waiting, told=text_id)
+        if awaited is not None:
+            waiting = replace(waiting, asked_expense=awaited.expense_id)
     await capture_store.save(conn, waiting)
 
 

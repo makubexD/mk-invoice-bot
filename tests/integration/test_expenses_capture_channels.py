@@ -562,7 +562,8 @@ async def test_a_ruc_sunat_refuses_ends_the_question(db_pool: Pool, tmp_path: Pa
 
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_later_keeps_the_question_open(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
-    """R-G60: "Después" changes nothing, and the question's first button still opens the expense."""
+    """R-G60, R-G68: the "Después" of a first question sent before it lost that button changes nothing,
+    and the question's first button still opens the expense."""
     world = _world(db_pool, tmp_path, channel)
     await world.statement()
     await world.vendor()
@@ -590,7 +591,7 @@ async def test_later_inside_the_question_ends_the_draft(
     if at_name:
         asked = await world.chat.press(_first_category(asked))
 
-    # The first message's "Después" is this same button, so it ends the draft too.
+    # A first question sent before R-G68 carried this same button, so its tap ends the draft too.
     later = await world.chat.press(_button(asked, "Después"))
     step = await world.focus_step()
     await world.chat.send("gracias")
@@ -644,8 +645,8 @@ async def test_a_tap_that_asks_nothing_leaves_another_flow_open(
 async def test_the_cash_buttons_of_a_receipt_with_no_payment_fit_the_channel(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
-    """R-G62, R-G65, R-K16: GA-615 with "Elegir el pago" and a button for each currency; a tap on the
-    cash one on the channel asks the category."""
+    """R-G62, R-G65, R-G68, R-K16: GA-615 with "Elegir el pago", a button for each currency and "No es
+    un gasto", four, so a list on WhatsApp; a tap on the cash one on the channel asks the category."""
     world = _world(db_pool, tmp_path, channel)
     await world.statement("50.00")
     await world.waiting(currency=None)
@@ -660,6 +661,7 @@ async def test_the_cash_buttons_of_a_receipt_with_no_payment_fit_the_channel(
         "Elegir el pago",
         "Efectivo en soles",
         "Efectivo en dólares",
+        "No es un gasto",
     ]
     _check_limits(channel, told)
     assert _rules(category) == ["GA-007"]
@@ -669,7 +671,8 @@ async def test_the_cash_buttons_of_a_receipt_with_no_payment_fit_the_channel(
 async def test_the_buttons_of_the_waiting_expenses_question_fit_the_channel(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
-    """R-G63, R-K16: GA-631 with its two answers; "No, es otro gasto" on the channel is answered GA-634."""
+    """R-G63, R-G68, R-K16: GA-631 with its two answers and "No es un gasto", three buttons; "No, es otro
+    gasto" on the channel is answered GA-634."""
     world = _world(db_pool, tmp_path, channel)
     await world.awaiting()
     invoice_id = await world.waiting(currency="PEN")
@@ -678,7 +681,11 @@ async def test_the_buttons_of_the_waiting_expenses_question_fit_the_channel(
     answer = await world.chat.press(asked.buttons[1].id)
 
     assert asked.rule_id == "GA-631"
-    assert [button.title for button in asked.buttons] == ["Sí, adjuntarla", "No, es otro gasto"]
+    assert [button.title for button in asked.buttons] == [
+        "Sí, adjuntarla",
+        "No, es otro gasto",
+        "No es un gasto",
+    ]
     _check_limits(channel, asked)
     assert _rules(answer) == ["GA-634"]
     assert (await world.row(invoice_id)).told == "GA-634"
@@ -693,9 +700,9 @@ def _pressed(sent: OutboundMessage, title: str) -> str:
 async def test_a_list_of_eight_equal_payments_fits_the_channel(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
-    """R-G64, R-K16, R-A24: eight lines of the total on the receipt's day: GA-636 with eight rows, the
-    equal titles numbered, and "Ninguno de esos"; a tap on the eighth row on the channel asks the
-    category."""
+    """R-G64, R-G68, R-K16, R-A24: eight lines of the total on the receipt's day: GA-636 with eight rows,
+    the equal titles numbered, "Ninguno de esos" and "No es un gasto", ten rows, the most a list holds;
+    a tap on the eighth row on the channel asks the category."""
     world = _world(db_pool, tmp_path, channel)
     await world.statement(*[TOTAL] * 8)
     invoice_id = await world.waiting(currency="PEN")
@@ -708,6 +715,7 @@ async def test_a_list_of_eight_equal_payments_fits_the_channel(
         "15/10 S/ 112.80",
         *(f"15/10 S/ 112.80 {number}" for number in range(2, 9)),
         "Ninguno de esos",
+        "No es un gasto",
     ]
     assert {button.description for button in told.buttons[:8]} == {
         "15/10/2026 · Banco A · PEN: COMPRA POS RESTAURANTE"

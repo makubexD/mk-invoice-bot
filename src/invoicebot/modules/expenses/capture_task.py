@@ -2,7 +2,8 @@
 
 One run takes the new receipts, decides every open one while it holds the env lock, so the sync task
 cannot link a bank line in between, and then opens the ready ones and files the ones that are certainly
-the invoice of an expense that waits. A receipt that waits is told why, once.
+the invoice of an expense that waits. A receipt that waits is told why, once. Every question and
+waiting text ends with "No es un gasto", the button that drops the receipt (R-G68).
 """
 
 from __future__ import annotations
@@ -53,7 +54,7 @@ logger = logging.getLogger(__name__)
 _ASK: Final = "GA-612"
 _ASK_TIP: Final = "GA-613"
 _NO_RUC: Final = "GA-619"
-_AWAITED: Final = "GA-616"
+_AWAITED: Final = capture_store.ATTACH_BY_HAND
 _NO_STATEMENT: Final = "GA-623"
 #: No bank line fits the receipt: the text that carries "Elegir el pago" and the cash buttons (R-G65).
 NO_PAYMENT: Final = "GA-615"
@@ -270,6 +271,8 @@ async def _settle_awaited(  # six arguments, the lint limit
     With nothing in doubt nothing is said: the pair is returned, to be filed once the lock is released.
     Else GA-631 asks whether it is that expense's, once for each expense, when a button can file it.
     When none can (no currency to file it in, or no copy of the PDF), GA-616 once: attach it by hand.
+    GA-616 keeps which expense it named, as GA-631 does: a receipt dropped after it stays out of that
+    expense's daily search (R-G68).
     """
     paid = await changes.paid(conn, awaited.expense_id)
     fileable = capture_attach.currency_for(row, paid) is not None
@@ -283,7 +286,8 @@ async def _settle_awaited(  # six arguments, the lint limit
             return _Todo(row.invoice_id, awaited.expense_id)
         await _ask_expense(task, conn, row, person, awaited, paid)
     elif row.told != _AWAITED:
-        await _say(task, conn, row, person, _AWAITED, number=awaited.number)
+        named = replace(row, asked_expense=awaited.expense_id)
+        await _say(task, conn, named, person, _AWAITED, number=awaited.number)
     return None
 
 
@@ -394,6 +398,14 @@ def _cash_button(texts: Mapping[str, str], row: Captured, piece: str, currency: 
     return screens.button("capcash", texts[PIECES[piece]], f"{row.invoice_id}_{currency}")
 
 
+def drop_button(texts: Mapping[str, str], row: Captured) -> Button:
+    """The "No es un gasto" that ends every text about a receipt with no expense yet (R-G68).
+
+    It carries the receipt alone: the tap is read against the row as it is then.
+    """
+    return screens.button("capdrop", texts[PIECES["capture_drop"]], str(row.invoice_id))
+
+
 def book_row_values(
     settings: LiveSettings, payment: BookRow, row: Captured, ceiling: Decimal
 ) -> BookRowValues | None:
@@ -429,8 +441,12 @@ async def _say(
     buttons: tuple[Button, ...] = (),
     **named: Unpack[_WaitingValues],
 ) -> None:
-    """Send ``person`` a waiting text about ``receipt`` and save it as the last one told."""
+    """Send ``person`` a waiting text about ``receipt`` and save it as the last one told.
+
+    "No es un gasto" follows ``buttons`` on every one of them (R-G68).
+    """
     about = receipt_values(task.settings, receipt)
+    buttons = (*buttons, drop_button(task.texts, receipt))
     await task.notify(conn, person, text_id, buttons=buttons, **about, **named)
     await capture_store.save(conn, replace(receipt, told=text_id))
 
@@ -556,7 +572,10 @@ async def _usual_category(conn: Conn, ruc: str) -> int | None:
 async def _ask(
     env: ExpensesEnv, task: TaskContext, conn: Conn, asked: Captured, pick: capture_pick.Pick
 ) -> None:
-    """Save the receipt as asked and send its question: GA-613 for a line with a tip, else GA-612."""
+    """Save the receipt as asked and send its question: GA-613 for a line with a tip, else GA-612.
+
+    Its third button is "No es un gasto" (R-G68): a fourth would make the question a list on WhatsApp.
+    """
     paid = pick.line.line
     account = capture_open.accounts_of(env)[pick.line.code]
     arg = line_arg(asked, pick.line)
@@ -571,7 +590,7 @@ async def _ask(
                 arg,
             ),
             screens.button("capno", task.texts[PIECES["capture_not"]], arg),
-            later_button(task.texts),
+            drop_button(task.texts, asked),
         ),
         **receipt_values(task.settings, asked),
         account=account_title(account),
@@ -583,10 +602,11 @@ async def _ask(
 
 
 def later_button(texts: Mapping[str, str]) -> Button:
-    """The "Después" of a receipt's question, on its first message and on the category and the name.
+    """The "Después" of a receipt's category and name questions.
 
     Unlike the shared one it ends a category or name being asked, so text written next is not read as
-    the vendor's name (R-G60).
+    the vendor's name (R-G60). The first question no longer carries it, "No es un gasto" took its place
+    (R-G68); the button of a first question sent before still answers.
     """
     return screens.button("caplater", texts[PIECES["later"]])
 

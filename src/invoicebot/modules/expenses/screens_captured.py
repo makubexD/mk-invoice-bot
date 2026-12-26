@@ -5,6 +5,7 @@ never acts on another line. A receipt with no payment has "Fue en efectivo" in t
 carries the receipt and the currency (R-G62). The expense itself is opened by ``capture_open``, after
 the commit. A receipt held back by an expense that waits for its invoice is asked about that expense:
 its two buttons carry both, and the filing is ``capture_attach``'s, after the commit too (R-G63).
+Each of those texts ends with "No es un gasto", which carries the receipt alone (R-G68).
 
 The category and name questions keep one of three drafts: the asked line's, the cash one, or a line the
 person picked, from a list or under GA-615 (``"pick"``, with ``"chosen"``, ``"hand"`` for a line that
@@ -195,7 +196,8 @@ async def book_row_first(ctx: ModuleContext, seams: Seams, msg: InboundMessage, 
     """Answer GA-627 when the book has a row that could already be the payment; say if it has one.
 
     The person told GA-623, GA-615 or GA-647 has not seen that row: GA-627 names it, and its own cash button
-    goes on. A row the bot wrote has no number until it is on the sheet: until then the tap is an old one.
+    goes on, with "No es un gasto" after it (R-G68). A row the bot wrote has no number until it is on the
+    sheet: until then the tap is an old one.
     """
     ceiling = capture_pick.ceiling(row.total, seams.env(ctx.timezone).settings.tip_limit_percent)
     payment = await capture_store.book_payment(ctx.conn, row.currency, row.total, ceiling, row.issued_on)
@@ -208,7 +210,7 @@ async def book_row_first(ctx: ModuleContext, seams: Seams, msg: InboundMessage, 
     await capture_store.save(ctx.conn, replace(row, told=capture_store.IN_BOOK))
     await ctx.reply(
         capture_store.IN_BOOK,
-        buttons=capture_task.cash_buttons(ctx.texts, row),
+        buttons=(*capture_task.cash_buttons(ctx.texts, row), capture_task.drop_button(ctx.texts, row)),
         **capture_task.receipt_values(ctx.settings, row),
         **values,
     )
@@ -359,7 +361,7 @@ async def _category_rows(ctx: ModuleContext, start: int, draft: Draft) -> tuple[
     )
 
 
-# --- "Después", on any message of the question ---
+# --- "Después", on the category and the name, and on a first question sent before R-G68 ---
 
 
 @screen("caplater")
