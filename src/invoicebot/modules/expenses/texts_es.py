@@ -330,6 +330,14 @@ EXPENSES = Catalog(
             "Listo: vuelvo a preguntar por los comprobantes de {issuer} que lleguen. "
             "Los que dejé de lado siguen así: si alguno es un gasto, regístralo con /gastos."
         ),
+        "GA-659": (
+            'Voy a guardar a {issuer} como "{name}". Si está bien, toca "Sí, guardar". '
+            "Si no, escribe otro nombre."
+        ),
+        "GA-660": "Sí, guardar",
+        "GA-661": "¿En qué categoría registro la {kind} {doc} de {issuer}? Elige una.",
+        "GA-662": "Abrir carpeta",
+        "GA-663": "Abrir libro",
         "GA-128": "Está bien",
         "GA-129": "Corregir",
         "GA-041": "¿De qué embarque es?",
@@ -386,6 +394,7 @@ EXPENSES = Catalog(
         **dict.fromkeys(("GA-620", "GA-621", "GA-622"), LABEL),
         **dict.fromkeys(("GA-628", "GA-629", "GA-630", "GA-632", "GA-633"), LABEL),
         **dict.fromkeys(("GA-638", "GA-639", "GA-644", "GA-648", "GA-653", "GA-656"), LABEL),
+        **dict.fromkeys(("GA-660", "GA-662", "GA-663"), LABEL),
         "GA-588": LABEL,
         "GA-590": LABEL,
         "GA-591": LABEL,
@@ -499,6 +508,7 @@ EXPENSES = Catalog(
         "folder_url": ("el enlace a la carpeta del gasto", "https://drive.example/carpeta"),
         "book_url": ("el enlace al libro de bancos", "https://docs.example/libro"),
         "GA-614.name": ("el nombre corto que propongo", "Restaurante Ejemplo"),
+        "GA-659.name": ("el nombre corto que escribiste", "Restaurante Ejemplo"),
         **dict.fromkeys(
             (
                 "GA-612.paid",
@@ -642,4 +652,8 @@ PIECES = {
     # R-G68: the receipt, or every receipt of its vendor, is not a company expense.
     "capture_drop": "GA-653",
     "capture_drop_vendor": "GA-656",
+    # R-G60 (E-D861): a typed short name is saved, and the two links of the closing message.
+    "capture_save": "GA-660",
+    "open_folder": "GA-662",
+    "open_book": "GA-663",
 }
