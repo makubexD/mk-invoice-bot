@@ -214,8 +214,9 @@ Sheet row are unchanged.
 
 - **The currency (R-G58, `candidates.pdf_currency`).** It is capture's when capture read one. Else it is the kept
   PDF's, by either of two readings: the one that files a PDF with no XML, or, when that finds no invoice, a
-  narrower one that answers only when the text holds both RUCs, the receipt's number and its total and names
-  exactly one currency (`pdf_invoice.stated_currency`). With neither, the currency stays unknown and a line of any
+  narrower one that answers only when the text holds both RUCs, the receipt's number and its total, names one
+  currency (in the amount in words, a "moneda" line or the total's own symbol) and writes no other
+  (`pdf_invoice.stated_currency`). With neither, the currency stays unknown and a line of any
   account may pay the receipt.
 - **The questions (R-G60, `screens_captured.py`).** The category question names the receipt (GA-661). A new vendor's
   short name is proposed with "Usar ese nombre"; a name the person writes is repeated back first (GA-659) and saved

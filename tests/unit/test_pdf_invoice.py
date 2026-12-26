@@ -1247,6 +1247,11 @@ def test_stated_currency_of_a_ticket_the_strict_reading_refuses_is_its_words() -
         (TICKET.replace("1 POSTRE 10.00", "1 POSTRE $ 5.00"), None),
         (NO_WORDS + "\nMESAS/12", None),
         (TICKET + "\nNOTA DE CREDITO", None),
+        (NO_WORDS + "\nDETRACCION 12% S/ 45.00", None),
+        (NO_WORDS.replace(PAY, "TOTAL A PAGAR (USD) 112.80") + "\nDETRACCION 12% S/ 45.00", None),
+        (NO_WORDS.replace(PAY, "IMPORTE A PAGAR S/ 112.80") + "\nPAGO EN DOLARES", None),
+        (TICKET + "\nIMPORTE EN LETRAS: CIENTO DOCE CON 80/100 DOLARES AMERICANOS", None),
+        (NO_WORDS.replace(PAY, "IMPORTE A PAGAR S/ 112.80") + "\nPROPINA S/ 10.00", "PEN"),
     ],
     ids=[
         "words-dollars",
@@ -1267,10 +1272,15 @@ def test_stated_currency_of_a_ticket_the_strict_reading_refuses_is_its_words() -
         "words-and-symbol-disagree",
         "slash-after-a-letter",
         "credit-note",
+        "symbol-of-another-amount-names-none",
+        "dollars-in-a-label-soles-on-a-deduction",
+        "symbol-of-the-total-and-dollars-in-a-word",
+        "words-in-soles-and-dollars-on-another-line",
+        "symbol-of-the-total-and-of-another-amount-agree",
     ],
 )
 def test_stated_currency_needs_the_receipt_and_one_currency(text: str, currency: str | None) -> None:
-    """R-G58: both RUCs, the number, the total and exactly one currency named, or no answer."""
+    """R-G58: both RUCs, the number, the total, one currency named and no other in the text, or no answer."""
     assert _stated(text) == currency
 
 

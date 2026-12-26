@@ -95,7 +95,7 @@ _PLAIN_TAX_LINE: Final = re.compile(
 )
 #: A money with its symbol; its shape matches what ``reading`` reads.
 _MONEY: Final = re.compile(
-    r"(?:S/\.?|US\$|USD|\$)\s*(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?:,\d+)?(?!\d)",
+    r"(?:S/\.?|US\$|USD|\$)\s*(?P<amount>(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?:,\d+)?)(?!\d)",
     re.IGNORECASE,
 )
 #: A money-less amount on a total line: any two-or-more digit run refuses the whole read.
@@ -511,17 +511,18 @@ def _currencies_in_words(text: str) -> set[Literal["PEN", "USD"]]:
     return named
 
 
-def _currencies_in_symbols(text: str) -> set[Literal["PEN", "USD"]]:
-    """Return the currencies of the amounts written with a symbol.
+def _symbol_amounts(text: str) -> list[tuple[Literal["PEN", "USD"], str]]:
+    """Return the currency and the written number of each amount that has a symbol.
 
     A symbol right after a letter is none: ``MESAS/12`` is no amount in soles, ``R$ 5`` none in dollars.
     """
-    named: set[Literal["PEN", "USD"]] = set()
+    found: list[tuple[Literal["PEN", "USD"], str]] = []
     for money in _MONEY.finditer(text):
         if money.start() > 0 and text[money.start() - 1].isalpha():
             continue
-        named.add("PEN" if money.group(0)[:2].upper() == "S/" else "USD")
-    return named
+        currency: Literal["PEN", "USD"] = "PEN" if money.group(0)[:2].upper() == "S/" else "USD"
+        found.append((currency, money.group("amount")))
+    return found
 
 
 def stated_currency(
@@ -529,15 +530,20 @@ def stated_currency(
 ) -> Literal["PEN", "USD"] | None:
     """Return the one currency the text of a known receipt states, or None (R-G58, E-D861).
 
-    This files nothing: what goes on an expense is ``read_pdf``'s alone to decide. It answers for a
+    It does not loosen ``read_pdf``, which alone reads an invoice out of a PDF. It answers for a
     receipt whose issuer, number and total are already known, when that reading finds no invoice in
     its PDF, as with a ticket. The text must hold both RUCs, that number and that total, and name
-    exactly one currency: in the amount in words (a line that starts with "SON"), in a ``moneda``
-    line or in the symbol of an amount. A credit or debit note names none.
+    one currency: in the amount in words (a line that starts with "SON"), in a ``moneda`` line or
+    in the symbol of the total itself. Any other currency in the text, as a word anywhere or as the
+    symbol of any amount, leaves no answer: a deduction in soles does not name a total in dollars.
+    A credit or debit note names none.
     """
     if _is_credit_note(text) or not {issuer, buyer} <= set(_RUC.findall(text)):
         return None
     if not _number_stated(text, doc) or not _total_stated(text, total):
         return None
-    named = _currencies_in_words(text) | _currencies_in_symbols(text)
-    return next(iter(named)) if len(named) == 1 else None
+    symbols = _symbol_amounts(text)
+    total_written = {f"{total:.2f}", f"{total:,.2f}"}
+    named = _currencies_in_words(text) | {currency for currency, amount in symbols if amount in total_written}
+    seen = named | {currency for currency, _ in symbols} | _named_in(reading.fold(text))
+    return next(iter(seen)) if named and len(seen) == 1 else None

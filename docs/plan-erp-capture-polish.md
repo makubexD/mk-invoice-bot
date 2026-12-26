@@ -27,8 +27,8 @@ is a host step.
   when the strict reading finds no invoice, a new function `pdf_invoice.stated_currency` answers, and only when the
   text holds the issuer's RUC, the company's RUC, the receipt's number (zeros before the number allowed) and its
   total, and names exactly one currency. A currency is named by the amount in words (a line that starts with
-  "SON"), by a "moneda" line, or by the symbol of any amount. Two currencies anywhere in the text, or none, is no
-  answer, and the receipt is asked about as today. A strict reading that finds this issuer's invoice with another
+  "SON"), by a "moneda" line, or by the symbol of the total itself (the finish review changed this from "any
+  amount": see E-D861). Two currencies anywhere in the text, as a word or a symbol, or none named, is no answer, and the receipt is asked about as today. A strict reading that finds this issuer's invoice with another
   number or total still answers None, and so does the text of a credit or debit note: a kept file of another
   receipt must not name this one's currency.
 - **The second reading stays linear on a crafted text.** The number is found with the pattern the module already

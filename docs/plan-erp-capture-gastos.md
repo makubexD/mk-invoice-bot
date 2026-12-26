@@ -75,7 +75,12 @@ Still open after phase 6:
   still renamed in the catalog.
 - "Abrir libro" opens the book, not the exact row: the text names the row.
 - A ticket whose amount in words is on a line that does not start with "SON" gives no currency, and is asked
-  about as before.
+  about as before. So is one whose text writes a second currency anywhere, such as an exchange rate in dollars.
+- A "sí" or "ok" written at GA-659, instead of a tap on "Sí, guardar", is taken as another name and repeated
+  back: nothing is saved without the tap, but the name written before is gone (finish review, 2026-12-26).
+- A tab pasted into the label GA-662 or GA-663 by an admin passes the edit check and is refused when the link
+  is built, so the closing messages wait, reported as degraded, until the label is fixed. The fix belongs in
+  `kernel/text_check.check_edit` (security review, 2026-12-26, Low).
 
 ## Decisions taken (phase 1 writes them into the spec)
 
