@@ -32,6 +32,8 @@ new, as is GA-647 from its finish review, and the owner has not read them yet. I
 live book has two payments that fit one receipt. Phase 5 is built on its plan's proposed texts and defaults
 (below): GA-648 to GA-652 are new, and the owner has not read them yet. Its "Done when" is proved by the test
 suite's worked example until the owner has a receipt in dollars paid from the soles account, or the reverse.
+Its finish review also closed a gap of phase 4: a bank line of 0.00 is no longer listed in "Elegir el pago" or
+picked from it (R-G65), because the database refuses a payment of 0 and the opening then failed on every run.
 
 For phase 6's plan, left by phase 4 and carried as they stand:
 
