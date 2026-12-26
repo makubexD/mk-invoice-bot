@@ -25,16 +25,19 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
 from integration.test_expenses_after import Pool
 from integration.test_expenses_capture_flow import (  # noqa: F401  _clean is autouse once imported
     ACCOUNT,
+    ATTACH,
     BOOK,
+    DOC,
     HAND_ROW,
     HOME,
     ISSUED,
+    MONTH,
+    PDF,
     _button,
     _clean,
     _Company,
     _first_category,
     _rules,
-    _waiting,
 )
 from integration.test_expenses_capture_pick_flow import (
     BACK,
@@ -43,7 +46,9 @@ from integration.test_expenses_capture_pick_flow import (
     MORE,
     REACH,
     REGISTER,
+    _filed_pdf,
     _link,
+    _overpaid,
     _titles,
 )
 from invoicebot.channels.base import OutboundMessage
@@ -71,6 +76,35 @@ def _out(amount: str, day: date = ISSUED) -> Line:
     return Line(day, "COMPRA POS", "out", Decimal(amount))
 
 
+async def _statements(
+    company: _Company,
+    soles: Sequence[Line] = (),
+    dollars: Sequence[Line] = (),
+    accounts: Sequence[dict[str, str]] = (ACCOUNT, DOLLAR_ACCOUNT),
+) -> None:
+    """Give the company those accounts; file October's statement of the soles and of the dollar one with
+    those lines, and November's with none."""
+    company.chat.erp_modules = {**company.chat.erp_modules, "bank": {"accounts": list(accounts)}}
+    for code, lines in (("BA-PEN", soles), ("BA-USD", dollars)):
+        await company.statement(10, *lines, code=code)
+        await company.statement(11, code=code)
+
+
+async def _arrives(
+    company: _Company, total: Decimal = USD_TOTAL, currency: str | None = "USD", *, boleta: bool = False
+) -> tuple[int, list[OutboundMessage]]:
+    """Take the receipt numbered 2830 as one of ``total`` in ``currency``.
+
+    The PDF is a scan, so the total and the currency are set on the row as a read PDF would have, and
+    the task then says its text again. Return the receipt's id and that text.
+    """
+    await company.task("capture")
+    invoice_id = await company.receipt("2830", boleta=boleta)
+    await company.task("capture")
+    await company.change(invoice_id, currency=currency, total=total, told=None)
+    return invoice_id, await company.task("capture")
+
+
 async def _receipt(
     company: _Company,
     soles: Sequence[Line] = (),
@@ -84,13 +118,8 @@ async def _receipt(
 
     None of the lines fits it. Return its id and the task's GA-615.
     """
-    company.chat.erp_modules = {**company.chat.erp_modules, "bank": {"accounts": list(accounts)}}
-    for code, lines in (("BA-PEN", soles), ("BA-USD", dollars)):
-        await company.statement(10, *lines, code=code)
-        await company.statement(11, code=code)
-    invoice_id, _ = await _waiting(company, statements=False)
-    await company.change(invoice_id, currency=currency, total=total, told=None)
-    return invoice_id, await company.task("capture")
+    await _statements(company, soles, dollars, accounts)
+    return await _arrives(company, total, currency)
 
 
 def _other(invoice_id: int, start: int = 0) -> str:
@@ -582,3 +611,152 @@ async def test_a_book_row_typed_since_is_named_before_registrar_takes_the_line(
     row = await company.captured(invoice_id)
     assert (row.state, row.line, row.told) == ("waiting", None, "GA-627")
     assert await company.expenses() == []
+
+
+# --- The worked examples, end to end ---
+
+LINKS = "SELECT account_code, nn, book_row_id FROM bank_lines ORDER BY account_code, nn"
+#: Two days after the receipt, still in October.
+TWO_DAYS_LATER = ISSUED + timedelta(days=2)
+
+
+async def test_a_dollar_factura_paid_in_soles_from_the_no_payment_text_to_the_expense(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G67: a factura of USD 100.00 of a known vendor, no dollar line that fits, and S/ 375.00 out of the
+    soles account two days later. GA-615, "Elegir el pago", "Pagos en otra moneda", the row, "Registrar":
+    the expense of October with its PDF, the soles line linked, 375.00 in the book's soles column with the
+    usual concept, GA-652 with both amounts, the card with both, and October's check names nothing paid
+    over."""
+    company = _Company(db_pool, tmp_path)
+    await company.vendor()
+    invoice_id, told = await _receipt(company, [_out("375.00", TWO_DAYS_LATER)], [_out("50.00")])
+
+    chosen = await company.chat.press(_button(told, CHOOSE))
+    listed = await company.chat.press(_button(chosen, OTHER_CURRENCY))
+    confirm = await company.chat.press(_button(listed, "31/10 S/ 375.00"))
+    opened = await company.chat.press(_button(confirm, REGISTER))
+
+    assert [_rules(said) for said in (told, chosen, listed, confirm)] == [
+        ["GA-615"],
+        ["GA-640"],
+        ["GA-649"],
+        ["GA-651"],
+    ]
+    assert _titles(chosen) == ["29/10 USD 50.00", OTHER_CURRENCY]
+    assert "a un cambio de 3.750 soles por dólar" in confirm[-1].text
+    assert set(_rules(opened)) == {"GA-652"}
+    expense, payment = await _opened(company)
+    [row] = await company.book_rows()
+    concept = f"({expense.folder_name}) -- {DOC}"
+    assert opened.texts_with("GA-652") == [
+        f"Gastos · {expense.number}\n"
+        f"Registré la factura {DOC} de Restaurante Ejemplo, de USD 100.00, "
+        f"en Facturas/2026/10/Compras - Pagos/{expense.folder_name}. "
+        f"Pago: Banco A · PEN el 31/10/2026: S/ 375.00. Fila {row.sheet_row} del libro: {concept}. "
+        f"Carpeta: https://drive.google.com/drive/folders/{expense.folder_id} "
+        "Libro: https://docs.google.com/spreadsheets/d/book-sheet-id"
+    ]
+    assert expense.number.startswith("G-2026-10-")
+    assert (expense.invoice_state, expense.invoice_doc) == ("filed", DOC)
+    assert (expense.invoice_total, expense.invoice_currency, expense.tip) == (USD_TOTAL, "USD", None)
+    assert _filed_pdf(company, expense) == {f"Factura_{DOC}.pdf": PDF}
+    assert (payment.account_code, payment.amount, payment.currency) == ("BA-PEN", SOLES_PAID, "PEN")
+    assert payment.paid_on == TWO_DAYS_LATER
+    assert (row.row_date, row.out_pen, row.out_usd) == (TWO_DAYS_LATER, SOLES_PAID, None)
+    assert (row.concept, row.state) == (concept, "present")
+    assert row.sheet_row is not None
+    assert company.sheet.grid[BOOK][row.sheet_row][:3] == ["BA S/", "31/10/2026", concept]
+    assert await company.rows(LINKS) == [("BA-PEN", 1, row.id), ("BA-USD", 1, None)]
+    assert (await company.captured(invoice_id)).state == "done"
+    card = await company.chat.press(f"gas_card_{expense.id}")
+    assert card[-1].text.endswith(
+        "Pagos: S/ 375.00 · 31/10/2026 (pagado S/ 375.00)\nFactura: FF02-2830 · USD 100.00"
+    )
+    assert await _overpaid(company) == ()
+
+
+async def test_a_soles_boleta_paid_in_dollars_from_the_no_payment_text_to_the_expense(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G67: the other way round, a boleta of S/ 375.00, no soles line that fits, and USD 100.00 out of
+    the dollar account two days later: the same taps end with the dollar line linked, 100.00 in the
+    book's dollar column, GA-652 and the card with both amounts, and nothing paid over."""
+    company = _Company(db_pool, tmp_path)
+    await company.vendor()
+    await _statements(company, [_out("50.00")], [_out("100.00", TWO_DAYS_LATER)])
+    invoice_id, told = await _arrives(company, SOLES_PAID, "PEN", boleta=True)
+
+    chosen = await company.chat.press(_button(told, CHOOSE))
+    listed = await company.chat.press(_button(chosen, OTHER_CURRENCY))
+    confirm = await company.chat.press(_button(listed, "31/10 USD 100.00"))
+    opened = await company.chat.press(_button(confirm, REGISTER))
+
+    assert [_rules(said) for said in (told, chosen, listed, confirm)] == [
+        ["GA-615"],
+        ["GA-640"],
+        ["GA-649"],
+        ["GA-651"],
+    ]
+    assert _titles(chosen) == ["29/10 S/ 50.00", OTHER_CURRENCY]
+    assert "La boleta B001-2830 es de S/ 375.00, del 29/10/2026." in confirm[-1].text
+    assert "a un cambio de 3.750 soles por dólar" in confirm[-1].text
+    assert set(_rules(opened)) == {"GA-652"}
+    [text] = opened.texts_with("GA-652")
+    assert "Registré la boleta B001-2830 de Restaurante Ejemplo, de S/ 375.00, en " in text
+    assert "Pago: Banco A · USD el 31/10/2026: USD 100.00." in text
+    expense, payment = await _opened(company)
+    assert expense.number.startswith("G-2026-10-")
+    assert (expense.invoice_state, expense.invoice_doc) == ("filed", "B001-2830")
+    assert (expense.invoice_total, expense.invoice_currency, expense.tip) == (SOLES_PAID, "PEN", None)
+    assert _filed_pdf(company, expense) == {"Boleta_B001-2830.pdf": PDF}
+    assert (payment.account_code, payment.amount, payment.currency) == ("BA-USD", USD_TOTAL, "USD")
+    [row] = await company.book_rows()
+    concept = f"({expense.folder_name}) -- B001-2830"
+    assert (row.row_date, row.out_pen, row.out_usd) == (TWO_DAYS_LATER, None, USD_TOTAL)
+    assert row.sheet_row is not None
+    assert company.sheet.grid[BOOK][row.sheet_row][:3] == ["BU", "31/10/2026", concept]
+    assert await company.rows(LINKS) == [("BA-PEN", 1, None), ("BA-USD", 1, row.id)]
+    assert (await company.captured(invoice_id)).state == "done"
+    card = await company.chat.press(f"gas_card_{expense.id}")
+    assert card[-1].text.endswith(
+        "Pagos: USD 100.00 · 31/10/2026 (pagado USD 100.00)\nFactura: B001-2830 · S/ 375.00"
+    )
+    assert await _overpaid(company) == ()
+
+
+async def test_a_dollar_factura_of_an_expense_already_paid_in_soles_is_attached_to_it(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G67, R-G63: paid first, invoiced later. An expense of the vendor with S/ 375.00 paid and no
+    invoice, both statements in; the factura of USD 100.00 arrives: GA-631, never GA-615, and "Sí,
+    adjuntarla" files it on that expense, whose card shows both amounts."""
+    company = _Company(db_pool, tmp_path)
+    expense_id = await company.awaiting(SOLES_PAID)
+    await company.task("capture")
+    invoice_id = await company.receipt("2830")
+    # The PDF is a scan: its first run knows no currency, so the statements come in after it. A receipt
+    # read as dollars from the start meets them as the next run does.
+    first = await company.task("capture")
+    await _statements(company, dollars=[_out("50.00")])
+    await company.change(invoice_id, currency="USD", total=USD_TOTAL, told=None)
+    asked = await company.task("capture")
+
+    filed = await company.chat.press(_button(asked, ATTACH))
+
+    assert (_rules(first), _rules(asked), asked[0].profile_id) == (["GA-623"], ["GA-631"], OWNER)
+    assert asked[0].text.endswith(
+        "Llegó la factura FF02-2830 de RESTAURANTE EJEMPLO SAC: USD 100.00. El gasto G-2026-09-03 de ese "
+        "proveedor espera su comprobante (pagado: S/ 375.00). ¿Es de ese gasto?"
+    )
+    assert await company.sent_to("GA-615") == []
+    assert set(_rules(filed)) == {"GA-019"}
+    expense = await company.expense(expense_id)
+    assert (expense.invoice_state, expense.invoice_doc) == ("filed", DOC)
+    assert (expense.invoice_total, expense.invoice_currency) == (USD_TOTAL, "USD")
+    assert (await company.captured(invoice_id)).state == "done"
+    assert await company.expenses() == [expense]
+    card = await company.chat.press(f"gas_card_{expense_id}")
+    assert card[-1].text.endswith(
+        "Pagos: S/ 375.00 · 29/10/2026 (pagado S/ 375.00)\nFactura: FF02-2830 · USD 100.00"
+    )
