@@ -1,4 +1,4 @@
-"""R-G57, R-G61: taking the company's new receipts from capture into Gastos, against real Postgres."""
+"""R-G57, R-G61, R-G68: taking the company's new receipts from capture into Gastos, against real Postgres."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from integration.task_context import CFG, task_context
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.kernel.files import FileText
+from invoicebot.kernel.files import FileText, MediaFile
 from invoicebot.kernel.registry import TaskContext
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.expenses import capture_store, capture_take, drive, module
@@ -144,11 +144,21 @@ class _World:
         row = await self.row(invoice_id)
         return None if row is None else row.state
 
+    async def remember(self, ruc: str = ISSUER) -> None:
+        """Have an admin say that no receipt of the vendor ``ruc`` is an expense (R-G68)."""
+        async with self.pool.connection() as conn:
+            await capture_store.drop_vendor(conn, ruc, ISSUER_NAME, OWNER)
+
     async def set_state(self, invoice_id: int, state: str) -> None:
         async with self.pool.connection() as conn:
             row = await capture_store.get(conn, invoice_id)
             assert row is not None
             await capture_store.save(conn, replace(row, state=state))
+
+    def reads(self) -> int:
+        """Return how many files the PDF reader was given."""
+        assert isinstance(self.env.reader, FakeReader)
+        return self.env.reader.calls
 
     def copy(self, invoice_id: int) -> bytes | None:
         """Return Gastos's own copy of the receipt's PDF."""
@@ -399,4 +409,116 @@ async def test_the_copy_of_a_done_receipt_is_removed_by_the_next_call(world: _Wo
     await world.take()
 
     assert await world.state(invoice_id) == "done"
+    assert world.copy(invoice_id) is None
+
+
+async def test_a_receipt_of_a_remembered_vendor_is_dropped_unread_and_without_a_copy(world: _World) -> None:
+    """R-G68: no receipt of the vendor is an expense: saved dropped, no copy, no read, no message."""
+    await world.started()
+    await world.remember()
+    invoice_id = await world.receipt(pdf=PDF_SOLES)
+    queued = await world.outbox()
+
+    await world.take()
+
+    row = await world.row(invoice_id)
+    assert row is not None
+    assert (row.state, row.currency, row.person) == ("dropped", None, None)
+    assert world.copy(invoice_id) is None
+    assert world.reads() == 0
+    assert await world.outbox() == queued
+
+
+async def test_a_remembered_vendor_s_document_gastos_already_has_is_known(world: _World) -> None:
+    """R-G68, R-G57: the document check comes first, so a document on an expense is still known."""
+    await world.started()
+    await world.remember()
+    await _vendor_expense(world, DOC)
+    invoice_id = await world.receipt(pdf=PDF_SOLES)
+
+    await world.take()
+
+    assert await world.state(invoice_id) == "known"
+
+
+async def test_a_receipt_of_a_vendor_that_is_not_the_remembered_one_waits(world: _World) -> None:
+    """R-G68: another vendor is remembered, so this one's receipt waits with its copy, as before."""
+    await world.started()
+    await world.remember("20000000002")
+    invoice_id = await world.receipt(pdf=PDF_SOLES)
+
+    await world.take()
+
+    assert await world.state(invoice_id) == "waiting"
+    assert world.copy(invoice_id) == PDF_SOLES
+
+
+async def test_a_dropped_receipt_goes_with_its_invoice_and_releases_nothing(world: _World) -> None:
+    """R-G68: a dropped row leaves with its capture invoice; a known copy of its document stays known."""
+    older, younger = await _older_and_younger(world)
+    await world.set_state(older, "dropped")
+    await world.forget(older)
+
+    await world.take()
+
+    assert await world.row(older) is None
+    assert await world.state(younger) == "known"
+
+
+async def test_a_dropped_receipt_s_document_sent_again_is_known(world: _World) -> None:
+    """R-G68: one receipt was dropped, not its vendor: the same document in another photo is known."""
+    await world.started()
+    first = await world.receipt(pdf=PDF_SOLES)
+    await world.take()
+    await world.set_state(first, "dropped")
+    again = await world.receipt(sender=OTHER_SENDER, pdf=PDF_SOLES)
+
+    await world.take()
+
+    assert (await world.state(first), await world.state(again)) == ("dropped", "known")
+    assert world.copy(again) is None
+
+
+async def test_the_copy_of_a_dropped_receipt_is_removed_by_the_next_call(world: _World) -> None:
+    """R-G68: a receipt dropped after its copy was kept keeps its row and loses the copy."""
+    await world.started()
+    invoice_id = await world.receipt(pdf=PDF_SOLES)
+    await world.take()
+    kept = world.copy(invoice_id)
+    await world.set_state(invoice_id, "dropped")
+
+    await world.take()
+
+    assert kept == PDF_SOLES
+    assert await world.state(invoice_id) == "dropped"
+    assert world.copy(invoice_id) is None
+
+
+class _RememberingReader:
+    """A ``FileReader`` during whose read an admin names the vendor."""
+
+    def __init__(self, world: _World, reader: FakeReader) -> None:
+        self._world = world
+        self._reader = reader
+
+    async def read(self, file: MediaFile) -> FileText:
+        """Remember the issuer, then return what the wrapped reader reads."""
+        await self._world.remember()
+        return await self._reader.read(file)
+
+
+async def test_a_vendor_remembered_while_the_pdf_is_read_drops_the_receipt(world: _World) -> None:
+    """R-G68: the table is read again at the save: dropped with the currency read, its copy swept next."""
+    await world.started()
+    invoice_id = await world.receipt(pdf=PDF_SOLES)
+    world.env = replace(world.env, reader=_RememberingReader(world, FakeReader(TEXTS)))
+
+    await world.take()
+    row = await world.row(invoice_id)
+    kept = world.copy(invoice_id)
+    await world.take()
+
+    assert row is not None
+    assert (row.state, row.currency) == ("dropped", "PEN")
+    assert kept == PDF_SOLES
     assert world.copy(invoice_id) is None

@@ -1,8 +1,9 @@
-"""Take the company's new receipts from capture into Gastos (R-G57, R-G61).
+"""Take the company's new receipts from capture into Gastos (R-G57, R-G61, R-G68).
 
 Each call forgets the receipts whose capture invoice is gone, removes the PDF copies no open receipt
 needs, and saves every receipt capture delivered since the first call: ``known`` when Gastos already has
-its document, else ``waiting`` with Gastos's own copy of the PDF and the currency that PDF names.
+its document, ``dropped`` when a person said no receipt of its vendor is an expense (R-G68), else
+``waiting`` with Gastos's own copy of the PDF and the currency that PDF names.
 """
 
 from __future__ import annotations
@@ -22,7 +23,9 @@ from invoicebot.modules.expenses.records import ExpensesEnv
 Conn = AsyncConnection[Any]
 
 #: A receipt in one of these states made no expense, so it goes when its capture invoice does.
-_FORGOTTEN_WITH_ITS_INVOICE = frozenset({"waiting", "asked", "ready", "known"})
+_FORGOTTEN_WITH_ITS_INVOICE = frozenset({"waiting", "asked", "ready", "known", "dropped"})
+#: Forgetting a receipt in one of these states brings no later copy of its document back (R-G57, R-G68).
+_RELEASES_NOTHING = frozenset({"known", "dropped"})
 
 
 async def take(env: ExpensesEnv, task: TaskContext) -> None:
@@ -47,7 +50,8 @@ async def _forget_gone(conn: Conn) -> None:
     """Delete the rows that made no expense and whose capture invoice was deleted.
 
     A later receipt of the same document was ``known`` only because of the deleted one, so it is
-    released to be taken again.
+    released to be taken again. Not after a ``dropped`` one: a person said that document is no expense,
+    and forgetting the invoice does not bring the question back (R-G68).
     """
     taken = await capture_store.ids(conn)
     still_there = await capture_lookup.existing(conn, taken)
@@ -59,20 +63,29 @@ async def _forget_gone(conn: Conn) -> None:
         if row is None or row.state not in _FORGOTTEN_WITH_ITS_INVOICE:
             continue
         await capture_store.delete(conn, invoice_id)
-        if row.state != "known":
+        if row.state not in _RELEASES_NOTHING:
             await capture_store.release_document(conn, row.ruc, row.kind, row.doc)
 
 
 async def _take_one(env: ExpensesEnv, task: TaskContext, receipt: CompanyReceipt) -> None:
-    """Save ``receipt`` as ``known`` when Gastos has its document, else ``waiting`` with its copy."""
+    """Save ``receipt`` as ``known`` when Gastos has its document, else ``waiting`` with its copy.
+
+    A receipt of a vendor none of whose receipts is an expense is saved ``dropped``, with no copy and
+    its PDF not read (R-G68).
+    """
     async with task.transaction() as conn:
         if await _has_document(env, conn, receipt):
             await capture_store.save(conn, _row(receipt, "known", receipt.currency))
             return
+        if await capture_store.vendor_dropped(conn, receipt.issuer_ruc):
+            await capture_store.save(conn, _row(receipt, "dropped", receipt.currency))
+            return
     # The disk and the PDF reader are slow, so no transaction is open while they work.
     currency = await _keep_and_read_currency(env, task, receipt)
     async with task.transaction() as conn:
-        await capture_store.save(conn, _row(receipt, "waiting", currency))
+        # An admin may have named the vendor while the PDF was read; the next call sweeps the copy.
+        dropped = await capture_store.vendor_dropped(conn, receipt.issuer_ruc)
+        await capture_store.save(conn, _row(receipt, "dropped" if dropped else "waiting", currency))
 
 
 async def _has_document(env: ExpensesEnv, conn: Conn, receipt: CompanyReceipt) -> bool:
