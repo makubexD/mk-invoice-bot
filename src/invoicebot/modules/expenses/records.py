@@ -170,7 +170,8 @@ class NewExpense:
     """What opening an expense needs.
 
     ``folder_nns`` are the numbers already used by the payees' folders on Drive, so a new number never
-    reuses one (R-G8).
+    reuses one (R-G8). ``folder_label`` is the word the settings give the expense's category, which its
+    folder carries before the short name; empty, the category has none (R-G9).
     """
 
     year: int
@@ -181,6 +182,7 @@ class NewExpense:
     category_id: int
     invoice_expected: bool
     payment: NewPayment | None
+    folder_label: str = ""
 
 
 @dataclass(frozen=True)
