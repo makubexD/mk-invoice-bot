@@ -46,9 +46,11 @@ the same for every receipt of that vendor, and take it back.
 - **The daily search (R-G20) and a dropped receipt.** Today it leaves out a document while its receipt waits for
   the answer to GA-631 about that expense (`capture_store._ASKED_DOCS`). A dropped row would free it: the search
   would file it on that expense, or ask GA-020 about it, the day after the person said it is no expense. So
-  `_ASKED_DOCS` reads `dropped` rows as it reads `waiting` ones. It stays tied to the expense GA-631 asked about:
-  for any other expense of the vendor the search finds the document as before, which is how an expense written
-  later with `/gastos` (GA-654's advice) gets its PDF.
+  `_ASKED_DOCS` reads `dropped` rows too. GA-616 never held a document back, and the search files a certain one
+  with no question (GA-019), so a dropped receipt told GA-616 is held back as well: GA-616 now names its expense
+  on the row (`asked_expense`), and only for a `dropped` row does the search look at it. It stays tied to that
+  expense: for any other expense of the vendor the search finds the document as before, which is how an expense
+  written later with `/gastos` (GA-654's advice) gets its PDF.
 - **A dropped receipt goes with its capture invoice**, as a `known` one does, and releases nothing: a `known` copy
   of its document stays `known`, so forgetting the invoice does not bring the question back.
 - **No confirmation.** One tap drops. Nothing is written to the book, and the answer (GA-654) says how a mistake
@@ -87,8 +89,7 @@ the same for every receipt of that vendor, and take it back.
   gasto" closes such a receipt too, though the words do not fit it. The owner is not told when another person
   drops a receipt. There is no screen that lists the remembered vendors: "Deshacer" on GA-657 is the only door.
   New with this phase: a receipt told or asked before the deploy has no button, because each text is said once
-  (host step 3 has the waiting ones told again); a receipt told GA-616 and then dropped is still offered by the
-  daily search for that expense (GA-020), as it is today, since GA-616 never held it back; a "Sí, adjuntarla"
+  (host step 3 has them told again); a "Sí, adjuntarla"
   that fails on Drive while the receipt is being dropped still says GA-635 after GA-654.
 
 ## Texts (proposals, built as written; the owner may overrule any)
@@ -144,8 +145,9 @@ Files: `specs/erp/mvp4a/spec.md`, `src/invoicebot/modules/expenses/texts_es.py`,
 In the spec:
 
 - The section's opening lines: phase 6 adds R-G68.
-- R-G20's last sentence: the daily search leaves out a document GA-631 asked about for the expense, also after
-  its receipt was dropped (R-G68).
+- R-G20's last sentence: the daily search also leaves out, for an expense, the document of a receipt dropped
+  after GA-631 asked about that expense or GA-616 named it (R-G68). Section 3: `asked_expense` is the expense
+  GA-631 last asked about or GA-616 last named.
 - R-G57: the receipts left without a message gain "a receipt of a vendor an admin said has no expenses (R-G68)",
   and the list says that this is looked at after "already in Gastos".
 - R-G60: the first message's buttons are "Registrar" or "Sí, con propina", "No es ese pago" and "No es un gasto"
@@ -164,7 +166,8 @@ In the spec:
   the receipt becomes `dropped`, keeps who said it, loses its line and is never looked at again; nothing is
   written to the book or to Drive; a line it held is free (R-G58, R-G45); its PDF copy is removed; the same
   document under another invoice is `known` (R-G57); the daily search still leaves its document out for the
-  expense GA-631 asked about (R-G20) and finds it for any other; a category or name being asked ends (the
+  expense GA-631 asked about or GA-616 named (R-G20) and finds it for any other; a category or name being asked
+  ends (the
   dropper's about that receipt at once, any other at its next answer, with the home); the answer is GA-654, or
   GA-655 with "Ninguno es un gasto" (GA-656) for an admin; that tap stands for an admin while the receipt is
   `dropped` and the vendor is not remembered, keeps the RUC, drops that vendor's `waiting` and `asked` receipts
@@ -215,7 +218,8 @@ Cases (R-G68), in `test_expenses_schema.py`:
 - a row of `expenses_captured` with state `dropped` is accepted and one with state `gone` is refused.
 - `expenses_captured_dropped`: a second row of the same RUC is refused; `said_at` is set by the database, within
   a minute of `now()`; a row with no `issuer_name` or no `person` is refused.
-- after `clear_expenses` the table is empty.
+- the test that counts the module's tables empty inserts a row of `expenses_captured_dropped` before
+  `clear_expenses` and counts it among the twelve.
 
 Test: `uv run pytest -q tests/integration/test_expenses_schema.py tests/integration/test_schema.py`
 
@@ -233,9 +237,10 @@ Files: `src/invoicebot/modules/expenses/capture_store.py`, `tests/integration/te
   - `async def drop_open(conn, ruc: str, person: str) -> None`: one `UPDATE` that sets `state = 'dropped'`,
     `person` to that person, the four line columns to NULL and `tapped = false` on the rows of that RUC whose
     state is `waiting` or `asked`.
-- `_ASKED_DOCS`: the first branch reads `state IN ('waiting', 'dropped')` where it reads `state = 'waiting'`;
-  `told` and `asked_expense` are compared as before. `asked_docs`'s docstring and the constant's comment say that
-  a dropped receipt keeps its document out for the expense it was asked about (R-G68).
+- `_ASKED_DOCS`: beside the `waiting` branch, which is not changed, a branch for
+  `state = 'dropped' AND told IN (GA-631, GA-616) AND asked_expense = <the expense>` (GA-616's id as a constant
+  beside `EXPENSE_QUESTION`). `asked_docs`'s docstring and the constant's comment say that a dropped receipt
+  keeps its document out for the expense that held it (R-G68).
 - The module docstring and `Captured`'s name the `dropped` state and what `person` is on such a row (R-G68).
   `open_rows`, `held_lines`, `listed_lines` and `same_document` are not changed.
 
@@ -252,8 +257,13 @@ Cases (R-G68), in `test_expenses_capture_store.py` unless said:
   is True for a dropped row's document.
 - `save` then `get` of a row with state `dropped` returns it unchanged.
 - `asked_docs` for expense 7: it holds the document of a `dropped` row told GA-631 with `asked_expense` 7; it
-  does not hold that of a `dropped` row told GA-631 about expense 8, nor that of a `dropped` row told GA-615 or
-  GA-616; a `waiting` row told GA-631 about 7 and a row that refused 7 are held as before.
+  does not hold that of a `dropped` row told GA-631 about expense 8, nor that of a `dropped` row told GA-615;
+  it holds that of a `dropped` row told GA-616 with `asked_expense` 7, and not that of a `waiting` row told
+  GA-616 about 7 (the search files that one as today); a `waiting` row told GA-631 about 7 and a row that
+  refused 7 are held as before.
+- in `test_expenses_invoices.py`, also: a receipt told GA-616 about the waiting expense and then set `dropped`
+  is not filed on it (today's `("waiting", "GA-616")` case still files); the docstring that says only a waiting
+  receipt told GA-631 holds the document back is reworded.
 - in `test_expenses_invoices.py`, beside the test that a `known` or `done` row frees its document: a receipt
   asked GA-631 about the waiting expense and then set `dropped`: the daily search files nothing on that expense
   and sends no GA-020 about that document.
@@ -294,7 +304,9 @@ Files: `src/invoicebot/modules/expenses/capture_task.py`, `src/invoicebot/module
 `tests/integration/test_expenses_capture_task.py`, and the capture tests that assert a message's exact buttons
 (`tests/integration/test_expenses_capture_flow.py`, `test_expenses_capture_pick_flow.py`,
 `test_expenses_capture_other_flow.py`, `test_expenses_capture_channels.py`): each such assertion gains the
-button, none is removed or loosened.
+button; on GA-612 and GA-613 it takes the place of "Después". None is loosened. Also
+`src/invoicebot/modules/expenses/capture_open.py` and `tests/integration/test_expenses_capture_open.py`, for the
+expense GA-616 names.
 
 - `capture_task.drop_button(texts, row) -> Button`, beside `cash_buttons`:
   `screens.button("capdrop", texts[PIECES["capture_drop"]], str(row.invoice_id))`, with a docstring (R-G68).
@@ -304,13 +316,20 @@ button, none is removed or loosened.
   `later_button` stays on the category and the name, and its docstring says so; the `caplater` screen is not
   changed.
 - `screens_captured.book_row_first`: GA-627's buttons are `(*cash_buttons, drop_button)`.
-- `capture_open._back_to_waiting`'s GA-616 is not changed (the design note "One button").
+- GA-616 names its expense on the row (the design note "The daily search"): `capture_task._settle_awaited` saves
+  `asked_expense` with the awaited expense's id when it says GA-616, and `capture_open._back_to_waiting` takes
+  that id and saves it with its GA-616. Every reader of `asked_expense` also asks for GA-631, so nothing else
+  changes. `_back_to_waiting`'s GA-616 gets no button (the design note "One button").
+- The comment above `caplater` ("on any message of the question") and the one in
+  `test_expenses_capture_channels.py` about the first message's "Después" are reworded.
 - The screen itself is step 6's. The module docstrings of both files name the button.
 - A test that taps "Después" on a first message taps it from now on as the button of a message sent before
   (`caplater`, built with `later_button`): the case stays, with the same result.
 
 Cases (R-G68), in `test_expenses_capture_task.py` unless said:
 
+- a receipt told GA-616 by the task has `asked_expense` that expense's id; in `test_expenses_capture_open.py`,
+  one sent back to waiting with GA-616 after a tap has it too.
 - GA-612: "Registrar", "No es ese pago", "No es un gasto", in that order and no "Después"; the third's id ends
   with the receipt's id alone. GA-613 the same with "Sí, con propina".
 - in `test_expenses_capture_flow.py`: a first message's "Después" from before still answers GA-601 and leaves
@@ -326,6 +345,7 @@ Cases (R-G68), in `test_expenses_capture_task.py` unless said:
   and "No es un gasto".
 
 Test: `uv run pytest -q tests/integration/test_expenses_capture_task.py
+tests/integration/test_expenses_capture_open.py
 tests/integration/test_expenses_capture_flow.py tests/integration/test_expenses_capture_pick_flow.py
 tests/integration/test_expenses_capture_other_flow.py tests/integration/test_expenses_capture_channels.py`
 
@@ -464,10 +484,13 @@ still open.
 2. Check the journal for one run of the `capture` task with no warning, then open `/gastos`.
 3. The receipts told before this deploy have no "No es un gasto", and each text is said once. Count them:
    `SELECT state, told, count(*) FROM expenses_captured WHERE state IN ('waiting', 'asked') GROUP BY 1, 2`. With
-   the owner's GO, set `told = NULL` on the `waiting` rows told GA-615, GA-647, GA-623, GA-627, GA-616, GA-631,
-   GA-636 or GA-637: the next run tells each again, with the button. Leave the rows told GA-619 (their question
-   is closed) and GA-624, GA-625, GA-634 or GA-646 (their next text comes by itself). An `asked` row keeps its
-   old question: name those to the owner, who answers them or has them asked again.
+   the owner's GO, set `told = NULL` on the `waiting` and `asked` rows told GA-615, GA-647, GA-623, GA-627,
+   GA-616, GA-631, GA-636 or GA-637 (nothing reads `told` while a row is `asked`, and a row that loses its line
+   keeps it): the next run tells each waiting one again, with the button. Run it just after a `sync` run and away
+   from the daily task's hour, or with the bot stopped: until the next `capture` run a list's lines and a
+   document GA-631 asked about are not held back. Leave the rows told GA-619 (their question is closed) and
+   GA-624, GA-625, GA-634 or GA-646 (their next text comes by itself). An `asked` row keeps its old question:
+   name those to the owner.
 4. When the owner next gets a question about a receipt that is not an expense, expect "No es un gasto" on it,
    GA-655 after the tap, and no further message about that receipt. Until then the test suite's worked example
    stands in.
