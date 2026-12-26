@@ -22,7 +22,7 @@ Spec: `specs/erp/mvp4a/spec.md`, rules R-G57 to R-G66, decisions E-D838 to E-D85
 | 5     | `plan-erp-capture-gastos-5.md` | A receipt in dollars paid from a soles account, or the reverse                                                                                                                                                                             | A USD factura paid in soles is linked, and the invoice and payment amounts both show                                                                                                   |
 | 6     | `plan-erp-capture-gastos-6.md` | "No es un gasto de la empresa": a button that drops one receipt, remembered per vendor when the owner asks for it                                                                                                                          | A dropped receipt is never asked again                                                                                                                                                 |
 
-Phases 1 to 4 are built (2026-12-25); each plan's last section says what its finish review changed. Phase 2's
+Phases 1 to 4 are built (2026-12-25; phase 4 is PR #741); each plan's last section says what its finish review changed. Phase 2's
 "Done when" waits for its host steps and the owner's photo. Phase 3 is built on its plan's proposed texts and
 defaults, which the owner accepted on 2026-12-25 (below); its "Done when" waits for its host steps. Phase 3
 replaces the answer to question 8 below: a receipt paid in cash no longer needs `/gastos`, it has a button (R-G62).
