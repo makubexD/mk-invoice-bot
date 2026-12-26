@@ -1,4 +1,4 @@
-"""R-G57, R-G58, R-G61: the store of the receipts Gastos took from capture, and what Gastos already has."""
+"""R-G57, R-G58, R-G61, R-G68: the store of the receipts Gastos took from capture, and what Gastos has."""
 
 from collections.abc import AsyncIterator
 from dataclasses import replace
@@ -24,6 +24,8 @@ Pool = AsyncConnectionPool[AsyncConnection[Any]]
 Conn = AsyncConnection[Any]
 
 RUC = "20000000001"
+OTHER_RUC = "20000000002"
+NAME = "Restaurante Ejemplo SAC"
 DOC = "FF02-2830"
 LINE = ("BCP", 2026, 10, 4)
 RECEIPT = Captured(
@@ -31,7 +33,7 @@ RECEIPT = Captured(
     state="waiting",
     sender="sender-1",
     ruc=RUC,
-    issuer_name="Restaurante Ejemplo SAC",
+    issuer_name=NAME,
     kind="factura",
     doc=DOC,
     total=Decimal("112.80"),
@@ -250,7 +252,7 @@ async def test_same_document(conn: Conn) -> None:
 
     assert await capture_store.same_document(conn, RUC, "factura", DOC)
     assert not await capture_store.same_document(conn, RUC, "boleta", DOC)
-    assert not await capture_store.same_document(conn, "20000000002", "factura", DOC)
+    assert not await capture_store.same_document(conn, OTHER_RUC, "factura", DOC)
     assert not await capture_store.same_document(conn, RUC, "factura", "FF02-2831")
 
 
@@ -542,6 +544,93 @@ async def test_opened_by_another_counts_only_another_receipts_row(conn: Conn) ->
     assert alone is False
     assert await capture_store.opened_by_another(conn, expense, 1) is True
     assert await capture_store.opened_by_another(conn, other, 1) is False
+
+
+async def test_asked_docs_hold_a_dropped_receipt_for_the_expense_that_held_it(conn: Conn) -> None:
+    """R-G68, R-G63: a dropped receipt keeps its document out for the expense GA-631 or GA-616 was about."""
+    held = {
+        (await _save(conn, 1, "dropped", doc="F001-1", told="GA-631", asked_expense=7)).doc,
+        (await _save(conn, 2, "dropped", doc="F001-2", told="GA-616", asked_expense=7)).doc,
+        (await _save(conn, 3, "waiting", doc="F001-3", told="GA-631", asked_expense=7)).doc,
+        (await _save(conn, 4, "known", doc="F001-4", refused_expenses=(7,))).doc,
+    }
+    await _save(conn, 5, "dropped", doc="F001-5", told="GA-631", asked_expense=8)
+    await _save(conn, 6, "dropped", doc="F001-6", told="GA-615", asked_expense=7)
+    await _save(conn, 7, "waiting", doc="F001-7", told="GA-616", asked_expense=7)
+
+    assert await capture_store.asked_docs(conn, RUC, 7) == held
+
+
+async def test_vendor_dropped_only_after_drop_vendor(conn: Conn) -> None:
+    """R-G68: a RUC nobody spoke about is not dropped; after ``drop_vendor`` it is."""
+    before = await capture_store.vendor_dropped(conn, RUC)
+
+    await capture_store.drop_vendor(conn, RUC, NAME, "person-1")
+
+    assert before is False
+    assert await capture_store.vendor_dropped(conn, RUC) is True
+    assert await capture_store.vendor_dropped(conn, OTHER_RUC) is False
+
+
+async def test_drop_vendor_twice_keeps_the_first_row(conn: Conn) -> None:
+    """R-G68: a second word about a remembered vendor changes neither its name nor who said it."""
+    await capture_store.drop_vendor(conn, RUC, NAME, "person-1")
+
+    await capture_store.drop_vendor(conn, RUC, "Otro Nombre SAC", "person-2")
+
+    cur = await conn.execute("SELECT ruc, issuer_name, person FROM expenses_captured_dropped")
+    assert await cur.fetchall() == [(RUC, NAME, "person-1")]
+
+
+async def test_undrop_vendor_returns_the_saved_name_and_forgets_the_vendor(conn: Conn) -> None:
+    """R-G68: undoing returns the name the vendor was kept under; a RUC that was not there gives None."""
+    await capture_store.drop_vendor(conn, RUC, NAME, "person-1")
+
+    assert await capture_store.undrop_vendor(conn, OTHER_RUC) is None
+    assert await capture_store.undrop_vendor(conn, RUC) == NAME
+    assert await capture_store.vendor_dropped(conn, RUC) is False
+
+
+async def test_drop_open_drops_only_the_vendors_waiting_and_asked_rows(conn: Conn) -> None:
+    """R-G68: waiting and asked rows of the RUC end dropped, with no line or tap, under the person passed."""
+    await _save(conn, 1, "waiting", person="person-1", tapped=True)
+    await _save(conn, 2, "asked", doc="FF02-2", person="person-1", line=LINE, tapped=True)
+    untouched = [
+        await _save(conn, 3, "ready", doc="FF02-3", person="person-1", line=("BCP", 2026, 10, 5)),
+        await _save(conn, 4, "opened", doc="FF02-4", person="person-1", line=("BCP", 2026, 10, 6)),
+        await _save(conn, 5, "done", doc="FF02-5", person="person-1", line=("BCP", 2026, 10, 7)),
+        await _save(conn, 6, "known", doc="FF02-6", person="person-1"),
+        await _save(conn, 7, "waiting", ruc=OTHER_RUC, person="person-1", tapped=True),
+    ]
+
+    await capture_store.drop_open(conn, RUC, "admin-1")
+
+    assert [await capture_store.get(conn, invoice_id) for invoice_id in (1, 2)] == [
+        replace(RECEIPT, state="dropped", person="admin-1"),
+        replace(RECEIPT, invoice_id=2, state="dropped", doc="FF02-2", person="admin-1"),
+    ]
+    assert [await capture_store.get(conn, row.invoice_id) for row in untouched] == untouched
+
+
+async def test_dropped_rows_free_their_line_are_not_open_and_keep_their_document(conn: Conn) -> None:
+    """R-G68: after ``drop_open`` the asked row's line is free, neither row is open, the document is taken."""
+    await _save(conn, 1, "waiting")
+    await _save(conn, 2, "asked", doc="FF02-2", line=LINE)
+    held_before = await capture_store.held_lines(conn)
+
+    await capture_store.drop_open(conn, RUC, "admin-1")
+
+    assert held_before == frozenset({LINE})
+    assert await capture_store.held_lines(conn) == frozenset()
+    assert await capture_store.open_rows(conn) == []
+    assert await capture_store.same_document(conn, RUC, "factura", "FF02-2")
+
+
+async def test_save_then_get_returns_a_dropped_row(conn: Conn) -> None:
+    """R-G68: a dropped receipt reads back as saved, with who dropped it."""
+    dropped = await _save(conn, 1, "dropped", person="person-2", told="GA-631", asked_expense=7)
+
+    assert await capture_store.get(conn, 1) == dropped
 
 
 async def test_in_gastos_for_an_expense_with_the_number(conn: Conn) -> None:

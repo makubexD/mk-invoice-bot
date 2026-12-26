@@ -1,7 +1,9 @@
 """The receipts Gastos took from capture, and what Gastos already has of them (R-G57, R-G58, R-G61, R-G63).
 
 One row of ``expenses_captured`` per capture invoice id; the readers below it say whether a receipt's
-expense, book row or payment is already there. No function commits: the caller owns the transaction.
+expense, book row or payment is already there. A row a person said is no expense is ``dropped``, and
+``expenses_captured_dropped`` holds the vendors none of whose receipts is one (R-G68). No function
+commits: the caller owns the transaction.
 """
 
 from __future__ import annotations
@@ -26,6 +28,8 @@ Conn = AsyncConnection[Any]
 
 #: The text that asks whether a receipt is the invoice of an expense that waits for one (R-G63).
 EXPENSE_QUESTION: Final = "GA-631"
+#: The text that names the expense a receipt is to be attached to by hand (R-G63, R-G67).
+ATTACH_BY_HAND: Final = "GA-616"
 #: The text that names the book row that could already be a receipt's payment (R-G61, R-G62).
 IN_BOOK: Final = "GA-627"
 #: The texts that list several bank lines that could be a receipt's payment (R-G64, R-G65).
@@ -97,11 +101,21 @@ _AWAITING = """
     LIMIT 1
 """
 #: The documents of a vendor that one expense was asked about and still waits for, or was refused for.
+#: A dropped receipt keeps its document out for the expense that held it, the one it was asked about or
+#: told to be attached to (R-G68).
 _ASKED_DOCS = """
     SELECT doc FROM expenses_captured
     WHERE ruc = %(ruc)s
       AND ((state = 'waiting' AND told = %(question)s AND asked_expense = %(expense_id)s)
+        OR (state = 'dropped' AND told IN (%(question)s, %(by_hand)s) AND asked_expense = %(expense_id)s)
         OR %(expense_id)s = ANY (refused_expenses))
+"""
+#: Drops the receipts of a vendor that still wait for a payment or an answer: no line, no tap (R-G68).
+_DROP_OPEN = """
+    UPDATE expenses_captured
+    SET state = 'dropped', person = %(person)s,
+        account_code = NULL, year = NULL, month = NULL, nn = NULL, tapped = false
+    WHERE ruc = %(ruc)s AND state IN ('waiting', 'asked')
 """
 #: The standing book rows with the money out ``m.paid`` of each, in the receipt's currency when it is known.
 _ROWS_PAID = """
@@ -135,7 +149,8 @@ class Captured:
     ``asked_expense`` the expense GA-631 last asked about, read only while ``told`` is GA-631 (R-G63).
     ``offered`` holds the ``reconcile.line_key`` of the lines GA-636 or GA-637 showed, read only while
     ``told`` is one of them (R-G64). ``by_hand`` is a person's word that the line paid it although it
-    does not fit, or is of another currency's account (R-G65, R-G67).
+    does not fit, or is of another currency's account (R-G65, R-G67). On a ``dropped`` row, one a person
+    said is no expense, ``person`` is who said so (R-G68).
     """
 
     invoice_id: int
@@ -335,12 +350,47 @@ async def asked_docs(conn: Conn, ruc: str, expense_id: int) -> frozenset[str]:
     """Return the documents of ``ruc`` that are not to be offered for that expense again (R-G63).
 
     Those of a receipt that waits for the answer to ``EXPENSE_QUESTION`` about the expense, and those of
-    a receipt, in any state, that a person said is not that expense's invoice.
+    a receipt, in any state, that a person said is not that expense's invoice. A dropped receipt keeps
+    its document out for the expense that held it: the one ``EXPENSE_QUESTION`` asked about or
+    ``ATTACH_BY_HAND`` named (R-G68).
     """
     cur = await conn.execute(
-        _ASKED_DOCS, {"ruc": ruc, "question": EXPENSE_QUESTION, "expense_id": expense_id}
+        _ASKED_DOCS,
+        {"ruc": ruc, "question": EXPENSE_QUESTION, "by_hand": ATTACH_BY_HAND, "expense_id": expense_id},
     )
     return frozenset(row[0] for row in await cur.fetchall())
+
+
+async def vendor_dropped(conn: Conn, ruc: str) -> bool:
+    """Say whether a person said that no receipt of that vendor is an expense (R-G68)."""
+    cur = await conn.execute("SELECT 1 FROM expenses_captured_dropped WHERE ruc = %s", (ruc,))
+    return await cur.fetchone() is not None
+
+
+async def drop_vendor(conn: Conn, ruc: str, issuer_name: str, person: str) -> None:
+    """Remember that no receipt of that vendor is an expense; the first word about a RUC stays (R-G68)."""
+    await conn.execute(
+        "INSERT INTO expenses_captured_dropped (ruc, issuer_name, person) VALUES (%s, %s, %s) "
+        "ON CONFLICT (ruc) DO NOTHING",
+        (ruc, issuer_name, person),
+    )
+
+
+async def undrop_vendor(conn: Conn, ruc: str) -> str | None:
+    """Forget that vendor and return the name it was kept under, or None when it was not there (R-G68)."""
+    cur = await conn.execute(
+        "DELETE FROM expenses_captured_dropped WHERE ruc = %s RETURNING issuer_name", (ruc,)
+    )
+    row = await cur.fetchone()
+    return str(row[0]) if row else None
+
+
+async def drop_open(conn: Conn, ruc: str, person: str) -> None:
+    """Drop that vendor's receipts that are ``waiting`` or ``asked``, in the name of ``person`` (R-G68).
+
+    Each loses its bank line and its tap. Whether Gastos has a document by now is not asked.
+    """
+    await conn.execute(_DROP_OPEN, {"ruc": ruc, "person": person})
 
 
 async def in_gastos(
