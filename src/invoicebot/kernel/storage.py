@@ -154,6 +154,15 @@ class SheetValues(Protocol):
         """Write ``values`` raw from ``first_col``: a ``str`` stays text, a ``Decimal`` is a number."""
         ...
 
+    async def insert_row(self, spreadsheet_id: str, tab: str, row: int, values: Sequence[Cell]) -> None:
+        """Insert one row at ``row`` and write ``values`` raw from column A, in one request (R-G15).
+
+        The row that was at ``row`` and every row under it move one down. Both happen or neither, and the
+        new row takes the format of the row above it. A call whose answer was lost may have been applied:
+        the caller reads the row before it calls again.
+        """
+        ...
+
     async def replace_tab(self, spreadsheet_id: str, tab: str, rows: Sequence[Sequence[Cell]]) -> None:
         """Make ``rows``, from A1, all the tab holds: every other cell is left empty."""
         ...

@@ -202,6 +202,7 @@ class FakeSheet:
     def __init__(self) -> None:
         self.grid: dict[tuple[str, str], dict[int, list[Cell]]] = {}
         self.writes: list[tuple[str, str, int, str, tuple[Cell, ...]]] = []
+        self.inserts: list[tuple[str, str, int, tuple[Cell, ...]]] = []
         self.after_write: Callable[[], None] | None = None
         self.hidden: list[tuple[str, str, int]] = []
         self.named: dict[tuple[str, str], list[list[Cell]]] = {}
@@ -268,6 +269,17 @@ class FakeSheet:
         cells.extend([None] * (first + len(values) - len(cells)))
         cells[first : first + len(values)] = values
         self.writes.append((spreadsheet_id, tab, row, first_col, tuple(values)))
+        if self.after_write is not None:
+            self.after_write()
+
+    async def insert_row(self, spreadsheet_id: str, tab: str, row: int, values: Sequence[Cell]) -> None:
+        """Move ``row`` and every row under it one down, then put ``values`` in ``row`` from column A."""
+        self._failures.check("insert_row")
+        rows = self.grid.setdefault((spreadsheet_id, tab), {})
+        moved = {number + 1 if number >= row else number: cells for number, cells in rows.items()}
+        moved[row] = list(values)
+        self.grid[(spreadsheet_id, tab)] = moved
+        self.inserts.append((spreadsheet_id, tab, row, tuple(values)))
         if self.after_write is not None:
             self.after_write()
 

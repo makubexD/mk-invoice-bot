@@ -82,6 +82,78 @@ async def test_hide_row_sends_one_hidden_row_request() -> None:
     assert update["properties"] == {"hiddenByUser": True}
 
 
+_ONE_TAB = '{"sheets": [{"properties": {"title": "2026", "sheetId": 4}}]}'
+_INSERTED: list[Any] = ["BCP-S", "29/10/2026", "=1+1", None, Decimal("115.80")]
+
+
+async def test_insert_row_sends_the_insert_and_its_cells_in_one_request() -> None:
+    """R-G15: one batchUpdate inserts the row and writes it, so both happen or neither."""
+    sheet = _Sheet(_ONE_TAB)
+
+    await sheet.rows.insert_row("s", "2026", 9, _INSERTED)
+
+    ((method, body),) = sheet.changes
+    insert, update = body["requests"]
+    assert method == "POST"
+    assert insert == {
+        "insertDimension": {
+            "range": {"sheetId": 4, "dimension": "ROWS", "startIndex": 8, "endIndex": 9},
+            "inheritFromBefore": True,
+        }
+    }
+    cells = update["updateCells"]
+    assert cells["start"] == {"sheetId": 4, "rowIndex": 8, "columnIndex": 0}
+    assert cells["fields"] == "userEnteredValue"
+    assert cells["rows"] == [
+        {
+            "values": [
+                {"userEnteredValue": {"stringValue": "BCP-S"}},
+                {"userEnteredValue": {"stringValue": "29/10/2026"}},
+                {"userEnteredValue": {"stringValue": "=1+1"}},
+                {},
+                {"userEnteredValue": {"numberValue": 115.8}},
+            ]
+        }
+    ]
+
+
+async def test_insert_row_is_sent_once_when_the_service_is_unavailable() -> None:
+    """R-G15: a failed insert is never retried here; the caller reads the row before it calls again."""
+    posts = 0
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal posts
+        if request.method == "GET":
+            return httpx.Response(200, text=_ONE_TAB)
+        posts += 1
+        return httpx.Response(503, json={})
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    sheet = GoogleSheetRows(http, _Tokens(), account="synthetic-google")
+
+    with pytest.raises(StorageUnavailable):
+        await sheet.insert_row("s", "2026", 9, _INSERTED)
+    assert posts == 1
+
+
+async def test_insert_row_in_a_tab_the_spreadsheet_lacks_sends_nothing() -> None:
+    """R-G15: the tab is looked up by its exact title; without it nothing is inserted."""
+    sheet = _Sheet(_ONE_TAB)
+
+    with pytest.raises(StorageRefused):
+        await sheet.rows.insert_row("s", "2025", 9, _INSERTED)
+    assert sheet.changes == []
+
+
+async def test_insert_row_refuses_the_first_row_before_any_request() -> None:
+    """R-G15: the new row takes the format of the row above it, and row 1 has none."""
+    sheet = _Sheet(_ONE_TAB)
+
+    with pytest.raises(ValueError, match="under another row"):
+        await sheet.rows.insert_row("s", "2026", 1, _INSERTED)
+    assert (sheet.reads, sheet.changes) == ([], [])
+
+
 async def test_an_unavailable_service_raises_the_ports_error() -> None:
     """R-G9: a 503 is worth a retry."""
     sheet = _Sheet(status=503)

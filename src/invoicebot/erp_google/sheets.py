@@ -46,6 +46,8 @@ _MAX_REDIRECTS = 3
 _EXPORT_DEADLINE_S = 120
 #: A proforma is a page or two; anything near this is not one.
 MAX_PDF_BYTES = 10 * 1024 * 1024
+#: An inserted row takes the format of the row above it, so the first row of a tab is never one.
+_FIRST_INSERTABLE_ROW = 2
 
 
 def _whole_tab(tab: str) -> str:
@@ -84,6 +86,15 @@ def _sent(value: Cell) -> str | float:
     if value is None:
         return ""
     return float(value) if isinstance(value, Decimal) else value
+
+
+def _entered(value: Cell) -> dict[str, object]:
+    """Return a cell as ``updateCells`` takes it: text stays text, never a formula; None is an empty cell."""
+    if value is None:
+        return {}
+    if isinstance(value, Decimal):
+        return {"userEnteredValue": {"numberValue": float(value)}}
+    return {"userEnteredValue": {"stringValue": value}}
 
 
 def _row_count(found: Mapping[str, object], sheet_id: int) -> int:
@@ -202,6 +213,37 @@ class GoogleSheetRows:
         """Write ``values`` raw from ``first_col``."""
         async with storage_errors():
             await self._update(spreadsheet_id, tab, f"{first_col}{row}", [values])
+
+    async def insert_row(self, spreadsheet_id: str, tab: str, row: int, values: Sequence[Cell]) -> None:
+        """Insert a row at ``row`` and write ``values`` from column A, in one request sent once (R-G15).
+
+        Raises:
+            ValueError: ``row`` is the tab's first row, which has no row above to take the format from.
+        """
+        if row < _FIRST_INSERTABLE_ROW:
+            raise ValueError("a row is inserted under another row")
+        async with storage_errors():
+            found = await self._send(
+                "GET", f"{SHEETS_URL}/{spreadsheet_id}", params={"fields": "sheets.properties"}
+            )
+            sheet_id = sheet_id_of(json_object(found), tab)
+            place = {"sheetId": sheet_id, "dimension": "ROWS", "startIndex": row - 1, "endIndex": row}
+            cells = {
+                "start": {"sheetId": sheet_id, "rowIndex": row - 1, "columnIndex": 0},
+                "rows": [{"values": [_entered(value) for value in values]}],
+                "fields": "userEnteredValue",
+            }
+            # One batchUpdate applies all its requests or none, so no blank row is ever left behind.
+            await self._send(
+                "POST",
+                f"{SHEETS_URL}/{spreadsheet_id}:batchUpdate",
+                body={
+                    "requests": [
+                        {"insertDimension": {"range": place, "inheritFromBefore": True}},
+                        {"updateCells": cells},
+                    ]
+                },
+            )
 
     async def replace_tab(self, spreadsheet_id: str, tab: str, rows: Sequence[Sequence[Cell]]) -> None:
         """Write ``rows`` from A1 and blank whatever the tab held beyond them, in one write."""
