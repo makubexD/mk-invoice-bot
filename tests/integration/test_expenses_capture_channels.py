@@ -328,7 +328,7 @@ async def test_an_unknown_vendor_is_asked_the_category_and_the_name(
     name = await world.chat.press(_first_category(category))
     opened = await world.chat.press(_button(name, "Usar ese nombre"))
 
-    assert _rules(category) == ["GA-007"]
+    assert _rules(category) == ["GA-661"]
     assert _titles(category)[-1] == "Después"
     assert _rules(name) == ["GA-614"]
     assert name[-1].text.endswith(
@@ -383,7 +383,7 @@ async def test_a_known_vendor_with_a_usual_category_opens_on_one_tap(
 async def test_a_known_vendor_without_a_category_is_asked_only_that(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
-    """R-G60: GA-007, then the expense; the name is not asked."""
+    """R-G60: GA-661, then the expense; the name is not asked."""
     world = _world(db_pool, tmp_path, channel)
     await world.statement()
     await world.vendor(usual_category=False)
@@ -392,7 +392,7 @@ async def test_a_known_vendor_without_a_category_is_asked_only_that(
     category = await world.chat.press(_cap(invoice_id))
     opened = await world.chat.press(_first_category(category))
 
-    assert _rules(category) == ["GA-007"]
+    assert _rules(category) == ["GA-661"]
     assert set(_rules(opened)) == OPENED
     assert await world.count("expenses_expenses") == 1
     assert (await world.row(invoice_id)).state == "done"
@@ -410,7 +410,7 @@ async def test_text_at_the_category_question_asks_it_again(
 
     again = await world.chat.send("combustible")
 
-    assert _rules(again) == ["GA-007"]
+    assert _rules(again) == ["GA-661"]
     assert (await world.row(invoice_id)).state == "asked"
 
 
@@ -637,7 +637,7 @@ async def test_later_inside_the_question_ends_the_draft(
     assert await world.vendor_names() == []
     assert await world.count("expenses_expenses") == 0
     assert (await world.row(invoice_id)).state == "asked"
-    assert _rules(await world.chat.press(_cap(invoice_id))) == ["GA-007"]
+    assert _rules(await world.chat.press(_cap(invoice_id))) == ["GA-661"]
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -702,7 +702,7 @@ async def test_the_cash_buttons_of_a_receipt_with_no_payment_fit_the_channel(
     ]
     assert _sent_as(channel, told) == (_many(channel), 4)
     _check_limits(channel, told)
-    assert _rules(category) == ["GA-007"]
+    assert _rules(category) == ["GA-661"]
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -794,7 +794,7 @@ async def test_a_list_of_eight_equal_payments_fits_the_channel(
     assert told.buttons[7].id == f"gas_capline_{invoice_id}_BA-PEN:2026-10:8"
     assert _sent_as(channel, told) == (_many(channel), 10)
     _check_limits(channel, told)
-    assert _rules(category) == ["GA-007"]
+    assert _rules(category) == ["GA-661"]
 
 
 @pytest.mark.parametrize("channel", CHANNELS)

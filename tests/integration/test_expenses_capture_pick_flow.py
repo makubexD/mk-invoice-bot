@@ -213,7 +213,7 @@ async def test_a_tap_on_a_row_asks_a_new_vendors_category_and_name(db_pool: Pool
     name = await company.chat.press(_first_category(category))
     opened = await company.chat.press(_button(name, "Usar ese nombre"))
 
-    assert (_rules(category), _rules(name)) == (["GA-007"], ["GA-614"])
+    assert (_rules(category), _rules(name)) == (["GA-661"], ["GA-614"])
     assert set(_rules(opened)) == {"GA-617"}
     assert await company.rows("SELECT short_name FROM catalog_parties WHERE ruc = %s", RUC) == [(VENDOR,)]
     [expense] = await company.expenses()
@@ -254,7 +254,7 @@ async def test_a_row_under_the_no_payment_text_opens_a_line_that_now_fits(
 
     category = await company.chat.press(f"gas_capline_{invoice_id}_{FIRST}")
 
-    assert (_rules(told), _rules(category)) == (["GA-615"], ["GA-007"])
+    assert (_rules(told), _rules(category)) == (["GA-615"], ["GA-661"])
     assert (await company.captured(invoice_id)).state == "waiting"
 
 
@@ -367,7 +367,7 @@ async def test_the_sender_who_holds_gastos_answers_the_list(db_pool: Pool, tmp_p
 
     replies = await company.chat.press(_row(told, 2))
 
-    assert _rules(replies) == ["GA-007"]
+    assert _rules(replies) == ["GA-661"]
 
 
 @pytest.mark.parametrize(
@@ -750,7 +750,7 @@ async def test_the_sender_who_is_not_an_admin_still_says_it_was_cash(db_pool: Po
     category = await company.chat.press(_button(told, SOLES))
 
     assert (_rules(told), _titles(told)) == (["GA-647"], [SOLES, DOLLARS, DROP])
-    assert _rules(category) == ["GA-007"]
+    assert _rules(category) == ["GA-661"]
 
 
 @pytest.mark.parametrize(
@@ -801,7 +801,7 @@ async def test_a_line_linked_while_the_category_is_asked_is_lost(db_pool: Pool, 
 
     lost = await company.chat.press(_first_category(category))
 
-    assert (_rules(category), _rules(lost)) == (["GA-007"], ["GA-625"])
+    assert (_rules(category), _rules(lost)) == (["GA-661"], ["GA-625"])
     row = await company.captured(invoice_id)
     assert (row.state, row.line, row.told) == ("waiting", None, "GA-625")
     assert await company.expenses() == []
@@ -820,7 +820,7 @@ async def test_a_list_said_since_ends_a_payment_picked_by_hand(db_pool: Pool, tm
 
     ended = await company.chat.press(_first_category(category))
 
-    assert (_rules(category), _rules(listed), _rules(ended)) == (["GA-007"], ["GA-636"], HOME)
+    assert (_rules(category), _rules(listed), _rules(ended)) == (["GA-661"], ["GA-636"], HOME)
     row = await company.captured(invoice_id)
     assert (row.state, row.line, row.told) == ("waiting", None, "GA-636")
     assert await company.expenses() == []
@@ -857,7 +857,7 @@ async def test_a_book_row_named_since_ends_a_row_of_the_exact_total(db_pool: Poo
 
     ended = await company.chat.press(_first_category(category))
 
-    assert (_rules(category), _rules(in_book), _rules(ended)) == (["GA-007"], ["GA-627"], HOME)
+    assert (_rules(category), _rules(in_book), _rules(ended)) == (["GA-661"], ["GA-627"], HOME)
     assert await company.expenses() == []
 
 
@@ -874,7 +874,7 @@ async def test_a_list_said_since_ends_a_row_of_the_exact_total(db_pool: Pool, tm
 
     ended = await company.chat.press(_first_category(category))
 
-    assert (_rules(category), _rules(listed), _rules(ended)) == (["GA-007"], ["GA-636"], HOME)
+    assert (_rules(category), _rules(listed), _rules(ended)) == (["GA-661"], ["GA-636"], HOME)
     row = await company.captured(invoice_id)
     assert (row.state, row.line, row.told) == ("waiting", None, "GA-636")
     assert await company.expenses() == []

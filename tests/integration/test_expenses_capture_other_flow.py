@@ -391,7 +391,7 @@ async def test_the_admin_right_lost_while_the_category_is_asked_ends_the_pick(
 
     ended = await company.chat.press(_first_category(category))
 
-    assert (_rules(category), _rules(ended)) == (["GA-007"], HOME)
+    assert (_rules(category), _rules(ended)) == (["GA-661"], HOME)
     row = await company.captured(invoice_id)
     assert (row.state, row.line) == ("waiting", None)
     assert await company.expenses() == []
@@ -523,7 +523,7 @@ async def test_registrar_asks_a_new_vendors_category_and_name(db_pool: Pool, tmp
     name = await company.chat.press(_first_category(category))
     opened = await company.chat.press(_button(name, "Usar ese nombre"))
 
-    assert (_rules(category), _rules(name)) == (["GA-007"], ["GA-614"])
+    assert (_rules(category), _rules(name)) == (["GA-661"], ["GA-614"])
     assert (waiting.state, waiting.line) == ("waiting", None)
     assert set(_rules(opened)) == {"GA-652"}
     [expense] = await company.expenses()
@@ -620,7 +620,7 @@ async def test_a_line_linked_while_the_category_is_asked_is_lost(db_pool: Pool, 
 
     lost = await company.chat.press(_first_category(category))
 
-    assert (_rules(category), _rules(lost)) == (["GA-007"], ["GA-625"])
+    assert (_rules(category), _rules(lost)) == (["GA-661"], ["GA-625"])
     row = await company.captured(invoice_id)
     assert (row.state, row.line, row.told) == ("waiting", None, "GA-625")
     assert await company.expenses() == []
@@ -641,7 +641,7 @@ async def test_a_list_said_since_ends_a_payment_picked_in_the_other_currency(
 
     ended = await company.chat.press(_first_category(category))
 
-    assert (_rules(category), _rules(listed), _rules(ended)) == (["GA-007"], ["GA-636"], HOME)
+    assert (_rules(category), _rules(listed), _rules(ended)) == (["GA-661"], ["GA-636"], HOME)
     row = await company.captured(invoice_id)
     assert (row.state, row.line, row.told) == ("waiting", None, "GA-636")
     assert await company.expenses() == []

@@ -9,7 +9,9 @@ Each of those texts ends with "No es un gasto", which carries the receipt alone 
 
 The category and name questions keep one of three drafts: the asked line's, the cash one, or a line the
 person picked, from a list or under GA-615 (``"pick"``, with ``"chosen"``, ``"hand"`` for a line that
-does not fit, and ``"other"`` for a line of another currency's account; R-G64, R-G65, R-G67).
+does not fit, and ``"other"`` for a line of another currency's account; R-G64, R-G65, R-G67). Every
+draft also holds the receipt's kind, number and issuer, so the category question names the receipt
+(GA-661).
 """
 
 from __future__ import annotations
@@ -325,6 +327,8 @@ async def go_on(ctx: ModuleContext, seams: Seams, draft: Draft, row: Captured) -
     A party that already holds the RUC is the vendor, whatever its kind: the catalog would answer
     with it if it were added again.
     """
+    # Both questions name the receipt they are about.
+    draft = {**draft, "kind": row.kind, "doc": row.doc, "issuer": row.issuer_name or row.ruc}
     vendor = await catalog.vendor_by_ruc(ctx.conn, ctx.areas, row.ruc)
     category_id = draft.get("category_id")
     if category_id is None and vendor is not None:
@@ -332,9 +336,8 @@ async def go_on(ctx: ModuleContext, seams: Seams, draft: Draft, row: Captured) -
     if category_id is None:
         await _ask_category(ctx, seams, draft)
     elif vendor is None:
-        issuer = row.issuer_name or row.ruc
         proposed = capture_pick.proposed_name(row.issuer_name)
-        await _ask_name(ctx, seams, {**draft, "category_id": category_id, "issuer": issuer, "name": proposed})
+        await _ask_name(ctx, seams, {**draft, "category_id": category_id, "name": proposed})
     else:
         await _finish(ctx, seams, row, category_id, draft)
 
@@ -350,9 +353,21 @@ async def _usual_category(ctx: ModuleContext, party_id: int) -> int | None:
 
 
 async def _ask_category(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
-    """GA-007 with the first page of categories and "Después" as its last row."""
+    """Ask the category with its first page; "Después" is the last row."""
     await ask_at(ctx, _CATEGORY_STEP, draft)
-    await ctx.reply("GA-007", buttons=await _category_rows(ctx, 0, draft))
+    await _send_categories(ctx, draft, 0)
+
+
+async def _send_categories(ctx: ModuleContext, draft: Draft, start: int) -> None:
+    """Send the category question with the page of categories at ``start``: GA-661 names the receipt (R-G60).
+
+    A question opened before GA-661 existed has a draft without the receipt, and is asked GA-007.
+    """
+    buttons = await _category_rows(ctx, start, draft)
+    if draft.get("doc") is None:
+        await ctx.reply("GA-007", buttons=buttons)
+        return
+    await ctx.reply("GA-661", buttons=buttons, kind=draft["kind"], doc=draft["doc"], issuer=draft["issuer"])
 
 
 async def _category_rows(ctx: ModuleContext, start: int, draft: Draft) -> tuple[Button, ...]:
@@ -387,7 +402,7 @@ async def _category_list(ctx: ModuleContext, seams: Seams, msg: InboundMessage, 
     if value is None or not value.isdecimal():
         await stale(ctx, seams, msg)
         return
-    await ctx.reply("GA-007", buttons=await _category_rows(ctx, int(value), draft_of(ctx)))
+    await _send_categories(ctx, draft_of(ctx), int(value))
 
 
 @screen("capcat")
