@@ -19,9 +19,11 @@ as it is with the reason, and undoes the proof so the same receipt is sent once 
   October, November, October again. So the disorder is the bot's, and the owner's request is the book's own habit.
 - **A row's number is its last known place, by design.** `expenses_book_rows.sheet_row` is checked against the
   sheet before every write. A rewrite (R-G16) writes only where the row still holds the stored values, else where
-  exactly one row holds them. The owner sync (R-G17), which runs after every bot write and once a day, matches a bot
-  row at its place and else by its values, and an owner row by the digest of its cells, in sheet order. A row the
-  owner moves or inserts is followed today. An insert by the bot is the same event.
+  exactly one row holds them. The owner sync (R-G17) runs once a day and after an expense's own writes; the rows of a
+  statement (ITF, fees) and of an unknown line are written with no sync after. It matches a bot row at its place and
+  else by its values, and an owner row by the digest of its cells, in sheet order. A row the owner moves or inserts
+  is followed today, except that of two equal rows only one gets its place stored. So the bot renumbers after its
+  own insert and does not lean on the sync.
 - **What an insert shifts.** Every row under it, on the sheet and in `expenses_book_rows`. Nothing else keeps a row
   number that is written through: the mail filing's undo log (`mailbox_filing_log`, empty on live) compares the row
   with what it logged before it writes and skips a row that moved; a "Fila N" button (GA-022) is checked against
@@ -35,9 +37,14 @@ as it is with the reason, and undoes the proof so the same receipt is sent once 
 
 ## Design notes
 
-- **Where a row goes.** Right after the last row of the tab whose date (column B) is on or before its own. When
-  that is the last row with anything in A to K, the row is written after it, as today, with no insert. A row of the
-  same date goes under the rows of that date, so a day keeps the order things arrived in.
+- **Where a row goes.** Find the last row of the tab whose date (column B) is on or before its own, then the first
+  dated row under that one: the new row is inserted right above it. Rows with no date between the two (a note, a
+  blank line, a date the bot cannot read) stay with the row above them. A row of the same date goes under the rows
+  of that date, so a day keeps the order things arrived in. When no dated row comes under it, the new row is the
+  latest and is written after the last row with anything in A to K, as today, with no insert. So a row with only a
+  note in column K at the end of the book is never pushed down (plan review, 2026-12-26).
+- **What counts as a date.** A cell of column B that is text and that `names.parse_date_text` reads (`d/m/yyyy`).
+  An empty cell, a number or any other text is no date.
 - **Disorder pushes a row down, never up.** The other rule, "before the first row dated after it", puts a row among
   old months when one old row carries a wrong late date. With the rule chosen, a wrong date in the sheet can only
   send a new row lower, toward where it goes today.
@@ -46,18 +53,26 @@ as it is with the reason, and undoes the proof so the same receipt is sent once 
 - **One request, both or neither.** The new port method `insert_row` inserts the row and writes its cells in one
   `batchUpdate`. A blank row can never be left in the book. The new row takes the format of the row above it.
 - **The write keeps its three marks.** The chosen row is stored with `book_row_append_started` before the request,
-  `book_row_append_landed` after it, and the row is read back before it is `present`, as R-G15 has it. An insert
-  whose answer was lost is found by the next run at its place and marked present, with no second insert. An insert
-  that never happened leaves another row at that place, so the place is cleared and chosen again.
+  `book_row_append_landed` after it, and the row is read back before it is `present`, as R-G15 has it. The started
+  mark says when the row is an insert. An insert that never happened leaves another row at that place, so the place
+  is cleared and chosen again.
+- **An insert whose answer was lost is renumbered when it is found** (plan review, 2026-12-26). The next run finds
+  the row at its place with a started mark that says insert and no landed mark. It then stores the landed mark and
+  renumbers the rows under it, in one transaction, before it marks the row present; a landed mark is there from then
+  on, so it cannot happen twice. Without this, two inserts with lost answers, the second above the first, would
+  leave the first with a stale number, and the next run would clear it and insert it again. The owner sync waits
+  while a pending row has a place (`_append_unresolved`), so it has not moved those numbers in between.
 - **The rows under it are renumbered with the landed mark.** In the transaction that stores
   `book_row_append_landed`, every stored row of that tab at or under the place, except `gone` ones, gets its number
   plus one. Without it two equal bot rows under the insert (two fees of one day) would keep a stale number: the sync
   counts one of them without storing its place.
 - **Known limit, as today.** A request applied by Google whose answer was lost, after which the owner moves that
-  row before the next run, is written again. That is the `shortcut:` already on `_mark_landed`; an insert adds no
-  new case. After a lost answer the rows under the insert keep their old numbers until the sync, which follows them.
+  row before the next run, is written again. That is the `shortcut:` already on `_mark_landed`, and it holds for an
+  insert as for a write.
 - **Every bot row goes by date**: expenses, fees, ITF, movements and money in. They all pass through
   `book.append_pending`. The mail filing (R-9.16) writes its rows with its own code, by hand, and is not changed.
+  Its undo compares a row with what it logged before it writes, so after an insert above that row it skips it as
+  edited; the log is empty on live.
 - **A folder label belongs to a category, and most have none.** The owner's folders name what was bought in the
   vendor's own short name (`<vendor> - PALLETS`); only a meal needs a word, since a restaurant's name says nothing.
   So a category may have a folder label, and the folder is `<NN>_<label>_<short name>` only then. The label is the
@@ -80,6 +95,8 @@ as it is with the reason, and undoes the proof so the same receipt is sent once 
   said a limit is fine (2026-12-26). The text still says "Fila N del libro".
 - **A screen to edit a category's folder label.** One label exists. The operator sets it in the config.
 - **Moving the rows the bot wrote before.** Not code: host step 5 puts them in date order once, with the owner's GO.
+- **Moving a row whose date is corrected later.** `correct_income` rewrites the date in place (R-G16). The row stays
+  where it is.
 
 ## Questions for the owner (the plan builds the defaults)
 
@@ -90,8 +107,8 @@ built; the last step records them in the roadmap, and the final message lists th
    category as "Comida". Default: yes. Say which other categories want a word.
 2. **Folders that exist keep their names.** Default: yes.
 3. **Every row the bot writes goes by date**, not only an expense's. Default: yes.
-4. **The place**: under the last row dated on or before the new one; a row dated before the whole book goes to the
-   end. Default: yes.
+4. **The place**: above the first dated row that comes after the last row dated on or before the new one; a row
+   dated before the whole book, or after all of it, goes to the end. Default: yes.
 5. **The 15 rows the bot wrote out of order** (838 to 852) are put in date order once, by hand (host step 5).
    Default: yes, and it still waits for a GO, as every host step does.
 6. **To tell:** "Abrir libro" still opens the book and not the row.
@@ -105,20 +122,23 @@ Files: `specs/erp/mvp4a/spec.md`.
   label (`expenses.folder_labels`, R-G27). The name is fixed when the expense opens: a later change of category,
   label or short name renames nothing.
 - R-G15, in place of "appended after the last non-empty row of columns A to K of the book tab": one row per
-  payment, placed where its date belongs: right after the last row of the tab whose date in column B is on or
-  before its own. When that row is the last one with anything in A to K, when no row is dated on or before it, or
-  when it has no date, it is written after the last non-empty row. In place of "The bot never inserts a row,
+  payment, placed where its date belongs: right above the first dated row that comes under the last row of the tab
+  whose date in column B is on or before its own, so rows with no date stay with the row above them. When no dated
+  row comes under it, when no row is dated on or before it, or when it has no date, it is written after the last
+  non-empty row. In place of "The bot never inserts a row,
   deletes a row": the bot inserts only that one row, in one request with its values, so both happen or neither; it
   never deletes a row. "It re-reads the tail before writing" becomes "It re-reads the tab before writing". After an
   insert the stored number of every row of that tab at or under it, except rows gone, goes up by one, with the mark
-  that the write landed. The concept sentence gains: the folder's name, so a label is part of it.
+  that the write landed; an insert found later with no such mark gets both then. The concept sentence gains: the
+  folder's name, so a label is part of it.
 - R-G27: the key `folder_labels`, category id to label, none by default; a label is at most 20 characters, with no
   parenthesis, slash or line break.
 - New decision E-D862, dated 2026-12-26, in a sentence or two each: the five findings of "The inspection" with their
-  numbers, and the design notes "Where a row goes", "Disorder pushes a row down, never up", "One request, both or
-  neither", "The rows under it are renumbered with the landed mark", "Known limit, as today", "A folder label
+  numbers, and the design notes "Where a row goes", "What counts as a date", "Disorder pushes a row down, never up",
+  "One request, both or neither", "The rows under it are renumbered with the landed mark", "An insert whose answer
+  was lost is renumbered when it is found", "Known limit, as today", "A folder label
   belongs to a category, and most have none" and "Why not the category's name in every folder". It ends with what
-  is left out: the link to the row, and why.
+  is left out: the link to the row, and a row whose date is corrected later, each with why.
 
 Test: `npx prettier --check specs/erp/mvp4a/spec.md`
 
@@ -230,25 +250,39 @@ Files: `src/invoicebot/modules/expenses/book.py`, `tests/integration/test_expens
 - A new `_place(sheets, book, row) -> tuple[int, bool]`: the sheet row a pending row goes to, and whether a row is
   inserted there. It makes the one read `next_free_row` makes (A to K from `book.first_row`). The free row is
   computed by a helper both share, so the rule "one past the last row with anything in A to K" stays in one place.
-  The place is one past the last row whose column B, read with `names.parse_date_text`, is on or before
-  `row.row_date`. `(free row, False)` when `row.row_date` is None, when no row is dated on or before it, or when
-  the place is the free row; otherwise `(place, True)`.
+  A row's date is its column B when that cell is a `str` that `names.parse_date_text` reads; any other cell is no
+  date (`parse_date_text` takes a `str` only). Let `last` be the last row dated on or before `row.row_date`, and
+  `later` the first dated row under `last`. `(free row, False)` when `row.row_date` is None, when there is no
+  `last` or when there is no `later`; otherwise `(later's sheet row, True)`.
+- `_choose_row` gains `inserted: bool`; the started mark's detail carries `"inserted": true` when it is, and no such
+  key otherwise.
 - `_append_one`: `_place` in place of `next_free_row`; `sheets.insert_row(book.spreadsheet_id, book.tab, target,
-row_values(chosen_row))` when a row is inserted, else `sheets.write` as today; then `_mark_landed`.
+row_values(chosen_row))` when a row is inserted, else `sheets.write` as today; then `_mark_landed`. If lint's
+  complexity cap is reached, the write-or-insert pair moves to a helper; nothing is silenced.
+- `settle_earlier_attempt`, only in its first branch (the row is found at its place): when the row's latest started
+  mark says `inserted` and the row has no landed mark, `_mark_landed(..., inserted=True)` runs before
+  `_mark_present`. One new query function reads both facts from `k_audit`. Its other two branches do not change.
 - `_mark_landed` gains `inserted: bool`. With it, in the same transaction as the audit row:
   `UPDATE expenses_book_rows SET sheet_row = sheet_row + 1 WHERE id <> %s AND state <> 'gone' AND sheet_row >= %s
 AND spreadsheet_id = %s AND lower(tab) = lower(%s)`, and the audit detail carries `"inserted": true`. The
   `shortcut:` comment above it gains one sentence: after an insert whose answer was lost, the rows under it keep
   their old numbers until the owner sync follows them.
 - The module docstring and `append_pending`'s say "written once, where its date belongs" and cite R-G15 and E-D862.
-  `settle_earlier_attempt`, the held path and `old_book_archived` do not change.
+  The held path and `old_book_archived` do not change. `AppendResult`'s docstring says a number in `written` is
+  the row's place when it was written, and a later insert of the same run may have moved it.
+- The `sheet` fixture of the test file checks `fake.inserts` as it checks `fake.writes`: row 7 or lower down, at
+  most the bot's columns.
 
 Cases (R-G15, E-D862), in `test_expenses_book_append.py`. "The book" below is a tab seeded with rows in date order
 and the same rows stored as present owner rows.
 
 - a row dated between two of the book's rows is inserted right after the last row on or before its date: the rows
-  under it are one lower on the sheet, `sheet.inserts` holds that one call, `sheet.writes` holds none, and the row
-  is `present` with that sheet row.
+  under it are one lower on the sheet, `sheet.inserts` holds that one call, `sheet.writes` holds none, the row is
+  `present` with that sheet row, and its started mark has `inserted` true.
+- rows with no date between the last row on or before the date and the next dated row (a blank row, a row with
+  only a note in K, a row whose B is a `Decimal`) stay above the inserted row.
+- a row dated after every dated row, in a book that ends with a row holding only a note in K: written at the free
+  row, under the note; `sheet.inserts` is empty.
 - a row of the same date as two book rows goes under the second.
 - a row dated after every row is written at the free row with `write`; `sheet.inserts` is empty.
 - a row dated before every row of the book is written at the free row; `sheet.inserts` is empty.
@@ -260,7 +294,16 @@ and the same rows stored as present owner rows.
 - `insert_row` fails once with `StorageUnavailable`: the run ends as a failed `write` ends it today; the next run
   inserts once; the sheet holds the row once.
 - the insert lands and the run dies before its mark (the fake's `after_write` raises once): the next run finds the
-  row at its place, marks it present and inserts nothing more.
+  row at its place, marks it present and inserts nothing more; the stored rows under it, two equal bot rows among
+  them, each have their number plus one, and the landed mark has `inserted` true.
+- two inserts whose marks were both lost, the second (a lower id, made pending later) above the first: after the
+  next run both are `present`, each is on the sheet once, and every stored number is its place.
+- the insert lands with its mark and the read-back fails with `StorageUnavailable`: the next run marks the row
+  present and the rows under it are not renumbered a second time.
+- an append (no insert) whose mark was lost is found at its place and marked present; no row is renumbered.
+- `insert_row` is refused (`StorageRefused`): the run ends as a refused `write` ends it today, and nothing is
+  renumbered.
+- two pending rows in one run, the second inserted above the first: the first's stored number goes up by one.
 - the inserted row is changed on the sheet before the read-back: the run stops, and the next run holds the row and
   inserts nothing more (`AppendResult.held`).
 - two pending rows of different dates in one run each land by their own date, the second read after the first.
@@ -271,8 +314,10 @@ and the same rows stored as present owner rows.
   move to on or before the pending row's, nothing else in it changes, and the commit message names each one.
 
 Test: `uv run pytest -q tests/integration/test_expenses_book_append.py`, then once every test file that seeds a
-book tab: `uv run pytest -q $(grep -l "sheet.seed\|FakeSheet" tests/integration/test_expenses_*.py)`. A test there
-that fails because its seeded rows are dated after its pending row is fixed the same way and named in the commit.
+sheet (27 today): `uv run pytest -q $(grep -rlE "\.seed\(" tests/integration)`. A test there that fails because its
+seeded rows are dated after its pending row is fixed the same way and named in the commit. A test that seeds
+nothing can still insert, when it writes a second row dated before its first: CI's full run is the check for
+those, and a failure there is fixed the same way.
 
 ## Step 7: the platform map, the manual and the roadmap `[inline: doc wording]`
 
@@ -297,12 +342,17 @@ The session operator runs these, each with the owner's GO. Every removal is name
 3. Rehearse the insert away from the book. Copy the book's tab into a scratch spreadsheet, and from the live app
    container call the app's own `GoogleSheetRows.insert_row` on the copy, in the middle of it. Check on the copy:
    one row more, the rows under it one lower with their values, the new row with the format of the row above, the
-   totals of rows 2 to 5 changed only by the new amount. Nothing goes on until this passes. The copy is trashed.
+   totals of rows 2 to 5 changed only by the new amount, and a new row under a hidden row is not hidden. Before it,
+   two reads of the live book: the configured tab name is the tab's title letter for letter (the insert looks the
+   tab up by its exact title, the writes do not), and the rows the owner sync reports as `unreadable`, with how
+   many rows of the book have no date the bot reads in column B. Nothing goes on until this passes. The copy is
+   trashed.
 4. The label: read the food category's id on live, add `folder_labels: {<id>: "Comida"}` to `modules.expenses` of
    the live `erp.yaml`, reload, and check the journal.
 5. The 15 rows the bot wrote out of order (838 to 852): save their cells A to K beside the dump, write them back in
    date order (dates as text, amounts as numbers), run the owner sync and check that every stored row's number is
-   its place and nothing is `gone`.
+   its place and nothing is `gone`. The sync stores the place of only one of two equal rows (two fees of one day):
+   those numbers are set by hand.
 6. Undo the run of capture #111, as #110 was undone, each removal listed first: expense G-2026-10-08 with its
    payment, tip, document and book row; the link on its bank line; the vendor in the catalog (so the name is asked
    again); the `expenses_captured` row and capture invoice #111 together (`invoice forget 111 --purge --yes`); the
