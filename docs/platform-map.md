@@ -102,7 +102,8 @@ an edit, the admins are told to check it (BR-D31).
 `<data_dir>/learning/<invoice id>/`, and the extract step adds a record of the reading. Delivery and housekeeping
 leave them; `invoice forget --purge` and a data reset remove them. They never leave the host. The same two
 commands remove Gastos's copy of a captured receipt's PDF (`<data_dir>/expenses/captured/<invoice id>.pdf`, R-G61);
-the rows of `expenses_captured` are left.
+the rows of `expenses_captured` are left, and so are the vendors remembered in `expenses_captured_dropped`
+(R-G68).
 
 **Switches.** There is no per-flow enable flag. A flow is live when it is under `flows:` in `config/example.yaml`
 (shape in `src/invoicebot/config/models.py`, `flows.<name>`), a rule in `routing.rules` points at it, and the

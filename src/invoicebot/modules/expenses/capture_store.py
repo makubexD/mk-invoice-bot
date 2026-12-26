@@ -107,7 +107,7 @@ _ASKED_DOCS = """
     SELECT doc FROM expenses_captured
     WHERE ruc = %(ruc)s
       AND ((state = 'waiting' AND told = %(question)s AND asked_expense = %(expense_id)s)
-        OR (state = 'dropped' AND told IN (%(question)s, %(by_hand)s) AND asked_expense = %(expense_id)s)
+        OR (state = 'dropped' AND asked_expense = %(expense_id)s)
         OR %(expense_id)s = ANY (refused_expenses))
 """
 #: Drops the receipts of a vendor that still wait for a payment or an answer: no line, no tap (R-G68).
@@ -146,7 +146,9 @@ class Captured:
     ``line`` is the bank line proposed as its payment and ``refused`` the ``reconcile.line_key`` of the
     lines a person said no to. ``cash`` is a person's word that it was paid in cash (R-G62).
     ``refused_expenses`` are the ids of the expenses a person said it is not the invoice of, and
-    ``asked_expense`` the expense GA-631 last asked about, read only while ``told`` is GA-631 (R-G63).
+    ``asked_expense`` the expense GA-631 last asked about or GA-616 last named: read while ``told`` is
+    GA-631 (R-G63) and, whatever was told since, on a ``dropped`` row, whose document the daily search
+    leaves out for that expense (R-G68).
     ``offered`` holds the ``reconcile.line_key`` of the lines GA-636 or GA-637 showed, read only while
     ``told`` is one of them (R-G64). ``by_hand`` is a person's word that the line paid it although it
     does not fit, or is of another currency's account (R-G65, R-G67). On a ``dropped`` row, one a person
@@ -355,8 +357,7 @@ async def asked_docs(conn: Conn, ruc: str, expense_id: int) -> frozenset[str]:
     ``ATTACH_BY_HAND`` named (R-G68).
     """
     cur = await conn.execute(
-        _ASKED_DOCS,
-        {"ruc": ruc, "question": EXPENSE_QUESTION, "by_hand": ATTACH_BY_HAND, "expense_id": expense_id},
+        _ASKED_DOCS, {"ruc": ruc, "question": EXPENSE_QUESTION, "expense_id": expense_id}
     )
     return frozenset(row[0] for row in await cur.fetchall())
 

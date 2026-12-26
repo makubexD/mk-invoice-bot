@@ -547,15 +547,18 @@ async def test_opened_by_another_counts_only_another_receipts_row(conn: Conn) ->
 
 
 async def test_asked_docs_hold_a_dropped_receipt_for_the_expense_that_held_it(conn: Conn) -> None:
-    """R-G68, R-G63: a dropped receipt keeps its document out for the expense GA-631 or GA-616 was about."""
+    """R-G68, R-G63: a dropped receipt keeps its document out for the expense GA-631 or GA-616 was about.
+
+    Whatever it was told since: one asked about the expense and then told GA-615 is held too.
+    """
     held = {
         (await _save(conn, 1, "dropped", doc="F001-1", told="GA-631", asked_expense=7)).doc,
         (await _save(conn, 2, "dropped", doc="F001-2", told="GA-616", asked_expense=7)).doc,
         (await _save(conn, 3, "waiting", doc="F001-3", told="GA-631", asked_expense=7)).doc,
         (await _save(conn, 4, "known", doc="F001-4", refused_expenses=(7,))).doc,
+        (await _save(conn, 6, "dropped", doc="F001-6", told="GA-615", asked_expense=7)).doc,
     }
     await _save(conn, 5, "dropped", doc="F001-5", told="GA-631", asked_expense=8)
-    await _save(conn, 6, "dropped", doc="F001-6", told="GA-615", asked_expense=7)
     await _save(conn, 7, "waiting", doc="F001-7", told="GA-616", asked_expense=7)
 
     assert await capture_store.asked_docs(conn, RUC, 7) == held

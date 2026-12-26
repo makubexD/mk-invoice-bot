@@ -630,6 +630,29 @@ async def test_an_asked_receipt_whose_document_reached_gastos_is_known(world: _W
     assert (row.state, row.line) == ("known", None)
 
 
+@pytest.mark.parametrize(
+    "open_row",
+    [{"state": "waiting"}, {"state": "asked", "person": OWNER, "line": LINE_KEY, "tapped": True}],
+    ids=["waiting", "asked"],
+)
+async def test_an_open_receipt_of_a_remembered_vendor_is_dropped(
+    world: _World, open_row: dict[str, Any]
+) -> None:
+    """R-G68: a receipt still open after "Ninguno es un gasto" is dropped, unasked, and holds no line."""
+    await world.statement([_line()])
+    await _vendor(world)
+    invoice_id = await world.receipt(**open_row)
+    async with world.pool.connection() as conn:
+        await capture_store.drop_vendor(conn, RUC, ISSUER, OWNER)
+
+    sent = await world.run()
+
+    assert sent == []
+    row = await world.row(invoice_id)
+    assert (row.state, row.person, row.line, row.tapped) == ("dropped", None, None, False)
+    assert await world.expenses() == 0
+
+
 @pytest.mark.parametrize("holds_gastos", [True, False])
 async def test_the_sender_is_asked_only_while_holding_gastos(world: _World, holds_gastos: bool) -> None:
     """R-G60: a sender with the area is told; for any other sender the owner is."""

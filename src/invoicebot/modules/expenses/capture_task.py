@@ -189,7 +189,9 @@ async def _decide(env: ExpensesEnv, task: TaskContext, conn: Conn, invoice_id: i
         return None
     if row.state in ("ready", "opened"):
         return _Todo(invoice_id)
-    if row.state not in ("waiting", "asked") or await _now_known(env, conn, row) or row.told == _NO_RUC:
+    if row.state not in ("waiting", "asked") or await _now_known(env, conn, row):
+        return None
+    if await _now_dropped(conn, row) or row.told == _NO_RUC:
         return None
     if row.state == "asked":
         await _release_lost_question(env, task, conn, row)
@@ -202,6 +204,18 @@ async def _now_known(env: ExpensesEnv, conn: Conn, row: Captured) -> bool:
     if not await capture_store.in_gastos(conn, row.ruc, row.doc, row.currency, row.total, _ceiling(env, row)):
         return False
     await capture_store.save(conn, replace(row, state="known", line=None, tapped=False))
+    return True
+
+
+async def _now_dropped(conn: Conn, row: Captured) -> bool:
+    """Drop ``row`` when a person said that no receipt of its vendor is an expense; say if it was (R-G68).
+
+    That tap drops every receipt of the vendor that is open then. One taken while it was made, or set
+    waiting again after it, is dropped here, with nobody as its person, as one taken later is.
+    """
+    if not await capture_store.vendor_dropped(conn, row.ruc):
+        return False
+    await capture_store.save(conn, replace(row, state="dropped", person=None, line=None, tapped=False))
     return True
 
 
