@@ -18,11 +18,14 @@ from pydantic import (
 
 from invoicebot.kernel.config import ErpConfig, FolderId, GoogleId, TimeOfDay
 from invoicebot.kernel.live_settings import DAY_OF_MONTH_MAX
+from invoicebot.modules.expenses import names
 
 #: The first row a book entry may be written to; rows above it hold the sheet's headings.
 FIRST_BOOK_ROW = 7
 #: Cash: a fixed account with no statement, so no bank account may take its code (R-Q17).
 CASH_CODE = "CASH"
+#: The longest folder label, so the number, the label and the short name stay a readable name (R-G27).
+FOLDER_LABEL_MAX = 20
 
 
 #: A cell above the book's first data row, such as ``D3``.
@@ -176,6 +179,9 @@ class ExpenseSettings(BaseModel):
     sale_offer_days: int = Field(7, ge=1, le=31)
     #: A payment on the receipt's date may exceed its total by this much and be total plus tip (R-G58).
     tip_limit_percent: int = Field(15, ge=0, le=100)
+    #: The word a category's expense folders carry before the short name; a category with none adds
+    #: nothing (R-G9).
+    folder_labels: dict[int, str] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _copy_is_not_the_book(self) -> Self:
@@ -214,6 +220,20 @@ class ExpenseSettings(BaseModel):
         cash = self.cash_sheet_code.casefold()
         if any(account.sheet_code.casefold() == cash for account in self.accounts):
             raise ValueError("cash_sheet_code is a bank account's sheet code")
+        return self
+
+    @model_validator(mode="after")
+    def _labels_fit_a_folder_name(self) -> Self:
+        # A label is written into the folder's name and the book concept as it is (R-G9).
+        for category_id, label in self.folder_labels.items():
+            fits = (
+                names.clean_short_name(label) == label
+                and len(label) <= FOLDER_LABEL_MAX
+                and "/" not in label
+                and "\\" not in label
+            )
+            if not fits:
+                raise ValueError(f"folder_labels: category {category_id}'s label does not fit a folder name")
         return self
 
     @classmethod
