@@ -31,8 +31,8 @@ NOTICE_IDS = ["GA-055", "GA-056"]
 #: E5a's summary lines, written in the quotations spec.
 SUMMARY_SPEC = SPEC.parents[1] / "mvp2b" / "spec.md"
 SUMMARY_IDS = ["GA-039", "GA-040"]
-#: A captured company receipt's questions and notices (R-G57 to R-G63).
-CAPTURE_IDS = [f"GA-{n}" for n in range(612, 648)]
+#: A captured company receipt's questions and notices (R-G57 to R-G67).
+CAPTURE_IDS = [f"GA-{n}" for n in range(612, 653)]
 CAPTURE_TITLES = [
     "capture_tip",
     "capture_name",
@@ -45,6 +45,7 @@ CAPTURE_TITLES = [
     "capture_none",
     "capture_pick",
     "capture_is_tip",
+    "capture_currency",
 ]
 NOW = datetime(2026, 11, 14, 15, 0, tzinfo=UTC)
 
