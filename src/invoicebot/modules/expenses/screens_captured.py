@@ -7,8 +7,8 @@ the commit. A receipt held back by an expense that waits for its invoice is aske
 its two buttons carry both, and the filing is ``capture_attach``'s, after the commit too (R-G63).
 
 The category and name questions keep one of three drafts: the asked line's, the cash one, or a line the
-person picked, from a list or under GA-615 (``"pick"``, with ``"chosen"``, and ``"hand"`` for a line that
-does not fit; R-G64, R-G65).
+person picked, from a list or under GA-615 (``"pick"``, with ``"chosen"``, ``"hand"`` for a line that
+does not fit, and ``"other"`` for a line of another currency's account; R-G64, R-G65, R-G67).
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ import logging
 import re
 from collections.abc import Collection, Sequence
 from dataclasses import replace
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 from psycopg import AsyncConnection
 
@@ -67,6 +67,8 @@ _CASH_ARG: Final = re.compile(r"([0-9]{1,18})_(PEN|USD)")
 _EXPENSE_ARG: Final = re.compile(r"([0-9]{1,18})_([0-9]{1,18})")
 #: A receipt in one of these states has no expense yet and may still get another payment.
 _SEEKING: Final = ("waiting", "asked")
+#: Among which lines a person picked a payment: see ``pickable``.
+How = Literal["fits", "hand", "other"]
 
 
 async def _asked(ctx: ModuleContext, arg: str) -> Captured | None:
@@ -173,13 +175,16 @@ def pickable(  # six arguments, the lint limit
     held: Collection[bank_api.LineKey],
     key: bank_api.LineKey,
     *,
-    hand: bool,
+    how: How,
 ) -> bool:
-    """Say whether the line of ``key`` may be the payment a person picks for ``row`` (R-G64, R-G65).
+    """Say whether the line of ``key`` may be the payment a person picks for ``row`` (R-G64, R-G65, R-G67).
 
-    It is one of the lines that fit the receipt, or with ``hand`` one of those a person may name.
+    ``how`` says among which lines: those that fit the receipt ("fits"), those of its own accounts a
+    person may name ("hand"), or those of another currency's accounts a person may name ("other").
     """
-    if hand:
+    if how == "other":
+        lines = capture_open.other_lines_of(env, row, unwritten, held)
+    elif how == "hand":
         lines = capture_open.hand_lines_of(env, row, unwritten, held)
     else:
         lines = [pick.line for pick in capture_open.candidates_of(env, row, unwritten, held)]
@@ -537,10 +542,17 @@ async def _still_picked(  # six arguments, the lint limit
     key = reconcile.parse_difference(draft["pick"])
     unwritten = await capture_store.unwritten_lines(ctx.conn, capture_open.accounts_of(env))
     held = await capture_store.held_lines(ctx.conn)
-    if key is not None and pickable(env, row, unwritten, held, key, hand=bool(draft.get("hand"))):
+    if key is not None and pickable(env, row, unwritten, held, key, how=_how_picked(draft)):
         return row
     await wait(ctx, row, capture_store.TAKEN)
     return None
+
+
+def _how_picked(draft: Draft) -> How:
+    """Say among which lines the draft's line was picked; another currency's account comes first (R-G67)."""
+    if draft.get("other"):
+        return "other"
+    return "hand" if draft.get("hand") else "fits"
 
 
 async def _finish(ctx: ModuleContext, seams: Seams, row: Captured, category_id: int, draft: Draft) -> None:

@@ -583,7 +583,8 @@ async def test_ten_open_lines_are_listed_eight_to_a_page(db_pool: Pool, tmp_path
 
 
 async def test_elegir_el_pago_with_no_open_line_says_so(db_pool: Pool, tmp_path: Path) -> None:
-    """R-G65: no line of money out near the receipt's date: GA-641 with the two dates, and no button."""
+    """R-G65: no line of money out near the receipt's date: GA-641 with the two dates, and no button for a
+    receipt of unknown currency."""
     company = _Company(db_pool, tmp_path)
     invoice_id, told = await _no_payment(company)
 

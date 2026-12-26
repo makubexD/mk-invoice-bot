@@ -475,16 +475,24 @@ async def _offer_lines(  # six arguments, the lint limit
     )
 
 
-def line_button(settings: LiveSettings, account: Account, row: Captured, line: bank_api.OpenLine) -> Button:
+def line_button(
+    settings: LiveSettings,
+    account: Account,
+    row: Captured,
+    line: bank_api.OpenLine,
+    *,
+    name: str = "capline",
+) -> Button:
     """The row of a bank line that may be the payment of ``row``: its day and amount (R-G64, R-G65).
 
     Its description is the whole date, the account and what the bank wrote, as one line: that text
-    comes from a file the bank wrote, so it is cut to what a row holds.
+    comes from a file the bank wrote, so it is cut to what a row holds. ``name`` is the screen the
+    row opens (R-G67).
     """
     day, amount = line.line.day, line.line.amount
     described = " ".join(line.line.description.split())
     return screens.button(
-        "capline",
+        name,
         cut(f"{day:%d/%m} {names.money(amount, account.currency)}"),
         f"{row.invoice_id}_{reconcile.line_key(*capture_pick.key_of(line))}",
         description=cut(
