@@ -9,7 +9,7 @@ no foreign key points to a capture table.
 The book is the owner's real book. A wrong row or a wrongly linked bank line is the worst outcome; one question too
 many is cheap.
 
-Spec: `specs/erp/mvp4a/spec.md`, rules R-G57 to R-G67, decisions E-D838 to E-D859 and texts GA-612 to GA-652.
+Spec: `specs/erp/mvp4a/spec.md`, rules R-G57 to R-G68, decisions E-D838 to E-D860 and texts GA-612 to GA-658.
 
 ## Phases
 
@@ -22,8 +22,8 @@ Spec: `specs/erp/mvp4a/spec.md`, rules R-G57 to R-G67, decisions E-D838 to E-D85
 | 5     | `plan-erp-capture-gastos-5.md` | A receipt in dollars paid from a soles account, or the reverse                                                                                                                                                                             | A USD factura paid in soles is linked, and the invoice and payment amounts both show                                                                                                   |
 | 6     | `plan-erp-capture-gastos-6.md` | "No es un gasto de la empresa": a button that drops one receipt, remembered per vendor when the owner asks for it                                                                                                                          | A dropped receipt is never asked again                                                                                                                                                 |
 
-Phases 1 to 5 are built (2026-12-25; phase 4 is PR #741, merged); each plan's last section says what its finish
-review changed. Phase 2's
+Phases 1 to 6 are built (phases 1 to 5 on 2026-12-25, phase 6 on 2026-12-26; phase 4 is PR #741, merged); each
+plan's last section says what its finish review changed. Phase 2's
 "Done when" waits for its host steps and the owner's photo. Phase 3 is built on its plan's proposed texts and
 defaults, which the owner accepted on 2026-12-25 (below); its "Done when" waits for its host steps. Phase 3
 replaces the answer to question 8 below: a receipt paid in cash no longer needs `/gastos`, it has a button (R-G62).
@@ -34,8 +34,11 @@ live book has two payments that fit one receipt. Phase 5 is built on its plan's 
 suite's worked example until the owner has a receipt in dollars paid from the soles account, or the reverse.
 Its finish review also closed a gap of phase 4: a bank line of 0.00 is no longer listed in "Elegir el pago" or
 picked from it (R-G65), because the database refuses a payment of 0 and the opening then failed on every run.
+Phase 6 is built on its plan's proposed texts and defaults (below): GA-653 to GA-658 are new, and the owner has not
+read them yet. Its "Done when" is proved by the test suite's worked example until the owner is asked about a receipt
+that is not an expense.
 
-For phase 6's plan, left by phase 4 and carried as they stand:
+Still open after phase 6:
 
 - The `/gastos` race of phase 2: an expense written with `/gastos` for the same payment during an opening's Drive
   call is not seen.
@@ -50,19 +53,22 @@ For phase 6's plan, left by phase 4 and carried as they stand:
 - Still open from phase 2's finish review: measure the minute task once receipts wait for long (each one reads the
   open lines again under the module's lock, and a receipt told GA-616 reads its PDF copy again). Phase 4 adds no
   read to it.
-
-Left by phase 5 (its plan's "Still left out"):
-
 - A book row typed by hand in the other currency that cites the receipt's number does not count as "already in
   Gastos": the amount cannot be compared, and a number alone may be another vendor's. Its bank line is not listed
-  either, so the receipt stays at GA-615 until phase 6's button drops it.
+  either, so the receipt waits at GA-615 with no further message, as one does whose GA-627 row is its own purchase
+  typed by hand. "No es un gasto" closes such a receipt too, though the words do not fit it.
 - A receipt whose own currency's statement is not in yet cannot reach "Pagos en otra moneda": the other currency's
   lines are offered only once GA-615 is said.
 - A payment the bank's unknown-line question is asking about is not in GA-649 until that question is answered
   "gasto" or "después" (R-G65's limit, more likely here because the bot never holds a line of another currency
   itself).
-- A receipt without its PDF copy that an expense paid in the other currency holds is told GA-616, which has no
-  button: it waits until that expense gets its invoice.
+- A receipt without its PDF copy that an expense paid in the other currency holds is told GA-616, whose only
+  button is "No es un gasto": it waits until that expense gets its invoice.
+- The owner is not told when another person drops a receipt.
+- There is no screen that lists the remembered vendors: "Deshacer" on GA-657 is the only door.
+- A receipt told or asked before the deploy has no button, because each text is said once (host step 3 of
+  `plan-erp-capture-gastos-6.md` has them told again).
+- A "Sí, adjuntarla" that fails on Drive while the receipt is being dropped still says GA-635 after GA-654.
 
 ## Decisions taken (phase 1 writes them into the spec)
 
@@ -199,8 +205,33 @@ the texts GA-648 to GA-652, which were built as the plan proposed them.
 10. Told: a row typed by hand in the other currency that cites the receipt's number does not close the receipt. It
     stays at GA-615 until phase 6.
 
+### Phase 6 (2026-12-26)
+
+For the plan's ten questions (`plan-erp-capture-gastos-6.md`, "Questions for the owner") the owner asked for the
+recommended answer to be taken, so every default is built. The owner may still overrule any of them, and any of
+the texts GA-653 to GA-658, which were built as the plan proposed them.
+
+1. The button says "No es un gasto": the longer "No es un gasto de la empresa" does not fit a button, and the answer
+   says the whole sentence.
+2. It is the last button on every message about a receipt that has no expense yet. On the first question (GA-612,
+   GA-613) it takes the place of "Después", which stays on the category and name questions.
+3. The receipt's sender may tap while they hold `gastos`, and an admin. The owner is not told when another person
+   drops a receipt; the receipt's row keeps who did.
+4. No confirmation: one tap drops the receipt, and a mistake is fixed with `/gastos`.
+5. For good: a dropped receipt is not asked about again, also when the same document is sent again. A bank payment
+   that fit it is free again.
+6. Only an admin is offered "Ninguno es un gasto", on the answer to their own drop. It also drops that vendor's
+   waiting receipts, and later ones are taken with no message. What it costs: a real expense of that vendor is then
+   never proposed, and one written by hand gets its invoice only through the daily search (R-G20).
+7. "Deshacer" takes the vendor back for the receipts that arrive later; the ones already dropped stay dropped. There
+   is no list of remembered vendors.
+8. Told: the vendor is remembered by its RUC. Its catalog entry and `/gastos` work as before.
+9. Told: what stays open after this last phase is in "Still open after phase 6" above.
+10. Told: the receipts that wait at the deploy were told before the button existed. Host step 3 of the plan counts
+    them and, with the owner's GO, has them told again.
+
 ## After phase 2 merges (host steps)
 
 The session operator runs these with the owner's GO. They are in the phase 2 plan. Phase 1 needs no host step of its
-own: deploying it runs `0090`, which only adds tables, so a rolled-back image still works. Phases 3, 4 and 5 each
+own: deploying it runs `0090`, which only adds tables, so a rolled-back image still works. Phases 3 to 6 each
 have their own in their plan's "After merge (host steps)", to run after these.
