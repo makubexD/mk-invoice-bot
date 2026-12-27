@@ -5,13 +5,13 @@ needs to open it every day.
 
 ## What each folder holds, and who writes it
 
-| Where                   | What                                                        | Who writes it                                                                                  |
-| ----------------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `stores/<ruc>.yaml`     | One card per store: who it is and which portal has its files | A person, by pull request, checked by `Stores check`                                           |
-| `portals/<key>.yaml`    | One file per portal: how the bot reads it                   | A person, by pull request, checked by `Stores check`                                           |
-| `learned_links/<ruc>.json` | The QR link the bot learned for a store                  | The bot, through an issue and a pull request that merges by itself (D255)                      |
-| Issues with label `gap` | A thing the bot could not do, such as a missing portal      | The bot opens and closes them (D257)                                                           |
-| `.github/workflows/`    | `Stores check` and `Learned link`                           | The bot's repository, see below                                                                |
+| Where                      | What                                                         | Who writes it                                                             |
+| -------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| `stores/<ruc>.yaml`        | One card per store: who it is and which portal has its files | A person, by pull request, checked by `Stores check`                      |
+| `portals/<key>.yaml`       | One file per portal: how the bot reads it                    | A person, by pull request, checked by `Stores check`                      |
+| `learned_links/<ruc>.json` | The QR link the bot learned for a store                      | The bot, through an issue and a pull request that merges by itself (D255) |
+| Issues with label `gap`    | A thing the bot could not do, such as a missing portal       | The bot opens and closes them (D257)                                      |
+| `.github/workflows/`       | `Stores check` and `Learned link`                            | The bot's repository, see below                                           |
 
 ## Add or change a store card or a portal
 
