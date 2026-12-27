@@ -25,14 +25,14 @@ Two decisions carry it, both written in `specs/05-open-questions.md`:
 A lane touches only the files its plan lists. No file is in two lanes: a file two lanes would need is in the docs
 phase or in the last phase. The three lanes of phase 1 run at the same time.
 
-| Phase | Lane       | Plan                                  | Branch                      | Files                                                                                                                                    | State            |
-| ----- | ---------- | ------------------------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
-| 0     | docs       | this file                             | `docs/stores-one-place`     | `specs/02`, `specs/05`, `specs/06`, `docs/platform-map.md`, `docs/manual/capture.md`, the plan files                                     | done, 2026-12-27 |
-| 1     | A, gaps    | `docs/plan-stores-one-place-gaps.md`  | `capture/stores-gaps`       | `pipeline/gaps.py`, `store/gaps.py`, `pipeline/fetch.py`, `pipeline/extract.py` and their four tests                                     | not started      |
-| 1     | B, fetch   | `docs/plan-stores-one-place-fetch.md` | `capture/stores-fetch`      | `fetchers/qr_link.py`, `app.py`, `tests/unit/test_fetchers_qr_link.py`                                                                   | not started      |
-| 1     | C, ops     | `docs/plan-stores-one-place-ops.md`   | `capture/stores-ops`        | `deploy/ops-repo/` (two new files), `tests/unit/test_ops_stores_check.py`, then the ops repo itself                                      | not started      |
-| 1     | D, expense | none (built before this roadmap)      | `erp/proof-saved-text-1227` | `modules/expenses/` (GA-057, "Archivo guardado")                                                                                         | merged, PR #752  |
-| 2     | move       | `docs/plan-stores-one-place-move.md`  | `capture/stores-move`       | deploy scripts, `scripts/check_config.py`, `scripts/check_fixtures.py`, CI, `config/stores`, `config/portals`, R-5.8, R-9.17, the manual | after A, B and C |
+| Phase | Lane       | Plan                                  | Branch                      | Files                                                                                                                                                                 | State            |
+| ----- | ---------- | ------------------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| 0     | docs       | this file                             | `docs/stores-one-place`     | `specs/02`, `specs/05`, `specs/06`, `docs/platform-map.md`, `docs/manual/capture.md`, the plan files                                                                  | done, 2026-12-27 |
+| 1     | A, gaps    | `docs/plan-stores-one-place-gaps.md`  | `capture/stores-gaps`       | `pipeline/gaps.py`, `store/gaps.py`, `pipeline/fetch.py`, `pipeline/extract.py` and their four tests                                                                  | not started      |
+| 1     | B, fetch   | `docs/plan-stores-one-place-fetch.md` | `capture/stores-fetch`      | `fetchers/qr_link.py`, `app.py`, `tests/unit/test_fetchers_qr_link.py`, `tests/unit/test_app_wiring.py`                                                               | not started      |
+| 1     | C, ops     | `docs/plan-stores-one-place-ops.md`   | `capture/stores-ops`        | `deploy/ops-repo/` (two new files), `deploy/README.md` (one section), `tests/unit/test_ops_stores_check.py`, `tests/unit/test_repo_name.py`, then the ops repo itself | not started      |
+| 1     | D, expense | none (built before this roadmap)      | `erp/proof-saved-text-1227` | `modules/expenses/` (GA-057, "Archivo guardado")                                                                                                                      | merged, PR #752  |
+| 2     | move       | `docs/plan-stores-one-place-move.md`  | `capture/stores-move`       | deploy scripts, `scripts/check_config.py`, `scripts/check_fixtures.py`, CI, `config/stores`, `config/portals`, R-5.8, R-9.17, the manual                              | after A, B and C |
 
 What changed from the first lane map, after reading the code:
 
@@ -46,13 +46,17 @@ What changed from the first lane map, after reading the code:
 
 ## Rules for the lanes
 
-- One worktree and one branch per lane, cut from `main` after the docs phase is merged.
+- The lanes are run by the lane sessions the coordinator already keeps in tmux, each from a brief in
+  `invoice-bot-wt/backlog/` (owner, 2026-12-27: no session is opened by hand). A lane works in its own worktree:
+  a clean tree, `git fetch origin`, `git switch -c <the lane's branch> origin/main`, then `uv sync --frozen`,
+  since an old `.venv` can lag `uv.lock`. The briefs go out only after the docs phase is merged, because the
+  plans and D257 and D258 reach `main` with it.
 - A lane changes code and tests only. Every spec and doc line of D257 is already merged by the docs phase, so no
-  lane opens `specs/` or `docs/` (lane C's `deploy/ops-repo/README.md` is its own new file). A lane that finds a
-  spec line wrong stops and says so.
+  lane opens `specs/` or `docs/` (lane C's `deploy/ops-repo/README.md` is its own new file, and it alone edits
+  one section of `deploy/README.md`). A lane that finds a spec line wrong stops and says so.
 - No lane adds a migration, a config key or a dependency.
-- Only lane A needs Postgres. Lanes B and C run unit tests only. Lane A sets its own `TEST_DATABASE_URL` only if
-  another checkout with a different schema is running tests at the same time (`CLAUDE.md`, Commands).
+- Only lane A needs Postgres. Lanes B and C run unit tests only. Lane A uses the `TEST_DATABASE_URL` of the
+  worktree it runs in, and checks before step 1 that this database is at `main`'s schema (`CLAUDE.md`, Commands).
 - Each lane's finish is its own review, pull request and merge (`skills/next/SKILL.md`). The finish does not edit
   this roadmap, so that three finishes never meet in one file: the state column is updated by the session that
   starts phase 2.
@@ -78,14 +82,19 @@ The owner asked that a plan's questions take the recommended answer. Any of them
 
 1. **Invoices waiting under a gap that a learned link closes are not sent back by the bot.** Each keeps its
    [Reintentar]. Sending them back at every start would repeat the "resumed" message for a receipt the link
-   cannot serve.
+   cannot serve. What this gives up: once the link closed the gap, a store card with an `active` portal deployed
+   later does not resume them either, because the re-check at a start reads only open gaps.
 2. **The reminder is a line in the daily digest**, every `gaps.realert_days` (7), for every open gap of a
    non-digest kind. No new message text. On live this names the four open `PORTAL_MISSING` gaps at the first
-   08:00 after the deploy, then every 7 days until each is fixed, closed or ignored (`/gap ignorar`).
-3. **`PARSER_MISS` closes when a receipt of that issuer is read whole.** A later unreadable receipt opens it again.
+   08:00 after the deploy, then every 7 days until each is fixed, closed or ignored (`/gap ignorar`). An issuer
+   served by a taught portal (D219) keeps its gap, so it is named until the owner ignores it.
+3. **`PARSER_MISS` closes when a receipt of that issuer is read whole.** A later unreadable receipt opens it
+   again: one is enough then, not two, because a close does not reset the gap's count.
 4. **`qr_link` runs for a store whose card names a `todo` or `broken` portal**, and stands aside for an `active`
-   portal or `manual`.
-5. **The ops repo's check is pinned to a commit of this repo**, not to a tag: a commit cannot move.
+   portal or `manual`. A QR link on the host of a portal file, a `todo` one included, is still `qr_url`'s and is
+   not learned from: lane B does not change that.
+5. **The ops repo's check is pinned to a commit of this repo**, not to a tag: a commit cannot move. It starts as
+   the head of `main` on the day lane C writes the workflow.
 6. **`sunat_sol.yaml` stays in this repo.** It is a site's settings, not store knowledge.
 7. **Choza Náutica gets no store card.** Its link is learned at its next receipt (D256), and with lane A live that
    receipt also closes ops issue #6. If the receipt comes before lane A is deployed, the issue is closed by hand.

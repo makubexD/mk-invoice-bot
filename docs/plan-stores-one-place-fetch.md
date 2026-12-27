@@ -4,9 +4,10 @@ Lane B of `docs/plan-stores-one-place.md`. It builds rule 2 of D257 (`specs/05-o
 stands aside only for an issuer whose store card settles the fetch.
 
 Today `qr_link` follows no link for an issuer that has a store card, whatever the card says
-(`fetchers/qr_link.py`, `_plan`, the `store_rucs` set built in `app.py` from every card). All 14 cards name a
-portal, and 5 of the 9 portals are `todo`: for those stores nothing fetches, and the bot can never learn their
-link. Once the cards live in the ops repo beside the learned links (D258), a store will often have both.
+(`fetchers/qr_link.py`, `_plan`, the `store_rucs` set built in `app.py` from every card). Of the 14 cards, 4 name
+an `active` portal, 1 is `manual`, 6 name one of the 5 `todo` portals and 3 name no portal. For those last 9
+stores no portal fetches, and the bot can never learn their link. Once the cards live in the ops repo beside the
+learned links (D258), a store will often have both.
 
 The spec and doc lines are already merged (R-5.2, the platform map). This lane changes code and tests only.
 
@@ -17,6 +18,7 @@ Only these. Another lane owns every other file.
 - `src/invoicebot/fetchers/qr_link.py`
 - `src/invoicebot/app.py` (the one argument of `QrLinkDeps` in `_fetcher_builders`)
 - `tests/unit/test_fetchers_qr_link.py`
+- `tests/unit/test_app_wiring.py`
 
 Not touched, on purpose: `pipeline/fetch.py` and its tests (lane A), `fetchers/portal.py`, `config/`.
 
@@ -38,11 +40,17 @@ Not touched, on purpose: `pipeline/fetch.py` and its tests (lane A), `fetchers/p
   before. `app.py` passes `served_rucs=issuers_served(directory)`.
 - Nothing else of D254 and D256 changes: the SUNAT gate, the veto, the request guard (R-5.10) and the rules of an
   approval are the same for these issuers as for an issuer with no card.
+- **Known limit, not changed here:** a QR link on the host of any portal file stays `qr_url`'s, whatever that
+  portal's status (`_own_link`, `known_hosts` from `allowed_hosts`). `qr_link` does not open it and learns
+  nothing from it. All 5 `todo` portals have a URL, so for their 6 stores this lane helps only when the receipt's
+  QR link is on another host. The 3 stores with no portal have no such host. An approved learned link serves all
+  9 either way.
 
 ## Threats
 
-The change widens who `qr_link` follows links for: the issuers whose card names a `todo` or `broken` portal (on
-2026-12-27, the stores of the 5 `todo` portals). For them a QR link on a host the bot does not know is now opened
+The change widens who `qr_link` follows links for: the issuers whose card names a `todo` or `broken` portal, or
+no portal (on 2026-12-27, 9 stores: 6 on the 5 `todo` portals and 3 with none). For them a QR link on a host the
+bot does not know is now opened
 in the sandboxed browser after SUNAT's code 1, as for any unknown issuer. No new kind of request is made, the
 guard and the caps are unchanged, and the owner's veto (BR-S12) works for them too. A card that names an
 `active` portal or `manual` still stops every link, so a person can always take a store out of `qr_link`'s reach
@@ -50,7 +58,8 @@ by its card.
 
 ## Step 1: `qr_link` stands aside only for a served issuer `[worker]`
 
-Files: `src/invoicebot/fetchers/qr_link.py`, `src/invoicebot/app.py`, `tests/unit/test_fetchers_qr_link.py`.
+Files: `src/invoicebot/fetchers/qr_link.py`, `src/invoicebot/app.py`, `tests/unit/test_fetchers_qr_link.py`,
+`tests/unit/test_app_wiring.py`.
 
 Change:
 
@@ -64,17 +73,19 @@ Change:
 
 Tests (docstrings start with `D257`; the values are the synthetic ones of `config/example.yaml`):
 
-| Case                                                                                                                                                 | Expected                                                             |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| `issuers_served`: a card whose portal is a key with `status: active`                                                                                 | the RUC is in the set                                                |
-| `issuers_served`: a card whose portal is `manual`                                                                                                    | the RUC is in the set                                                |
-| `issuers_served`: a card whose portal is a key with `status: todo`                                                                                   | the RUC is not in the set                                            |
-| `issuers_served`: a card whose portal is a key with `status: broken`                                                                                 | the RUC is not in the set                                            |
-| `issuers_served`: a card with `portal: null`                                                                                                         | the RUC is not in the set                                            |
-| `issuers_served`: a card whose portal key is not in `directory.portals`                                                                              | the RUC is not in the set                                            |
-| `issuers_served`: an empty directory                                                                                                                 | the empty set                                                        |
-| fetch: the issuer is in `served_rucs` (the existing test, renamed "served by its store card")                                                        | `NO_URL`, no request, no open                                        |
-| fetch: `served_rucs` is `issuers_served` of a directory whose card for the issuer names a `todo` portal, and the issuer has an approved learned link | the fetch is `OK` with the files, as the existing approved-link test |
+| Case                                                                                                                                                                                                          | Expected                                                                                                   |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `issuers_served`: a card whose portal is a key with `status: active`                                                                                                                                          | the RUC is in the set                                                                                      |
+| `issuers_served`: a card whose portal is `manual`                                                                                                                                                             | the RUC is in the set                                                                                      |
+| `issuers_served`: a card whose portal is a key with `status: todo`                                                                                                                                            | the RUC is not in the set                                                                                  |
+| `issuers_served`: a card whose portal is a key with `status: broken`                                                                                                                                          | the RUC is not in the set                                                                                  |
+| `issuers_served`: a card with `portal: null`                                                                                                                                                                  | the RUC is not in the set                                                                                  |
+| `issuers_served`: a card whose portal key is not in `directory.portals`                                                                                                                                       | the RUC is not in the set                                                                                  |
+| `issuers_served`: an empty directory                                                                                                                                                                          | the empty set                                                                                              |
+| fetch: the issuer is in `served_rucs` (the existing test, renamed "served by its store card")                                                                                                                 | `NO_URL`, no request, no open                                                                              |
+| fetch: `served_rucs` is `issuers_served` of a directory whose card for the issuer names a `todo` portal, and the issuer has an approved learned link                                                          | the fetch is `OK` with the files, as the existing approved-link test                                       |
+| fetch: the same directory, nothing learned for the issuer, and the receipt has a QR link on a host no portal names                                                                                            | the link is followed and the fetch is `OK` with `link` set, as the existing test of an issuer with no card |
+| wiring, in `test_app_wiring.py` beside `test_qr_link_asks_through_the_client_that_keeps_no_cookies`: the registries are built from a directory with one card on an `active` portal and one on a `todo` portal | the `QrLinkDeps` built has `served_rucs` equal to the set of the first card's RUC only                     |
 
 If `Store` or `Portal` cannot be built with these values in a unit test (a validator refuses them), stop and say
 which one.

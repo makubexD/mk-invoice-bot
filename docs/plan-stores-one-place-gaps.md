@@ -24,23 +24,32 @@ Not touched, on purpose: `pipeline/reevaluate.py` (it imports `pipeline/resume.p
 
 ## Design
 
-- **One helper closes a gap that is open.** `pipeline/gaps.py` gets `close_open(conn, gap_fingerprint, repo)`: it
-  reads the gap with `get_gap` and, only when its state is `open` or `reported`, calls the existing `close_gap`
-  (state `closed`, plus a `close_issue` outbox row when the gap has an issue). An unknown fingerprint, or a gap
-  that is `fixed`, `closed` or `ignored`, is left as it is. Both new rules use it.
+- **One statement closes a gap that is open.** `store/gaps.py` gets `close_open_gap(conn, fingerprint)`: one
+  `UPDATE` that moves the gap to `closed` only from `open` or `reported` and returns the row, or `None` when
+  nothing moved (an unknown fingerprint, or a gap that is `fixed`, `closed` or `ignored`). `pipeline/gaps.py` gets
+  `close_open(conn, gap_fingerprint, repo)`: it calls that function and, when a row came back with an issue,
+  queues the `close_issue` outbox row. There is no read before the write, so a `/gap ignorar` or a second receipt
+  at the same moment cannot be overwritten or queue a second close. Both new rules use it.
 - **The learned link's rule** is `close_served(conn, ruc_emisor, repo)` in `pipeline/gaps.py`: when
   `store.learned_links.get` gives a row in state `APPROVED`, it calls `close_open` with
-  `portal_gap_fingerprint(ruc_emisor)`. The fetch step calls it in `_record_found`, only when the files came by a
-  followed link (`result.link is not None`), after `_prove_followed_link`, so the receipt that approves a link at
-  its first proof (D256) also closes the gap. It runs in the fetch step's transaction.
+  `portal_gap_fingerprint(ruc_emisor)`. The fetch step calls it in `_record_found` whenever the fetcher that got
+  the files is `qr_link` (`fetcher == QR_LINK_FETCHER`), after the `_prove_followed_link` block, so the receipt
+  that approves a link at its first proof (D256) also closes the gap. It does not ask for `result.link`: that is
+  `None` when the approved link served a receipt with no QR link of its own (`fetchers/qr_link.py`, `_followed`),
+  and those are the receipts that wait under a `PORTAL_MISSING` gap. It runs in the fetch step's transaction.
 - **No invoice is sent back.** Invoices waiting in `MANUAL_REQUIRED` under the closed gap keep their state and
   their [Reintentar] (roadmap question 1).
-- **The reminder is in the digest.** `alert_due` in `store/gaps.py` returns only `open` and `reported` gaps (today
-  it also returns `fixed` and `closed` ones, which did not matter while digest kinds could not close).
-  `_queue_digest` then lists the due gaps of the digest kinds and, after them, the due gaps of every other kind
-  in `GAP_KINDS` whose `last_alert_at` is set. A gap never alerted is not a reminder: its first alert comes from
-  its issue (`issue_opened`) or from the overdue alert (R-11.11). All listed gaps are stamped with `mark_alerted`.
-  The line and the message are the existing `GAP_DIGEST_LINE` and `GAP_DIGEST_admin`.
+- **The reminder is in the digest.** `alert_due` and `unreported_overdue` in `store/gaps.py` return only `open`
+  and `reported` gaps (today they also return `fixed` and `closed` ones, which did not matter while few gaps
+  closed). `_queue_digest` then lists the due gaps of the digest kinds and, after them, the due gaps of every
+  other kind in `GAP_KINDS` whose `last_alert_at` is set. A gap never alerted is not a reminder: its first alert
+  comes from its issue (`issue_opened`) or from the overdue alert (R-11.11). All listed gaps are stamped with
+  `mark_alerted`. The line and the message are the existing `GAP_DIGEST_LINE` and `GAP_DIGEST_admin`.
+- **A gap that closed before its issue existed stays closed.** A new `PORTAL_MISSING` issue can wait 12 hours for
+  its probe (D193), and any issue can wait for the day's budget, so the new rules will often close a gap whose
+  `create_issue` row is still queued. Today `mark_reported` would then move the closed gap back to `reported` and
+  `issue_opened` would alert the owner. `mark_reported` now keeps `closed` as it keeps `ignored`, and
+  `issue_opened` closes the new issue at once (a `close_issue` row) and sends no alert.
 - **`PARSER_MISS`** closes in the extract handler's own success transaction (`make_extract_handler`, where the
   reading is saved and the invoice goes to `ROUTING`): when the reading has `ruc_emisor`, `close_open` is called
   with `fingerprint(PARSER_MISS, ruc_emisor)` and `gaps.gaps_cfg.github.repo`. A reading that fails, and a receipt
@@ -49,33 +58,46 @@ Not touched, on purpose: `pipeline/reevaluate.py` (it imports `pipeline/resume.p
 ## Known limits
 
 - A gap opened again keeps the link of its closed issue; the issue on GitHub is not opened again (D157's
-  behaviour for any closed gap).
-- A `PARSER_MISS` gap of an issuer whose photos are sometimes unreadable closes and opens in turn. Each close of a
-  gap with an issue costs two GitHub writes of the day's 20 (R-11.10).
+  behaviour for any closed gap). Each later close of that gap writes one more close and comment on the same
+  issue.
+- A `PARSER_MISS` gap of an issuer whose photos are sometimes unreadable closes and opens in turn. A close does
+  not reset the gap's count, so after the first close one unreadable receipt is enough to open it again. Each
+  close of a gap with an issue costs two GitHub writes of the day's 20 (R-11.10).
 - The learned link's rule needs a receipt: an approval that no receipt follows closes nothing.
-- The success path of every extraction now reads one `gaps` row by its key.
+- The rule reads the issuer's row, not the link of this receipt: a receipt `qr_link` fetched by its own QR link on
+  another host also closes the gap of an issuer whose learned link is approved.
+- An issuer served by a taught portal (D219) keeps its `PORTAL_MISSING` gap: nothing here closes it, the digest
+  names it every 7 days, and the owner ends it with `/gap ignorar`.
+- Once a learned link closed a gap, a store card with an `active` portal deployed later no longer resumes the
+  invoices that still wait under it: the re-check at a start reads only open gaps (D157). They keep [Reintentar].
+- The success path of every extraction now writes to one `gaps` row by its key.
 
-## Step 1: `alert_due` returns only open gaps `[worker]`
+## Step 1: the due queries return only open gaps `[worker]`
 
 Files: `src/invoicebot/store/gaps.py`, `tests/integration/test_store_gaps.py`.
 
-Change: in `alert_due`, replace the condition `state <> 'ignored'` with `state IN ('open', 'reported')`. Update
-its docstring: "Return raised, open or reported gaps of these kinds not alerted within `realert_days` (R-11.8,
-D257)". Change nothing else in the file.
+Change: in `alert_due` and in `unreported_overdue`, replace the condition `state <> 'ignored'` with
+`state IN ('open', 'reported')`. Update the two docstrings: "Return raised, open or reported gaps ..." and cite
+D257 beside the requirement each already names. Change nothing else in the file.
 
-Tests (docstrings start with `R-11.8, D257`), each with `realert_days` 7:
+Tests (docstrings start with `R-11.8, D257` for `alert_due` and `R-11.11, D257` for `unreported_overdue`), each
+with `realert_days` 7:
 
-| Case                                                                  | Expected     |
-| --------------------------------------------------------------------- | ------------ |
-| a raised `open` gap, never alerted                                    | returned     |
-| a raised `reported` gap, last alert 8 days ago                        | returned     |
-| a raised `reported` gap, last alert 1 day ago                         | not returned |
-| a raised gap moved to `closed` (`mark_closed`), last alert 8 days ago | not returned |
-| a raised gap moved to `fixed` (`mark_fixed`), last alert 8 days ago   | not returned |
-| a raised gap that was ignored (`ignore_gap`), last alert 8 days ago   | not returned |
-| a gap not yet raised (count under its kind's threshold)               | not returned |
+| Case                                                                               | Expected     |
+| ---------------------------------------------------------------------------------- | ------------ |
+| `alert_due`: a raised `open` gap, never alerted                                    | returned     |
+| `alert_due`: a raised `reported` gap, last alert 8 days ago                        | returned     |
+| `alert_due`: a raised `reported` gap, last alert 1 day ago                         | not returned |
+| `alert_due`: a raised gap moved to `closed` (`mark_closed`), last alert 8 days ago | not returned |
+| `alert_due`: a raised gap moved to `fixed` (`mark_fixed`), last alert 8 days ago   | not returned |
+| `alert_due`: a raised gap that was ignored (`ignore_gap`), last alert 8 days ago   | not returned |
+| `alert_due`: a gap not yet raised (count under its kind's threshold)               | not returned |
+| `unreported_overdue`: an `open` gap raised 25 hours ago, no issue, never alerted   | returned     |
+| `unreported_overdue`: the same gap moved to `closed` (`mark_closed`)               | not returned |
+| `unreported_overdue`: the same gap moved to `fixed` (`mark_fixed`)                 | not returned |
+| `unreported_overdue`: the same gap ignored (`ignore_gap`)                          | not returned |
 
-Keep the existing tests of `alert_due`; a case above that one of them already proves needs no second test.
+Keep the existing tests of both functions; a case above that one of them already proves needs no second test.
 
 Test: `uv run pytest -q tests/integration/test_store_gaps.py`
 
@@ -94,23 +116,37 @@ on the reminder and cite D257):
 
 Tests (docstrings start with `R-11.8, D257`):
 
-| Case                                                                       | Expected                                                                                                              |
-| -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| a `reported` `PORTAL_MISSING` gap with an issue, last alert 8 days ago     | one `GAP_DIGEST_admin` per admin with the line `• portal de descarga desconocido — RUC <ruc>`; `last_alert_at` is now |
-| the same gap, last alert 2 days ago                                        | no digest                                                                                                             |
-| a raised `PORTAL_MISSING` gap, never alerted, raised 1 hour ago            | no digest and no overdue alert; `last_alert_at` stays null                                                            |
-| a `PORTAL_MISSING` gap closed with `close_gap`, last alert 8 days ago      | no digest                                                                                                             |
-| an ignored `PORTAL_BROKEN` gap, last alert 8 days ago                      | no digest                                                                                                             |
-| a due `PARSER_MISS` gap and a `PORTAL_MISSING` gap last alerted 8 days ago | one message; the `PARSER_MISS` line comes first, the `PORTAL_MISSING` line second; both stamped                       |
-| `daily_digest` run twice in a row over the first case                      | the second run queues nothing                                                                                         |
+| Case                                                                        | Expected                                                                                                              |
+| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| a `reported` `PORTAL_MISSING` gap with an issue, last alert 8 days ago      | one `GAP_DIGEST_admin` per admin with the line `• portal de descarga desconocido — RUC <ruc>`; `last_alert_at` is now |
+| the same gap, last alert 2 days ago                                         | no digest                                                                                                             |
+| a raised `PORTAL_MISSING` gap, never alerted, raised 1 hour ago             | no digest and no overdue alert; `last_alert_at` stays null                                                            |
+| a `PORTAL_MISSING` gap closed with `close_gap`, last alert 8 days ago       | no digest                                                                                                             |
+| a closed `PORTAL_MISSING` gap with no issue, never alerted, raised 25 h ago | no digest and no overdue alert                                                                                        |
+| an ignored `PORTAL_BROKEN` gap, last alert 8 days ago                       | no digest                                                                                                             |
+| a due `PARSER_MISS` gap and a `PORTAL_MISSING` gap last alerted 8 days ago  | one message; the `PARSER_MISS` line comes first, the `PORTAL_MISSING` line second; both stamped                       |
+| `daily_digest` run twice in a row over the first case                       | the second run queues nothing                                                                                         |
 
 Test: `uv run pytest -q tests/integration/test_pipeline_gaps.py`
 
 ## Step 3: `close_open` and `close_served` `[worker]`
 
-Files: `src/invoicebot/pipeline/gaps.py`, `tests/integration/test_pipeline_gaps.py`.
+Files: `src/invoicebot/store/gaps.py`, `tests/integration/test_store_gaps.py`, `src/invoicebot/pipeline/gaps.py`,
+`tests/integration/test_pipeline_gaps.py`.
 
-Change: add two public functions after `close_if_fixed`. Neither commits; the caller owns the transaction.
+Change in `store/gaps.py`: add, after `mark_closed`,
+
+```python
+async def close_open_gap(conn: AsyncConnection[Any], fingerprint: str) -> GapRow | None:
+    """Move an open or reported gap to closed and return it, None when nothing moved (D257); does not commit."""
+```
+
+One statement: `UPDATE gaps SET state = 'closed' WHERE fingerprint = %s AND state IN ('open', 'reported')
+RETURNING` the ten columns `get_gap` selects, in that order, read with `_gap_row`.
+
+Change in `pipeline/gaps.py`: add a private `_queue_close(conn, issue_url, repo)` that holds the `outbox.add` of
+the `close_issue` row, and make `close_gap` call it (its behaviour does not change). Then add two public functions
+after `close_if_fixed`. Neither commits; the caller owns the transaction.
 
 ```python
 async def close_open(conn: AsyncConnection[Any], gap_fingerprint: str, repo: str) -> None:
@@ -118,15 +154,27 @@ async def close_open(conn: AsyncConnection[Any], gap_fingerprint: str, repo: str
 
 
 async def close_served(conn: AsyncConnection[Any], ruc_emisor: int, repo: str) -> None:
-    """Close the issuer's PORTAL_MISSING gap when an approved learned link serves it (D257)."""
+    """Close the issuer's PORTAL_MISSING gap when its learned link is approved (D257)."""
 ```
 
-- `close_open`: `get_gap`; return when it is `None` or its state is not `open` or `reported`; else `close_gap`.
+- `close_open`: `close_open_gap`; when it returns a row whose `issue_url` is not `None`, `_queue_close`. It does
+  not call `get_gap`.
 - `close_served`: `learned_links.get(conn, ruc_emisor)` (import `learned_links` from `invoicebot.store`); return
   unless the row exists and its state is `learned_links.APPROVED`; else `close_open` with
   `portal_gap_fingerprint(ruc_emisor)` from `invoicebot.gaps.kinds`.
 
-Tests (docstrings start with `D257`):
+Tests (docstrings start with `D257`). In `test_store_gaps.py`:
+
+| Case                                 | Expected                                                |
+| ------------------------------------ | ------------------------------------------------------- |
+| `close_open_gap` on a `reported` gap | returns the row with state `closed` and its issue URL   |
+| `close_open_gap` on an `open` gap    | returns the row with state `closed`, `issue_url` `None` |
+| `close_open_gap` on an ignored gap   | returns `None`; the state stays `ignored`               |
+| `close_open_gap` on a `fixed` gap    | returns `None`; the state stays `fixed`                 |
+| `close_open_gap` on a `closed` gap   | returns `None`                                          |
+| `close_open_gap` on an unknown key   | returns `None`                                          |
+
+In `test_pipeline_gaps.py`:
 
 | Case                                                                          | Expected                                                            |
 | ----------------------------------------------------------------------------- | ------------------------------------------------------------------- |
@@ -142,31 +190,74 @@ Tests (docstrings start with `D257`):
 | `close_served`, no learned link row                                           | the gap stays `reported`                                            |
 | `close_served`, the link `approved`, the issuer has no gap                    | nothing changes, no error                                           |
 
-Test: `uv run pytest -q tests/integration/test_pipeline_gaps.py`
+Test: `uv run pytest -q tests/integration/test_store_gaps.py tests/integration/test_pipeline_gaps.py`
 
-## Step 4: a receipt fetched by an approved link closes the portal gap `[worker]`
+## Step 4: an issue that opens for a closed gap is closed at once `[worker]`
+
+Files: `src/invoicebot/store/gaps.py`, `tests/integration/test_store_gaps.py`, `src/invoicebot/pipeline/gaps.py`,
+`tests/integration/test_pipeline_gaps.py`.
+
+Change in `store/gaps.py`, `mark_reported` only: the `CASE` keeps the state when it is `ignored` or `closed`
+(`CASE WHEN state IN ('ignored', 'closed') THEN state ELSE 'reported' END`); the URL is stored as today. Its
+docstring says so and cites D257.
+
+Change in `pipeline/gaps.py`, `issue_opened` only: after `mark_reported`, and before the existing condition, when
+the gap exists, its state (as read by `get_gap` before the update) is `closed` and its stored `issue_url` is not
+the new one, call `_queue_close(conn, issue_url, gaps_cfg.github.repo)` and return. No alert is queued and
+`mark_alerted` is not called. This holds for every kind, a digest kind included. The docstring gains one sentence
+and cites D257. A repeated call with the same URL queues nothing, as today.
+
+Tests (docstrings start with `R-11.5, D257`). In `test_store_gaps.py`:
+
+| Case                              | Expected                                    |
+| --------------------------------- | ------------------------------------------- |
+| `mark_reported` on a `closed` gap | the state stays `closed`; the URL is stored |
+| `mark_reported` on an `open` gap  | the state is `reported`; the URL is stored  |
+| `mark_reported` on a `fixed` gap  | the state is `reported`, as today           |
+| `mark_reported` on an ignored gap | the state stays `ignored`, as today         |
+
+In `test_pipeline_gaps.py`:
+
+| Case                                                                              | Expected                                                                                                                     |
+| --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `issue_opened` for a `closed` `PORTAL_MISSING` gap that had no issue              | the URL is stored; the state stays `closed`; one `close_issue` row with that URL; no admin alert; `last_alert_at` stays null |
+| the same call a second time (the outbox row retried)                              | still one `close_issue` row; no alert                                                                                        |
+| `issue_opened` for a `closed` `PARSER_MISS` gap that had no issue (a digest kind) | the state stays `closed`; one `close_issue` row                                                                              |
+| `issue_opened` for an `open` `PORTAL_MISSING` gap                                 | `reported`, one admin alert, no `close_issue` row (unchanged)                                                                |
+
+Test: `uv run pytest -q tests/integration/test_store_gaps.py tests/integration/test_pipeline_gaps.py`
+
+## Step 5: a receipt fetched by an approved link closes the portal gap `[worker]`
 
 Files: `src/invoicebot/pipeline/fetch.py`, `tests/integration/test_pipeline_fetch.py`.
 
-Change, in `_record_found` only: import `close_served` beside `close_if_fixed`; inside the existing
-`if result.link is not None:` block, after `_prove_followed_link`, add
-`await close_served(conn, int(inputs.invoice.ruc_emisor), inputs.cfg.gaps.github.repo)`. Add "(D257)" and one
-sentence to the function's docstring. The two `close_if_fixed` calls stay as they are.
+Change, in `_record_found` only: import `close_served` beside `close_if_fixed`; after the existing
+`if result.link is not None:` block (not inside it), add
+
+```python
+if fetcher == QR_LINK_FETCHER:
+    await close_served(conn, int(inputs.invoice.ruc_emisor), inputs.cfg.gaps.github.repo)
+```
+
+`QR_LINK_FETCHER` is already imported. Add "(D257)" and one sentence to the function's docstring. The two
+`close_if_fixed` calls stay as they are.
 
 Tests (docstrings start with `D257`). Build on the file's existing learned-link tests (the ones that end with a
-row `approved` with 1 proof and with a row `worked`):
+row `approved` with 1 proof and with a row `worked`). Their fixture `_no_learned_links` does not clear `gaps`:
+clear the table in these tests as the file's gap tests do.
 
-| Case                                                                                                                                                  | Expected                                                                   |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| the issuer has a `reported` `PORTAL_MISSING` gap with an issue; a receipt gets its files by a link the bot wrote whole (approved at this first proof) | the gap is `closed`; one `close_issue` outbox row with the issue's URL     |
-| the same, but the link only reaches `worked`                                                                                                          | the gap stays `reported`; no `close_issue` row                             |
-| the same as the first, and another invoice of the issuer waits in `MANUAL_REQUIRED` under the gap                                                     | that invoice is still `MANUAL_REQUIRED` with its rule; no BR-F12 is queued |
-| the issuer has a `reported` `PORTAL_MISSING` gap; a receipt gets its files from the portal fetcher (no link)                                          | the gap stays `reported`                                                   |
+| Case                                                                                                                                                                          | Expected                                                                   |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| the issuer has a `reported` `PORTAL_MISSING` gap with an issue; a receipt gets its files by a link the bot wrote whole (approved at this first proof)                         | the gap is `closed`; one `close_issue` outbox row with the issue's URL     |
+| the same, but the link only reaches `worked`                                                                                                                                  | the gap stays `reported`; no `close_issue` row                             |
+| the issuer's link is already `approved` and its gap `reported`; a receipt with no QR link (`document_url` `None`) gets its files from `qr_link`, whose result has `link=None` | the gap is `closed`; one `close_issue` row                                 |
+| the same as the first, and another invoice of the issuer waits in `MANUAL_REQUIRED` under the gap                                                                             | that invoice is still `MANUAL_REQUIRED` with its rule; no BR-F12 is queued |
+| the issuer's link is `approved` and its gap `reported`; a receipt gets its files from the portal fetcher, not from `qr_link`                                                  | the gap stays `reported`                                                   |
 
 Test: `uv run pytest -q tests/integration/test_pipeline_fetch.py -k "gap or learned or link"`, then the whole file
 once.
 
-## Step 5: a receipt read whole closes the parser gap `[worker]`
+## Step 6: a receipt read whole closes the parser gap `[worker]`
 
 Files: `src/invoicebot/pipeline/extract.py`, `tests/integration/test_pipeline_extract.py`.
 
