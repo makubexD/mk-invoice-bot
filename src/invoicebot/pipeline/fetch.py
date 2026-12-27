@@ -701,13 +701,13 @@ async def _record_found(
     await _prove_learned_entry(conn, result.portal_key)
     if result.link is not None:
         await _prove_followed_link(conn, inputs, reading, result.link)
+    repo = inputs.cfg.gaps.github.repo
     if fetcher == QR_LINK_FETCHER:
         # When the issuer's learned link is approved, a qr_link receipt ends its portal gap (D257).
-        await close_served(conn, int(inputs.invoice.ruc_emisor), inputs.cfg.gaps.github.repo)
+        await close_served(conn, int(inputs.invoice.ruc_emisor), repo)
     await _found_notice(conn, inputs, reading, fetcher, result)
     await enqueue(conn, inputs.job.invoice_id, DELIVER_STEP)
     # The invoice got past the fetch step, so its fixed portal gaps close (R-11.9).
-    repo = inputs.cfg.gaps.github.repo
     await close_if_fixed(conn, inputs.job.invoice_id, PORTAL_MISSING, repo)
     await close_if_fixed(conn, inputs.job.invoice_id, PORTAL_BROKEN, repo)
 

@@ -1083,8 +1083,22 @@ async def test_an_issue_that_opens_while_the_gap_closes_is_closed_at_once(
         opened = asyncio.create_task(
             issue_opened(db_pool, ctx.profiles, ctx.gaps_cfg, GAP_FINGERPRINT, ISSUE_URL)
         )
-        await asyncio.sleep(0.5)
-        assert not opened.done()
+        try:
+            for _ in range(100):
+                await closer.execute("SELECT pg_stat_clear_snapshot()")
+                cur = await closer.execute(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE wait_event_type = 'Lock' AND datname = current_database()"
+                )
+                if (await cur.fetchone()) != (0,):
+                    break
+                await asyncio.sleep(0.05)
+            else:
+                raise AssertionError("issue_opened never waited on the closing transaction")
+            assert not opened.done()
+        except BaseException:
+            opened.cancel()
+            raise
     await opened
 
     async with db_pool.connection() as conn:
