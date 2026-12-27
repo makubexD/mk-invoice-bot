@@ -366,8 +366,8 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
   and later the concept (column C) of its own rows; the whole accountants' copy tab, which receives the book's columns A to M. It never deletes or
   renames anything it did not create.
 - **Where a book row goes (R-G15).** By its date: the bot inserts the row under the last row dated on or before it
-  (and under any undated rows right below that one), and the rows under it move one down. A row later than every
-  row of the book is written at the end, with no insert; so is a row with no date or dated before the whole book.
+  (and under any undated rows right below that one), and the rows under it move one down. A row that no dated row
+  comes after is written at the end, with no insert; so is a row with no date or dated before the whole book.
 - **Config** is `modules.expenses` in `$LIVE_ROOT/config/erp.yaml`; `config/erp.example.yaml` shows the shape.
 
   | Key                   | Value                                                                                                                                                                                        |
@@ -412,7 +412,8 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
   1. Copy the book and the accountants' copy in Drive, and make a test `Facturas` folder with this month's
      `<YYYY>/<MM>/Compras - Pagos` and one folder made by hand. Put those three ids in the test `erp.yaml`.
   2. Create an expense with a payment proof. Check the folder number follows the hand-made one, the proof is in
-     `Comprobantes/`, and one row was added right under the last movement of the book.
+     `Comprobantes/`, and one row was added where its date belongs: under the last movement dated on or before the
+     payment, or at the end of the book when no dated row comes after that.
   3. Attach its invoice. The row's concept changes to the invoice number; no other row changes.
   4. Type a row by hand, wait `copy_delay_minutes`, and compare the accountants' copy with the book (row 4 hidden).
      Real date cells and checkboxes arrive as text (E-D094).

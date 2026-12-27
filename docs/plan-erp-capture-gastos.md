@@ -309,6 +309,17 @@ answer is taken, so every default is built. The owner may still overrule any of 
 6. Told: "Abrir libro" still opens the book and not the row.
 7. Told: the receipt comes back as number 07.
 
+The finish review (2026-12-26) changed one thing and left three known limits:
+
+- Changed: the insert finds the book's tab by its title ignoring case, as the reads and writes do. Asked by its
+  exact title, a tab renamed only in case would have refused every insert and stopped the rows after it.
+- A "Fila N" button (GA-022) keeps the row number it was sent with. After a bot row is inserted above, a press
+  says the row is gone (GA-021) though it is in the book, or, of two equal rows, rewrites the twin. Nothing wrong
+  is written. Marked `shortcut:` in `after.py`.
+- The mail filing's undo (`mailbox_filing_log`) keeps its own row numbers, so after an insert above a filed row
+  it skips that row as edited. The log is empty on live.
+- The whole tab is read to place each row, with no cap on its size, as the append read it before.
+
 What is left is in the plan's "After merge (host steps)": the deploy, the rehearsal of the insert on a copy of the
 book, the label, the 15 rows, the undo of run #111 and the owner's photo, sent again.
 

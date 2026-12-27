@@ -352,8 +352,9 @@ The session operator runs these, each with the owner's GO. Every removal is name
    container call the app's own `GoogleSheetRows.insert_row` on the copy, in the middle of it. Check on the copy:
    one row more, the rows under it one lower with their values, the new row with the format of the row above, the
    totals of rows 2 to 5 changed only by the new amount, and a new row under a hidden row is not hidden. Before it,
-   two reads of the live book: the configured tab name is the tab's title letter for letter (the insert looks the
-   tab up by its exact title, the writes do not), and the rows the owner sync reports as `unreadable`, with how
+   two reads of the live book: the configured tab name is the tab's title (the insert finds the tab by its title
+   ignoring case, as the writes do; any other difference stops here), and the rows the owner sync reports as
+   `unreadable`, with how
    many rows of the book have no date the bot reads in column B, and which of those sit right above a dated row. If
    one of them is a heading or a separator (a month's title), stop and ask the owner: a new row would go under it.
    Nothing goes on until this passes. The copy is

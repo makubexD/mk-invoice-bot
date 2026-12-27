@@ -50,6 +50,17 @@ MAX_PDF_BYTES = 10 * 1024 * 1024
 _FIRST_INSERTABLE_ROW = 2
 
 
+def _tab_id(body: Mapping[str, object], tab: str) -> int:
+    """Return the numeric id of ``tab``, found as an A1 range finds it: ignoring case.
+
+    The reads and writes of a book name its tab in A1 notation, so an insert that asked for the exact
+    title would be refused on a tab they still reach. No two tabs of a spreadsheet differ only by case.
+    """
+    wanted = tab.casefold()
+    title = next((title for title in tab_titles(body) if title.casefold() == wanted), tab)
+    return sheet_id_of(body, title)
+
+
 def _whole_tab(tab: str) -> str:
     """The A1 range that means every cell of ``tab``."""
     return a1_range(tab, "A1").removesuffix("!A1")
@@ -226,7 +237,7 @@ class GoogleSheetRows:
             found = await self._send(
                 "GET", f"{SHEETS_URL}/{spreadsheet_id}", params={"fields": "sheets.properties"}
             )
-            sheet_id = sheet_id_of(json_object(found), tab)
+            sheet_id = _tab_id(json_object(found), tab)
             place = {"sheetId": sheet_id, "dimension": "ROWS", "startIndex": row - 1, "endIndex": row}
             cells = {
                 "start": {"sheetId": sheet_id, "rowIndex": row - 1, "columnIndex": 0},

@@ -374,6 +374,10 @@ def _lost_answer() -> None:
     raise StorageUnavailable("the answer was lost")
 
 
+async def _refuse(*_: object) -> None:
+    raise StorageRefused("insert_row")
+
+
 async def test_a_row_dated_between_two_is_inserted_under_the_last_one_on_or_before_it(
     db_pool: Pool, sheet: FakeSheet
 ) -> None:
@@ -498,6 +502,23 @@ async def test_an_insert_renumbers_the_stored_rows_at_or_under_it(db_pool: Pool,
     }
 
 
+async def test_an_insert_leaves_a_row_of_another_spreadsheet_where_it_is(
+    db_pool: Pool, sheet: FakeSheet
+) -> None:
+    """R-G15, E-D862: a row stored for the tab of the same name in another spreadsheet keeps its number."""
+    _book(sheet, "10/11/2026", "20/11/2026", "21/11/2026")
+    await _sync(db_pool, sheet)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE expenses_book_rows SET spreadsheet_id = 'older-book-id' WHERE sheet_row = 9"
+        )
+    await _open(db_pool)
+
+    assert (await _append(db_pool, sheet)).written == [8]
+
+    assert await _places(db_pool) == {"concept 7": 7, PENDING_CONCEPT: 8, "concept 8": 9, "concept 9": 9}
+
+
 async def test_an_insert_that_fails_is_made_once_by_the_next_run(db_pool: Pool, sheet: FakeSheet) -> None:
     """R-G15: the request never reached the sheet; the place is cleared, chosen again and inserted once."""
     _book(sheet, "10/11/2026", "20/11/2026")
@@ -620,14 +641,10 @@ async def test_a_refused_insert_leaves_the_row_pending_and_renumbers_nothing(
     db_pool: Pool, sheet: FakeSheet, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """R-G15: a refusal ends the run as a refused write does, with no row moved on the sheet or stored."""
-
-    async def refuse(*_: object) -> None:
-        raise StorageRefused("insert_row")
-
     _book(sheet, "10/11/2026", "20/11/2026")
     await _sync(db_pool, sheet)
     await _open(db_pool)
-    monkeypatch.setattr(sheet, "insert_row", refuse)
+    monkeypatch.setattr(sheet, "insert_row", _refuse)
 
     with pytest.raises(StorageRefused):
         await _append(db_pool, sheet)
@@ -636,6 +653,24 @@ async def test_a_refused_insert_leaves_the_row_pending_and_renumbers_nothing(
     assert (await _rows(db_pool))[-1].state == "pending"
     assert _cells(sheet, 8)[2] == "concept 8"
     assert await _marks(db_pool, "book_row_append_landed") == []
+
+
+async def test_a_refused_insert_is_made_once_when_the_sheet_takes_it_again(
+    db_pool: Pool, sheet: FakeSheet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G15: the place a refused insert left is cleared and chosen again; the row is inserted once."""
+    _book(sheet, "10/11/2026", "20/11/2026")
+    await _sync(db_pool, sheet)
+    await _open(db_pool)
+    monkeypatch.setattr(sheet, "insert_row", _refuse)
+    with pytest.raises(StorageRefused):
+        await _append(db_pool, sheet)
+    monkeypatch.undo()
+
+    assert (await _append(db_pool, sheet)).written == [8]
+
+    assert len(sheet.inserts) == 1
+    assert await _places(db_pool) == {"concept 7": 7, PENDING_CONCEPT: 8, "concept 8": 9}
 
 
 async def test_two_rows_of_one_run_each_land_by_their_own_date(db_pool: Pool, sheet: FakeSheet) -> None:

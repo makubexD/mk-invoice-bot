@@ -137,12 +137,22 @@ async def test_insert_row_is_sent_once_when_the_service_is_unavailable() -> None
 
 
 async def test_insert_row_in_a_tab_the_spreadsheet_lacks_sends_nothing() -> None:
-    """R-G15: the tab is looked up by its exact title; without it nothing is inserted."""
+    """R-G15: with no tab of that name nothing is inserted."""
     sheet = _Sheet(_ONE_TAB)
 
     with pytest.raises(StorageRefused):
         await sheet.rows.insert_row("s", "2025", 9, _INSERTED)
     assert sheet.changes == []
+
+
+async def test_insert_row_finds_a_tab_whose_title_differs_only_in_case() -> None:
+    """R-G15: the tab is found ignoring case, as the reads and writes of the same book find it."""
+    sheet = _Sheet('{"sheets": [{"properties": {"title": "MOVIMIENTOS", "sheetId": 4}}]}')
+
+    await sheet.rows.insert_row("s", "Movimientos", 9, _INSERTED)
+
+    ((_, body),) = sheet.changes
+    assert body["requests"][0]["insertDimension"]["range"]["sheetId"] == 4
 
 
 async def test_insert_row_refuses_the_first_row_before_any_request() -> None:
