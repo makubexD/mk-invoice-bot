@@ -581,6 +581,7 @@ C="podman compose -p invoicebot-trial -f deploy/docker-compose.yml -f deploy/com
 
    ```sh
    git archive HEAD config | tar -x --strip-components=1 -C "$TRIAL_ROOT/config"   # tracked files only
+   cp -r <a clone of the ops repo>/stores <a clone of the ops repo>/portals "$TRIAL_ROOT/config/"   # the cards (D258)
    mv "$TRIAL_ROOT/config/example.yaml" "$TRIAL_ROOT/config/config.yaml"
    mv "$TRIAL_ROOT/config/erp.example.yaml" "$TRIAL_ROOT/config/erp.yaml"
    ```

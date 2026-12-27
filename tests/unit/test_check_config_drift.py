@@ -31,6 +31,7 @@ def _check(tmp_path: Path, live: dict[str, str]) -> int:
     """Run the check of a repo holding the SOL site file against ``live``."""
     repo = tmp_path / "repo"
     _write(repo, "sunat_sol.yaml", SOL)
+    _write(repo, "stores/shop.yaml", "ruc: x\n")  # cards are not compared (D258)
     _write(tmp_path / "live", "config.yaml", "{}\n")
     for name, text in live.items():
         _write(tmp_path / "live", name, text)

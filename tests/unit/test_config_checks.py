@@ -269,9 +269,9 @@ def test_todo_portal_exit_code_depends_on_pr_changed_files(
         tmp_path, portals=[{"key": "pending", "status": "todo", "adapter": "generic_form"}]
     )
 
-    assert check_config.main([str(config_path), "--pr", "config/portals/pending.yaml"]) == 1
+    assert check_config.main([str(config_path), "--pr", "portals/pending.yaml"]) == 1
     assert "PORTAL_NOT_ACTIVE" in capsys.readouterr().out
-    assert check_config.main([str(config_path), "--pr", "config/stores/20000000001.yaml", "src/x.py"]) == 0
+    assert check_config.main([str(config_path), "--pr", "stores/20000000001.yaml", "src/x.py"]) == 0
     assert "PORTAL_NOT_ACTIVE" in capsys.readouterr().out
     assert check_config.main([str(config_path), "--pr"]) == 0
     assert check_config.main([str(config_path)]) == 0
