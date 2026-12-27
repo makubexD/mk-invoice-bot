@@ -948,6 +948,42 @@ async def test_close_open_closes_a_reported_gap_and_its_issue(
     assert payloads == [(REPO, {"op": "close_issue", "issue_url": ISSUE_URL})]
 
 
+async def test_close_open_logs_a_gap_that_ends_by_itself(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """D257: a gap closed by close_open leaves one log line; a second call and an unknown gap leave none."""
+    caplog.set_level(logging.INFO, logger="invoicebot.pipeline.gaps")
+    async with db_pool.connection() as conn:
+        await _gap_with(conn, "PORTAL_MISSING", GAP_FINGERPRINT)
+        await close_open(conn, GAP_FINGERPRINT, REPO)
+        await close_open(conn, GAP_FINGERPRINT, REPO)
+        await close_open(conn, "unknown:0", REPO)
+
+    records = [r for r in caplog.records if r.message == "gap_closed_by_itself"]
+    assert len(records) == 1
+    assert (records[0].fingerprint, records[0].kind, records[0].had_issue) == (  # type: ignore[attr-defined]
+        GAP_FINGERPRINT,
+        "PORTAL_MISSING",
+        True,
+    )
+
+
+async def test_issue_opened_for_a_closed_gap_logs_the_close(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """D257: an issue closed at once because its gap already closed leaves a log line."""
+    caplog.set_level(logging.INFO, logger="invoicebot.pipeline.gaps")
+    ctx = _context(github_enabled=True)
+    async with db_pool.connection() as conn:
+        await _gap_with(conn, "PORTAL_MISSING", GAP_FINGERPRINT, state="closed", alerted_days_ago=None)
+
+    await issue_opened(db_pool, ctx.profiles, ctx.gaps_cfg, GAP_FINGERPRINT, ISSUE_URL)
+
+    assert [r.message for r in caplog.records if r.message == "gap_issue_closed_on_open"] == [
+        "gap_issue_closed_on_open"
+    ]
+
+
 async def test_close_open_closes_an_open_gap_without_an_issue_row(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
