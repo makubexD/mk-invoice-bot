@@ -355,7 +355,8 @@ async def test_a_ready_receipt_with_a_tip_line_is_opened_filed_and_told(world: _
     assert world.folders.files_in(expense.folder_id) == {f"Factura_{DOC}.pdf": PDF}
     month_folder = world.folders.mkdir("root/2026/10/Compras - Pagos")
     assert [item.name for item in await world.folders.children(month_folder)] == [FOLDER]
-    [told] = sent
+    told, asked = sent
+    assert asked.rule_id == "GA-664"
     assert (told.rule_id, told.profile_id) == ("GA-617", OWNER)
     assert told.text == (
         "Gastos · G-2026-10-01\n"
@@ -424,7 +425,8 @@ async def test_without_a_copy_of_the_pdf_the_invoice_stays_missing(world: _World
     assert expense.invoice_state == "missing"
     [row] = await world.bot_rows()
     assert (row.concept, row.state) == (PENDING, "present")
-    [told] = sent
+    told, asked = sent
+    assert asked.rule_id == "GA-664"
     assert told.rule_id == "GA-618"
     assert told.text == (
         "Gastos · G-2026-10-01\n"
@@ -524,7 +526,7 @@ async def test_an_unresolved_append_makes_the_receipt_wait_for_the_next_call(wor
         await conn.commit()
     sent = await world.open()
 
-    assert _rules(sent) == ["GA-617"]
+    assert _rules(sent) == ["GA-617", "GA-664"]
     assert len(await world.expenses()) == 1
 
 
@@ -608,7 +610,7 @@ async def test_drive_down_at_the_upload_keeps_the_expense_and_a_retry_finishes(w
 
     sent = await world.open()
 
-    assert _rules(sent) == ["GA-617"]
+    assert _rules(sent) == ["GA-617", "GA-664"]
     [expense] = await world.expenses()
     assert expense.invoice_state == "filed"
     assert expense.folder_id is not None
@@ -627,7 +629,7 @@ async def test_a_sheet_that_refuses_the_write_is_written_once_by_the_next_call(w
 
     sent = await world.open()
 
-    assert _rules(sent) == ["GA-617"]
+    assert _rules(sent) == ["GA-617", "GA-664"]
     assert [write[3] for write in world.sheet.writes].count("A") == 1
     [row] = await world.bot_rows()
     assert (row.state, row.concept) == ("present", FILED)
@@ -704,7 +706,7 @@ async def test_an_opened_receipt_finishes_without_captures_invoice_or_the_copy(w
 
     sent = await world.open()
 
-    assert _rules(sent) == ["GA-618"]
+    assert _rules(sent) == ["GA-618", "GA-664"]
     [expense] = await world.expenses()
     assert expense.invoice_state == "missing"
     assert (await world.receipt()).state == "done"
@@ -855,7 +857,7 @@ async def test_a_cash_receipt_whose_one_exact_line_it_refused_opens_in_cash(worl
 
 @pytest.mark.parametrize(
     ("amount", "told"),
-    [("130.00", ["GA-617", "GA-643"]), ("80.00", ["GA-617"])],
+    [("130.00", ["GA-617", "GA-664", "GA-643"]), ("80.00", ["GA-617", "GA-664"])],
     ids=["more-than-the-total", "less-than-the-total"],
 )
 async def test_a_line_named_by_hand_pays_with_its_own_amount_on_its_own_day(
@@ -884,7 +886,7 @@ async def test_a_by_hand_opening_above_the_total_offers_the_tip_to_who_tapped(wo
     """R-G66: 130.00 named by hand for 112.80: after GA-617, GA-643 names the 17.20 with "Es propina"."""
     await _ready(world, paid=_hand_line("130.00"), line=HAND_KEY, by_hand=True)
 
-    _, offer = await world.open()
+    _, _, offer = await world.open()
 
     [expense] = await world.expenses()
     assert (offer.rule_id, offer.profile_id) == ("GA-643", OWNER)
@@ -904,7 +906,7 @@ async def test_an_opening_with_its_tip_or_the_exact_total_offers_no_tip(world: _
 
     sent = await world.open()
 
-    assert _rules(sent) == ["GA-617"]
+    assert _rules(sent) == ["GA-617", "GA-664"]
 
 
 async def test_an_opening_not_by_hand_paid_over_since_offers_no_tip(world: _World) -> None:
@@ -920,7 +922,7 @@ async def test_an_opening_not_by_hand_paid_over_since_offers_no_tip(world: _Worl
 
     sent = await world.open()
 
-    assert _rules(sent) == ["GA-617"]
+    assert _rules(sent) == ["GA-617", "GA-664"]
     assert (await world.receipt()).state == "done"
 
 
@@ -983,7 +985,8 @@ async def test_a_receipt_in_dollars_opens_with_the_soles_line_a_person_named(wor
     assert await world.linked_row(SOLES_KEY) == row.id
     receipt = await world.receipt()
     assert (receipt.state, receipt.currency, receipt.by_hand) == ("done", "USD", True)
-    [told] = sent
+    told, asked = sent
+    assert asked.rule_id == "GA-664"
     assert (told.rule_id, told.profile_id) == ("GA-652", OWNER)
     assert told.text == (
         "Gastos · G-2026-10-01\n"
@@ -1010,7 +1013,8 @@ async def test_a_receipt_in_soles_opens_with_the_dollar_line_a_person_named(worl
     [row] = await world.bot_rows()
     assert (row.out_pen, row.out_usd) == (None, Decimal("100.00"))
     assert await world.linked_row(DOLLARS_KEY) == row.id
-    [told] = sent
+    told, asked = sent
+    assert asked.rule_id == "GA-664"
     assert told.rule_id == "GA-652"
     assert ", de S/ 375.00, en " in told.text
     assert "Pago: Banco A · USD el 30/10/2026: USD 100.00." in told.text
@@ -1026,7 +1030,7 @@ async def test_a_payment_in_another_currency_without_the_pdf_is_told_as_any_othe
 
     [expense] = await world.expenses()
     assert (expense.invoice_state, expense.invoice_total) == ("missing", None)
-    assert _rules(sent) == ["GA-618"]
+    assert _rules(sent) == ["GA-618", "GA-664"]
     receipt = await world.receipt()
     assert (receipt.state, receipt.currency) == ("done", "USD")
 
@@ -1061,7 +1065,7 @@ async def test_a_receipt_of_unknown_currency_named_a_line_takes_the_accounts_cur
     assert (payment.amount, payment.currency) == (Decimal("375.00"), "PEN")
     assert (await world.receipt()).currency == "PEN"
     # 375.00 paid for an invoice of 100.00 in the same currency: the difference is offered as a tip.
-    assert _rules(sent) == ["GA-617", "GA-643"]
+    assert _rules(sent) == ["GA-617", "GA-664", "GA-643"]
 
 
 async def test_a_line_of_the_receipts_own_currency_named_by_hand_is_told_as_before(world: _World) -> None:
@@ -1073,7 +1077,7 @@ async def test_a_line_of_the_receipts_own_currency_named_by_hand_is_told_as_befo
 
     [payment] = await world.payments()
     assert (payment.amount, payment.currency) == (Decimal("80.00"), "USD")
-    assert _rules(sent) == ["GA-617"]
+    assert _rules(sent) == ["GA-617", "GA-664"]
 
 
 async def test_other_lines_are_the_free_lines_of_another_currencys_accounts(world: _World) -> None:
@@ -1190,7 +1194,7 @@ async def test_a_receipt_with_a_line_is_opened_by_its_line_whatever_cash_says(wo
     assert (payment.account_code, payment.amount) == ("BA-PEN", Decimal("115.80"))
     [row] = await world.bot_rows()
     assert await world.linked_row() == row.id
-    assert _rules(sent) == ["GA-617"]
+    assert _rules(sent) == ["GA-617", "GA-664"]
     assert "Pago: Banco A · PEN el 29/10/2026: S/ 115.80. " in sent[0].text
 
 
@@ -1204,7 +1208,7 @@ async def test_an_opened_bank_receipt_is_told_after_its_account_was_switched_off
 
     sent = await world.open()
 
-    assert _rules(sent) == ["GA-617"]
+    assert _rules(sent) == ["GA-617", "GA-664"]
     assert "Pago: Banco A · PEN el 29/10/2026: S/ 115.80. " in sent[0].text
     assert (await world.receipt()).state == "done"
 
@@ -1221,11 +1225,11 @@ async def test_the_closing_links_the_spreadsheet_the_row_is_on(world: _World) ->
         await capture_store.save(conn, replace(await world.receipt(), state="opened"))
     world.env = replace(world.env, settings=_settings())
 
-    [told] = await world.open()
+    told, asked = await world.open()
 
     [expense] = await world.expenses()
     [row] = await world.bot_rows()
     assert (row.state, row.spreadsheet_id) == ("present", earlier)
-    assert told.rule_id == "GA-617"
+    assert (told.rule_id, asked.rule_id) == ("GA-617", "GA-664")
     assert _links(told) == _two_links(expense, earlier)
     assert "http" not in told.text

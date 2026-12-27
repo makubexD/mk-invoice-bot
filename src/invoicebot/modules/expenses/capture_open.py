@@ -30,6 +30,7 @@ from invoicebot.modules.expenses import (
     book,
     book_owner,
     capture_pick,
+    capture_proof,
     capture_store,
     capture_tip,
     changes,
@@ -478,8 +479,9 @@ async def _told(
     """Send GA-617, or GA-618 without the invoice, once the folder and the sheet row exist; say if sent.
 
     GA-652 in place of GA-617 when the payment is in another currency than the invoice (R-G67). Each
-    carries two links, the expense's folder and then the book its row is in (R-G60, E-D861). After a
-    payment named by hand, an expense paid above its invoice is then offered its tip (R-G66).
+    carries two links, the expense's folder and then the book its row is in (R-G60, E-D861). An expense
+    that expects its payment proof is then asked for it (R-G69) and, after a payment named by hand, one
+    paid above its invoice is offered its tip (R-G66).
     """
     if expense.folder_id is None or book_row.state != "present":
         return False
@@ -508,6 +510,7 @@ async def _told(
         row=book_row.sheet_row,
         concept=book.concept_of(expense),
     )
+    await capture_proof.offer(task, conn, expense.id, _person(task, row))
     if row.by_hand:
         await capture_tip.offer(task, conn, expense.id, _person(task, row))
     return True
