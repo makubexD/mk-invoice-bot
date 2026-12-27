@@ -367,7 +367,7 @@ async def rows_by_id(conn: Conn, ids: Sequence[int]) -> list[BookRow]:
 
 
 async def hand_search(conn: Conn, text: str) -> list[BookRow]:
-    """Return the present, unlinked owner rows whose concept holds ``text``, newest first (R-G70, "Otra fila").
+    """Return the present, unlinked owner rows whose concept holds ``text``, newest first (R-G70)."""
 
     The caller keeps the ones ``hand_rows.adoptable`` accepts with a document allowed.
     """
