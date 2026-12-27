@@ -9,7 +9,11 @@ trap 'rm -rf "$TMP_ROOT"' EXIT
 STUB_DIR="$TMP_ROOT/bin"
 CALLS="$TMP_ROOT/calls"
 SEEN="$TMP_ROOT/seen"
+ARGS="$TMP_ROOT/args"
+GITLOG="$TMP_ROOT/gitlog"
+REAL_GIT="$(command -v git)"
 FAILURES=0
+DEPLOY_ARGS=()
 
 pass() { printf 'PASS %s\n' "$*"; }
 fail() {
@@ -26,6 +30,7 @@ case "$1" in
     inspect) printf 'healthy\n' ;;
     images) ;;
     run)
+        printf '%s\n' "$*" >"$ARGS"
         (cd "${4%%:*}" && find . | LC_ALL=C sort) >"$SEEN"
         exit "${CHECK_RC:-0}"
         ;;
@@ -35,6 +40,16 @@ cat >"$STUB_DIR/curl" <<'STUB'
 #!/usr/bin/env bash
 printf '200'
 STUB
+# A git that logs its use and then runs the real one.
+cat >"$STUB_DIR/git" <<STUB
+#!/usr/bin/env bash
+printf '%s\\n' "\$*" >>"$GITLOG"
+exec "$REAL_GIT" "\$@"
+STUB
+cat >"$STUB_DIR/flock" <<'STUB'
+#!/usr/bin/env bash
+exit 0
+STUB
 cp "$STUB_DIR/engine" "$STUB_DIR/podman"
 cp "$STUB_DIR/engine" "$STUB_DIR/docker"
 chmod 755 "$STUB_DIR"/*
@@ -42,7 +57,10 @@ chmod 755 "$STUB_DIR"/*
 G=(git -c user.name=t -c user.email=t@example.test -c commit.gpgsign=false)
 CONFIG_DIR="$TMP_ROOT/config"
 mkdir -p "$CONFIG_DIR"
+mkdir -p "$CONFIG_DIR/stores"
 printf 'live\n' >"$CONFIG_DIR/config.yaml"
+printf 'x\n' >"$CONFIG_DIR/sunat_sol.yaml"
+printf 'x\n' >"$CONFIG_DIR/stores/20000000099.yaml"
 
 # A fresh origin with one commit holding stores/ and portals/, and a clone of it.
 fresh() {
@@ -58,6 +76,8 @@ fresh() {
     printf 'v1\n' >"$TMP_ROOT/state/current_tag"
     : >"$CALLS"
     : >"$SEEN"
+    : >"$ARGS"
+    : >"$GITLOG"
 }
 
 push_second_commit() {
@@ -69,16 +89,16 @@ clone_head() { git -C "$TMP_ROOT/clone" rev-parse HEAD; }
 
 # run_deploy <env assignments...>: returns deploy.sh's status.
 run_deploy() {
-    env "$@" CALLS="$CALLS" SEEN="$SEEN" CONFIG_DIR="$CONFIG_DIR" STATE_DIR="$TMP_ROOT/state" \
+    env "$@" CALLS="$CALLS" SEEN="$SEEN" ARGS="$ARGS" GITLOG="$GITLOG" CONFIG_DIR="$CONFIG_DIR" STATE_DIR="$TMP_ROOT/state" \
         BACKUP_DIR="$TMP_ROOT/backups" HEALTH_TIMEOUT_S=3 CONTAINER_ENGINE=engine \
-        PATH="$STUB_DIR:$PATH" bash "$REPO_DIR/deploy/deploy.sh" v2 >"$TMP_ROOT/out" 2>&1
+        PATH="$STUB_DIR:$PATH" bash "$REPO_DIR/deploy/deploy.sh" "${DEPLOY_ARGS[@]:-v2}" >"$TMP_ROOT/out" 2>&1
 }
 
 no_engine_compose() { ! grep -q '^compose' "$CALLS"; }
 
 # 1. empty DIRECTORY_DIR: no git, no check of a directory.
 fresh
-if run_deploy DIRECTORY_DIR= && ! grep -q 'checking the store directory' "$TMP_ROOT/out"; then
+if run_deploy DIRECTORY_DIR= && [[ ! -s "$GITLOG" ]]; then
     pass "an empty DIRECTORY_DIR touches nothing"
 else fail "an empty DIRECTORY_DIR touched the directory"; fi
 
@@ -103,12 +123,32 @@ if ! run_deploy DIRECTORY_DIR="$TMP_ROOT/clone" && no_engine_compose; then
     pass "a branch other than main is refused before any compose call"
 else fail "a branch other than main was accepted"; fi
 
-# 5. symlink.
+# 5. a symlink in the clone's own tree (untracked) and one committed in the ops repo.
 fresh
 ln -s /etc/passwd "$TMP_ROOT/clone/portals/link.yaml"
 if ! run_deploy DIRECTORY_DIR="$TMP_ROOT/clone" && no_engine_compose; then
-    pass "a symlink is refused before any compose call"
-else fail "a symlink was accepted"; fi
+    pass "an untracked file in the clone is refused before any compose call"
+else fail "an untracked file was accepted"; fi
+fresh
+(cd "$TMP_ROOT/work" && ln -s /etc/passwd portals/link.yaml && "${G[@]}" add -A &&
+    "${G[@]}" commit -q -m link && git push -q origin HEAD:main)
+before="$(clone_head)"
+if ! run_deploy DIRECTORY_DIR="$TMP_ROOT/clone" && no_engine_compose && [[ "$(clone_head)" == "$before" ]] &&
+    grep -q 'symbolic link' "$TMP_ROOT/out"; then
+    pass "a committed symlink is refused as a symbolic link and the clone stays"
+else fail "a committed symlink was accepted"; fi
+
+# 5b. a local commit on the clone, online and offline.
+fresh
+(cd "$TMP_ROOT/clone" && printf 'q\n' >stores/20000000077.yaml && "${G[@]}" add -A && "${G[@]}" commit -q -m local)
+if ! run_deploy DIRECTORY_DIR="$TMP_ROOT/clone" && no_engine_compose &&
+    grep -q 'not in the ops repo' "$TMP_ROOT/out"; then
+    pass "a local commit is refused"
+else fail "a local commit was accepted"; fi
+if ! run_deploy DIRECTORY_DIR="$TMP_ROOT/clone" DIRECTORY_OFFLINE=1 && no_engine_compose &&
+    grep -q 'not in the ops repo' "$TMP_ROOT/out"; then
+    pass "a local commit is refused offline too"
+else fail "a local commit was accepted offline"; fi
 
 # 6. failing fetch leaves HEAD.
 fresh
@@ -136,8 +176,9 @@ if run_deploy DIRECTORY_DIR="$TMP_ROOT/clone" && [[ "$(clone_head)" != "$before"
     pass "a passing check merges the clone and reaches the backup"
 else fail "a passing deploy did not merge or reach the backup"; fi
 if grep -q '^./stores/20000000010.yaml$' "$SEEN" && grep -q '^./portals/demo.yaml$' "$SEEN" &&
-    ! grep -q '\.git' "$SEEN"; then
-    pass "the snapshot handed to the check has the new stores and portals and no .git"
+    grep -q '^./sunat_sol.yaml$' "$SEEN" && ! grep -q '20000000099' "$SEEN" && ! grep -q '\.git' "$SEEN" &&
+    grep -q -- '--directory /candidate' "$ARGS"; then
+    pass "the snapshot has the new cards, the SOL file of CONFIG_DIR, no CONFIG_DIR card and no .git"
 else fail "the snapshot was wrong: $(cat "$SEEN")"; fi
 
 # 9. offline: no fetch, the clone's own commit is checked.
@@ -146,8 +187,42 @@ push_second_commit
 before="$(clone_head)"
 git -C "$TMP_ROOT/clone" remote set-url origin "$TMP_ROOT/nowhere"
 if run_deploy DIRECTORY_DIR="$TMP_ROOT/clone" DIRECTORY_OFFLINE=1 && [[ "$(clone_head)" == "$before" ]] &&
-    ! grep -q '20000000010' "$SEEN"; then
+    grep -q '^./stores/20000000001.yaml$' "$SEEN" && ! grep -q '20000000010' "$SEEN"; then
     pass "DIRECTORY_OFFLINE=1 runs no fetch and checks the clone's commit"
 else fail "DIRECTORY_OFFLINE=1 fetched or checked another commit"; fi
+
+# 10. a failing health check puts the clone back where it was.
+fresh
+push_second_commit
+before="$(clone_head)"
+cat >"$STUB_DIR/curl" <<'STUB'
+#!/usr/bin/env bash
+printf '500'
+STUB
+if ! run_deploy DIRECTORY_DIR="$TMP_ROOT/clone" && [[ "$(clone_head)" == "$before" ]] &&
+    grep -q 'store directory is back' "$TMP_ROOT/out"; then
+    pass "an unhealthy start puts the clone back"
+else fail "an unhealthy start left the clone moved"; fi
+printf "#!/usr/bin/env bash\nprintf '200'\n" >"$STUB_DIR/curl"
+
+# 11. --config with DIRECTORY_DIR set: pass merges and installs, a failing check does neither.
+printf 'candidate\n' >"$TMP_ROOT/candidate.yaml"
+fresh
+push_second_commit
+before="$(clone_head)"
+DEPLOY_ARGS=(--config "$TMP_ROOT/candidate.yaml")
+if run_deploy DIRECTORY_DIR="$TMP_ROOT/clone" && [[ "$(clone_head)" != "$before" ]] &&
+    [[ "$(cat "$CONFIG_DIR/config.yaml")" == candidate ]]; then
+    pass "--config merges the clone and installs the candidate"
+else fail "--config did not merge and install"; fi
+printf 'live\n' >"$CONFIG_DIR/config.yaml"
+fresh
+push_second_commit
+before="$(clone_head)"
+if ! run_deploy DIRECTORY_DIR="$TMP_ROOT/clone" CHECK_RC=1 && [[ "$(clone_head)" == "$before" ]] &&
+    [[ "$(cat "$CONFIG_DIR/config.yaml")" == live ]]; then
+    pass "--config with a failing check leaves the clone and the config alone"
+else fail "--config with a failing check changed something"; fi
+DEPLOY_ARGS=()
 
 if ((FAILURES > 0)); then exit 1; fi
