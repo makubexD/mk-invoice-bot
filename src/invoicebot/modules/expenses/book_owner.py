@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
@@ -429,11 +428,6 @@ def _row_digest(row: BookRow) -> str:
     return row.idem_key.removeprefix(_IDEM_PREFIX).rpartition("#")[0]
 
 
-def fold_name(text: str) -> str:
-    decomposed = unicodedata.normalize("NFKD", text)
-    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
-
-
 def months_allowed(row_date: date) -> set[tuple[int, int]]:
     """Return the months whose folders a row of that date may name: its own and the two before."""
     allowed = set()
@@ -456,7 +450,7 @@ async def _linked_expense(
         expense = await expenses.get(conn, expense_id)
         if (
             expense is not None
-            and fold_name(names.short_name_of(expense.folder_name)) == fold_name(parsed.name)
+            and names.fold_name(names.short_name_of(expense.folder_name)) == names.fold_name(parsed.name)
             and (expense.year, expense.month) in months_allowed(row_date)
             and (best is None or (expense.year, expense.month) > (best.year, best.month))
         ):
@@ -823,6 +817,164 @@ async def _store_amount(tx: Tx, edit: _Edit, sheet_row: int | None, rekey: tuple
             ),
         )
         await _audit(conn, edit.now, old, "amount_corrected", detail, actor=edit.actor)
+
+
+@dataclass(frozen=True)
+class ConceptCorrection:
+    """The concept one owner row should hold; ``sheet_row`` is the one the person picked among equals."""
+
+    row_id: int
+    concept: str
+    sheet_row: int | None = None
+
+
+@dataclass(frozen=True)
+class _ConceptEdit:
+    """One concept correction in flight: the stored row, the wanted concept and who asked."""
+
+    row: BookRow
+    fix: ConceptCorrection
+    actor: str
+    now: datetime
+
+
+@dataclass(frozen=True)
+class ConceptResult:
+    """What ``correct_concept`` did; ``candidates`` are the sheet rows to ask about when ``ambiguous``."""
+
+    status: Literal["corrected", "not_found", "ambiguous", "not_written"]
+    candidates: tuple[int, ...] = ()
+
+
+async def correct_concept(
+    tx: Tx,
+    sheets: SheetValues,
+    book: BookSettings,
+    fix: ConceptCorrection,
+    *,
+    actor: str,
+    now: datetime,
+) -> ConceptResult:
+    """Write ``fix.concept`` into one owner row's concept cell, on the sheet and in the database (R-G73).
+
+    The row keeps its id, so a bank line linked to it stays linked. Under the book guard the sync takes, the
+    cell is written and the row's key recomputed in one database update, so the next sync neither adds the
+    new text as a row nor marks the old one gone (E-D865). A missing or gone row is ``not_found``; several
+    identical sheet rows are ``ambiguous`` unless ``fix.sheet_row`` picks one. A sheet row already holding
+    the new concept is not written again, and with ``old_book_archived`` only the database changes
+    (R-G39, E-D801). Only owner and backfill rows are corrected; any other raises ``ValueError``.
+    """
+    async with book_guard(tx):
+        row = await _amount_row(tx, fix.row_id)
+        if row is None or row.state == "gone":
+            return ConceptResult("not_found")
+        if row.origin not in _OWNER_ORIGINS:
+            raise ValueError(f"book row {row.id} is not an owner row")
+        if row.concept == fix.concept:
+            return ConceptResult("corrected")
+        if row.state == "pending" or book.old_book_archived:
+            await _store_concept(tx, _ConceptEdit(row, fix, actor, now), row.sheet_row, None)
+            return ConceptResult("corrected")
+        return await _correct_concept(tx, sheets, book, _ConceptEdit(row, fix, actor, now))
+
+
+async def _correct_concept(
+    tx: Tx, sheets: SheetValues, book: BookSettings, edit: _ConceptEdit
+) -> ConceptResult:
+    row, concept = edit.row, edit.fix.concept
+    tab = book_of(row, book)
+    found = await _concept_location(sheets, tab, row, edit.fix)
+    place = found.location.sheet_row
+    if place is None:
+        return ConceptResult("ambiguous" if found.location.ambiguous else "not_found", found.candidates)
+    cells = found.location.cells
+    if not found.location.already:
+        await sheets.write(tab.spreadsheet_id, tab.tab, place, "C", [concept])
+        cells = await _concept_read_back(sheets, tab, place, cells, concept)
+        if _plain(_cell_at_index(cells, _CONCEPT_INDEX)) != concept:
+            logger.warning("book row %s: sheet row %s concept was not written", row.id, place)
+            return ConceptResult("not_written")
+    # shortcut: a crash after the cell write and before this database update leaves the old key in the
+    # row; an owner sync before the retry would retire it and insert the new text as another row.
+    rekey = await _owner_rekey(tx, row, cells)
+    await _store_concept(tx, edit, place, rekey)
+    return ConceptResult("corrected")
+
+
+@dataclass(frozen=True)
+class _ConceptFound:
+    location: _Location
+    candidates: tuple[int, ...] = ()
+
+
+async def _concept_location(
+    sheets: SheetValues, book: BookSettings, row: BookRow, fix: ConceptCorrection
+) -> _ConceptFound:
+    old_digest = _row_digest(row)
+    sheet_rows = await _read_sheet(sheets, book)
+    own = next((found for found in sheet_rows if found.number == row.sheet_row), None)
+    if own is not None and _concept_written(own, row, fix.concept, old_digest):
+        return _ConceptFound(_Location(own.number, cells=own.cells, already=True))
+    if own is not None and own.digest == old_digest:
+        return _ConceptFound(_Location(own.number, cells=own.cells))
+    same = [found for found in sheet_rows if found.digest == old_digest]
+    if fix.sheet_row is not None:
+        same = [found for found in same if found.number == fix.sheet_row]
+    if len(same) > 1:
+        return _ConceptFound(_Location(None, ambiguous=True), tuple(found.number for found in same))
+    return _ConceptFound(_alone(same))
+
+
+def _concept_written(own: _SheetRow, row: BookRow, concept: str, old_digest: str) -> bool:
+    """Tell whether ``own`` holds the new concept and its cells otherwise match the row's old digest."""
+    if _plain(_cell_at_index(own.cells, _CONCEPT_INDEX)) != concept:
+        return False
+    cells = list(own.cells)
+    cells[_CONCEPT_INDEX] = row.concept
+    return _digest(cells) == old_digest
+
+
+def _cell_at_index(cells: list[Cell], index: int) -> Cell:
+    return cells[index] if len(cells) > index else None
+
+
+async def _concept_read_back(
+    sheets: SheetValues, book: BookSettings, sheet_row: int, cells_before: list[Cell], concept: str
+) -> list[Cell]:
+    """Read the written row back; a failed read assumes the cells before the write plus the new concept."""
+    try:
+        return await _row_cells(sheets, book, sheet_row)
+    except StorageUnavailable:
+        cells = list(cells_before)
+        cells.extend([None] * (_CONCEPT_INDEX + 1 - len(cells)))
+        cells[_CONCEPT_INDEX] = concept
+        return cells
+
+
+async def _store_concept(
+    tx: Tx, edit: _ConceptEdit, sheet_row: int | None, rekey: tuple[str, int] | None
+) -> None:
+    row, concept = edit.row, edit.fix.concept
+    key, occurrence = rekey if rekey is not None else (row.idem_key, row.occurrence)
+    parsed = names.parse_concept(concept)
+    detail = {"old": row.concept, "new": concept, "row": sheet_row}
+    async with tx() as conn:
+        await conn.execute(
+            "UPDATE expenses_book_rows SET concept = %s, parsed_nn = %s, parsed_name = %s, parsed_doc = %s, "
+            "sheet_row = %s, synced_at = %s, idem_key = %s, occurrence = %s WHERE id = %s",
+            (
+                concept,
+                None if parsed is None else parsed.nn,
+                None if parsed is None else parsed.name,
+                None if parsed is None else parsed.doc,
+                sheet_row,
+                edit.now,
+                key,
+                occurrence,
+                row.id,
+            ),
+        )
+        await _audit(conn, edit.now, row, "concept_corrected", detail, actor=edit.actor)
 
 
 async def _row_cells(sheets: SheetValues, book: BookSettings, sheet_row: int) -> list[Cell]:

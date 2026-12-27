@@ -174,7 +174,7 @@ async def _first_payment(company: _Company, chat: CatalogChat) -> None:
     """live-run #1 to #4, #6 to #8 (R-G3, R-G4, R-G8 to R-G10, R-G15, R-G18): GA-001, 002, 003, 008."""
     menu = await chat.send("/gastos")
     assert _rules(menu) == ["GA-001"]
-    assert _titles(menu) == ["Nuevo gasto", "Pendientes (0)", "Buscar gasto", "Salir"]
+    assert _titles(menu) == ["Nuevo gasto", "Pendientes (0)", "Buscar gasto", "Fila pendiente", "Salir"]
     asked_for_proof = await chat.press(_button(menu, "Nuevo gasto"))
     assert _rules(asked_for_proof) == ["GA-002"]
 

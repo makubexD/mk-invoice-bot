@@ -51,6 +51,8 @@ class Expense:
     folder_suffixed: bool = False
     #: R-G59: the confirmed tip. A row of ``expenses_tips``, not a column (E-D844): each read supplies it.
     tip: Decimal | None = None
+    #: E-D868: the expense adopted a hand-typed book row; its rows are the owner's, not the bot's.
+    adopted: bool = False
 
 
 @dataclass(frozen=True)
@@ -183,6 +185,28 @@ class NewExpense:
     invoice_expected: bool
     payment: NewPayment | None
     folder_label: str = ""
+
+
+@dataclass(frozen=True)
+class AdoptedExpense:
+    """What adopting hand-typed book rows needs (R-G71, E-D868).
+
+    ``nn`` is the number of the hand folder the rows name, or None when there is none and the month's next
+    number is taken; ``folder_name`` is that folder's name without its pending ending, None when the bot
+    names it from ``nn`` and ``short_name``.
+    """
+
+    year: int
+    month: int
+    nn: int | None
+    folder_nns: Collection[int]
+    party_id: int
+    category_id: int
+    short_name: str
+    folder_name: str | None
+    folder_id: str | None
+    account: Account
+    invoice_expected: bool
 
 
 @dataclass(frozen=True)

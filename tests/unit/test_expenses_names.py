@@ -18,6 +18,8 @@ from invoicebot.modules.expenses.names import (
     date_text,
     doc_key,
     doc_text,
+    fold_name,
+    folder_key,
     folder_name,
     has_oversized_prefix,
     invoice_file_name,
@@ -287,3 +289,26 @@ def test_linked_concept_keeps_the_tip_mark_at_the_end() -> None:
 def test_doc_key_drops_the_leading_zeros_of_the_number(doc: str, key: str) -> None:
     """R-G57: two writings of one document compare equal; a text with no dash is left as it is."""
     assert doc_key(doc) == key
+
+
+@pytest.mark.parametrize(
+    ("name", "labels", "expected"),
+    [
+        ("07_Pan del Sur", (), (7, "pan del sur")),
+        ("07_Pan del Sur -- FACTURA PENDIENTE", (), (7, "pan del sur")),
+        ("13_Comida_Pan del Sur", ("Comida",), (13, "pan del sur")),
+        ("13_Comida_Pan del Sur", (), (13, "comida_pan del sur")),
+        ("08_Árbol", (), (8, "arbol")),
+        ("Pan del Sur", (), None),
+    ],
+)
+def test_folder_key_reads_the_number_and_the_folded_payee(
+    name: str, labels: tuple[str, ...], expected: tuple[int, str] | None
+) -> None:
+    """R-G8, R-G9: a folder's key is its number and its payee, without the pending ending or the label."""
+    assert folder_key(name, labels) == expected
+
+
+def test_fold_name_drops_accents_and_case() -> None:
+    """R-G17: two spellings of a name compare equal."""
+    assert fold_name("Árbol ÑU") == "arbol nu"

@@ -95,13 +95,6 @@ async def run(
     )
 
 
-def _key(name: str) -> Key | None:
-    number = names.nn_prefix(name)
-    if number is None:
-        return None
-    return number, book_owner.fold_name(names.PENDING_MARK.sub("", names.short_name_of(name)))
-
-
 async def _rows(conn: Conn, year: int, month: int) -> list[BookRow]:
     """Return the rows on the sheet dated in the month or later, or linked to one of its expenses.
 
@@ -120,13 +113,13 @@ async def _rows(conn: Conn, year: int, month: int) -> list[BookRow]:
 async def _items(conn: Conn, children: Children, root: str, month: Month) -> dict[Key, _Item]:
     found: dict[Key, _Item] = {}
     for folder in await _month_folders(children, root, month):
-        key = _key(folder.name)
+        key = names.folder_key(folder.name)
         if folder.is_folder and key is not None:
             found[key] = _Item(folder.name, folder, None)
     cur = await conn.execute("SELECT id FROM expenses_expenses WHERE year = %s AND month = %s", month)
     for (expense_id,) in await cur.fetchall():
         expense = await expenses.get(conn, expense_id)
-        key = None if expense is None else _key(expense.folder_name)
+        key = None if expense is None else names.folder_key(expense.folder_name)
         if expense is not None and key is not None:
             folder_of = found[key].folder if key in found else None
             found[key] = _Item(expense.folder_name, folder_of, expense)
@@ -145,7 +138,7 @@ async def _month_folders(children: Children, root: str, month: Month) -> Sequenc
 
 def _named_by(row: BookRow) -> Key | None:
     parsed = names.parse_concept(row.concept)
-    return None if parsed is None else (parsed.nn, book_owner.fold_name(parsed.name))
+    return None if parsed is None else (parsed.nn, names.fold_name(parsed.name))
 
 
 def _has_row(key: Key, item: _Item, month: Month, rows: Sequence[BookRow]) -> bool:

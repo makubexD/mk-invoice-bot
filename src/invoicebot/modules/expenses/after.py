@@ -13,7 +13,7 @@ from invoicebot.channels.base import Button
 from invoicebot.kernel import store
 from invoicebot.kernel.registry import TaskContext
 from invoicebot.kernel.storage import StorageUnavailable
-from invoicebot.modules.expenses import book, book_owner, drive, expenses, names
+from invoicebot.modules.expenses import book, book_owner, drive, expenses, hand_rewrite, names
 from invoicebot.modules.expenses.audit import audit_change
 from invoicebot.modules.expenses.records import BookRow, ExpensesEnv
 from invoicebot.modules.expenses.screens import later_button
@@ -98,9 +98,12 @@ async def _pick(task: TaskContext, env: ExpensesEnv, book_row_id: int, sheet_row
     if expense is None or row.concept == target:
         return
     try:
-        done = await book.rewrite_at(
-            task.transaction, env.sheets, env.settings.book, row.id, sheet_row, task.now()
-        )
+        if row.origin == "bot":
+            done = await book.rewrite_at(
+                task.transaction, env.sheets, env.settings.book, row.id, sheet_row, task.now()
+            )
+        else:
+            done = await _pick_owner(task, env, row, target, sheet_row, person)
     except StorageUnavailable:
         logger.warning("book row %s: the sheet is unavailable; not rewritten", row.id)
         return
@@ -129,10 +132,28 @@ async def was_asked(conn: AsyncConnection[Any], book_row_id: int, person: str) -
     return bool(found and found[0])
 
 
+async def _pick_owner(  # one question's answer: the row, its target, the picked row, the asker
+    task: TaskContext, env: ExpensesEnv, row: BookRow, target: str, sheet_row: int, person: str
+) -> bool:
+    """Write the label of an adopted expense's owner row at the sheet row the person picked (R-G73)."""
+    result = await book_owner.correct_concept(
+        task.transaction,
+        env.sheets,
+        env.settings.book,
+        book_owner.ConceptCorrection(row.id, target, sheet_row),
+        actor=person,
+        now=task.now(),
+    )
+    return result.status == "corrected"
+
+
 async def _present_row(conn: AsyncConnection[Any], book_row_id: int) -> BookRow | None:
+    """Return a present row the bot rewrites: its own, or an owner row an adopted expense owns."""
     async with conn.cursor(row_factory=class_row(BookRow)) as cur:
         await cur.execute(
-            "SELECT * FROM expenses_book_rows WHERE id = %s AND origin = 'bot' AND state = 'present'",
+            "SELECT b.* FROM expenses_book_rows b LEFT JOIN expenses_expenses e ON e.id = b.expense_id "
+            "WHERE b.id = %s AND b.state = 'present' "
+            "AND (b.origin = 'bot' OR (b.origin IN ('owner', 'backfill') AND e.adopted))",
             (book_row_id,),
         )
         return await cur.fetchone()
@@ -150,6 +171,13 @@ async def _rewrite(task: TaskContext, env: ExpensesEnv, expense_id: int, person:
     )
     for row, found in result.ambiguous:
         await ask_which(task, row, found, person)
+    async with task.transaction() as conn:
+        expense = await expenses.get(conn, expense_id)
+    if expense is not None:
+        for row, candidates in await hand_rewrite.rewrite(
+            task.transaction, env.sheets, env.settings.book, expense, actor=person, now=task.now()
+        ):
+            await ask_which(task, row, candidates, person)
 
 
 def _amount_text(row: BookRow) -> str:

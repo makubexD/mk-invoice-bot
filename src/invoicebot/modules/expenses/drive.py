@@ -13,7 +13,7 @@ from pathlib import Path
 
 from invoicebot.kernel.capture_lookup import CAPTURED_DIRECTORY
 from invoicebot.kernel.log import error_where
-from invoicebot.kernel.storage import PURCHASES_FOLDER, Folders, StorageUnavailable
+from invoicebot.kernel.storage import PURCHASES_FOLDER, DriveItem, Folders, StorageUnavailable
 from invoicebot.modules.expenses import changes, expenses, names
 from invoicebot.modules.expenses.records import Expense, ExpensesEnv, StagedFile, Tx
 
@@ -58,6 +58,20 @@ def mime_of(ext: str) -> str:
 def month_path(year: int, month: int) -> tuple[str, str, str]:
     """Return the folder names from Facturas down to the month's purchases (R-G9)."""
     return (str(year), f"{month:02d}", MONTH_FOLDER)
+
+
+#: How many invoices of a hand-made folder are offered at most (R-G71).
+FOLDER_INVOICES_MAX = 6
+
+
+async def folder_invoices(folders: Folders, folder_id: str) -> list[DriveItem]:
+    """Return the PDFs directly in a folder, by name, at most ``FOLDER_INVOICES_MAX`` (R-G71)."""
+    found = [
+        item
+        for item in await folders.children(folder_id)
+        if not item.is_folder and item.name.lower().endswith(".pdf")
+    ]
+    return sorted(found, key=lambda item: item.name)[:FOLDER_INVOICES_MAX]
 
 
 async def month_nns(folders: Folders, root_id: str, year: int, month: int) -> set[int]:

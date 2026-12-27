@@ -114,6 +114,12 @@ SELECT message_id, cells FROM mailbox_filing_log
 WHERE kind = 'book' AND state = 'done' AND previous_cells IS NOT NULL
   AND spreadsheet_id = %s AND tab = %s
 """
+_CONCEPT_COL = 3
+_ADOPTED_ROWS_SQL = """
+SELECT b.sheet_row, b.concept FROM expenses_book_rows b
+JOIN expenses_expenses e ON e.id = b.expense_id
+WHERE e.adopted AND b.state = 'present' AND b.spreadsheet_id = %s AND b.tab = %s
+"""
 _SELECT_BATCH_SQL = """
 SELECT l.id, l.message_id, l.kind, l.drive_file_id, l.spreadsheet_id, l.tab, l.sheet_row, l.cells, l.state,
        l.folder,
@@ -498,11 +504,24 @@ def _human_outcome(plan: FilePlan, decision: LinkDecision | None) -> Outcome | N
 
 
 async def _read_book_lines(batch: _Batch) -> tuple[BookLine, ...]:
+    """Read the book's sheet rows, leaving out the ones an adopted hand row owns (R-G73)."""
     settings = batch.target.book
     rows = await batch.target.sheets.read(
         settings.spreadsheet_id, settings.tab, settings.first_row, None, "A", book.LAST_SCANNED_COL
     )
-    return tuple(BookLine(settings.first_row + index, tuple(cells)) for index, cells in enumerate(rows))
+    async with batch.pool.connection() as conn:
+        cur = await conn.execute(_ADOPTED_ROWS_SQL, (settings.spreadsheet_id, settings.tab))
+        owned = await cur.fetchall()
+    adopted_rows = {int(found[0]) for found in owned if found[0] is not None}
+    adopted_concepts = {str(found[1]) for found in owned}
+    numbered = (BookLine(settings.first_row + index, tuple(cells)) for index, cells in enumerate(rows))
+    # A row is skipped by its stored number or by its text: rows typed by hand above it shift the numbers.
+    return tuple(
+        line
+        for line in numbered
+        if line.row not in adopted_rows
+        and (len(line.cells) < _CONCEPT_COL or line.cells[2] not in adopted_concepts)
+    )
 
 
 @dataclass

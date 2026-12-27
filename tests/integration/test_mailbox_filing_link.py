@@ -312,6 +312,77 @@ async def test_no_matching_pending_row_appends_a_new_row_as_today(db_pool: Pool)
     assert (sheet_row, previous_cells, state) == (8, None, "done")
 
 
+async def _first_id(cur: Any) -> int:
+    found = await cur.fetchone()
+    assert found is not None
+    return int(found[0])
+
+
+_ADOPT_TABLES = ("expenses_book_rows", "expenses_payments", "expenses_documents", "expenses_expenses")
+
+
+async def _drop_adopted(pool: Pool) -> None:
+    async with pool.connection() as conn, conn.transaction():
+        for table in _ADOPT_TABLES:
+            await conn.execute(f"DELETE FROM {table}")  # noqa: S608  fixed table names above
+        await conn.execute("DELETE FROM catalog_categories WHERE name = 'Zz test'")
+        await conn.execute("DELETE FROM catalog_parties WHERE short_name = 'Nestle'")
+
+
+async def _adopt_row(pool: Pool, sheet_row: int) -> None:
+    """Store an adopted expense that owns the owner row at ``sheet_row`` (E-D868)."""
+    async with pool.connection() as conn, conn.transaction():
+        cur = await conn.execute(
+            "INSERT INTO catalog_parties (kind, short_name) VALUES ('vendor', 'Nestle') RETURNING id"
+        )
+        party = await _first_id(cur)
+        cur = await conn.execute(
+            "INSERT INTO catalog_categories (group_id, name) "
+            "SELECT id, 'Zz test' FROM catalog_groups WHERE purpose = 'expenses' LIMIT 1 RETURNING id"
+        )
+        category = await _first_id(cur)
+        cur = await conn.execute(
+            "INSERT INTO expenses_expenses (number, year, month, nn, party_id, category_id, folder_name, "
+            "adopted, created_by, created_at) "
+            "VALUES ('G-2026-10-01', 2026, 10, 1, %s, %s, '02_Nestle', true, 'u', now()) RETURNING id",
+            (party, category),
+        )
+        expense = await _first_id(cur)
+        await conn.execute(
+            "INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, date_text, concept, out_pen, "
+            "sheet_row, state, expense_id, spreadsheet_id, tab) "
+            "VALUES ('owner', 'k1', 'BCP S/', '13/10/2026', %s, 120.00, %s, 'present', %s, %s, %s)",
+            (_OLD_CONCEPT, sheet_row, expense, _BOOK.spreadsheet_id, _BOOK.tab),
+        )
+
+
+async def test_adopted_pending_row_is_not_a_link_candidate(db_pool: Pool) -> None:
+    """R-G73: a pending row an adopted expense owns is never linked by mail; the invoice goes to a new row."""
+    run_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    mailbox = _mailbox([_invoice_message()])
+    reader = _reader()
+    await _scan(db_pool, run_id, mailbox, reader)
+    folders = FakeFolders("root")
+    sheet = FakeSheet()
+    sheet.seed(_BOOK.spreadsheet_id, _BOOK.tab, 7, _pending())
+    await _adopt_row(db_pool, 7)
+    try:
+        outcomes = await file_batch(
+            db_pool,
+            _source(mailbox, reader),
+            _target(folders, sheet),
+            _run(run_id, batch_id, ["m-file"], apply=True),
+        )
+    finally:
+        await _drop_adopted(db_pool)
+
+    assert outcomes == [Outcome("m-file", "filed", "ok")]
+    assert [write[2] for write in sheet.writes] == [8]
+    _, _, previous_cells, _ = await _book_log(db_pool, batch_id)
+    assert previous_cells is None
+
+
 async def test_two_matching_pending_rows_are_skipped_needs_human(db_pool: Pool) -> None:
     """R-9.16: two pending rows match, so apply skips needs human with no Drive file and no write."""
     run_id = uuid.uuid4()

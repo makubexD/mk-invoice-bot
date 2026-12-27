@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import pytest
 
-from invoicebot.modules.expenses import month_check, names, reading
+from invoicebot.modules.expenses import names, reading
 from invoicebot.modules.exports import bl, mail_in
 
 
@@ -62,10 +62,10 @@ def test_document_number_next_to_an_underscore(name: str, found: tuple[str, str]
 
 
 def test_pending_word_inside_a_payee_name_stays() -> None:
-    assert month_check._key("14_Pendientes del Sur") == (14, "pendientes del sur")
-    assert month_check._key("14_Grifo -- FACTURA PENDIENTE") == (14, "grifo")
+    assert names.folder_key("14_Pendientes del Sur") == (14, "pendientes del sur")
+    assert names.folder_key("14_Grifo -- FACTURA PENDIENTE") == (14, "grifo")
 
 
 def test_pending_trim_is_anchored_to_the_whole_word() -> None:
-    assert month_check._key("14_Club Independiente") == (14, "club independiente")
-    assert month_check._key("14_Grifo (PENDIENTE)") == (14, "grifo")
+    assert names.folder_key("14_Club Independiente") == (14, "club independiente")
+    assert names.folder_key("14_Grifo (PENDIENTE)") == (14, "grifo")

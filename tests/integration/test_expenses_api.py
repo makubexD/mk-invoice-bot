@@ -525,3 +525,65 @@ async def test_repayment_is_done_when_the_payments_reach_the_total(conn: Conn, e
     assert await api.repayment(conn, expense.id) == "open"
     await _pay(conn, env, expense.id, "40.00")
     assert await api.repayment(conn, expense.id) == "paid"
+
+
+async def test_file_document_with_an_existing_file_records_it_and_uploads_nothing(
+    conn: Conn, env: ExpensesEnv, folders: FakeFolders
+) -> None:
+    """R-G71: an invoice already in Drive is recorded under its own id and name; no second copy is made."""
+    expense = await _create(conn, env)
+    folder_id = folders.mkdir("root/hand/01_Grifo Sur")
+    await changes.set_folder(conn, expense.id, folder_id, suffixed=False)
+    file_id = await folders.put_file(folder_id, "mine.pdf", b"%PDF", "application/pdf")
+
+    document = await api.file_document(
+        conn, GASTOS, env, person="ana", expense_id=expense.id, kind="invoice", label=None,
+        data=b"", ext="pdf", mime="application/pdf", invoice=INVOICE, now=NOW,
+        existing_file_id=file_id,
+    )  # fmt: skip
+
+    assert (document.file_id, document.file_name) == (file_id, "mine.pdf")
+    assert folders.files_in(folder_id) == {"mine.pdf": b"%PDF"}
+    assert (await expenses.get(conn, expense.id)).invoice_state == "filed"  # type: ignore[union-attr]
+
+
+async def test_file_document_with_a_missing_existing_file_files_nothing(
+    conn: Conn, env: ExpensesEnv, folders: FakeFolders, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G71: a file removed from Drive meanwhile is refused and the invoice stays missing."""
+    expense = await _create(conn, env)
+
+    monkeypatch.setattr(folders, "look", _gone)
+
+    with pytest.raises(api.ExistingFileGone):
+        await api.file_document(
+            conn, GASTOS, env, person="ana", expense_id=expense.id, kind="invoice", label=None,
+            data=b"", ext="pdf", mime="application/pdf", invoice=INVOICE, now=NOW,
+            existing_file_id="nope",
+        )  # fmt: skip
+
+    assert (await expenses.get(conn, expense.id)).invoice_state == "missing"  # type: ignore[union-attr]
+
+
+async def _gone(_file_id: str) -> None:
+    return None
+
+
+async def test_read_folder_file_refuses_what_is_not_a_pdf_or_is_over_the_cap(
+    folders: FakeFolders, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G71, R-9: a file that does not start as a PDF, or is over the mail cap, is never read in."""
+    ok = await folders.put_file("root", "a.pdf", b"%PDF-1.4 x", "application/pdf")
+    bad = await folders.put_file("root", "b.pdf", b"<html>", "application/pdf")
+    big = await folders.put_file(
+        "root", "c.pdf", b"%PDF-" + b"0" * api.mail_filing.MAX_BYTES, "application/pdf"
+    )
+
+    assert (await api.read_folder_file(folders, ok)).data == b"%PDF-1.4 x"
+    with pytest.raises(api.MediaRefused):
+        await api.read_folder_file(folders, bad)
+    with pytest.raises(api.MediaRefused):
+        await api.read_folder_file(folders, big)
+    monkeypatch.setattr(folders, "look", _gone)
+    with pytest.raises(api.ExistingFileGone):
+        await api.read_folder_file(folders, ok)
