@@ -385,9 +385,9 @@ async def link_line(conn: store.Conn, key: LineKey, row_id: int) -> bool:
     return await store.link_line(conn, key, row_id)
 
 
-async def release_links(conn: store.Conn, row_ids: Sequence[int]) -> int:
-    """Free the lines linked to book rows that left the book (R-G45, E-D737)."""
-    return await store.release_links(conn, row_ids)
+async def release_links(conn: store.Conn, row_ids: Sequence[int], codes: Sequence[str]) -> int:
+    """Free the lines of accounts ``codes`` linked to book rows that left the book (E-D865)."""
+    return await store.release_links(conn, row_ids, codes)
 
 
 async def unlink_line(conn: store.Conn, key: LineKey, row_id: int) -> bool:

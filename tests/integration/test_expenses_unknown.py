@@ -880,7 +880,7 @@ _KEY = ("BA-PEN", 2026, 11, 1)
 async def test_a_line_whose_row_went_gone_is_linked_to_an_equal_present_row(
     db_pool: Any, env: ExpensesEnv, task: TaskContext
 ) -> None:
-    """R-G45, E-D737, R-G43: a linked line whose row is gone ends linked to the equal present row."""
+    """E-D865, R-G43: a linked line whose row is gone ends linked to the equal present row."""
     await _matched(db_pool, "BA-PEN", 2026, 11, _LINE)
     old = await _book_row(db_pool)
     await _link(db_pool, _KEY, old)
@@ -897,7 +897,7 @@ async def test_a_line_whose_row_went_gone_is_linked_to_an_equal_present_row(
 async def test_a_line_whose_row_went_gone_with_no_equal_row_is_asked(
     db_pool: Any, env: ExpensesEnv, task: TaskContext
 ) -> None:
-    """R-G45, E-D737: with no equal present row the freed line is open and asked as unknown."""
+    """E-D865, R-G45: with no equal present row the freed line is open and asked as unknown."""
     await _matched(db_pool, "BA-PEN", 2026, 11, _LINE)
     old = await _book_row(db_pool)
     await _link(db_pool, _KEY, old)
@@ -914,7 +914,7 @@ async def test_a_line_whose_row_went_gone_with_no_equal_row_is_asked(
 async def test_a_line_whose_row_is_present_keeps_its_link_and_a_second_run_changes_nothing(
     db_pool: Any, env: ExpensesEnv, task: TaskContext
 ) -> None:
-    """R-G45, E-D737: a present row's link is untouched; a second run after a relink changes nothing."""
+    """E-D865: a present row's link is untouched; a second run after a relink changes nothing."""
     await _matched(db_pool, "BA-PEN", 2026, 11, _LINE)
     row = await _book_row(db_pool)
     await _link(db_pool, _KEY, row)
@@ -932,7 +932,7 @@ async def test_a_line_whose_row_is_present_keeps_its_link_and_a_second_run_chang
 async def test_a_line_answered_sale_keeps_its_answer_when_its_row_goes_gone(
     db_pool: Any, env: ExpensesEnv, task: TaskContext
 ) -> None:
-    """R-G45, E-D737, E-D824: the answer of a freed line keeps its meaning."""
+    """E-D865, E-D824: the answer of a freed line keeps its meaning."""
     await _matched(db_pool, "BA-PEN", 2026, 11, _LINE)
     async with db_pool.connection() as conn:
         assert await bank_api.answer_line(conn, _KEY, "sale")
@@ -944,3 +944,24 @@ async def test_a_line_answered_sale_keeps_its_answer_when_its_row_goes_gone(
     await unknown.run(env, task)
 
     assert await _stored(db_pool, _KEY) == ("sale", False, None, None)
+
+
+async def test_a_line_answered_exchange_keeps_its_link_when_its_row_goes_gone(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """E-D865: a line whose answer is not an open one keeps its link and is not asked."""
+    await _matched(db_pool, "BA-PEN", 2026, 11, _LINE)
+    old = await _book_row(db_pool)
+    async with db_pool.connection() as conn:
+        assert await bank_api.answer_line(conn, _KEY, "exchange")
+        await conn.execute(
+            "UPDATE bank_lines SET book_row_id = %s WHERE account_code = 'BA-PEN' AND nn = 1", (old,)
+        )
+        await conn.commit()
+    await _set_gone(db_pool, old)
+    before = await _max_outbox(db_pool)
+
+    await unknown.run(env, task)
+
+    assert await _sent(db_pool, before) == []
+    assert await _stored(db_pool, _KEY) == ("exchange", False, old, None)
