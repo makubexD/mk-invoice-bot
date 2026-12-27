@@ -30,8 +30,8 @@ from invoicebot.modules.expenses.records import (
 
 Conn = AsyncConnection[Any]
 
-_EXPECTABLE = ("guia", "other")
-_MISSING_LABELS = {"guia": "guía", "quote": "cotización"}
+_EXPECTABLE = ("guia", "other", "payment_proof")
+_MISSING_LABELS = {"guia": "guía", "quote": "cotización", "payment_proof": "constancia de pago"}
 # Only a row no append has chosen a sheet row for may change its stored concept (Steps 15 and 16 do the rest).
 _REWRITABLE_ROWS = "expense_id = %s AND state = 'pending' AND sheet_row IS NULL"
 
@@ -79,7 +79,10 @@ def waiting(documents: Iterable[Document]) -> list[Document]:
 async def expect_document(
     conn: Conn, expense_id: int, kind: str, label: str | None, *, actor: str, now: datetime
 ) -> bool:
-    """Expect a ``guia`` or an ``other`` document; False when it is already expected (R-G13).
+    """Expect a ``guia``, an ``other`` or a ``payment_proof`` document; False when it is already expected.
+
+    A person adds a guía or a named document (R-G13); a captured payment's proof is expected by the
+    opening (R-G69).
 
     Names are compared without regard to capitals.
     """
