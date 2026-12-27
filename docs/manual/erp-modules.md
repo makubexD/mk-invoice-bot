@@ -362,9 +362,12 @@ One record per expense (`G-YYYY-MM-NN`) with its Facturas folder, its rows in th
 and the monthly check, under the Menú command `/gastos`. It needs the area **Gastos**: the owner and every
 `admin: true` profile hold it, anyone else gets it from **Permisos** (step 3) or an invite.
 
-- **What it writes in your files.** New folders and files under `Facturas`; rows at the end of the book tab (columns A
-  to G), and later the concept (column C) of its own rows; the whole accountants' copy tab, which receives the book's columns A to M. It never deletes or
+- **What it writes in your files.** New folders and files under `Facturas`; rows in the book tab (columns A to G),
+  and later the concept (column C) of its own rows; the whole accountants' copy tab, which receives the book's columns A to M. It never deletes or
   renames anything it did not create.
+- **Where a book row goes (R-G15).** By its date: the bot inserts the row under the last row dated on or before it
+  (and under any undated rows right below that one), and the rows under it move one down. A row later than every
+  row of the book is written at the end, with no insert; so is a row with no date or dated before the whole book.
 - **Config** is `modules.expenses` in `$LIVE_ROOT/config/erp.yaml`; `config/erp.example.yaml` shows the shape.
 
   | Key                   | Value                                                                                                                                                                                        |
@@ -398,7 +401,8 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
     once, and lists as unpaid every folder that has no row; that report is saved and never runs again. To add rows
     later, insert them: pasting over a row the bot wrote makes it report that row as gone (GA-021).
   - **Dates** in column B read `dd/mm/yyyy` on screen (File → Settings → Locale: Peru). A date shown another way is
-    read as no date, or with day and month swapped.
+    read as no date, or with day and month swapped. The bot places its own rows by these dates: a row far down
+    whose date is wrongly early draws the bot's earlier rows down under it.
   - **Nothing below the last movement** in columns A to K: no formula that shows a value and no checkbox. The bot
     writes under the last filled cell of those columns.
 

@@ -275,6 +275,43 @@ to GA-663, which were built as the plan proposed them.
 What is left is in the plan's "After merge (host steps)": the deploy, the undo of run #110 and the owner's photo,
 sent again.
 
+## After the first live run, part 2 (2026-12-26)
+
+The first polish went live (PR #745) and its proof passed the same day (capture #111, expense G-2026-10-08). The
+owner then raised four points. `plan-erp-capture-polish-2.md` builds two of them (2026-12-26), sets one right with a
+host step and leaves one as it is.
+
+1. **Built: a folder may say what was bought (R-G9, R-G27).** A category may have a folder label in
+   `expenses.folder_labels`, and its folders are then `<NN>_<label>_<short name>`. Live gets one, the food category
+   as "Comida" (host step 4).
+2. **Built: a book row goes where its date belongs (R-G15, E-D862).** The bot inserts its row right above the first
+   dated row that follows the last row dated on or before it, in one request, and renumbers the stored rows under
+   it. A row later than the whole book is written at the end, as before.
+3. **Host step: the number.** The proof got 08 and left 07 unused. Host step 6 undoes the proof and sets the
+   month's counter back, so the receipt comes back as 07.
+4. **Left as it is: "Abrir libro" opens the book, not the row.** The link needs the tab's numeric id, asked of
+   Google inside the closing message's transaction. The owner said a limit is fine. The text still names the row.
+
+Also left out: a screen to edit a category's folder label (the operator sets it in the config); code to move the
+rows the bot wrote before (host step 5 puts them in date order once); moving a row whose date is corrected later
+(it stays where it is, R-G16).
+
+For the plan's seven questions ("Questions for the owner") the owner's word of 2026-12-25 stands: the recommended
+answer is taken, so every default is built. The owner may still overrule any of them.
+
+1. Only the folders of a category with a label get a word first. Live starts with one, "Comida".
+2. Folders that exist keep their names.
+3. Every row the bot writes goes by date (expenses, fees, ITF, movements, money in), not only an expense's.
+4. The place is above the first dated row that comes after the last row dated on or before the new one. A row
+   dated before the whole book, or after all of it, goes to the end.
+5. The 15 rows the bot wrote out of order (838 to 852) are put in date order once, by hand, with the owner's GO
+   (host step 5).
+6. Told: "Abrir libro" still opens the book and not the row.
+7. Told: the receipt comes back as number 07.
+
+What is left is in the plan's "After merge (host steps)": the deploy, the rehearsal of the insert on a copy of the
+book, the label, the 15 rows, the undo of run #111 and the owner's photo, sent again.
+
 ## After phase 2 merges (host steps)
 
 The session operator runs these with the owner's GO. They are in the phase 2 plan. Phase 1 needs no host step of its
