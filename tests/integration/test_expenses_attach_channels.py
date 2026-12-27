@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 import pytest_asyncio
@@ -856,3 +857,66 @@ async def test_volver_on_ga011_of_the_proof_button_shows_the_card_and_keeps_the_
     assert expense.number in card[0].text
     assert await _missing(db_pool, expense) == ("factura", "constancia de pago")
     await _assert_files_nothing(db_pool, fakes, expense)
+
+
+async def _adopt_row(chat: CatalogChat, pool: Pool, amount: str) -> int:
+    """Insert a pending owner row of Grifo Sur, adopt it through the chat and return its expense id."""
+    async with pool.connection() as conn:
+        party = await add_party(conn, "Grifo Sur")
+        category = await category_id(conn, "Combustible")
+        new = NewExpense(2026, 10, (), party, "Grifo Sur", category, True, None)
+        await expenses.open_expense(conn, new, actor=OWNER, now=OPENED)  # gives the vendor a last category
+        cur = await conn.execute(
+            "INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, row_date, date_text, concept, "
+            "out_pen, state, kind, sheet_row) VALUES ('owner', %s, 'A S/', %s, 'x', "
+            "'(01_Grifo Sur) -- FACTURA PENDIENTE', %s, 'present', 'expense', 12) RETURNING id",
+            (uuid4().hex, date(2026, 11, 14), Decimal(amount)),
+        )
+        [(row_id,)] = await cur.fetchall()
+    await chat.send("/gastos")
+    await chat.press(f"gas_handpick_{row_id}")
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT id FROM expenses_expenses WHERE adopted")
+        [(expense_id,)] = await cur.fetchall()
+    return int(expense_id)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize(
+    ("row", "total", "state"),
+    [("118.00", "118", "filed"), ("118.00", "100", "missing"), ("140.00", "118", "missing")],
+)
+async def test_an_adopted_row_takes_only_an_invoice_that_fits(
+    db_pool: Pool, tmp_path: Path, channel: Channel, row: str, total: str, state: str
+) -> None:
+    """R-G73: the total must equal the row, or sit within the tip limit; else GA-671 files nothing."""
+    chat = _chat(db_pool, tmp_path, channel)
+    expense_id = await _adopt_row(chat, db_pool, row)
+
+    await _pdf(chat, "scan.pdf", SCAN)
+    replies = await chat.send(total)
+
+    async with db_pool.connection() as conn:
+        stored = await expenses.get(conn, expense_id)
+    assert stored is not None
+    assert stored.invoice_state == state
+    if state == "missing":
+        assert [r.rule_id for r in replies][:1] == ["GA-671"]
+        assert replies[-1].rule_id == "GA-011"
+    else:
+        assert replies[0].rule_id == "GA-014"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_row_above_the_total_files_and_offers_the_tip(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G73, R-G66: a row of 120.00 against an invoice of 118.00 files and sends GA-643 once."""
+    chat = _chat(db_pool, tmp_path, channel)
+    await _adopt_row(chat, db_pool, "120.00")
+
+    await _pdf(chat, "scan.pdf", SCAN)
+    replies = await chat.send("118")
+
+    assert replies[0].rule_id == "GA-014"
+    assert len(replies.texts_with("GA-643")) == 1

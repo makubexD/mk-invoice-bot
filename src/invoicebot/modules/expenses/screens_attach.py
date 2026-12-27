@@ -14,8 +14,9 @@ from typing import Any, Final
 
 from invoicebot.channels.base import Attachment, InboundMessage
 from invoicebot.kernel.files import MediaFile, MediaRefused, agrees
-from invoicebot.kernel.registry import ModuleContext
-from invoicebot.modules.expenses import after, api, changes, drive, expenses, names, reading
+from invoicebot.kernel.registry import ModuleContext, TaskContext
+from invoicebot.modules.expenses import after, api, capture_tip, changes, drive, expenses, names, reading
+from invoicebot.modules.expenses.after import Job
 from invoicebot.modules.expenses.records import Document, Expense
 from invoicebot.modules.expenses.screens import Seams, button, choice, screen, step
 from invoicebot.modules.expenses.screens_actions import allowed_expense
@@ -315,15 +316,46 @@ async def _file_invoice(ctx: ModuleContext, seams: Seams, state: State) -> None:
         await _ask_file(ctx, _without_document(_without_file(state)))
         return
     currency = state.get("currency") or await typed_currency(ctx, expense.id)
-    invoice = (state["doc_kind"], state["doc"], Decimal(state["total"]), currency)
+    total = Decimal(state["total"])
+    fit = await api.row_fit(ctx.conn, expense.id, total, currency, seams.settings.tip_limit_percent)
+    if fit == "mismatch":
+        await _refuse_total(ctx, state, expense, currency)
+        return
+    invoice = (state["doc_kind"], state["doc"], total, currency)
     try:
         await _save(ctx, seams, state, file, invoice=invoice)
     except api.InvoiceAlreadyFiled:
         await _file_invoice(ctx, seams, state)  # looked at again: the card, or the number asked again
         return
     await _rewrite_after(ctx, seams, expense)
+    if fit == "over":
+        ctx.after_commit(_offer_tip(expense.id, ctx.person))
     concept = names.concept(expense.folder_name, "filed", state["doc"], expense.tip)
     await _confirm(ctx, expense, "GA-014", doc=state["doc"], concept=concept)
+
+
+async def _refuse_total(ctx: ModuleContext, state: State, expense: Expense, currency: str) -> None:
+    """GA-671: the total is not what the adopted rows paid; nothing is filed and the file is asked again."""
+    rows = await expenses.book_rows(ctx.conn, expense.id)
+    paid = sum(((r.out_usd if currency == "USD" else r.out_pen) or Decimal(0) for r in rows), Decimal(0))
+    await ctx.reply(
+        "GA-671",
+        record=expense.number,
+        doc=state["doc"],
+        total=names.money(Decimal(state["total"]), currency),
+        amount=names.money(paid, currency),
+    )
+    await _ask_file(ctx, _without_document(_without_file(state)))
+
+
+def _offer_tip(expense_id: int, person: str) -> Job:
+    """The job that asks whether the rows' excess over the invoice is a tip (R-G66, R-G73)."""
+
+    async def job(task: TaskContext) -> None:
+        async with task.transaction() as conn:
+            await capture_tip.offer(task, conn, expense_id, person)
+
+    return job
 
 
 async def _rewrite_after(ctx: ModuleContext, seams: Seams, expense: Expense) -> None:
