@@ -310,6 +310,41 @@ deploy_tag() {
     exit 1
 }
 
+# validate_in_image <image> <config-file> [<directory>]: run check_config.py of
+# <image> over a readable copy of <config-file> with the store files beside it:
+# those of CONFIG_DIR, or the stores/ and portals/ of <directory> when it is given
+# (sunat_sol.yaml always comes from CONFIG_DIR). Returns the check's status.
+validate_in_image() {
+    local image="$1" candidate="$2" directory="${3:-}"
+    # Validate a readable copy: the image runs as an unprivileged user and the
+    # candidate's own directory may not be traversable from inside the container.
+    local check_dir rc=0
+    check_dir="$(mktemp -d)"
+    chmod 755 "$check_dir"
+    # The app reads these beside config.yaml, and some checks span both (D47).
+    local beside
+    for beside in stores portals sunat_sol.yaml; do
+        local from="$CONFIG_DIR"
+        if [[ -n "$directory" && "$beside" != sunat_sol.yaml ]]; then
+            from="$directory"
+        fi
+        if [[ -e "$from/$beside" ]]; then
+            cp -r "$from/$beside" "$check_dir/"
+        fi
+    done
+    cp "$candidate" "$check_dir/config.yaml"
+    chmod -R a+rX "$check_dir"
+    log "validating $candidate with $image"
+    local args=(/candidate/config.yaml)
+    if [[ -n "$directory" ]]; then
+        args+=(--directory /candidate)
+    fi
+    "$ENGINE" run --rm -v "$check_dir:/candidate:ro" "$image" \
+        python scripts/check_config.py "${args[@]}" >&2 || rc=$?
+    rm -rf "$check_dir"
+    return "$rc"
+}
+
 update_config() {
     local candidate="$1"
     if [[ ! -f "$candidate" ]]; then
@@ -332,25 +367,7 @@ update_config() {
         exit 1
     fi
 
-    # Validate a readable copy: the image runs as an unprivileged user and the
-    # candidate's own directory may not be traversable from inside the container.
-    local check_dir rc=0
-    check_dir="$(mktemp -d)"
-    chmod 755 "$check_dir"
-    # The app reads these beside config.yaml, and some checks span both (D47).
-    local beside
-    for beside in stores portals sunat_sol.yaml; do
-        if [[ -e "$CONFIG_DIR/$beside" ]]; then
-            cp -r "$CONFIG_DIR/$beside" "$check_dir/"
-        fi
-    done
-    cp "$candidate" "$check_dir/config.yaml"
-    chmod -R a+rX "$check_dir"
-    log "validating $candidate with $image"
-    "$ENGINE" run --rm -v "$check_dir:/candidate:ro" "$image" \
-        python scripts/check_config.py /candidate/config.yaml >&2 || rc=$?
-    rm -rf "$check_dir"
-    if ((rc != 0)); then
+    if ! validate_in_image "$image" "$candidate"; then
         log "config rejected: $candidate"
         exit 1
     fi
