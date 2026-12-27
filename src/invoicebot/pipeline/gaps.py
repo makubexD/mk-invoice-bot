@@ -129,7 +129,7 @@ async def issue_opened(
         state = await mark_reported(conn, gap_fingerprint, issue_url)
         if state == "closed" and gap is not None and gap.issue_url != issue_url:
             await _queue_close(conn, issue_url, gaps_cfg.github.repo)
-            logger.info("gap_issue_closed_on_open", extra={"fingerprint": gap_fingerprint})
+            logger.info("gap_issue_closed_on_open", extra={"kind": gap.kind})
             return
         if (
             gap is None
@@ -198,7 +198,7 @@ async def close_open(conn: AsyncConnection[Any], gap_fingerprint: str, repo: str
         return
     logger.info(
         "gap_closed_by_itself",
-        extra={"fingerprint": gap_fingerprint, "kind": gap.kind, "had_issue": gap.issue_url is not None},
+        extra={"kind": gap.kind, "had_issue": gap.issue_url is not None},
     )
     if gap.issue_url is not None:
         await _queue_close(conn, gap.issue_url, repo)

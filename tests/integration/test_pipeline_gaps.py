@@ -961,11 +961,8 @@ async def test_close_open_logs_a_gap_that_ends_by_itself(
 
     records = [r for r in caplog.records if r.message == "gap_closed_by_itself"]
     assert len(records) == 1
-    assert (records[0].fingerprint, records[0].kind, records[0].had_issue) == (  # type: ignore[attr-defined]
-        GAP_FINGERPRINT,
-        "PORTAL_MISSING",
-        True,
-    )
+    fields = tuple(records[0].__dict__[name] for name in ("kind", "had_issue"))
+    assert fields == ("PORTAL_MISSING", True)
 
 
 async def test_issue_opened_for_a_closed_gap_logs_the_close(
@@ -979,9 +976,8 @@ async def test_issue_opened_for_a_closed_gap_logs_the_close(
 
     await issue_opened(db_pool, ctx.profiles, ctx.gaps_cfg, GAP_FINGERPRINT, ISSUE_URL)
 
-    assert [r.message for r in caplog.records if r.message == "gap_issue_closed_on_open"] == [
-        "gap_issue_closed_on_open"
-    ]
+    records = [r for r in caplog.records if r.message == "gap_issue_closed_on_open"]
+    assert [r.__dict__["kind"] for r in records] == ["PORTAL_MISSING"]
 
 
 async def test_close_open_closes_an_open_gap_without_an_issue_row(
