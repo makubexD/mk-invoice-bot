@@ -16,7 +16,7 @@ from typing import Any
 import httpx
 import pytest
 
-from invoicebot.config.models import MediaMaxBytes
+from invoicebot.config.models import Brand, MediaMaxBytes, Portal, Store, StoreDirectory
 from invoicebot.fetchers.base import FetchInvoice, FetchReason, FetchResult
 from invoicebot.fetchers.browser.link_protocol import LinkOutcome, LinkReport
 from invoicebot.fetchers.link_template import (
@@ -36,6 +36,7 @@ from invoicebot.fetchers.qr_link import (
     QrLinkDeps,
     QrLinkFetcher,
     followable,
+    issuers_served,
 )
 from invoicebot.kernel.files import FileText, MediaFile
 
@@ -218,7 +219,7 @@ async def _fetch(
             learned=FakeLearned(),
             reader=FakeReader(),
             known_hosts=frozenset(),
-            store_rucs=frozenset(),
+            served_rucs=frozenset(),
             max_bytes=MEDIA_MAX_BYTES,
             timeout_s=5.0,
         )
@@ -252,10 +253,10 @@ async def test_fetch_rejected_learned_link_is_no_url_without_a_request(tmp_path:
     assert opener.calls == []
 
 
-async def test_fetch_issuer_with_a_store_file_is_no_url(tmp_path: Path) -> None:
-    """D254: an issuer with a store file is left to the store directory."""
+async def test_fetch_issuer_served_by_its_store_card_is_no_url(tmp_path: Path) -> None:
+    """D257: an issuer served by its store card is left to the store directory."""
     web, opener = Web(), FakeOpener()
-    result = await _fetch(INVOICE, tmp_path, web, opener, store_rucs=frozenset({SYNTHETIC_RUC}))
+    result = await _fetch(INVOICE, tmp_path, web, opener, served_rucs=frozenset({SYNTHETIC_RUC}))
     _assert_failed(result, FetchReason.NO_URL)
     assert web.requests == []
     assert opener.calls == []
@@ -736,3 +737,71 @@ async def test_fetch_logs_no_link_host_or_receipt_value(
         logged = " ".join([record.getMessage(), *(str(value) for value in vars(record).values())])
         for secret in (HOST, "F001", SYNTHETIC_RUC):
             assert secret not in logged
+
+
+def _directory(portal: str | None, status: str | None = None) -> StoreDirectory:
+    """Return a directory with one synthetic card naming ``portal``, which has ``status`` when given."""
+    portals = (
+        {} if status is None else {"p": Portal.model_validate({"key": "p", "adapter": "x", "status": status})}
+    )
+    store = Store(
+        ruc=SYNTHETIC_RUC, razon_social="Synthetic", tipo="x", brands=[Brand(comercio="x")], portal=portal
+    )
+    return StoreDirectory(stores={SYNTHETIC_RUC: store}, portals=portals)
+
+
+@pytest.mark.parametrize(
+    ("portal", "status", "served"),
+    [
+        ("p", "active", True),
+        ("manual", None, True),
+        ("p", "todo", False),
+        ("p", "broken", False),
+        (None, None, False),
+        ("absent", None, False),
+    ],
+)
+def test_issuers_served_only_for_an_active_or_manual_portal(
+    portal: str | None, status: str | None, served: bool
+) -> None:
+    """D257: a card settles the fetch only with an active or `manual` portal."""
+    assert (SYNTHETIC_RUC in issuers_served(_directory(portal, status))) is served
+
+
+def test_issuers_served_of_an_empty_directory_is_empty() -> None:
+    """D257: no cards, no served issuers."""
+    assert issuers_served(StoreDirectory(stores={}, portals={})) == frozenset()
+
+
+async def test_fetch_todo_portal_card_still_follows_an_approved_learned_link(tmp_path: Path) -> None:
+    """D257: a card on a todo portal does not stop an approved learned link."""
+    served = issuers_served(_directory("p", "todo"))
+    web = Web({PDF_LINK: PDF, XML_LINK: XML})
+    opener = FakeOpener({TOTAL_2_LINK: _links(PDF_LINK, XML_LINK)})
+    learned = _learned(_total_2_template(), approved=True)
+    result = await _fetch(NO_LINK, tmp_path, web, opener, learned=learned, served_rucs=served)
+    assert result.reason is FetchReason.OK
+    assert _kinds(result) == ["pdf", "xml"]
+    assert opener.calls == [TOTAL_2_LINK]
+
+
+async def test_fetch_todo_portal_card_follows_a_qr_link_on_an_unknown_host(tmp_path: Path) -> None:
+    """D257: a card on a todo portal, nothing learned: the receipt's QR link is followed."""
+    web = Web({PDF_LINK: PDF, XML_LINK: XML})
+    opener = FakeOpener({LINK: _links(PDF_LINK, XML_LINK)})
+    result = await _fetch(INVOICE, tmp_path, web, opener, served_rucs=issuers_served(_directory("p", "todo")))
+    assert result.reason is FetchReason.OK
+    assert result.link is not None
+    assert result.link.host == HOST
+    assert opener.calls == [LINK]
+
+
+async def test_fetch_todo_portal_card_still_honours_the_owners_veto(tmp_path: Path) -> None:
+    """D257, D254: a card on a todo portal does not lift the owner's veto: no request, no open."""
+    web, opener = Web(), FakeOpener()
+    learned = _learned(_recognised(), approved=True, rejected=True)
+    served = issuers_served(_directory("p", "todo"))
+    result = await _fetch(INVOICE, tmp_path, web, opener, learned=learned, served_rucs=served)
+    _assert_failed(result, FetchReason.NO_URL)
+    assert web.requests == []
+    assert opener.calls == []

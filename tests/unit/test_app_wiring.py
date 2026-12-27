@@ -55,7 +55,16 @@ from invoicebot.app import (
 from invoicebot.auth.google_oauth import GOOGLE_CLIENT_SECRET, GOOGLE_OAUTH_ADAPTER, google_secrets
 from invoicebot.channels.whatsapp.client import WHATSAPP_ADAPTER, WHATSAPP_SECRETS
 from invoicebot.config.loader import load_config
-from invoicebot.config.models import BackupTarget, Config, ConsoleChannel, StoreDirectory, SunatSolSite
+from invoicebot.config.models import (
+    BackupTarget,
+    Brand,
+    Config,
+    ConsoleChannel,
+    Portal,
+    Store,
+    StoreDirectory,
+    SunatSolSite,
+)
 from invoicebot.fetchers.perunio import PerunioFetcher
 from invoicebot.fetchers.qr_link import QrLinkDeps, QrLinkFetcher
 from invoicebot.fetchers.sunat_sol import SECRETS, SunatSolFetcher
@@ -1034,6 +1043,36 @@ def test_qr_link_asks_through_the_client_that_keeps_no_cookies(
     )
 
     assert [deps.http for deps in seen] == [cookieless_http]
+
+
+def test_qr_link_stands_aside_only_for_a_card_on_an_active_portal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D257: qr_link stands aside for a card on an active portal, not a todo one."""
+    seen: list[QrLinkDeps] = []
+    monkeypatch.setattr(app_module, "QrLinkFetcher", seen.append)
+
+    def card(ruc: str, portal: str) -> Store:
+        return Store(ruc=ruc, razon_social="Synthetic", tipo="x", brands=[Brand(comercio="x")], portal=portal)
+
+    directory = StoreDirectory(
+        stores={"20000000001": card("20000000001", "on"), "20000000002": card("20000000002", "off")},
+        portals={
+            "on": Portal.model_validate({"key": "on", "adapter": "x", "status": "active"}),
+            "off": Portal.model_validate({"key": "off", "adapter": "x", "status": "todo"}),
+        },
+    )
+
+    _fetch_registries(
+        Settings(data_dir=tmp_path),
+        load_config(EXAMPLE),
+        directory,
+        cast(httpx.AsyncClient, object()),
+        _InboxDeps(cast(httpx.AsyncClient, object()), cast(httpx.AsyncClient, object()), {}),
+        _fetcher_deps(),
+    )
+
+    assert [deps.served_rucs for deps in seen] == [frozenset({"20000000001"})]
 
 
 @pytest.mark.parametrize("erp_on", [False, True], ids=["erp_off", "erp_on"])

@@ -103,7 +103,13 @@ from invoicebot.fetchers.link_template import LinkTemplate
 from invoicebot.fetchers.perunio import PerunioFetcher
 from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, LearnedPortals, PortalFetcher
 from invoicebot.fetchers.portal_probe import DEFAULT_PROBE_COMMAND, PortalProber
-from invoicebot.fetchers.qr_link import QR_LINK_FETCHER, LearnedLink, QrLinkDeps, QrLinkFetcher
+from invoicebot.fetchers.qr_link import (
+    QR_LINK_FETCHER,
+    LearnedLink,
+    QrLinkDeps,
+    QrLinkFetcher,
+    issuers_served,
+)
 from invoicebot.fetchers.qr_url import QR_URL_FETCHER, QrUrlFetcher, allowed_hosts
 from invoicebot.fetchers.sunat_sol import SECRETS, SOL_HELPER_COMMAND, SunatSolFetcher
 from invoicebot.filetext import HelperReader
@@ -2286,7 +2292,7 @@ def _fetcher_builders(
             learned=PoolLearnedLinks(shared.pool),
             reader=reader,
             known_hosts=allowed_hosts(directory),
-            store_rucs=frozenset(directory.stores),
+            served_rucs=issuers_served(directory),
             max_bytes=cfg.limits.media.max_bytes,
             timeout_s=cfg.retrieval.portal_timeout_s,
         )

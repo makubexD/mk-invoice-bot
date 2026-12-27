@@ -21,7 +21,8 @@ from typing import Literal, Protocol
 
 import httpx
 
-from invoicebot.config.models import MediaMaxBytes
+from invoicebot.config.checks import MANUAL_PORTAL
+from invoicebot.config.models import MediaMaxBytes, StoreDirectory
 from invoicebot.fetchers.base import FetchedFile, FetchInvoice, FetchReason, FetchResult
 from invoicebot.fetchers.browser.link_protocol import LinkOutcome
 from invoicebot.fetchers.link_opener import LinkOpener
@@ -89,10 +90,21 @@ class QrLinkDeps:
     reader: FileReader
     #: Hosts ``qr_url`` fetches itself; a link on one of them is not followed here.
     known_hosts: frozenset[str]
-    #: Issuers with a store file; the store directory decides for them.
-    store_rucs: frozenset[str]
+    #: Issuers whose store card settles the fetch (an active portal, or `manual`); the store directory
+    #: decides for them (D257).
+    served_rucs: frozenset[str]
     max_bytes: MediaMaxBytes
     timeout_s: float
+
+
+def issuers_served(directory: StoreDirectory) -> frozenset[str]:
+    """Return the issuers whose store card settles the fetch: an active portal, or `manual` (D257)."""
+    return frozenset(
+        ruc
+        for ruc, store in directory.stores.items()
+        if store.portal == MANUAL_PORTAL
+        or (store.portal in directory.portals and directory.portals[store.portal].status == "active")
+    )
 
 
 def followable(url: str) -> bool:
@@ -168,7 +180,7 @@ class QrLinkFetcher:
     async def _plan(self, invoice: FetchInvoice) -> tuple[tuple[Candidate, ...], str | None]:
         """Return the links to try, none when nothing is to be followed, and the receipt's own host."""
         deps = self._deps
-        if invoice.ruc_emisor in deps.store_rucs:
+        if invoice.ruc_emisor in deps.served_rucs:
             return (), None
         learned = await deps.learned.link_for(invoice.ruc_emisor)
         if learned is not None and learned.rejected:
