@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from invoicebot.channels.base import InboundMessage
+from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.registry import AREA_TITLES, ModuleContext
 from invoicebot.kernel.screens import HOME
 from invoicebot.modules.bank import api as bank_api
@@ -27,6 +27,7 @@ from invoicebot.modules.expenses import (
     screens_card,  # noqa: F401  importing it registers its screens
     screens_difference,
     screens_expected,  # noqa: F401  importing it registers its screens
+    screens_hand,  # noqa: F401  importing it registers its screens
     screens_new,  # noqa: F401  importing it registers its screens
     screens_register,
     screens_unknown,  # noqa: F401  importing it registers its screens
@@ -71,9 +72,17 @@ async def _home(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, _arg: s
             button("new", ctx.texts[PIECES["new_expense"]]),
             button("pending", ctx.texts[PIECES["pending"]].format(n=count)),
             button("search", ctx.texts[PIECES["search"]]),
+            *_hand_button(ctx),
             button("exit", ctx.texts[PIECES["exit"]]),
         ),
     )
+
+
+def _hand_button(ctx: ModuleContext) -> tuple[Button, ...]:
+    """ "Fila pendiente" for a person who may create expenses (R-G70)."""
+    if not rights.allowed(ctx.areas, "create", person=ctx.person):
+        return ()
+    return (button("hand", ctx.texts[PIECES["pending_row"]]),)
 
 
 @screen("exit")

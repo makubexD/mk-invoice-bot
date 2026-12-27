@@ -364,3 +364,17 @@ async def rows_by_id(conn: Conn, ids: Sequence[int]) -> list[BookRow]:
     async with conn.cursor(row_factory=class_row(BookRow)) as cur:
         await cur.execute("SELECT * FROM expenses_book_rows WHERE id = ANY(%s) ORDER BY id", (list(ids),))
         return await cur.fetchall()
+
+
+async def hand_candidates(conn: Conn) -> list[BookRow]:
+    """Return the present, unlinked owner rows whose concept may carry the pending mark, newest first (R-G70).
+
+    The caller keeps the ones ``hand_rows.adoptable`` accepts; SQL only narrows by the word.
+    """
+    async with conn.cursor(row_factory=class_row(BookRow)) as cur:
+        await cur.execute(
+            "SELECT * FROM expenses_book_rows WHERE origin IN ('owner', 'backfill') AND kind = 'expense' "
+            "AND expense_id IS NULL AND state = 'present' AND row_date IS NOT NULL "
+            "AND concept ILIKE '%%pendiente%%' ORDER BY row_date DESC, id DESC"
+        )
+        return await cur.fetchall()

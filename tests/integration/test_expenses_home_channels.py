@@ -90,7 +90,7 @@ async def test_gastos_shows_the_home(db_pool: Pool, tmp_path: Path, channel: Cha
     replies = await chat.send("/gastos")
 
     assert replies.texts_with("GA-001") == ["Gastos\n¿Qué hacemos?"]
-    assert _titles(replies) == ["Nuevo gasto", "Pendientes (0)", "Buscar gasto", "Salir"]
+    assert _titles(replies) == ["Nuevo gasto", "Pendientes (0)", "Buscar gasto", "Fila pendiente", "Salir"]
     assert all(len(title) <= 20 for title in _titles(replies))
 
 
