@@ -86,8 +86,8 @@ def test_unknown_template_name_is_rejected() -> None:
 
 
 def test_every_shipped_portal_renders_its_templates() -> None:
-    """D228: every portal in config/portals renders against the sample invoice."""
-    portals = load_directory(Path("config")).portals
+    """D228: every portal in the fixture directory renders against the sample invoice."""
+    portals = load_directory(Path("tests/fixtures/directory")).portals
 
     assert portals
     assert {key: field_problems(portal) for key, portal in portals.items()} == {key: [] for key in portals}

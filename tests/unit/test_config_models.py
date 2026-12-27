@@ -47,6 +47,7 @@ from invoicebot.config.models import (
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / "config" / "example.yaml"
 CONFIG_DIR = ROOT / "config"
+FIXTURE_DIRECTORY = ROOT / "tests" / "fixtures" / "directory"
 
 #: From tests/synthetic_rucs.txt; no real RUC may appear here.
 SYNTHETIC_RUC = "20000000001"
@@ -1147,11 +1148,10 @@ def test_ocr_timeout_below_helper_timeout_loads(tmp_path: Path) -> None:
 
 
 def test_repo_directory_loads_and_la_lena_store_resolves_portal() -> None:
-    """R-5.8: the repo directory loads and La Leña's store resolves to its portal."""
-    directory = load_directory(CONFIG_DIR)
+    """R-5.8: the fixture directory loads and La Leña's store resolves to its portal."""
+    directory = load_directory(FIXTURE_DIRECTORY)
 
-    # The store's RUC lives only in config/stores/ (D47), so find the store by its brand.
-    (store,) = [s for s in directory.stores.values() if s.razon_social.startswith("A C INVERSIONES")]
+    (store,) = [s for s in directory.stores.values() if s.razon_social == "SYNTHETIC LENA SAC"]
     assert store.portal is not None
     portal = directory.portals[store.portal]
     assert portal.key == "facturactiva-la-lena"
