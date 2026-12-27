@@ -1,5 +1,6 @@
 """Integration tests for raising gaps, their alerts and the issue callback (R-11.2, R-11.5, R-11.8)."""
 
+import asyncio
 import logging
 import re
 from collections.abc import AsyncIterator
@@ -1068,3 +1069,31 @@ async def test_issue_opened_for_an_open_portal_gap_still_alerts(
     assert state == "reported"
     assert "close_issue" not in ops
     assert len(alerts) == 2
+
+
+async def test_an_issue_that_opens_while_the_gap_closes_is_closed_at_once(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-11.5, D257: issue_opened waits for a close in flight and acts on the state after its own update."""
+    ctx = _context(github_enabled=True)
+    async with db_pool.connection() as conn:
+        await _gap_with(conn, "PORTAL_MISSING", GAP_FINGERPRINT, state="open", alerted_days_ago=None)
+    async with db_pool.connection() as closer, closer.transaction():
+        await close_open(closer, GAP_FINGERPRINT, REPO)
+        opened = asyncio.create_task(
+            issue_opened(db_pool, ctx.profiles, ctx.gaps_cfg, GAP_FINGERPRINT, ISSUE_URL)
+        )
+        await asyncio.sleep(0.5)
+        assert not opened.done()
+    await opened
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT state, issue_url, last_alert_at FROM gaps WHERE fingerprint = %s", (GAP_FINGERPRINT,)
+        )
+        row = await cur.fetchone()
+        payloads = await _github_payloads(conn)
+        alerts = await _rule_rows(conn, "GAP_admin")
+    assert row == ("closed", ISSUE_URL, None)
+    assert payloads == [(REPO, {"op": "close_issue", "issue_url": ISSUE_URL})]
+    assert alerts == []

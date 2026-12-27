@@ -2042,6 +2042,8 @@ async def test_an_unreadable_receipt_counts_the_parser_gap_and_never_closes_it(
 
     whole, _profile = await _invoice_with_photo(db_pool, _write_blank_photo(tmp_path / f"closer{PNG}"))
     await _run_handler_with_reading(db_pool, whole, _ocr_reading(), monkeypatch)
+    async with db_pool.connection() as conn:
+        assert await _gap_row(conn, gap_fingerprint) == ("closed", 3)
     again = await _unreadable_photo_with_issuer_ruc(db_pool, tmp_path, draw_text, "reopens")
     monkeypatch.undo()
     await _run_handler(db_pool, again)

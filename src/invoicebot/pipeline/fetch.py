@@ -702,7 +702,7 @@ async def _record_found(
     if result.link is not None:
         await _prove_followed_link(conn, inputs, reading, result.link)
     if fetcher == QR_LINK_FETCHER:
-        # An approved learned link served this receipt, so its issuer's portal gap ends (D257).
+        # When the issuer's learned link is approved, a qr_link receipt ends its portal gap (D257).
         await close_served(conn, int(inputs.invoice.ruc_emisor), inputs.cfg.gaps.github.repo)
     await _found_notice(conn, inputs, reading, fetcher, result)
     await enqueue(conn, inputs.job.invoice_id, DELIVER_STEP)

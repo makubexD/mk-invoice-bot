@@ -220,15 +220,15 @@ async def _queue_digest(conn: AsyncConnection[Any], profiles: Mapping[str, Profi
         for gap in await alert_due(conn, gaps_cfg.realert_days, other_kinds)
         if gap.last_alert_at is not None
     ]
-    due = [*due, *reminders]
-    if not due:
+    listed = [*due, *reminders]
+    if not listed:
         return 0
     lines = "\n".join(
-        GAP_DIGEST_LINE.format(kind_desc=KIND_DESC[gap.kind], subject=gap.subject) for gap in due
+        GAP_DIGEST_LINE.format(kind_desc=KIND_DESC[gap.kind], subject=gap.subject) for gap in listed
     )
     text = MESSAGES[RULE_GAP_DIGEST].format(gap_lines=lines)
     await queue_admin_alert(conn, profiles, RULE_GAP_DIGEST, text)
-    await mark_alerted(conn, [gap.fingerprint for gap in due])
+    await mark_alerted(conn, [gap.fingerprint for gap in listed])
     return 1
 
 

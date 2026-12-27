@@ -3450,12 +3450,12 @@ async def test_a_receipt_with_no_link_of_its_own_served_by_an_approved_link_clos
     async with db_pool.connection() as conn:
         state = await _gap_state(conn)
         rows = await _close_rows(conn)
-        waiting_state = (await _invoice(conn, waiting))[0]
+        waiting_state, waiting_rule, _flow = await _invoice(conn, waiting)
         cur = await conn.execute("SELECT count(*) FROM outbox WHERE payload_json->>'rule_id' = 'BR-F12'")
         sent_back = await cur.fetchone()
         await conn.execute("DELETE FROM invoice_gaps WHERE invoice_id = %s", (waiting,))
     assert (state, rows) == ("closed", [GAP_ISSUE_URL])
-    assert waiting_state == "MANUAL_REQUIRED"
+    assert (waiting_state, waiting_rule) == ("MANUAL_REQUIRED", "BR-F07")
     assert sent_back == (0,)
 
 
