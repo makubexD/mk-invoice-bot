@@ -472,19 +472,35 @@ async def link_line(conn: Conn, key: LineKey, row_id: int) -> bool:
     return cur.rowcount == 1
 
 
-async def release_links(conn: Conn, row_ids: Sequence[int], codes: Sequence[str]) -> int:
-    """Free the lines of accounts ``codes`` linked to gone ``row_ids`` (E-D865); never commits.
+async def freeable_lines(
+    conn: Conn, row_ids: Sequence[int], codes: Sequence[str]
+) -> list[tuple[LineKey, StatementLine]]:
+    """The lines of accounts ``codes`` linked to gone ``row_ids`` that may be freed (E-D865).
 
-    Lines with no answer or an open answer are freed and keep their answer; lines with any other
-    answer keep their link.
+    Only a line with no answer or an open answer qualifies; any other answer keeps its link. The
+    caller still picks which of them to free (an ITF or fee line stays linked).
     """
     cur = await conn.execute(
-        "UPDATE bank_lines SET book_row_id = NULL "
+        "SELECT account_code, year, month, nn, day, description, direction, amount FROM bank_lines "
         "WHERE book_row_id = ANY(%s) AND account_code = ANY(%s) "
         "AND (answer IS NULL OR answer = ANY(%s))",
         (list(row_ids), list(codes), list(OPEN_ANSWERS)),
     )
-    return cur.rowcount
+    return [
+        ((code, year, month, nn), StatementLine(nn, day, description, direction, amount))
+        for code, year, month, nn, day, description, direction, amount in await cur.fetchall()
+    ]
+
+
+async def release_links(conn: Conn, keys: Iterable[LineKey]) -> None:
+    """Free the lines of ``keys``: no row, no sent question; the answer stays (E-D865). Never commits."""
+    async with conn.cursor() as cur:
+        await cur.executemany(
+            "UPDATE bank_lines SET book_row_id = NULL, asked_at = NULL "
+            "WHERE account_code = %s AND year = %s AND month = %s AND nn = %s "
+            "AND book_row_id IS NOT NULL AND (answer IS NULL OR answer = ANY(%s))",
+            [(*key, list(OPEN_ANSWERS)) for key in keys],
+        )
 
 
 async def unlink_line(conn: Conn, key: LineKey, row_id: int) -> bool:
