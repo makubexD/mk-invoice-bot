@@ -366,6 +366,22 @@ async def rows_by_id(conn: Conn, ids: Sequence[int]) -> list[BookRow]:
         return await cur.fetchall()
 
 
+async def hand_search(conn: Conn, text: str) -> list[BookRow]:
+    """Return the present, unlinked owner rows whose concept holds ``text``, newest first (R-G70, "Otra fila").
+
+    The caller keeps the ones ``hand_rows.adoptable`` accepts with a document allowed.
+    """
+    like = "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    async with conn.cursor(row_factory=class_row(BookRow)) as cur:
+        await cur.execute(
+            "SELECT * FROM expenses_book_rows WHERE origin IN ('owner', 'backfill') AND kind = 'expense' "
+            "AND expense_id IS NULL AND state = 'present' AND row_date IS NOT NULL "
+            "AND concept ILIKE %s ORDER BY row_date DESC, id DESC",
+            (like,),
+        )
+        return await cur.fetchall()
+
+
 async def hand_candidates(conn: Conn) -> list[BookRow]:
     """Return the present, unlinked owner rows whose concept may carry the pending mark, newest first (R-G70).
 

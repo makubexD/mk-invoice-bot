@@ -14,13 +14,15 @@ from invoicebot.kernel.storage import DriveItem, StorageUnavailable
 from invoicebot.modules.expenses import api, drive, expenses, hand_rows, names, rights, screens_attach
 from invoicebot.modules.expenses.format import cut
 from invoicebot.modules.expenses.records import BookRow, Expense
-from invoicebot.modules.expenses.screens import PREFIX, Seams, button, screen
+from invoicebot.modules.expenses.screens import PREFIX, Seams, button, screen, step
 from invoicebot.modules.expenses.screens_actions import allowed_expense
 from invoicebot.modules.expenses.screens_card import show_card
 from invoicebot.modules.expenses.screens_new import categories
 from invoicebot.modules.expenses.texts_es import PIECES
 
-_PAGE: Final = 7
+_PAGE: Final = 6
+_QUERY_MAX: Final = 60
+_OTHER_STEP: Final = "fila_otra"
 _DESCRIPTION_MAX: Final = 72
 #: ``<offset>`` of the list, ``<first row>_<offset>`` of the second pick; ids come from the channel.
 _OFFSET_ARG = re.compile(r"([0-9]{1,6})")
@@ -59,8 +61,9 @@ async def _show(
     two: bool = False,
 ) -> None:
     """GA-667 with a button per row; ``pick`` is the screen a row opens, ``screen_name`` the list's own."""
+    other = button("handother", ctx.texts[PIECES["other_row"]])
     if not rows:
-        await ctx.reply("GA-673", buttons=(button("home", ctx.texts[PIECES["back"]]),))
+        await ctx.reply("GA-673", buttons=(other, button("home", ctx.texts[PIECES["back"]])))
         return
     page = rows[offset : offset + _PAGE]
     buttons = [_row_button(pick, row, str(row.id)) for row in page]
@@ -72,8 +75,9 @@ async def _show(
     )
     menu = (button("home", ctx.texts[PIECES["back"]]),) if offset == 0 else ()
     pair = (button("handtwo_0", ctx.texts[PIECES["two_rows"]]),) if two and offset == 0 else ()
+    more = (other,) if two and offset == 0 else ()
     await ctx.set_focus("home", {})
-    await ctx.reply("GA-667", buttons=(*buttons, *turns, *menu, *pair), n=len(rows))
+    await ctx.reply("GA-667", buttons=(*buttons, *turns, *menu, *pair, *more), n=len(rows))
 
 
 @screen("hand")
@@ -305,3 +309,32 @@ async def _file(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str)
         return
     state = {**screens_attach.invoice_state(expense), "file": {screens_attach.DRIVE_FILE: pdfs[index].id}}
     await screens_attach.take(ctx, seams, state)
+
+
+@screen("handother")
+async def _ask_other(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, _arg: str) -> None:
+    """GA-685: ask for a word of the row to find, also a row whose label already cites a document (R-G70)."""
+    if not await _allowed(ctx):
+        return
+    await ctx.set_focus(_OTHER_STEP, {})
+    await ctx.reply("GA-685", buttons=(button("hand_0", ctx.texts[PIECES["back"]]),))
+
+
+@step(_OTHER_STEP)
+async def _other_found(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, text: str) -> None:
+    """List the rows holding the typed word, up to one page; the pick adopts one as any other (R-G70)."""
+    query = text[:_QUERY_MAX].strip()
+    if not query or not await _allowed(ctx):
+        await ctx.reply("GA-685", buttons=(button("hand_0", ctx.texts[PIECES["back"]]),))
+        return
+    found = [
+        row
+        for row in await expenses.hand_search(ctx.conn, query)
+        if hand_rows.adoptable(row, with_document=True)
+    ][:_PAGE]
+    back = button("hand_0", ctx.texts[PIECES["back"]])
+    if not found:
+        await ctx.reply("GA-686", buttons=(back,), text=query)
+        return
+    buttons = [_row_button("handpick", row, str(row.id)) for row in found]
+    await ctx.reply("GA-687", buttons=(*buttons, back), text=query, n=len(found))

@@ -114,18 +114,18 @@ async def test_a_row_gone_from_the_book_is_not_listed(
 async def test_eight_rows_make_a_second_page_with_short_titles(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
-    """R-G70: seven to a page with Más; page two has the eighth; every title fits the channel."""
+    """R-G70: six to a page with Más; page two has the other two; every title fits the channel."""
     for day in range(1, 9):
         await _row(db_pool, f"(0{day}_Acme) -- FACTURA PENDIENTE", day, "1234567.89")
     chat = _chat(db_pool, tmp_path, channel)
 
     await chat.send("/gastos")
     page_one = await chat.press("gas_hand")
-    assert len([b for b in page_one[-1].buttons if "handpick" in b.id]) == 7
+    assert len([b for b in page_one[-1].buttons if "handpick" in b.id]) == 6
     assert all(len(b.title) <= WHATSAPP_TITLE_MAX for b in page_one[-1].buttons)
-    page_two = await chat.press("gas_hand_7")
+    page_two = await chat.press("gas_hand_6")
 
-    assert len([b for b in page_two[-1].buttons if "handpick" in b.id]) == 1
+    assert len([b for b in page_two[-1].buttons if "handpick" in b.id]) == 2
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -440,3 +440,53 @@ async def test_a_file_removed_since_the_list_lists_again(
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT invoice_state FROM expenses_expenses WHERE adopted")
         assert await cur.fetchall() == [("missing",)]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_other_row_finds_a_row_citing_a_wrong_number_and_files_the_folder_invoice(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G70: "Otra fila" finds a row citing a document by a typed word; the folder invoice then files."""
+    await _vendor(db_pool)
+    row = await _row(db_pool, "(07_Acme) -- F001-99", 5)
+    folders = FakeFolders("root")
+    folder = folders.mkdir(HAND)
+    await folders.put_file(folder, "F001-123.pdf", PDF, "application/pdf")
+    chat = _chat(db_pool, tmp_path, channel, folders)
+
+    await chat.send("/gastos")
+    asked = await chat.press("gas_handother")
+    found = await chat.send("acme")
+    picked = await chat.press(f"gas_handpick_{row}")
+    listed = await chat.choose("gas_handfolder")
+    await chat.press(_file_button(listed))
+    done = await chat.send("118")
+
+    assert asked[-1].rule_id == "GA-685"
+    assert found[-1].rule_id == "GA-687"
+    assert [b.id for b in found[-1].buttons if "handpick" in b.id] == [f"gas_handpick_{row}"]
+    assert picked[-1].rule_id == "GA-669"
+    assert done[0].rule_id == "GA-014"
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT invoice_state, invoice_doc FROM expenses_expenses WHERE adopted")
+        assert await cur.fetchall() == [("filed", "F001-123")]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_other_row_does_not_list_a_row_tied_to_a_bot_expense(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G70: a row already tied to an expense, or one with no match, answers GA-686."""
+    await _vendor(db_pool)
+    row = await _row(db_pool, "(07_Acme) -- F001-99", 5)
+    await _row(db_pool, "(08_Other) -- F001-5", 6)
+    chat = _chat(db_pool, tmp_path, channel)
+
+    await chat.send("/gastos")
+    await chat.press(f"gas_handpick_{row}")  # adopted: the row is tied to an expense now
+    await chat.press("gas_handother")
+    none = await chat.send("acme")
+    nothing = await chat.send("zzzz")
+
+    assert none[-1].rule_id == "GA-686"
+    assert nothing[-1].rule_id == "GA-686"
