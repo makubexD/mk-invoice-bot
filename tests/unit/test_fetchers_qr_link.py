@@ -317,6 +317,40 @@ async def test_fetch_link_as_read_gives_both_files_and_its_template(tmp_path: Pa
     assert _names(tmp_path) == ["pdf.pdf", "xml.xml"]
 
 
+async def test_fetch_link_as_read_that_the_bot_writes_the_same_is_written(tmp_path: Path) -> None:
+    """D256: the link as read gets the files and is exactly what the bot writes from its template."""
+    web = Web({PDF_LINK: PDF, XML_LINK: XML})
+    opener = FakeOpener({LINK: _links(PDF_LINK, XML_LINK)})
+    result = await _fetch(INVOICE, tmp_path, web, opener)
+    assert filled(_recognised(), INVOICE) == LINK
+    assert result.link == FollowedLink(HOST, _recognised(), written=True)
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        pytest.param(
+            LINK.replace("issue_date=2026-11-05", "issue_date=05/11/2026"), id="bare_slash_in_the_date"
+        ),
+        pytest.param(LINK.replace("118%2C5", "118%2c5"), id="lower_case_escape"),
+    ],
+)
+async def test_fetch_link_as_read_that_the_bot_writes_another_way_is_not_written(
+    tmp_path: Path, link: str
+) -> None:
+    """D256: the link as read gets the files, but the bot writes its template another way: not written."""
+    invoice = replace(INVOICE, document_url=link)
+    template = _recognised(link)
+    web = Web({PDF_LINK: PDF, XML_LINK: XML})
+    opener = FakeOpener({link: _links(PDF_LINK, XML_LINK)})
+    result = await _fetch(invoice, tmp_path, web, opener)
+    assert all(param.literal is None for param in template.params)
+    assert filled(template, invoice) != link
+    assert result.reason is FetchReason.OK
+    assert result.link == FollowedLink(HOST, template, written=False)
+    assert opener.calls == [link]
+
+
 async def test_fetch_second_way_of_writing_the_total_gives_the_files(tmp_path: Path) -> None:
     """D254: the link as read says not found and the one with ``118.50`` gives the files and its template."""
     web = Web({PDF_LINK: PDF, XML_LINK: XML})
@@ -330,16 +364,23 @@ async def test_fetch_second_way_of_writing_the_total_gives_the_files(tmp_path: P
     assert opener.calls == [LINK, TOTAL_2_LINK]
 
 
+async def test_fetch_variant_the_bot_wrote_is_written(tmp_path: Path) -> None:
+    """D256: the files came from the link with the total as ``118.50``, a link the bot wrote whole."""
+    web = Web({PDF_LINK: PDF, XML_LINK: XML})
+    opener = FakeOpener({TOTAL_2_LINK: _links(PDF_LINK, XML_LINK)})
+    result = await _fetch(INVOICE, tmp_path, web, opener)
+    assert result.link == FollowedLink(HOST, _total_2_template(), written=True)
+
+
 async def test_fetch_link_that_is_the_pdf_is_kept_without_an_open(tmp_path: Path) -> None:
-    """D254: a QR link that answers the PDF itself is kept with no open, and nothing is learned from it."""
+    """D254, D256: a QR link that answers the PDF itself is kept with no open; it has no template to
+    learn and is not a link the bot wrote."""
     web, opener = Web({PLAIN_LINK: PDF}), FakeOpener()
     result = await _fetch(replace(INVOICE, document_url=PLAIN_LINK), tmp_path, web, opener)
     assert result.reason is FetchReason.OK
     assert _kinds(result) == ["pdf"]
     assert opener.calls == []
-    assert result.link is not None
-    assert result.link.host == HOST
-    assert result.link.template is None
+    assert result.link == FollowedLink(HOST, None, written=False)
 
 
 def _reads_no_issuer() -> FakeReader:
@@ -519,7 +560,7 @@ async def test_fetch_blocked_host_of_the_approved_template_leaves_the_receipts_o
     result = await _fetch(INVOICE, tmp_path, web, opener, learned=_learned(template, approved=True))
     assert result.reason is FetchReason.OK
     assert _kinds(result) == ["pdf", "xml"]
-    assert result.link == FollowedLink(HOST, _recognised())
+    assert result.link == FollowedLink(HOST, _recognised(), written=True)
     assert opener.calls == [old_link, LINK]
 
 
@@ -661,15 +702,14 @@ async def test_fetch_worked_template_is_not_tried_for_a_link_on_another_host(tmp
 
 
 async def test_fetch_worked_template_is_tried_first_for_a_link_on_its_host(tmp_path: Path) -> None:
-    """D254: a template that worked is tried first for a receipt whose link is on its host."""
+    """D254, D256: a template that worked is tried first for a receipt whose link is on its host, and
+    filled it is a link the bot wrote."""
     template = _total_2_template()
     web = Web({PDF_LINK: PDF, XML_LINK: XML})
     opener = FakeOpener({TOTAL_2_LINK: _links(PDF_LINK, XML_LINK)})
     result = await _fetch(INVOICE, tmp_path, web, opener, learned=_learned(template))
     assert result.reason is FetchReason.OK
-    assert result.link is not None
-    assert result.link.host == HOST
-    assert result.link.template == template
+    assert result.link == FollowedLink(HOST, template, written=True)
     assert opener.calls == [TOTAL_2_LINK]
 
 

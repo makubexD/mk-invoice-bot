@@ -266,8 +266,12 @@ def _variants(template: LinkTemplate) -> list[LinkTemplate]:
 class FollowedLink:
     """The receipt's own QR link got the files.
 
-    Its host, and how to build it again when that could be learned.
+    Its host, how to build it again when that could be learned, and whether the bot wrote
+    it: ``written`` says the link that got the files is exactly ``filled(template, invoice)``.
+    It is False with no template, and for a link that worked as read but that the bot
+    would write another way (D256).
     """
 
     host: str
     template: LinkTemplate | None
+    written: bool
