@@ -52,6 +52,7 @@ async def run(env: ExpensesEnv, task: TaskContext) -> None:
     """Link open unknown lines to rows added later, then ask the next line (R-G45, E-D740)."""
     accounts = {account.code: account for account in env.settings.accounts}
     async with task.transaction() as conn:
+        await _release_gone_links(conn, list(accounts))
         lines = await close_gone_differences(task, conn, accounts)
         taken = await bank_api.linked_rows(conn)
         periods = dict.fromkeys((line.code, line.year, line.month) for line in lines)
@@ -125,10 +126,8 @@ async def close_gone_differences(
     """Return the open lines of ``accounts``, after closing differences that can no longer be asked.
 
     A difference whose book row left the book is stored ``gone``, so its line is asked as an unknown
-    line (R-G45, E-D737). A line linked to a row that left the book is freed first, so it is open
-    again and the same run links it to an equal present row or asks it.
+    line (R-G45, E-D737).
     """
-    await _release_gone_links(conn, list(accounts))
     lines = [line for line in await bank_api.open_lines(conn) if line.code in accounts]
     for line in lines:
         if line.difference_row is None or line.answer is not None:
@@ -139,14 +138,20 @@ async def close_gone_differences(
 
 
 async def _release_gone_links(conn: Conn, codes: Sequence[str]) -> None:
-    """Free the bank lines whose linked book row is stored ``gone`` (E-D865)."""
+    """Free the plain lines whose linked book row is stored ``gone`` (E-D865).
+
+    Only ``run`` calls it: the relink of the same transaction block follows there. An ITF or fee line
+    keeps its link, as nothing here relinks it.
+    """
     cur = await conn.execute(
         "SELECT id FROM expenses_book_rows WHERE state = 'gone' AND id = ANY(%s)",
         (list(await bank_api.linked_rows(conn)),),
     )
     gone = [row_id for (row_id,) in await cur.fetchall()]
-    if gone:
-        await bank_api.release_links(conn, gone, codes)
+    if not gone:
+        return
+    freeable = await bank_api.freeable_lines(conn, gone, codes)
+    await bank_api.release_links(conn, [key for key, line in freeable if _kind_of_line(line) == "other"])
 
 
 async def send_question(
@@ -371,7 +376,13 @@ def _matching_line(line: bank_api.OpenLine) -> matching.Line:
 
 
 def _kind_of(line: bank_api.OpenLine) -> matching.Kind:
-    return matching.kind_of(_matching_line(line))
+    return _kind_of_line(line.line)
+
+
+def _kind_of_line(stored: bank_api.StatementLine) -> matching.Kind:
+    return matching.kind_of(
+        matching.Line(stored.nn, stored.day, stored.description, stored.direction, stored.amount)
+    )
 
 
 def _key(line: bank_api.OpenLine) -> bank_api.LineKey:

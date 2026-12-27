@@ -965,3 +965,57 @@ async def test_a_line_answered_exchange_keeps_its_link_when_its_row_goes_gone(
 
     assert await _sent(db_pool, before) == []
     assert await _stored(db_pool, _KEY) == ("exchange", False, old, None)
+
+
+async def test_an_itf_line_whose_row_went_gone_keeps_its_link(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """E-D865: an ITF line is not freed, as nothing relinks it; it is not skipped for good."""
+    key = ("BA-PEN", 2026, 11, 1)
+    await _matched(db_pool, "BA-PEN", 2026, 11, (Line(DAY, "IMPUESTO ITF", "out", Decimal("0.10")),))
+    old = await _book_row(db_pool)
+    await _link(db_pool, key, old)
+    await _set_gone(db_pool, old)
+
+    await unknown.run(env, task)
+
+    assert await _stored(db_pool, key) == (None, False, old, None)
+
+
+async def test_a_freed_line_that_was_asked_before_is_asked_again(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """E-D865, R-G45: a freed line loses its old question stamp, is asked, and a second run adds nothing."""
+    await _matched(db_pool, "BA-PEN", 2026, 11, _LINE)
+    old = await _book_row(db_pool)
+    async with db_pool.connection() as conn:
+        await bank_api.mark_asked(conn, _KEY)
+        await conn.commit()
+    await _link(db_pool, _KEY, old)
+    await _set_gone(db_pool, old)
+    before = await _max_outbox(db_pool)
+
+    await unknown.run(env, task)
+    [_question] = await _sent(db_pool, before)
+    mid = await _max_outbox(db_pool)
+    await unknown.run(env, task)
+
+    assert await _sent(db_pool, mid) == []
+    assert await _stored(db_pool, _KEY) == (None, True, None, None)
+
+
+async def test_ask_next_alone_does_not_free_a_gone_link(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """E-D865: only the run that relinks frees a line; the button path leaves the link and sends nothing."""
+    await _matched(db_pool, "BA-PEN", 2026, 11, _LINE)
+    old = await _book_row(db_pool)
+    await _link(db_pool, _KEY, old)
+    await _set_gone(db_pool, old)
+    await _book_row(db_pool, concept="Factura")
+    before = await _max_outbox(db_pool)
+
+    await unknown.ask_next(env, task)
+
+    assert await _sent(db_pool, before) == []
+    assert await _stored(db_pool, _KEY) == (None, False, old, None)
