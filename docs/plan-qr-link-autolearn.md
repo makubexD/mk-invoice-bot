@@ -1,5 +1,7 @@
 # The bot follows an unknown QR link and learns it (D254)
 
+Its two-receipt rule was changed by D256 (`docs/plan-qr-link-first-proof.md`).
+
 Owner, 2026-12-24, after live capture #108: the receipt's QR link points at a portal the bot does not know, so today
 the admins only get the link (BR-F31, D253) and someone has to open it, fix it and send the PDF. The owner wants the
 bot to follow the link by itself once SUNAT says the receipt is valid, try it with its values written other ways,

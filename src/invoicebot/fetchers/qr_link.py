@@ -289,9 +289,9 @@ def _own_link(url: str | None, known_hosts: frozenset[str]) -> str | None:
 def _usable_template(learned: LearnedLink | None, own_host: str | None) -> LinkTemplate | None:
     """Return the learned template when it may be tried for this receipt.
 
-    An approved one serves every receipt of the issuer. One that only worked is tried for a
-    receipt whose own link is on its host, so one crafted photo cannot send the issuer's
-    later receipts there.
+    An approved one serves every receipt of the issuer. One that only worked, which is one
+    with a value kept as read (D256), is tried for a receipt whose own link is on its host,
+    so one crafted photo cannot send the issuer's later receipts there.
     """
     if learned is None or learned.template is None:
         return None
