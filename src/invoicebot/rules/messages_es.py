@@ -347,6 +347,12 @@ MESSAGES: dict[str, str] = {
         "encontré los archivos del comprobante #{id}. Guardé cómo consultar {host}: si me sirve "
         "con otro comprobante, lo apruebo solo."
     ),
+    "BR-S12_first": (
+        "✅ Seguí por mi cuenta el enlace del QR de {razon_social} (RUC {ruc_emisor}) y con él "
+        "encontré los archivos del comprobante #{id}. Todos sus datos los escribo yo desde el "
+        "comprobante, así que el enlace de {host} queda aprobado: lo usaré para sus comprobantes, "
+        "tengan QR o no."
+    ),
     "BR-S12_approved": (
         "✅ El enlace de {razon_social} (RUC {ruc_emisor}) en {host} también sirvió para el "
         "comprobante #{id}. Queda aprobado: lo usaré para sus comprobantes, tengan QR o no."
