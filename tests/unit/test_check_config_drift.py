@@ -9,7 +9,7 @@ from types import ModuleType
 import pytest
 
 SCRIPT = Path(__file__).parents[2] / "scripts" / "check_config_drift.py"
-PORTAL = "url: https://repo.invalid\ncaptcha:\n  kind: image\n  life_s: 90\n"
+SOL = "login:\n  url: https://sol.invalid\n  user: u\n"
 
 
 def _script() -> ModuleType:
@@ -28,10 +28,9 @@ def _write(folder: Path, name: str, text: str) -> None:
 
 
 def _check(tmp_path: Path, live: dict[str, str]) -> int:
-    """Run the check of a repo holding one portal and the SOL site against ``live``."""
+    """Run the check of a repo holding the SOL site file against ``live``."""
     repo = tmp_path / "repo"
-    _write(repo, "portals/shop.yaml", PORTAL)
-    _write(repo, "sunat_sol.yaml", "login:\n  url: https://sol.invalid\n")
+    _write(repo, "sunat_sol.yaml", SOL)
     _write(tmp_path / "live", "config.yaml", "{}\n")
     for name, text in live.items():
         _write(tmp_path / "live", name, text)
@@ -45,9 +44,8 @@ def test_live_with_every_repo_key_is_ok(tmp_path: Path, capsys: pytest.CaptureFi
     code = _check(
         tmp_path,
         {
-            "portals/shop.yaml": PORTAL.replace("90", "30") + "note: mine\n",
-            "sunat_sol.yaml": "login:\n  url: https://other.invalid\n",
-            "portals/extra.yaml": "url: https://extra.invalid\n",
+            "sunat_sol.yaml": "login:\n  url: https://other.invalid\n  user: v\n  note: mine\n",
+            "stores/extra.yaml": "ruc: x\n",
         },
     )
 
@@ -59,22 +57,24 @@ def test_missing_file_and_key_are_named_without_values(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Spec 03 §15: a missing file and a missing nested key are listed by name only."""
-    code = _check(tmp_path, {"portals/shop.yaml": "url: https://live.invalid\ncaptcha:\n  kind: image\n"})
+    assert _check(tmp_path, {}) == 1
+    assert capsys.readouterr().out == "sunat_sol.yaml: file missing\n"
+
+    code = _check(tmp_path, {"sunat_sol.yaml": "login:\n  url: https://live.invalid\n"})
 
     assert code == 1
-    assert capsys.readouterr().out == "portals/shop.yaml: captcha.life_s\nsunat_sol.yaml: file missing\n"
+    assert capsys.readouterr().out == "sunat_sol.yaml: login.user\n"
 
 
 def test_unreadable_live_file_is_named_without_its_text(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Spec 03 §15: a parse error would quote the file, so only its class is printed."""
-    code = _check(tmp_path, {"portals/shop.yaml": "url: [private-value\n", "sunat_sol.yaml": "login: {}\n"})
+    code = _check(tmp_path, {"sunat_sol.yaml": "login: [private-value\n"})
 
     out = capsys.readouterr().out
     assert code == 1
-    assert "portals/shop.yaml: cannot be read (ParserError)" in out
-    assert "sunat_sol.yaml: login.url" in out
+    assert "sunat_sol.yaml: cannot be read (ParserError)" in out
     assert "private-value" not in out
 
 
@@ -94,23 +94,23 @@ def test_a_tagged_value_that_fails_to_load_is_not_printed(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Spec 03 §15: PyYAML's plain ValueError quotes the value, so it is caught too."""
-    code = _check(tmp_path, {"portals/shop.yaml": "url: !!int private-value\n", "sunat_sol.yaml": PORTAL})
+    code = _check(tmp_path, {"sunat_sol.yaml": "login: !!int private-value\n"})
 
     captured = capsys.readouterr()
     assert code == 1
-    assert "portals/shop.yaml: cannot be read (ValueError)" in captured.out
+    assert "sunat_sol.yaml: cannot be read (ValueError)" in captured.out
     assert "private-value" not in captured.out + captured.err
 
 
 @pytest.mark.parametrize(
     ("live", "missing"),
-    [("", ["url", "captcha"]), ("url: x\ncaptcha:\n", ["captcha.kind", "captcha.life_s"])],
+    [("", ["login"]), ("login:\n", ["login.url", "login.user"])],
     ids=["empty file", "null where the repo has a mapping"],
 )
 def test_a_live_value_that_is_no_mapping_lists_the_repo_keys(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], live: str, missing: list[str]
 ) -> None:
     """Spec 03 §15: what is not there under an empty or null value is listed."""
-    _check(tmp_path, {"portals/shop.yaml": live, "sunat_sol.yaml": "login:\n  url: y\n"})
+    _check(tmp_path, {"sunat_sol.yaml": live})
 
-    assert capsys.readouterr().out.splitlines() == [f"portals/shop.yaml: {key}" for key in missing]
+    assert capsys.readouterr().out.splitlines() == [f"sunat_sol.yaml: {key}" for key in missing]

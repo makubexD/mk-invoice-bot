@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""List what the repo's store and portal files hold that a live config folder lacks (spec 03 §15).
+"""List what the repo's SOL site file holds that a live config folder lacks (spec 03 §15).
 
-Usage: ``check_config_drift.py <path/to/config.yaml>``. Compares ``config/stores/``,
-``config/portals/`` and ``config/sunat_sol.yaml`` with the files beside that ``config.yaml``.
+Usage: ``check_config_drift.py <path/to/config.yaml>``. Compares ``config/sunat_sol.yaml`` with the
+file beside that ``config.yaml``. The store and portal cards are not in this repo (they live in the
+ops repo, D258), so they are not compared.
 Read-only: live files may hold the owner's edits, so nothing is copied. It prints file and
 key names from the repo, never a value. Prints ``ok`` and exits 0, else exits 1.
 """
@@ -18,7 +19,7 @@ from typing import Any
 import yaml
 
 REPO_CONFIG = Path(__file__).resolve().parents[1] / "config"
-_PATTERNS = ("stores/*.yaml", "portals/*.yaml", "sunat_sol.yaml")
+_PATTERNS = ("sunat_sol.yaml",)
 
 
 def _read_mapping(path: Path) -> dict[Any, Any]:
