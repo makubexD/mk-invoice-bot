@@ -32,6 +32,11 @@ PENDING_TAIL: Final = "FACTURA PENDIENTE"
 PENDING_MARK: Final = re.compile(
     r"(?<![\s\-_(])[\s\-_(]*(?<![^\W_])(?:FACTURA\s+)?PENDIENTE(?!\w)\)?", re.IGNORECASE
 )
+#: The mark of a hand row or folder, also ``PENDIENTE COMPROBANTE`` (E-D869); the link keeps the one above.
+HAND_PENDING_MARK: Final = re.compile(
+    r"(?<![\s\-_(])[\s\-_(]*(?<![^\W_])(?:FACTURA\s+)?PENDIENTE(?:\s+COMPROBANTE)?(?!\w)\)?",
+    re.IGNORECASE,
+)
 _DATE_TEXT: Final = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
 _PAIR_FORMS: Final = (
     re.compile(r"^G-(\d{4})-(\d{1,2})-(\d{1,3})$"),
@@ -101,7 +106,7 @@ def folder_key(name: str, labels: Collection[str] = ()) -> tuple[int, str] | Non
     number = nn_prefix(name)
     if number is None:
         return None
-    payee = PENDING_MARK.sub("", short_name_of(name))
+    payee = HAND_PENDING_MARK.sub("", short_name_of(name))
     for label in labels:
         word = _file_safe(label)
         if word and payee.startswith(f"{word}_"):

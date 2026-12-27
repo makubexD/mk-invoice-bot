@@ -272,8 +272,8 @@ Sheet row are unchanged.
   → "Fila pendiente" lists the owner's pending rows (`expenses.hand_candidates`, `hand_rows.adoptable`), six to a
   page, with "Dos filas" (two rows, one invoice) and "Otra fila" (a typed word, also a row that cites a wrong
   document, `expenses.hand_search`). Picking adopts the row: one expense marked `adopted` (migration 0094), tied to the
-  owner row by `expense_id`, one payment and no new book row; "Cancelar" undoes it while nothing is filed. The hand
-  folder is found by the row's `NN_` or name, else the bot makes one (GA-675, GA-676). The invoice is a PDF sent in chat
+  owner row by `expense_id`, one payment and no new book row; "Cancelar" undoes it while nothing is filed. A vendor the catalog lacks is asked with the steps of "Nuevo gasto" (GA-668, E-D869). The hand
+  folder is found by the row's own `NN_` and name, else the bot makes one (GA-675, GA-676). The invoice is a PDF sent in chat
   or tapped in "Facturas carpeta" (read in place, no copy); its total must equal the row's amount (one row may exceed
   it by the tip limit and R-G66's offer asks), else GA-671. Filed, `book_owner.correct_concept` rewrites column C and
   the row key together, so the bank line keeps its row (E-D865); `sync._rewrite_stale` retries a failed write. The

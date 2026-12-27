@@ -347,8 +347,8 @@ EXPENSES = Catalog(
         # R-G70 to R-G73 (E-D866 to E-D868): documents for a hand-typed book row.
         "GA-667": "Filas pendientes del libro ({n}):",
         "GA-668": (
-            "No encontré a qué proveedor es esta fila. Revisa que su concepto empiece con (NN_Nombre) "
-            "o que el proveedor esté en el catálogo. No cambié nada."
+            "No sé a qué proveedor es esta fila. Escríbeme su nombre (o su RUC) y lo busco o lo registro. "
+            "Aún no cambié nada."
         ),
         "GA-669": '{folder_note} Mándame la factura (PDF), o toca "Sin factura".',
         "GA-670": "Encontré estas facturas en la carpeta {folder}. ¿Cuál es?",
@@ -356,7 +356,7 @@ EXPENSES = Catalog(
         "GA-672": "Factura {doc} archivada. La fila ahora dice: {concept}",
         "GA-673": "No hay filas pendientes en el libro.",
         "GA-674": "Esa fila ya no está pendiente o cambió. Elige otra.",
-        "GA-675": "La carpeta ya existía: {folder}.",
+        "GA-675": "La carpeta ya existía: {folder}. Conserva su nombre.",
         "GA-676": "No había carpeta: la crearé yo al guardar el primer archivo, {folder}.",
         "GA-677": "Ese número de carpeta ya es de otro gasto del mes. No cambié nada.",
         "GA-678": "Elige la segunda fila (la suma de las dos debe ser el total de la factura).",

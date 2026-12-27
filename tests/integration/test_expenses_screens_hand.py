@@ -273,7 +273,7 @@ async def test_the_category_is_asked_once_and_used(db_pool: Pool, tmp_path: Path
 async def test_an_unknown_vendor_answers_and_writes_nothing(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
-    """R-G71: a concept naming no catalog vendor gives GA-668 and adopts nothing."""
+    """R-G71, E-D869: a concept naming no catalog vendor gives GA-668 (who is it?) and adopts nothing yet."""
     row = await _row(db_pool, "(07_Nobody) -- FACTURA PENDIENTE", 5)
     chat = _chat(db_pool, tmp_path, channel)
 

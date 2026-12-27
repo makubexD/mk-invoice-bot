@@ -614,7 +614,7 @@ class NotAdoptable(ValueError):
 
 
 class PayeeUnknown(ValueError):
-    """The row's concept names no vendor of the catalog (R-G71, GA-668)."""
+    """No one catalog vendor is the row's: none or several match, or the named one is gone (GA-668)."""
 
 
 class NeedsCategory(Exception):
@@ -627,6 +627,7 @@ class Adopted:
 
     expense: Expense
     folder_found: bool
+    drive_name: str | None = None  # the found folder's own name, mark included
 
 
 async def _hand_rows(conn: Conn, row_ids: Sequence[int]) -> list[BookRow]:
@@ -638,22 +639,35 @@ async def _hand_rows(conn: Conn, row_ids: Sequence[int]) -> list[BookRow]:
     return found
 
 
-async def _vendor_of(
-    conn: Conn, rows: Sequence[BookRow], labels: Collection[str]
-) -> tuple[int | None, str, int]:
-    """Return the folder number the rows name, the vendor's short name and its id; one vendor only."""
+def _one_payee(rows: Sequence[BookRow], labels: Collection[str]) -> tuple[int | None, str | None]:
+    """Return the folder number and name key the rows name; they must name one payee in one currency."""
     payees = {hand_rows.payee_of(row, labels) for row in rows}
     currencies = {row.out_pen is not None for row in rows}
     if len(payees) != 1 or len(currencies) != 1:
         raise NotAdoptable
-    ((nn, key),) = payees
-    cur = await conn.execute("SELECT id, short_name FROM catalog_parties WHERE short_name IS NOT NULL")
-    matches = [
-        (int(i), str(n)) for i, n in await cur.fetchall() if key is not None and names.fold_name(n) == key
-    ]
+    return payees.pop()
+
+
+async def _vendor_of(conn: Conn, key: str | None, party_id: int | None) -> tuple[str, int]:
+    """Return the vendor's short name and id: the one given, else the one party the key names (R-G71)."""
+    if party_id is not None:
+        cur = await conn.execute(
+            "SELECT id, short_name FROM catalog_parties WHERE id = %s AND short_name IS NOT NULL "
+            "AND kind IN ('supplier', 'vendor') AND hidden_at IS NULL",
+            (party_id,),
+        )
+        matches = [(int(i), str(n)) for i, n in await cur.fetchall()]
+    else:
+        cur = await conn.execute(
+            "SELECT id, short_name FROM catalog_parties WHERE short_name IS NOT NULL "
+            "AND kind IN ('supplier', 'vendor') AND hidden_at IS NULL"
+        )
+        matches = [
+            (int(i), str(n)) for i, n in await cur.fetchall() if key is not None and names.fold_name(n) == key
+        ]
     if len(matches) != 1:
         raise PayeeUnknown
-    return nn, matches[0][1], matches[0][0]
+    return matches[0][1], matches[0][0]
 
 
 async def _hand_folder(env: ExpensesEnv, row_date: date, nn: int | None, key: str) -> DriveItem | None:
@@ -676,22 +690,25 @@ async def adopt_rows(  # noqa: PLR0913  # the plan fixes this signature (R-G71)
     person: str,
     row_ids: Sequence[int],
     category_id: int | None,
+    party_id: int | None = None,
     now: datetime,
 ) -> Adopted:
-    """Adopt one or two hand-typed book rows of one vendor into one expense (R-G71, E-D868).
+    """Adopt one or two hand-typed book rows of one vendor into one expense (R-G71, E-D868, E-D869).
 
-    The vendor comes from the rows' concept, the category from the vendor's last expense unless given, the
-    folder from the hand-made one the rows name; with none, the month's next number names a bot folder.
+    The vendor is ``party_id`` when the person named it, else the catalog's one matching the rows' concept;
+    the category comes from the vendor's last expense unless given. The folder is the hand-made one the
+    rows' own number and name find, whoever the vendor is; with none, the month's next number names one.
     """
     rights.require(areas, "create", person=person)
     rows = await _hand_rows(conn, row_ids)
     labels = list(env.settings.folder_labels.values())
-    nn, short_name, party_id = await _vendor_of(conn, rows, labels)
+    nn, key = _one_payee(rows, labels)
+    short_name, party_id = await _vendor_of(conn, key, party_id)
     category = category_id if category_id is not None else await queries.last_category(conn, party_id)
     if category is None:
         raise NeedsCategory
     row_date = min(row.row_date for row in rows if row.row_date is not None)
-    folder = await _hand_folder(env, row_date, nn, names.fold_name(short_name))
+    folder = None if key is None else await _hand_folder(env, row_date, nn, key)
     found = None if folder is None else names.folder_key(folder.name, labels)
     account = next(
         (a for a in env.settings.accounts if a.active and a.sheet_code == rows[0].sheet_code), None
@@ -708,13 +725,13 @@ async def adopt_rows(  # noqa: PLR0913  # the plan fixes this signature (R-G71)
         party_id=party_id,
         category_id=category,
         short_name=short_name,
-        folder_name=None if folder is None else names.PENDING_MARK.sub("", folder.name).strip(),
+        folder_name=None if folder is None else names.HAND_PENDING_MARK.sub("", folder.name).strip(),
         folder_id=None if folder is None else folder.id,
         account=account,
         invoice_expected=True,
     )
     expense = await expenses.adopt_hand_rows(conn, rows, new, actor=person, now=now)
-    return Adopted(expense, folder is not None)
+    return Adopted(expense, folder is not None, None if folder is None else folder.name)
 
 
 async def unadopt(conn: Conn, areas: Collection[str], *, person: str, expense_id: int, now: datetime) -> None:
