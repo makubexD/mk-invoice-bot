@@ -477,7 +477,8 @@ async def freeable_lines(
 ) -> list[tuple[LineKey, StatementLine]]:
     """The lines of accounts ``codes`` linked to gone ``row_ids`` that may be freed (E-D865).
 
-    Only a line with no answer or an open answer qualifies; any other answer keeps its link.
+    Only a line with no answer or an open answer qualifies; any other answer keeps its link. The
+    caller still picks which of them to free (an ITF or fee line stays linked).
     """
     cur = await conn.execute(
         "SELECT account_code, year, month, nn, day, description, direction, amount FROM bank_lines "
@@ -496,8 +497,9 @@ async def release_links(conn: Conn, keys: Iterable[LineKey]) -> None:
     async with conn.cursor() as cur:
         await cur.executemany(
             "UPDATE bank_lines SET book_row_id = NULL, asked_at = NULL "
-            "WHERE account_code = %s AND year = %s AND month = %s AND nn = %s",
-            list(keys),
+            "WHERE account_code = %s AND year = %s AND month = %s AND nn = %s "
+            "AND book_row_id IS NOT NULL AND (answer IS NULL OR answer = ANY(%s))",
+            [(*key, list(OPEN_ANSWERS)) for key in keys],
         )
 
 

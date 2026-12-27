@@ -49,7 +49,7 @@ _REMEMBERED_TITLES = {
 
 
 async def run(env: ExpensesEnv, task: TaskContext) -> None:
-    """Link open unknown lines to rows added later, then ask the next line (R-G45, E-D740)."""
+    """Free gone-row links, link open unknown lines to later rows, ask the next (R-G45, E-D740, E-D865)."""
     accounts = {account.code: account for account in env.settings.accounts}
     async with task.transaction() as conn:
         await _release_gone_links(conn, list(accounts))

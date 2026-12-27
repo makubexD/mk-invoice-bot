@@ -967,12 +967,19 @@ async def test_a_line_answered_exchange_keeps_its_link_when_its_row_goes_gone(
     assert await _stored(db_pool, _KEY) == ("exchange", False, old, None)
 
 
-async def test_an_itf_line_whose_row_went_gone_keeps_its_link(
-    db_pool: Any, env: ExpensesEnv, task: TaskContext
+@pytest.mark.parametrize(
+    "line",
+    [
+        Line(DAY, "IMPUESTO ITF", "out", Decimal("0.10")),
+        Line(DAY, "COMISION MANTENIMIENTO", "out", Decimal("12.50")),
+    ],
+)
+async def test_an_itf_or_fee_line_whose_row_went_gone_keeps_its_link(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext, line: Line
 ) -> None:
-    """E-D865: an ITF line is not freed, as nothing relinks it; it is not skipped for good."""
+    """E-D865: an ITF or fee line is not freed, as nothing relinks it; it is not skipped for good."""
     key = ("BA-PEN", 2026, 11, 1)
-    await _matched(db_pool, "BA-PEN", 2026, 11, (Line(DAY, "IMPUESTO ITF", "out", Decimal("0.10")),))
+    await _matched(db_pool, "BA-PEN", 2026, 11, (line,))
     old = await _book_row(db_pool)
     await _link(db_pool, key, old)
     await _set_gone(db_pool, old)
