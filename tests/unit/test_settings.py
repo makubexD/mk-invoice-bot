@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -37,3 +39,19 @@ def test_settings_helper_tmp_mb_below_one_is_rejected(monkeypatch: pytest.Monkey
 
     with pytest.raises(ValidationError, match="helper_tmp_mb"):
         Settings()
+
+
+def test_directory_dir_defaults_to_the_config_folder(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R-5.8: with DIRECTORY_PATH unset the directory is read beside the config file."""
+    monkeypatch.delenv("DIRECTORY_PATH", raising=False)
+
+    settings = Settings(config_path=Path("/c/config.yaml"))
+
+    assert settings.directory_dir == Path("/c")
+
+
+def test_directory_dir_follows_directory_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R-5.8: DIRECTORY_PATH names the folder holding stores/ and portals/."""
+    monkeypatch.setenv("DIRECTORY_PATH", "/x")
+
+    assert Settings(config_path=Path("/c/config.yaml")).directory_dir == Path("/x")

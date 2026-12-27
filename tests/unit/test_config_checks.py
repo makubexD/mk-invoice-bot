@@ -506,6 +506,76 @@ def test_config_without_portal_folder_passes(tmp_path: Path) -> None:
     assert check_config.main([str(config_path)]) == 0
 
 
+def _card(ruc: str, portal: str) -> str:
+    return yaml.safe_dump(
+        {
+            "ruc": ruc,
+            "razon_social": "SYNTHETIC SAC",
+            "tipo": "restaurante",
+            "brands": [{"comercio": "Uno"}],
+            "portal": portal,
+        }
+    )
+
+
+def _directory_with_card(tmp_path: Path, portal: str) -> Path:
+    directory = tmp_path / "ops"
+    (directory / "stores").mkdir(parents=True)
+    (directory / "stores" / "20000000001.yaml").write_text(_card("20000000001", portal), encoding="utf-8")
+    return directory
+
+
+def test_directory_option_reads_cards_from_another_folder(tmp_path: Path) -> None:
+    """R-11.6: --directory reads stores/ from DIR while the config lives elsewhere."""
+    config_path = _config_dir(tmp_path)
+    (config_path.parent / "stores" / "20000000002.yaml").write_text(
+        _card("20000000002", "nowhere"), encoding="utf-8"
+    )
+    directory = _directory_with_card(tmp_path, "manual")
+
+    assert check_config.main([str(config_path), "--directory", str(directory)]) == 0
+
+
+def test_directory_option_card_naming_a_missing_portal_exits_1(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """R-11.6: a card whose portal key does not exist in DIR fails, naming stores/<ruc>.yaml:portal."""
+    config_path = _config_dir(tmp_path)
+    directory = _directory_with_card(tmp_path, "nowhere")
+
+    assert check_config.main([str(config_path), "--directory", str(directory)]) == 1
+    assert "stores/20000000001.yaml:portal" in capsys.readouterr().out
+
+
+def test_directory_option_still_checks_the_sol_site_beside_the_config(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """R-9.10: sunat_sol.yaml is read from the config's folder, so a bad login there still fails."""
+    sol_dir = _sol_config_dir(tmp_path, status="todo", login_url="https://evil.test/login")
+    shutil.copy(EXAMPLE, sol_dir / "example.yaml")
+    directory = _directory_with_card(tmp_path, "manual")
+
+    assert check_config.main([str(sol_dir / "example.yaml"), "--directory", str(directory)]) == 1
+    assert "hard-coded" in capsys.readouterr().err
+
+
+def test_directory_option_naming_a_missing_folder_exits_1(tmp_path: Path) -> None:
+    """R-5.8: a mistyped --directory fails instead of checking an empty directory."""
+    config_path = _config_dir(tmp_path)
+
+    assert check_config.main([str(config_path), "--directory", str(tmp_path / "nowhere")]) == 1
+
+
+def test_without_directory_option_the_folder_beside_the_config_is_read(tmp_path: Path) -> None:
+    """R-11.6: with no --directory the cards beside the config are checked as before."""
+    config_path = _config_dir(tmp_path)
+    (config_path.parent / "stores" / "20000000001.yaml").write_text(
+        _card("20000000001", "nowhere"), encoding="utf-8"
+    )
+
+    assert check_config.main([str(config_path)]) == 1
+
+
 def test_example_flow_templates_have_no_problems() -> None:
     """BR-D02, R-7.1: the shipped flow B templates pass every flow check."""
     cfg = load_config(EXAMPLE)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Callable
 from datetime import time, timedelta
 from pathlib import Path
@@ -1185,6 +1186,25 @@ def test_store_ruc_differing_from_file_name_fails(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match=r"20000000002\.yaml"):
         load_directory(config_dir)
+
+
+def test_sol_site_is_read_from_sol_dir_and_not_the_directory(tmp_path: Path) -> None:
+    """R-5.8: with sol_dir set, sunat_sol.yaml comes from there, not from beside stores/."""
+    directory = tmp_path / "directory"
+    directory.mkdir()
+    sol_dir = tmp_path / "config"
+    sol_dir.mkdir()
+    shutil.copy(CONFIG_DIR / "sunat_sol.yaml", sol_dir / "sunat_sol.yaml")
+
+    assert load_directory(directory, sol_dir=sol_dir).sunat_sol is not None
+    assert load_directory(directory).sunat_sol is None
+
+
+def test_sol_site_defaults_to_beside_the_stores(tmp_path: Path) -> None:
+    """R-5.8: with sol_dir unset, sunat_sol.yaml is read beside stores/ as before."""
+    shutil.copy(CONFIG_DIR / "sunat_sol.yaml", tmp_path / "sunat_sol.yaml")
+
+    assert load_directory(tmp_path).sunat_sol is not None
 
 
 def test_portal_without_retry_schedule_gets_the_default(tmp_path: Path) -> None:

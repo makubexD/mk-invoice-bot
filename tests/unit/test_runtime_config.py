@@ -57,6 +57,64 @@ def test_example_config_loads_into_one_runtime_config(tmp_path: Path) -> None:
     assert runtime.rules
 
 
+def test_directory_path_reads_the_cards_from_another_folder(tmp_path: Path) -> None:
+    """R-5.8: with directory_path set the cards come from it and the SOL site from beside the config."""
+    base = _settings(tmp_path)
+    directory = tmp_path / "ops"
+    (directory / "stores").mkdir(parents=True)
+    (directory / "stores" / "20000000001.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "ruc": "20000000001",
+                "razon_social": "SYNTHETIC SAC",
+                "tipo": "restaurante",
+                "brands": [{"comercio": "Uno"}],
+                "portal": "manual",
+            }
+        ),
+        encoding="utf-8",
+    )
+    shutil.copy(ROOT / "config" / "sunat_sol.yaml", base.config_path.parent / "sunat_sol.yaml")
+    settings = Settings(
+        config_path=base.config_path, parsing_rules_path=PARSING_RULES, directory_path=directory
+    )
+
+    runtime = load_runtime_config(settings)
+
+    assert list(runtime.directory.stores) == ["20000000001"]
+    assert runtime.directory.sunat_sol is not None
+
+
+def test_directory_path_naming_a_missing_folder_is_rejected(tmp_path: Path) -> None:
+    """R-5.8: a wrong DIRECTORY_PATH is rejected, not loaded as an empty directory."""
+    base = _settings(tmp_path)
+    settings = Settings(
+        config_path=base.config_path, parsing_rules_path=PARSING_RULES, directory_path=tmp_path / "nowhere"
+    )
+
+    with pytest.raises(ConfigRejected):
+        load_runtime_config(settings)
+
+
+def test_without_directory_path_the_cards_beside_the_config_are_read(tmp_path: Path) -> None:
+    """R-5.8: with directory_path unset the folder beside the config is read as before."""
+    settings = _settings(tmp_path)
+    (settings.config_path.parent / "stores" / "20000000001.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "ruc": "20000000001",
+                "razon_social": "SYNTHETIC SAC",
+                "tipo": "restaurante",
+                "brands": [{"comercio": "Uno"}],
+                "portal": "manual",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert list(load_runtime_config(settings).directory.stores) == ["20000000001"]
+
+
 def test_yaml_syntax_error_is_rejected_as_yaml(tmp_path: Path) -> None:
     """R-9.6: a YAML syntax error rejects the config with the yaml reason."""
     settings = _settings(tmp_path)

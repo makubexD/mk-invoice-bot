@@ -298,7 +298,7 @@ def main(
         "reconcile-month-done",
     }:
         return _database_command(parser, resolved, cfg, args, http_transport, show)
-    directory = load_directory(resolved.config_path.parent)
+    directory = load_directory(resolved.directory_dir, sol_dir=resolved.config_path.parent)
     return _portal_test(parser, directory, cfg, args.key, args.sample, helper_command)
 
 
