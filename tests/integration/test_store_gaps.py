@@ -15,12 +15,14 @@ from invoicebot.pipeline.manual_message import RULE_EXHAUSTED
 from invoicebot.states import DONE, MANUAL_REQUIRED
 from invoicebot.store.gaps import (
     alert_due,
+    close_open_gap,
     fixable_gaps,
     get_gap,
     ignore_gap,
     mark_alerted,
     mark_closed,
     mark_fixed,
+    mark_reported,
     open_gaps,
     stuck_invoices,
     unreported_overdue,
@@ -387,3 +389,131 @@ async def test_stuck_invoices_returns_only_linked_manual_required_invoices(
 
     assert ids == [stuck]
     assert unknown == []
+
+
+ISSUE_URL = "https://example.test/issues/7"
+STATE_FP = "portal_missing:20000000030"
+
+
+async def _raised_gap(
+    conn: AsyncConnection[Any], state: str, *, days_ago: int = 8, issue: bool = False
+) -> None:
+    """Raise STATE_FP, put it in ``state`` and age its alert and raise by ``days_ago`` days."""
+    await upsert_gap(conn, PORTAL_MISSING, STATE_FP, SUBJECT, None)
+    await conn.execute(
+        "UPDATE gaps SET state = %s, last_alert_at = now() - make_interval(days => %s),"
+        " raised_at = now() - make_interval(days => %s), issue_url = %s WHERE fingerprint = %s",
+        (state, days_ago, days_ago, ISSUE_URL if issue else None, STATE_FP),
+    )
+
+
+@pytest.mark.parametrize(
+    ("state", "days_ago", "returned"),
+    [
+        ("open", 8, True),
+        ("reported", 8, True),
+        ("reported", 1, False),
+        ("closed", 8, False),
+        ("fixed", 8, False),
+        ("ignored", 8, False),
+    ],
+)
+async def test_alert_due_returns_only_open_or_reported_gaps_past_the_window(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], state: str, days_ago: int, returned: bool
+) -> None:
+    """R-11.8, D257: alert_due names an open or reported gap past the window, no other state."""
+    async with db_pool.connection() as conn:
+        await _raised_gap(conn, state, days_ago=days_ago)
+        due = await alert_due(conn, 7, [PORTAL_MISSING.kind])
+
+    assert [gap.fingerprint for gap in due] == ([STATE_FP] if returned else [])
+
+
+async def test_alert_due_skips_a_gap_not_yet_raised(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-11.8, D257: a gap whose count is under its kind's threshold is not due."""
+    async with db_pool.connection() as conn:
+        await upsert_gap(conn, PARSER_MISS, PARSER_FP, SUBJECT, None)
+        due = await alert_due(conn, 7, [PARSER_MISS.kind])
+
+    assert due == []
+
+
+@pytest.mark.parametrize(
+    ("state", "returned"), [("open", True), ("closed", False), ("fixed", False), ("ignored", False)]
+)
+async def test_unreported_overdue_returns_only_open_gaps(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], state: str, returned: bool
+) -> None:
+    """R-11.11, D257: unreported_overdue skips a gap that is closed, fixed or ignored."""
+    async with db_pool.connection() as conn:
+        await _raised_gap(conn, state)
+        await conn.execute("UPDATE gaps SET last_alert_at = NULL WHERE fingerprint = %s", (STATE_FP,))
+        overdue = await unreported_overdue(conn)
+
+    assert [gap.fingerprint for gap in overdue] == ([STATE_FP] if returned else [])
+
+
+@pytest.mark.parametrize(
+    ("state", "issue", "closed"),
+    [
+        ("reported", True, True),
+        ("open", False, True),
+        ("ignored", False, False),
+        ("fixed", False, False),
+        ("closed", False, False),
+    ],
+)
+async def test_close_open_gap_moves_only_an_open_or_reported_gap(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], state: str, issue: bool, closed: bool
+) -> None:
+    """D257: close_open_gap returns the closed row for an open or reported gap and None for any other."""
+    async with db_pool.connection() as conn:
+        await _raised_gap(conn, state, issue=issue)
+        row = await close_open_gap(conn, STATE_FP)
+        after = await get_gap(conn, STATE_FP)
+
+    assert after is not None
+    if closed:
+        assert row is not None
+        assert row.state == "closed"
+        assert row.issue_url == (ISSUE_URL if issue else None)
+    else:
+        assert row is None
+        assert after.state == state
+
+
+async def test_close_open_gap_on_an_unknown_fingerprint_returns_none(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D257: close_open_gap on a fingerprint with no row returns None."""
+    async with db_pool.connection() as conn:
+        assert await close_open_gap(conn, STATE_FP) is None
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [("closed", "closed"), ("open", "reported"), ("fixed", "reported"), ("ignored", "ignored")],
+)
+async def test_mark_reported_keeps_a_closed_or_ignored_state_and_stores_the_url(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], state: str, expected: str
+) -> None:
+    """R-11.5, D257: mark_reported returns the state after the update and keeps closed and ignored."""
+    async with db_pool.connection() as conn:
+        await _raised_gap(conn, state)
+        returned = await mark_reported(conn, STATE_FP, ISSUE_URL)
+        after = await get_gap(conn, STATE_FP)
+
+    assert returned == expected
+    assert after is not None
+    assert after.state == expected
+    assert after.issue_url == ISSUE_URL
+
+
+async def test_mark_reported_on_an_unknown_fingerprint_returns_none(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-11.5, D257: mark_reported on a fingerprint with no row returns None."""
+    async with db_pool.connection() as conn:
+        assert await mark_reported(conn, STATE_FP, ISSUE_URL) is None

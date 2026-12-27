@@ -1950,3 +1950,122 @@ async def test_learning_record_is_not_kept_for_a_pdf(
     await _run_keeping(db_pool, invoice_id, tmp_path)
 
     assert not (tmp_path / "learning").exists()
+
+
+PARSER_ISSUE_URL = "https://github.com/owner/mk-invoice-bot-ops/issues/5"
+
+
+async def _reported_parser_gap(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], ruc: str = SYNTHETIC_RUC
+) -> str:
+    """Start from one reported PARSER_MISS gap with an issue for ``ruc`` and return its fingerprint."""
+    await _clear_gaps(pool)
+    gap_fingerprint = fingerprint("PARSER_MISS", ruc)
+    async with pool.connection() as conn:
+        await conn.execute("DELETE FROM outbox WHERE channel = 'github'")
+        await conn.execute(
+            """
+            INSERT INTO gaps (fingerprint, kind, subject, state, count, raised_at, issue_url)
+            VALUES (%s, 'PARSER_MISS', %s, 'reported', 2, now(), %s)
+            """,
+            (gap_fingerprint, f"RUC {ruc}", PARSER_ISSUE_URL),
+        )
+    return gap_fingerprint
+
+
+async def _gap_row(conn: AsyncConnection[Any], gap_fingerprint: str) -> tuple[str, int]:
+    """Return a gap's state and count."""
+    cur = await conn.execute("SELECT state, count FROM gaps WHERE fingerprint = %s", (gap_fingerprint,))
+    row = await cur.fetchone()
+    assert row is not None
+    return str(row[0]), int(row[1])
+
+
+async def _github_closes(conn: AsyncConnection[Any]) -> list[str]:
+    """Return the issue URL of each queued ``close_issue`` row."""
+    cur = await conn.execute(
+        "SELECT payload_json->>'issue_url' FROM outbox "
+        "WHERE channel = 'github' AND payload_json->>'op' = 'close_issue' ORDER BY id"
+    )
+    return [str(row[0]) for row in await cur.fetchall()]
+
+
+async def test_a_receipt_read_whole_closes_its_issuers_parser_gap(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BR-E06, D257: a receipt of the issuer read whole moves to ROUTING and closes the gap and its issue."""
+    gap_fingerprint = await _reported_parser_gap(db_pool)
+    invoice_id, _profile = await _invoice_with_photo(db_pool, _write_blank_photo(tmp_path / f"whole{PNG}"))
+
+    await _run_handler_with_reading(db_pool, invoice_id, _ocr_reading(), monkeypatch)
+
+    async with db_pool.connection() as conn:
+        state = await _invoice_row(conn, invoice_id)
+        gap = await _gap_row(conn, gap_fingerprint)
+        closes = await _github_closes(conn)
+    assert state[0] == "ROUTING"
+    assert gap == ("closed", 2)
+    assert closes == [PARSER_ISSUE_URL]
+
+
+async def test_a_receipt_of_another_issuer_leaves_the_parser_gap(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BR-E06, D257: the gap of another issuer stays reported."""
+    gap_fingerprint = await _reported_parser_gap(db_pool, ruc="20000000002")
+    invoice_id, _profile = await _invoice_with_photo(db_pool, _write_blank_photo(tmp_path / f"other{PNG}"))
+
+    await _run_handler_with_reading(db_pool, invoice_id, _ocr_reading(), monkeypatch)
+
+    async with db_pool.connection() as conn:
+        gap = await _gap_row(conn, gap_fingerprint)
+        closes = await _github_closes(conn)
+    assert gap == ("reported", 2)
+    assert closes == []
+
+
+async def test_an_unreadable_receipt_counts_the_parser_gap_and_never_closes_it(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    draw_text: Callable[[np.ndarray, Sequence[str]], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BR-E06, D257: a BR-E01 receipt with the RUC grows the count; after a close it opens the gap again."""
+    gap_fingerprint = await _reported_parser_gap(db_pool)
+    failing = await _unreadable_photo_with_issuer_ruc(db_pool, tmp_path, draw_text, "keeps-open")
+
+    await _run_handler(db_pool, failing)
+
+    async with db_pool.connection() as conn:
+        assert await _gap_row(conn, gap_fingerprint) == ("reported", 3)
+        assert await _github_closes(conn) == []
+
+    whole, _profile = await _invoice_with_photo(db_pool, _write_blank_photo(tmp_path / f"closer{PNG}"))
+    await _run_handler_with_reading(db_pool, whole, _ocr_reading(), monkeypatch)
+    again = await _unreadable_photo_with_issuer_ruc(db_pool, tmp_path, draw_text, "reopens")
+    monkeypatch.undo()
+    await _run_handler(db_pool, again)
+
+    async with db_pool.connection() as conn:
+        assert await _gap_row(conn, gap_fingerprint) == ("reported", 4)
+
+
+async def test_a_receipt_read_whole_with_no_gap_writes_no_gap_or_issue_row(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BR-E06, D257: with no gap a whole reading routes the invoice and leaves gaps and the outbox alone."""
+    await _clear_gaps(db_pool)
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM outbox WHERE channel = 'github'")
+    invoice_id, _profile = await _invoice_with_photo(db_pool, _write_blank_photo(tmp_path / f"nogap{PNG}"))
+
+    await _run_handler_with_reading(db_pool, invoice_id, _ocr_reading(), monkeypatch)
+
+    async with db_pool.connection() as conn:
+        state = await _invoice_row(conn, invoice_id)
+        cur = await conn.execute("SELECT count(*) FROM gaps")
+        gaps = await cur.fetchone()
+        closes = await _github_closes(conn)
+    assert state[0] == "ROUTING"
+    assert gaps == (0,)
+    assert closes == []

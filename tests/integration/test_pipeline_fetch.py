@@ -3365,3 +3365,113 @@ async def test_qr_link_xml_does_not_confirm_the_reading(
     assert stored == reading
     first = MESSAGES["BR-F16"].split("\n")[0]
     assert outbox == [(first.format(docs_desc="el PDF y el XML"), "BR-F16")]
+
+
+PORTAL_GAP_FP = f"portal_missing:{STORE_RUC}"
+GAP_ISSUE_URL = "https://github.com/owner/mk-invoice-bot-ops/issues/7"
+
+
+async def _reported_portal_gap(conn: AsyncConnection[Any], *, waiting: int | None = None) -> None:
+    """Insert the issuer's reported PORTAL_MISSING gap with an issue, linked to ``waiting`` if given."""
+    await conn.execute(
+        """
+        INSERT INTO gaps (fingerprint, kind, subject, state, raised_at, issue_url)
+        VALUES (%s, 'PORTAL_MISSING', %s, 'reported', now(), %s)
+        """,
+        (PORTAL_GAP_FP, f"RUC {STORE_RUC}", GAP_ISSUE_URL),
+    )
+    if waiting is not None:
+        await conn.execute(
+            "INSERT INTO invoice_gaps (invoice_id, fingerprint) VALUES (%s, %s)", (waiting, PORTAL_GAP_FP)
+        )
+
+
+async def _gap_state(conn: AsyncConnection[Any]) -> str:
+    """Return the state of the issuer's PORTAL_MISSING gap."""
+    cur = await conn.execute("SELECT state FROM gaps WHERE fingerprint = %s", (PORTAL_GAP_FP,))
+    row = await cur.fetchone()
+    assert row is not None
+    return str(row[0])
+
+
+async def _close_rows(conn: AsyncConnection[Any]) -> list[str]:
+    """Return the issue URL of each queued ``close_issue`` row."""
+    cur = await conn.execute(
+        "SELECT payload_json->>'issue_url' FROM outbox "
+        "WHERE channel = 'github' AND payload_json->>'op' = 'close_issue'"
+    )
+    return [str(row[0]) for row in await cur.fetchall()]
+
+
+async def _approve_link(conn: AsyncConnection[Any]) -> None:
+    """Give the issuer an approved learned link."""
+    await conn.execute(
+        "INSERT INTO learned_links (ruc_emisor, template, state) VALUES (%s, '{}'::jsonb, 'approved')",
+        (int(STORE_RUC),),
+    )
+
+
+@pytest.mark.usefixtures("_no_learned_links")
+@pytest.mark.parametrize(("whole", "closed"), [(True, True), (False, False)])
+async def test_a_receipt_that_approves_its_link_closes_the_portal_gap(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, whole: bool, closed: bool
+) -> None:
+    """D257: a link written whole is approved at its first proof and ends the gap; a worked one does not."""
+    invoice_id = await _link_invoice(db_pool)
+    async with db_pool.connection() as conn:
+        await _reported_portal_gap(conn)
+
+    await _drain(db_pool, _link_handler(db_pool, tmp_path, FollowingFetcher(whole=whole)), invoice_id)
+
+    async with db_pool.connection() as conn:
+        state = await _gap_state(conn)
+        rows = await _close_rows(conn)
+    assert (state, rows) == (("closed", [GAP_ISSUE_URL]) if closed else ("reported", []))
+
+
+@pytest.mark.usefixtures("_no_learned_links")
+async def test_a_receipt_with_no_link_of_its_own_served_by_an_approved_link_closes_the_gap(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D257: qr_link gives no link here, yet the issuer's approved link served it, so its gap closes.
+
+    Another invoice of the issuer waits in MANUAL_REQUIRED under the gap and is not sent back.
+    """
+    invoice_id = await _link_invoice(db_pool, link=None)
+    waiting = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_state(conn, waiting, "MANUAL_REQUIRED", rule_id="BR-F07")
+        await _approve_link(conn)
+        await _reported_portal_gap(conn, waiting=waiting)
+
+    handler = _link_handler(db_pool, tmp_path, FakeFetcher(FetchReason.OK, ("pdf",)), FetchReason.NO_URL)
+    await _drain(db_pool, handler, invoice_id)
+
+    async with db_pool.connection() as conn:
+        state = await _gap_state(conn)
+        rows = await _close_rows(conn)
+        waiting_state = (await _invoice(conn, waiting))[0]
+        cur = await conn.execute("SELECT count(*) FROM outbox WHERE payload_json->>'rule_id' = 'BR-F12'")
+        sent_back = await cur.fetchone()
+        await conn.execute("DELETE FROM invoice_gaps WHERE invoice_id = %s", (waiting,))
+    assert (state, rows) == ("closed", [GAP_ISSUE_URL])
+    assert waiting_state == "MANUAL_REQUIRED"
+    assert sent_back == (0,)
+
+
+@pytest.mark.usefixtures("_no_learned_links")
+async def test_a_receipt_from_the_portal_fetcher_leaves_the_portal_gap_open(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D257: only a qr_link receipt closes the gap, even when the issuer's link is approved."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")
+    async with db_pool.connection() as conn:
+        await _approve_link(conn)
+        await _reported_portal_gap(conn)
+
+    await _drain(db_pool, _handler(db_pool, FakeFetcher(FetchReason.OK), tmp_path), invoice_id)
+
+    async with db_pool.connection() as conn:
+        assert (await _invoice(conn, invoice_id))[0] == "DELIVERING"
+        assert await _gap_state(conn) == "reported"
+        assert await _close_rows(conn) == []
