@@ -1,4 +1,4 @@
-"""Tests for the learned link file and the issue that carries it (R-5.11, D255)."""
+"""Tests for the learned link file and the issue that carries it (R-5.11, D255, D256)."""
 
 from __future__ import annotations
 
@@ -75,6 +75,13 @@ def test_parse_file_reads_back_what_file_text_wrote(link: LinkFile) -> None:
     assert parse_file(file_text(link)) == link
 
 
+def test_link_approved_at_its_first_proof_is_filed_and_reads_back() -> None:
+    """D256, R-5.11: an approved link with one proof, a receipt and a template of formats only is a file."""
+    link = _approved(proofs=1, template=LinkTemplate(base=BASE, params=(SERIE, NUMERO)))
+
+    assert parse_file(file_text(link)) == link
+
+
 def test_changed_at_is_written_in_utc_and_read_back() -> None:
     """R-5.11: the time of the change has one UTC form and reads back as the same instant."""
     lima = timezone(timedelta(hours=-5))
@@ -117,6 +124,7 @@ def test_render_link_issue_gives_the_title_the_marker_and_one_json_block() -> No
         ({"state": "worked"}, "not a state that is filed"),
         ({"state": "rejected"}, "a template exactly when approved"),
         ({"template": None}, "a template exactly when approved"),
+        ({"proofs": 0}, "approved without a proof or a receipt"),
         ({"changed_at": "2026-12-24T22:20:00Z"}, "not the UTC form"),
         ({"changed_at": "2026-12-24T22:20:00.123456+00:00"}, "not the UTC form"),
         ({"changed_at": "2026-13-24T22:20:00.123456Z"}, "does not match format"),
@@ -138,6 +146,7 @@ def test_render_link_issue_gives_the_title_the_marker_and_one_json_block() -> No
         "state-worked",
         "rejected-with-a-template",
         "approved-without-a-template",
+        "approved-with-no-proof",
         "no-fraction",
         "offset",
         "month-13",
@@ -151,7 +160,7 @@ def test_render_link_issue_gives_the_title_the_marker_and_one_json_block() -> No
     ],
 )
 def test_link_file_refuses_what_must_not_be_filed(changes: dict[str, Any], reason: str) -> None:
-    """R-5.11: a person's RUC, DNI or mail address, an odd base, a bad state or time, a long file: refused."""
+    """R-5.11: a person's RUC, DNI or mail address, an odd base, a bad state or time, no proof: refused."""
     with pytest.raises(ValidationError, match=reason):
         _approved(**changes)
 

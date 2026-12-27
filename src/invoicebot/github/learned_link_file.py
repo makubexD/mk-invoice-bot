@@ -22,7 +22,7 @@ from invoicebot.ruc import is_valid_ruc
 
 FORMAT_VERSION = 1
 LEARNED_LINK_LABEL = "learned-link"
-#: The states a file can hold: a link with one proof (``worked``) is never filed.
+#: The states a file can hold: a link is filed when it is approved, with one proof or more (D256).
 STATES = ("approved", "rejected")
 _APPROVED, _REJECTED = STATES
 #: The most characters a file holds, under GitHub's limit for an issue body.
