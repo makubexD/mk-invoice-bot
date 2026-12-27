@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Validate the runtime config and the store directory (R-11.6).
 
-Usage: ``check_config.py [path] [--pr [FILE ...]]``. The store directory is read
-from the ``stores/`` and ``portals/`` folders next to the config file. Exits 1 on
+Usage: ``check_config.py [path] [--directory DIR] [--pr [FILE ...]]``. The store
+directory is read from the ``stores/`` and ``portals/`` folders of ``DIR`` (default:
+the config file's folder); ``sunat_sol.yaml`` is always read beside the config
+file. Exits 1 on
 a load/validation error or any blocking problem, 0 otherwise. On a pull request,
 ``--pr`` takes the files it changes: a todo/broken portal blocks only when its
 own ``portals/<key>.yaml`` is one of them, so other portals' status never
@@ -34,6 +36,11 @@ def main(argv: list[str] | None = None) -> int:
         help="files the pull request changes; a todo/broken portal among them is blocking",
     )
     parser.add_argument(
+        "--directory",
+        metavar="DIR",
+        help="folder holding stores/ and portals/ (default: the config file's folder)",
+    )
+    parser.add_argument(
         "path",
         nargs="?",
         default=DEFAULT_CONFIG_PATH,
@@ -44,7 +51,9 @@ def main(argv: list[str] | None = None) -> int:
     config_path = Path(args.path)
     try:
         cfg = load_config(config_path)
-        directory = load_directory(config_path.parent)
+        directory = load_directory(
+            Path(args.directory) if args.directory else config_path.parent, sol_dir=config_path.parent
+        )
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
