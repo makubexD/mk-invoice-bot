@@ -77,7 +77,7 @@ The `invoicebot` command (inside the container, or `uv run invoicebot`):
 | `invoicebot reconcile-inventory`                      | Lists the old Drive tree read-only into `reconcile_inventory`; `--csv-folder <id>` also writes a CSV                |
 | `invoicebot reconcile-compare`                        | Compares `--month` sheet lines with the database, read-only; `--csv-folder <id>` also writes a CSV                  |
 | `invoicebot reconcile-exceptions`                     | Lists sheet/file/database exceptions and missing bank statements for `--from` to `--to`; CSV to `--csv-folder <id>` |
-| `invoicebot reconcile-month-done`                     | Read-only four-line pass/fail check that `--month` is done (counts only); exit 0 when all pass                       |
+| `invoicebot reconcile-month-done`                     | Read-only four-line pass/fail check that `--month` is done (counts only); exit 0 when all pass                      |
 | `invoicebot reconcile-history`                        | Imports old quotations and shipments from the historic inventory; changes nothing without `--apply`                 |
 | `invoicebot learned-links-load <dir>`                 | Loads learned links from the ops repo's files: missing rows and every veto (D255)                                   |
 | `invoicebot mailbox-dry-run`                          | Reports read-only what expenses filing would do with mail since `--since`; CSV to `--csv-folder <id>`, no writes    |
@@ -97,7 +97,7 @@ PowerShell on the laptop:
 | Script                  | What it does                                                    |
 | ----------------------- | --------------------------------------------------------------- |
 | `check_config.py`       | Validates the runtime config and the store directory            |
-| `check_config_drift.py` | Lists repo store and portal keys a live config folder lacks     |
+| `check_config_drift.py` | Lists repo `sunat_sol.yaml` keys a live config folder lacks     |
 | `secrets_edit.py`       | Edits the age-encrypted secrets file without leaving plaintext  |
 | `import_padron.py`      | Imports SUNAT's padrón ZIP into the database                    |
 | `import_claims.py`      | Registers the owner's existing sent, unpaid claim folders       |

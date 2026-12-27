@@ -153,7 +153,7 @@ def test_example_config_dni_flow_has_no_blocking_problem() -> None:
 def test_repo_config_has_no_blocking_problems() -> None:
     """R-5.8: the shipped config with the fixture store directory passes every blocking check.
 
-    The live cards are covered by the ``check_config.py`` step of CI, not by this test.
+    The live cards are covered by the ops repo's ``Stores check``, not by this test.
     """
     cfg = load_config(Path("config/example.yaml"))
     directory = load_directory(FIXTURE_DIRECTORY, sol_dir=Path("config"))
@@ -269,9 +269,9 @@ def test_todo_portal_exit_code_depends_on_pr_changed_files(
         tmp_path, portals=[{"key": "pending", "status": "todo", "adapter": "generic_form"}]
     )
 
-    assert check_config.main([str(config_path), "--pr", "config/portals/pending.yaml"]) == 1
+    assert check_config.main([str(config_path), "--pr", "portals/pending.yaml"]) == 1
     assert "PORTAL_NOT_ACTIVE" in capsys.readouterr().out
-    assert check_config.main([str(config_path), "--pr", "config/stores/20000000001.yaml", "src/x.py"]) == 0
+    assert check_config.main([str(config_path), "--pr", "stores/20000000001.yaml", "src/x.py"]) == 0
     assert "PORTAL_NOT_ACTIVE" in capsys.readouterr().out
     assert check_config.main([str(config_path), "--pr"]) == 0
     assert check_config.main([str(config_path)]) == 0

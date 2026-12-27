@@ -17,6 +17,7 @@ services:
       AGE_IDENTITY_PATH: /app/runtime-config/age-identity.txt
       DATA_DIR: /data
       # stores/ and portals/ (D258): the ops repo clone when DIRECTORY_DIR is set, else CONFIG_DIR.
+      # Keep config/stores/.gitkeep: with CONFIG_DIR it is what makes the folder exist (require_directory).
       DIRECTORY_PATH: /app/runtime-directory
     volumes:
       - ${CONFIG_DIR:-../config}:/app/runtime-config:ro

@@ -62,7 +62,7 @@ What changed from the first lane map, after reading the code:
   starts phase 2.
 - Nothing is deployed by a lane. Each plan's "After merge" lists what waits for the owner's GO.
 
-## Phase 2, the move (planned)
+## Phase 2, the move (done 2026-12-27: live on the ops repo clone, cards removed from this repo)
 
 Written as `docs/plan-stores-one-place-move.md` (A, B and C are merged). It runs alone, so it may touch any
 file. Its scope, from D258:

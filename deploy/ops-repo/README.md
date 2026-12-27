@@ -46,10 +46,9 @@ needs to open it every day.
 
 ## Today (2026-12-27)
 
-The bot still reads its own copy of the cards (`config/stores/` and
-`config/portals/` in the bot's repository). Until the move is finished, a
-change is made in both places (D258). The last phase of the move removes this
-paragraph.
+The bot reads these cards from a clone of this repository on its host
+(D258), and its own repository no longer holds them. A change is made here
+only; the next deploy (`deploy-live.sh`) checks it and pulls it.
 
 ## Where these files come from
 

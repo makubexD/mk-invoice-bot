@@ -18,7 +18,7 @@ from invoicebot.auth.providers import (
     microsoft_accounts,
     smtp_scopes_for,
 )
-from invoicebot.config.loader import load_config, load_directory
+from invoicebot.config.loader import load_config, load_directory, require_directory
 from invoicebot.config.models import (
     GMAIL_PROVIDER,
     ONEDRIVE_FOLDER_KIND,
@@ -1820,3 +1820,8 @@ def test_portal_captcha_solver_user_loads() -> None:
     captcha = PortalCaptcha.model_validate({"image": "img", "input": "inp", "solver": ["user"]})
 
     assert captcha.solver == ("user",)
+
+
+def test_the_repo_config_folder_is_a_directory_for_the_dev_stack() -> None:
+    """R-5.8: with DIRECTORY_DIR unset compose mounts config/, so config/stores/ must exist (its .gitkeep)."""
+    require_directory(Path("config"))

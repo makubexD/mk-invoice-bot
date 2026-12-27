@@ -8,11 +8,9 @@ text file whose SUNAT check digit is valid must be listed in
 ``tests/synthetic_rucs.txt``; that allowlist is the only place synthetic RUC-like
 values may appear. A binary file that is not an image must be listed as an
 ``fnmatch`` glob in ``tests/binary_fixtures.txt``, but it is still scanned for
-RUCs (decoded as latin-1 when it is not UTF-8); ``uv.lock`` is skipped. The one
-exception is the store directory (R-5.8, D47): ``config/stores/<ruc>.yaml`` may
-contain its own RUC, and only that one. Files come from ``git ls-files``; outside
-a git checkout the root is walked instead. Exits 1 and prints one line per
-problem, 0 when the fixtures are clean.
+RUCs (decoded as latin-1 when it is not UTF-8); ``uv.lock`` is skipped.
+Files come from ``git ls-files``; outside a git checkout the root is walked
+instead. Exits 1 and prints one line per problem, 0 when the fixtures are clean.
 """
 
 from __future__ import annotations
@@ -36,7 +34,6 @@ BINARY_PROBE_BYTES = 8192
 RUC_RE = re.compile(r"(?<![0-9])[0-9]{11}(?![0-9])")
 ALLOWLIST_RELATIVE = Path("tests") / "synthetic_rucs.txt"
 BINARY_ALLOWLIST_RELATIVE = Path("tests") / "binary_fixtures.txt"
-STORES_RELATIVE = Path("config") / "stores"
 
 
 def _jpeg_has_exif(data: bytes) -> bool:
@@ -157,13 +154,6 @@ def _unlisted_binary_problem(relative: str, patterns: list[str]) -> str | None:
     return f"{relative}: binary file is not listed in {BINARY_ALLOWLIST_RELATIVE.as_posix()}"
 
 
-def _own_store_ruc(path: Path, stores_dir: Path) -> str | None:
-    """Return the RUC a store directory file is named after, or ``None`` for any other file."""
-    if path.parent == stores_dir and path.suffix == ".yaml" and is_valid_ruc(path.stem):
-        return path.stem
-    return None
-
-
 def _git_tracked_files(root: Path) -> list[Path] | None:
     """Return the files git tracks under ``root``, or ``None`` outside a git checkout."""
     git = shutil.which("git")
@@ -204,7 +194,6 @@ def find_problems(root: Path) -> list[str]:
     allowed = _load_allowlist(allowlist_path)
     binary_allowlist_path = root / BINARY_ALLOWLIST_RELATIVE
     binary_patterns = _load_binary_allowlist(binary_allowlist_path)
-    stores_dir = root / STORES_RELATIVE
     problems: list[str] = []
     for path in _iter_scanned_files(root):
         relative = path.relative_to(root).as_posix()
@@ -222,10 +211,9 @@ def find_problems(root: Path) -> list[str]:
             if problem is not None:
                 problems.append(problem)
         text = _scan_text(data)
-        own_ruc = _own_store_ruc(path, stores_dir)
         for match in RUC_RE.finditer(text):
             value = match.group()
-            if is_valid_ruc(value) and value not in allowed and value != own_ruc:
+            if is_valid_ruc(value) and value not in allowed:
                 problems.append(
                     f"{relative}: possible real RUC {value} (add synthetic values to "
                     f"{ALLOWLIST_RELATIVE.as_posix()})"

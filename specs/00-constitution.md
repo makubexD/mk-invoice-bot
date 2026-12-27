@@ -41,7 +41,7 @@ These principles govern every spec, design decision and pull request. A change t
 - Secrets (OAuth refresh tokens, SUNAT client secret, SOL credentials, API tokens) never enter git. They are **encrypted at rest** (`age` or `systemd-creds`) and decrypted into memory at start; `.env` holds only non-secret settings. They are never logged, and each adapter receives only the secrets it declares (R-9.9, R-9.10). A missing secret **fails closed**: no default ever turns a check off.
 - Text from senders, OCR, LLMs and third-party sites is **untrusted**. It never reaches GitHub (R-11.12), every outbound fetch passes one request guard (R-5.10), and the contract marks it `trust: untrusted` (R-12.8).
 - Use a **secondary SOL user** with query-only permissions. Scrape only the owner's own invoices, rate-limited, and respect the target sites' terms.
-- While the repo is public (D27), no real RUCs, phone numbers, personal data or secrets in git, including tests and fixtures. The one exception is the store directory (`config/stores/`), committed by the owner's decision (D47).
+- While the repo is public (D27), no real RUCs, phone numbers, personal data or secrets in git, including tests and fixtures. There is no exception: the store directory lives in the private ops repo (D258).
 
 ## P7 · Idempotent and resumable
 - Each inbound message is idempotent on its channel message id. Each invoice has a natural key `(ruc_emisor, tipo, serie, numero)`. Duplicates are detected and never processed twice.
