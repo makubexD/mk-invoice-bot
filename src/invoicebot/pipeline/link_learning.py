@@ -111,7 +111,9 @@ async def _proof(conn: AsyncConnection[Any], found: FoundByLink) -> Proof:
     template = found.link.template
     if template is None:
         return Proof.OTHER
-    return await learned_links.record_proof(conn, found.ruc_emisor, template.model_dump_json(), found.receipt)
+    return await learned_links.record_proof(
+        conn, found.ruc_emisor, template.model_dump_json(), found.receipt, written=found.link.written
+    )
 
 
 async def _mirror(conn: AsyncConnection[Any], repo: str | None, ruc_emisor: int) -> None:

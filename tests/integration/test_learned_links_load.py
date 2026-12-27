@@ -55,10 +55,11 @@ async def clean_table(db_pool: Pool) -> AsyncIterator[None]:
 
 
 def _template(base: str = BASE) -> LinkTemplate:
-    """Return a learnable template on ``base``."""
+    """Return a learnable template on ``base`` with one value kept as read: a second receipt approves it."""
     params = (
         LinkParam(name="doc_serie", fmt=LinkFormat.SERIE),
         LinkParam(name="doc_number", fmt=LinkFormat.NUMERO_8),
+        LinkParam(name="empresa", literal="7"),
     )
     return LinkTemplate(base=base, params=params)
 
@@ -97,11 +98,12 @@ def _write(folder: Path, link: LinkFile, name: str | None = None) -> None:
 async def _seed(
     pool: Pool, ruc: str, *, proofs: int, base: str = BASE, vetoed: bool = False
 ) -> LearnedLinkRow:
-    """Save ``ruc``'s row as the bot would: one proof is ``worked``, two ``approved``, then the veto."""
+    """Save ``ruc``'s row as the bot would for a link with a value kept as read (D256): one proof is
+    ``worked``, two ``approved``, then the veto."""
     template = _template(base).model_dump_json()
     async with pool.connection() as conn, conn.transaction():
         for receipt in (FIRST, SECOND)[:proofs]:
-            await learned_links.record_proof(conn, int(ruc), template, receipt)
+            await learned_links.record_proof(conn, int(ruc), template, receipt, written=True)
         if vetoed:
             await learned_links.reject(conn, int(ruc))
     return await _kept(pool, ruc)
