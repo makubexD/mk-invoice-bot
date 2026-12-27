@@ -49,6 +49,11 @@ def _state_for(expense: Expense) -> State:
     return {"expense_id": expense.id, "number": expense.number, "ask": new_token()}
 
 
+def invoice_state(expense: Expense) -> State:
+    """The state of an open Adjuntar whose next file is the expense's invoice (R-G71)."""
+    return {**_state_for(expense), "kind": "invoice"}
+
+
 @screen("attach")
 async def _start(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
     expense = await allowed_expense(ctx, row_id(arg), "change")

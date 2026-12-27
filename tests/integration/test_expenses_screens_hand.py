@@ -22,10 +22,13 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
     clean_catalog_chat,
 )
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
-from integration.expenses_db import clear_expenses
+from integration.expenses_db import add_party, category_id, clear_expenses
 from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeReader, FakeSheet
+from invoicebot.kernel import store
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
+from invoicebot.modules.expenses import expenses
+from invoicebot.modules.expenses.records import NewExpense
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -44,11 +47,11 @@ async def _clean(db_pool: Pool) -> AsyncIterator[None]:
         await clear_expenses(conn)
 
 
-def _chat(pool: Pool, tmp_path: Path, channel: Channel) -> CatalogChat:
+def _chat(pool: Pool, tmp_path: Path, channel: Channel, folders: FakeFolders | None = None) -> CatalogChat:
     deps = ModuleDeps(
         sunat=catalog_fake_sunat(),
         company_ruc=COMPANY_RUC,
-        folders=FakeFolders("root"),
+        folders=folders or FakeFolders("root"),
         sheets=FakeSheet(),
         reader=FakeReader({}),
         media=FakeMedia(),
@@ -75,7 +78,7 @@ async def _row(pool: Pool, concept: str, day: int, amount: str = "118.00") -> in
 async def test_the_list_shows_pending_rows_newest_first(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
-    """R-G70: three pending rows come newest first, each with its concept; a row with an invoice is not listed."""
+    """R-G70: three pending rows come newest first; a row that already cites an invoice is not listed."""
     first = await _row(db_pool, "(01_Acme) -- FACTURA PENDIENTE", 3)
     third = await _row(db_pool, "(03_Acme) -- FACTURA PENDIENTE", 9)
     second = await _row(db_pool, "(02_Acme) -- FACTURA PENDIENTE", 6)
@@ -138,7 +141,7 @@ async def test_two_rows_reach_the_pick_with_both(db_pool: Pool, tmp_path: Path, 
     assert any(button.id == f"gas_handsec_{a}" for button in first[-1].buttons)
     second = await chat.press(f"gas_handsec_{a}")
 
-    assert [x.id for x in second[-1].buttons if "handpick" in x.id] == [f"gas_handpick_{a}_{b}"]
+    assert [x.id for x in second[-1].buttons if "handpick" in x.id] == [f"gas_handpick_{a}-{b}"]
     assert second[-1].rule_id == "GA-678"
 
 
@@ -153,3 +156,188 @@ async def test_volver_returns_home(db_pool: Pool, tmp_path: Path, channel: Chann
     replies = await chat.press("gas_home")
 
     assert replies[-1].rule_id == "GA-001"
+
+
+async def _vendor(pool: Pool, with_history: bool = True) -> None:
+    """A catalog vendor; with history an earlier expense gives it a last category."""
+    async with pool.connection() as conn:
+        party = await add_party(conn, "Acme")
+        if with_history:
+            category = await category_id(conn, "Combustible")
+            new = NewExpense(2026, 11, frozenset(), party, "Acme", category, True, None)
+            await expenses.open_expense(conn, new, actor=OWNER, now=await store.db_now(conn))
+
+
+async def _expense_count(pool: Pool) -> int:
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM expenses_expenses WHERE adopted")
+        return int((await cur.fetchone())[0])  # type: ignore[index]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_pick_then_no_invoice_closes_the_row(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-G71: picking adopts the row, GA-675/676 says which folder, "Sin factura" ends it."""
+    await _vendor(db_pool)
+    row = await _row(db_pool, "(07_Acme) -- FACTURA PENDIENTE", 5)
+    chat = _chat(db_pool, tmp_path, channel)
+
+    await chat.send("/gastos")
+    await chat.press("gas_hand")
+    picked = await chat.press(f"gas_handpick_{row}")
+    assert picked[-1].rule_id == "GA-669"
+    assert "No había carpeta" in picked[-1].text
+    await chat.choose("gas_noinv")
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT invoice_state FROM expenses_expenses WHERE adopted")
+        assert [state for (state,) in await cur.fetchall()] == ["not_applicable"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_two_taps_give_one_expense(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-G71: a second tap on the same row opens the card and adopts nothing more."""
+    await _vendor(db_pool)
+    row = await _row(db_pool, "(07_Acme) -- FACTURA PENDIENTE", 5)
+    chat = _chat(db_pool, tmp_path, channel)
+
+    await chat.send("/gastos")
+    await chat.press(f"gas_handpick_{row}")
+    again = await chat.press(f"gas_handpick_{row}")
+
+    assert again[-1].rule_id != "GA-669"
+    assert await _expense_count(db_pool) == 1
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_cancel_frees_the_row_for_a_later_pick(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-G71: "Cancelar" undoes the adoption; the row can be picked again."""
+    await _vendor(db_pool)
+    row = await _row(db_pool, "(07_Acme) -- FACTURA PENDIENTE", 5)
+    chat = _chat(db_pool, tmp_path, channel)
+
+    await chat.send("/gastos")
+    await chat.press(f"gas_handpick_{row}")
+    freed = await chat.choose("gas_handcancel")
+    assert await _expense_count(db_pool) == 0
+    assert any(f"handpick_{row}" in b.id for b in freed[-1].buttons)
+    again = await chat.press(f"gas_handpick_{row}")
+
+    assert again[-1].rule_id == "GA-669"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_cancel_after_a_filed_document_opens_the_card(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G71: with a filed document "Cancelar" changes nothing and shows the card."""
+    await _vendor(db_pool)
+    row = await _row(db_pool, "(07_Acme) -- FACTURA PENDIENTE", 5)
+    chat = _chat(db_pool, tmp_path, channel)
+    await chat.send("/gastos")
+    await chat.press(f"gas_handpick_{row}")
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO expenses_documents (expense_id, kind, expected, file_id, file_name, created_by, "
+            "created_at) SELECT id, 'guia', false, 'f1', 'g.pdf', 'x', now() "
+            "FROM expenses_expenses WHERE adopted"
+        )
+        cur = await conn.execute("SELECT id FROM expenses_expenses WHERE adopted")
+        [(expense_id,)] = await cur.fetchall()
+
+    replies = await chat.press(f"gas_handcancel_{expense_id}")
+
+    assert await _expense_count(db_pool) == 1
+    assert replies[-1].rule_id == "GA-009"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_category_is_asked_once_and_used(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-G71: a vendor with no earlier expense makes the person pick the category, then the row is adopted."""
+    await _vendor(db_pool, with_history=False)
+    row = await _row(db_pool, "(07_Acme) -- FACTURA PENDIENTE", 5)
+    chat = _chat(db_pool, tmp_path, channel)
+
+    await chat.send("/gastos")
+    asked = await chat.press(f"gas_handpick_{row}")
+    assert asked[-1].rule_id == "GA-007"
+    async with db_pool.connection() as conn:
+        category = await category_id(conn, "Combustible")
+    done = await chat.press(f"gas_handpick_{row}_{category}")
+
+    assert done[-1].rule_id == "GA-669"
+    assert await _expense_count(db_pool) == 1
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_unknown_vendor_answers_and_writes_nothing(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G71: a concept naming no catalog vendor gives GA-668 and adopts nothing."""
+    row = await _row(db_pool, "(07_Nobody) -- FACTURA PENDIENTE", 5)
+    chat = _chat(db_pool, tmp_path, channel)
+
+    await chat.send("/gastos")
+    replies = await chat.press(f"gas_handpick_{row}")
+
+    assert replies[-1].rule_id == "GA-668"
+    assert await _expense_count(db_pool) == 0
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_taken_folder_number_answers_and_writes_nothing(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G71: a row naming a number another expense of the month holds gives GA-677."""
+    await _vendor(db_pool)
+    row = await _row(db_pool, "(01_Acme) -- FACTURA PENDIENTE", 5)
+    async with db_pool.connection() as conn:
+        party = await add_party(conn, "Other")
+        category = await category_id(conn, "Combustible")
+        new = NewExpense(2026, 12, frozenset(), party, "Other", category, True, None)
+        await expenses.open_expense(conn, new, actor=OWNER, now=await store.db_now(conn))
+    folders = FakeFolders("root")
+    folders.mkdir("root/2026/12/Compras - Pagos/01_Acme -- FACTURA PENDIENTE")
+    chat = _chat(db_pool, tmp_path, channel, folders)
+
+    await chat.send("/gastos")
+    replies = await chat.press(f"gas_handpick_{row}")
+
+    assert replies[-1].rule_id == "GA-677"
+    assert await _expense_count(db_pool) == 0
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_changed_row_answers_and_writes_nothing(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G71: a row gone from the book since the list was shown gives GA-674."""
+    await _vendor(db_pool)
+    row = await _row(db_pool, "(07_Acme) -- FACTURA PENDIENTE", 5)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE expenses_book_rows SET state = 'gone'")
+    chat = _chat(db_pool, tmp_path, channel)
+
+    await chat.send("/gastos")
+    replies = await chat.press(f"gas_handpick_{row}")
+
+    assert replies[-1].rule_id == "GA-674"
+    assert await _expense_count(db_pool) == 0
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_two_rows_give_one_expense_with_two_payments(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G73: a pair is one expense that pays both rows."""
+    await _vendor(db_pool)
+    a = await _row(db_pool, "(07_Acme) -- FACTURA PENDIENTE", 5, "60.00")
+    b = await _row(db_pool, "(07_Acme) -- FACTURA PENDIENTE", 6, "58.00")
+    chat = _chat(db_pool, tmp_path, channel)
+
+    await chat.send("/gastos")
+    await chat.press(f"gas_handpick_{a}-{b}")
+
+    assert await _expense_count(db_pool) == 1
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM expenses_payments")
+        assert (await cur.fetchone())[0] == 2  # type: ignore[index]
