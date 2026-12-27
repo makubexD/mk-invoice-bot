@@ -10,7 +10,7 @@ from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal, LiteralString, cast
 from urllib.parse import urlsplit
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -75,7 +75,7 @@ from invoicebot.rules.messages_es import (
     when_desc,
 )
 from invoicebot.states import StateMoved
-from invoicebot.store import captchas, learned_portals
+from invoicebot.store import captchas, learned_links, learned_portals
 from invoicebot.store.fetch_attempts import list_attempts, record_attempt
 from invoicebot.store.flow_b import load_flow_data
 from invoicebot.store.gaps import get_gap
@@ -3079,10 +3079,14 @@ def _link_handler(
 
 
 class FollowingFetcher(FakeFetcher):
-    """An ok ``qr_link`` that says it followed the receipt's own link, with a learnable template."""
+    """An ok ``qr_link`` that says it followed the receipt's own link, with a learnable template.
 
-    def __init__(self) -> None:
+    The bot wrote that link; ``whole`` says whether every value of it, or one is kept as read (D256).
+    """
+
+    def __init__(self, *, whole: bool) -> None:
         super().__init__(FetchReason.OK, ("pdf",))
+        self._whole = whole
 
     async def fetch(self, invoice: FetchInvoice, out_dir: Path) -> FetchResult:
         result = await super().fetch(invoice, out_dir)
@@ -3090,9 +3094,11 @@ class FollowingFetcher(FakeFetcher):
         params = (
             LinkParam(name="doc_serie", fmt=LinkFormat.SERIE),
             LinkParam(name="doc_number", fmt=LinkFormat.NUMERO_8),
+            *(() if self._whole else (LinkParam(name="empresa", literal="7"),)),
         )
         template = LinkTemplate(base=f"{link.scheme}://{link.netloc}{link.path}", params=params)
-        return dataclasses.replace(result, link=FollowedLink(host=link.netloc, template=template))
+        followed = FollowedLink(host=link.netloc, template=template, written=True)
+        return dataclasses.replace(result, link=followed)
 
 
 @pytest_asyncio.fixture(loop_scope="session")
@@ -3174,7 +3180,7 @@ async def test_followed_link_approved_by_its_second_receipt_is_queued_for_the_op
 ) -> None:
     """R-5.11, D255: the second receipt's fetch queues the approved link for the ops repo, if GitHub is on."""
     cfg = _link_config(github_enabled=github_enabled)
-    handler = _link_handler(db_pool, tmp_path, FollowingFetcher(), cfg=cfg)
+    handler = _link_handler(db_pool, tmp_path, FollowingFetcher(whole=False), cfg=cfg)
     first = await _link_invoice(db_pool)
     second = await _link_invoice(db_pool, numero="15161")
 
@@ -3188,6 +3194,37 @@ async def test_followed_link_approved_by_its_second_receipt_is_queued_for_the_op
         queued = await _github_rows(conn)
     assert after_first == []
     assert queued == ([(cfg.gaps.github.repo, "learned_link")] if github_enabled else [])
+
+
+async def _inserted_by(conn: AsyncConnection[Any], query: LiteralString, *args: object) -> set[str]:
+    """Return the id of the transaction that inserted each row ``query`` selects, as ``xmin`` gives it."""
+    cur = await conn.execute(query, args)
+    return {str(row[0]) for row in await cur.fetchall()}
+
+
+@pytest.mark.usefixtures("_no_learned_links")
+async def test_followed_link_the_bot_wrote_whole_is_approved_and_queued_with_the_files(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D256, R-5.11: the fetch whose qr_link followed the receipt's own link, written whole, approves
+    the link and queues its issue in the transaction that stores the files."""
+    cfg = _link_config()
+    invoice_id = await _link_invoice(db_pool)
+
+    await _drain(db_pool, _link_handler(db_pool, tmp_path, FollowingFetcher(whole=True), cfg=cfg), invoice_id)
+
+    async with db_pool.connection() as conn:
+        assert (await _invoice(conn, invoice_id))[0] == "DELIVERING"
+        row = await learned_links.get(conn, int(STORE_RUC))
+        queued = await _github_rows(conn)
+        files = await _inserted_by(conn, "SELECT xmin::text FROM files WHERE invoice_id = %s", invoice_id)
+        link = await _inserted_by(conn, "SELECT xmin::text FROM learned_links")
+        issue = await _inserted_by(conn, "SELECT xmin::text FROM outbox WHERE channel = 'github'")
+    assert row is not None
+    assert (row.state, row.proofs) == (learned_links.APPROVED, 1)
+    assert queued == [(cfg.gaps.github.repo, "learned_link")]
+    assert len(files) == 1
+    assert files == link == issue
 
 
 @pytest.mark.parametrize("reason", [FetchReason.NOT_FOUND, FetchReason.NO_URL])

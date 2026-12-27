@@ -1,7 +1,8 @@
 """Count a learned link's proofs, tell the admins and take the owner's veto (BR-S12, D254).
 
-An approval, an approved link written another way and the veto are also queued
-for the ops repo, which keeps the link as a file (R-5.11, D255).
+An approval, at the first receipt (D256) or the second, an approved link written
+another way and the veto are also queued for the ops repo, which keeps the link
+as a file (R-5.11, D255).
 """
 
 from __future__ import annotations
@@ -29,6 +30,8 @@ logger = logging.getLogger(__name__)
 
 #: The admins' notice that a receipt's own QR link was learned, and the rule of every text here (BR-S12).
 RULE_LINK_LEARNED = "BR-S12"
+#: The admins' notice when a first receipt approves a link the bot wrote whole (BR-S12, D256).
+MESSAGE_FIRST = "BR-S12_first"
 #: The admins' notice when a second receipt approves the link (BR-S12).
 MESSAGE_APPROVED = "BR-S12_approved"
 #: The admins' notice when the link got the files and nothing was saved (BR-S12).
@@ -47,9 +50,12 @@ _PRESS_PATTERN = rf"{BUTTON_ID_PREFIX}([0-9]{{11}}):{BUTTON_NO_SUFFIX}"
 #: The notice each proof sends; a proof that is not here tells nothing.
 _NOTICES: dict[Proof, str] = {
     Proof.LEARNED: RULE_LINK_LEARNED,
+    Proof.APPROVED_FIRST: MESSAGE_FIRST,
     Proof.APPROVED: MESSAGE_APPROVED,
     Proof.OTHER: MESSAGE_FOUND,
 }
+#: The proofs that leave the link approved as the row now has it: its file goes to the ops repo (R-5.11).
+_FILED = frozenset({Proof.APPROVED_FIRST, Proof.APPROVED})
 
 
 @dataclass(frozen=True)
@@ -81,15 +87,16 @@ async def record_found(
 ) -> None:
     """Count the receipt as a proof of its link's template and tell the admins (BR-S12, D254).
 
-    A link with no template is only reported. A first proof, an approval, an
-    approved template written another way and files from a link the saved
-    template is not changed for each have their notice, with [Rechazar]; a
-    receipt already counted, an approved template's own link and a veto tell
-    nothing. A proof that approves is also queued for ``repo``, the ops repo;
-    None means GitHub is off (R-5.11). The caller owns the transaction.
+    A link with no template is only reported. A first proof, an approval at the
+    first receipt (D256) or at the second, an approved template written another
+    way and files from a link the saved template is not changed for each have
+    their notice, with [Rechazar]; a receipt already counted, an approved
+    template's own link and a veto tell nothing. A proof that approves, at the
+    first receipt too, is also queued for ``repo``, the ops repo; None means
+    GitHub is off (R-5.11). The caller owns the transaction.
     """
     proof = await _proof(conn, found)
-    if proof is Proof.APPROVED:
+    if proof in _FILED:
         await _mirror(conn, repo, found.ruc_emisor)
     message = _NOTICES.get(proof)
     if message is None:

@@ -1,4 +1,7 @@
-"""Integration tests for a learned link's proofs, the admins' notices and the owner's veto (BR-S12, D254)."""
+"""Integration tests for a learned link's proofs, the admins' notices and the owner's veto (BR-S12, D254).
+
+The approval at the first receipt is D256.
+"""
 
 import hashlib
 from collections.abc import AsyncIterator
@@ -25,6 +28,7 @@ from invoicebot.pipeline.intake_config import intake_settings
 from invoicebot.pipeline.link_learning import (
     MESSAGE_APPROVED,
     MESSAGE_DECIDED,
+    MESSAGE_FIRST,
     MESSAGE_FOUND,
     MESSAGE_REJECTED,
     RULE_LINK_LEARNED,
@@ -103,12 +107,24 @@ def _profiles() -> dict[str, Profile]:
 def _template(
     base: str = BASE, *, total: LinkFormat = LinkFormat.TOTAL_SHORT, once: str | None = None
 ) -> LinkTemplate:
-    """Return a learnable template; ``once`` adds a token, a value that is new in each receipt."""
+    """Return a learnable template with a constant kept as read, so a second receipt approves it (D256).
+
+    ``once`` adds a token, a value that is new in each receipt.
+    """
+    params = (
+        *_whole_template(base, total=total).params,
+        LinkParam(name="empresa", literal="7"),
+        *(() if once is None else (LinkParam(name="token", literal=once),)),
+    )
+    return LinkTemplate(base=base, params=params)
+
+
+def _whole_template(base: str = BASE, *, total: LinkFormat = LinkFormat.TOTAL_SHORT) -> LinkTemplate:
+    """Return a learnable template the bot writes whole: no value is kept as read (D256)."""
     params = (
         LinkParam(name="doc_serie", fmt=LinkFormat.SERIE),
         LinkParam(name="doc_number", fmt=LinkFormat.NUMERO_8),
         LinkParam(name="total", fmt=total),
-        *(() if once is None else (LinkParam(name="token", literal=once),)),
     )
     return LinkTemplate(base=base, params=params)
 
@@ -120,10 +136,15 @@ async def _found(
     template: LinkTemplate | None,
     razon_social: str | None = RAZON_SOCIAL,
     ruc_emisor: int = ISSUER_RUC,
+    written: bool = True,
 ) -> FoundByLink:
-    """Return ``receipt`` found by its own link, under a new invoice."""
+    """Return ``receipt`` found by its own link, under a new invoice.
+
+    The link is one the bot wrote from ``template`` unless ``written`` is False; with no
+    template it never is.
+    """
     invoice_id = await create_invoice(conn, OWNER, "whatsapp")
-    link = FollowedLink(host=HOST, template=template)
+    link = FollowedLink(host=HOST, template=template, written=written and template is not None)
     return FoundByLink(invoice_id, ruc_emisor, razon_social, receipt, link)
 
 
@@ -134,10 +155,11 @@ async def _record(
     template: LinkTemplate | None,
     repo: str | None = None,
     ruc_emisor: int = ISSUER_RUC,
+    written: bool = True,
 ) -> FoundByLink:
     """Record one receipt found by its own link, in its own transaction."""
     async with pool.connection() as conn, conn.transaction():
-        found = await _found(conn, receipt, template=template, ruc_emisor=ruc_emisor)
+        found = await _found(conn, receipt, template=template, ruc_emisor=ruc_emisor, written=written)
         await record_found(conn, _profiles(), found, repo)
     return found
 
@@ -210,8 +232,9 @@ async def _mirrored(pool: Pool) -> list[LinkFile]:
 
 
 async def test_first_proof_saves_the_link_and_tells_each_admin(db_pool: Pool) -> None:
-    """BR-S12: a first proof saves the template as worked and tells each admin, with [Rechazar]."""
-    found = await _record(db_pool, FIRST, template=_template())
+    """BR-S12, D256: the first proof of a link with a value kept as read saves the template as worked
+    and tells each admin, with [Rechazar]; nothing is queued for the ops repo."""
+    found = await _record(db_pool, FIRST, template=_template(), repo=REPO)
 
     async with db_pool.connection() as conn:
         assert await _state(conn) == WORKED
@@ -221,6 +244,102 @@ async def test_first_proof_saves_the_link_and_tells_each_admin(db_pool: Pool) ->
     for part in (RAZON_SOCIAL, str(ISSUER_RUC), f"#{found.invoice_id}", HOST):
         assert part in text
     assert VETO == [{"id": "q20000000001:no", "title": "Rechazar"}]
+    assert await _mirrored(db_pool) == []
+
+
+async def test_first_proof_of_a_link_the_bot_wrote_whole_approves_it_and_tells_each_admin(
+    db_pool: Pool,
+) -> None:
+    """BR-S12, D256, R-5.11: the first receipt of a link the bot wrote whole approves it: each admin
+    gets BR-S12_first with [Rechazar], and the file queued for the ops repo says approved, one proof
+    and that receipt."""
+    found = await _record(db_pool, FIRST, template=_whole_template(), repo=REPO)
+
+    (link,) = await _mirrored(db_pool)
+    async with db_pool.connection() as conn:
+        assert await _state(conn) == APPROVED
+        for admin in ADMINS:
+            assert await _sent(conn, admin) == [_notice(MESSAGE_FIRST, found)]
+    text = _notice(MESSAGE_FIRST, found)[0]
+    for part in (RAZON_SOCIAL, str(ISSUER_RUC), f"#{found.invoice_id}", HOST, "queda aprobado"):
+        assert part in text
+    assert (link.ruc, link.state, link.proofs, link.last_receipt) == (str(ISSUER_RUC), APPROVED, 1, FIRST)
+    assert link.template == _whole_template()
+
+
+async def test_first_proof_of_a_link_the_bot_did_not_write_is_only_saved(db_pool: Pool) -> None:
+    """BR-S12, D256: a link that got the files as read and is not what the bot writes is saved as
+    worked: each admin gets BR-S12 and nothing is queued for the ops repo."""
+    found = await _record(db_pool, FIRST, template=_whole_template(), repo=REPO, written=False)
+
+    async with db_pool.connection() as conn:
+        assert await _state(conn) == WORKED
+        for admin in ADMINS:
+            assert await _sent(conn, admin) == [_notice(RULE_LINK_LEARNED, found)]
+    assert await _mirrored(db_pool) == []
+
+
+async def test_second_receipt_of_a_link_the_bot_did_not_write_approves_it(db_pool: Pool) -> None:
+    """BR-S12, D256, R-5.11: the second receipt of a link first saved as worked approves it as before:
+    BR-S12_approved, and one file queued with two proofs."""
+    await _record(db_pool, FIRST, template=_whole_template(), repo=REPO, written=False)
+
+    second = await _record(db_pool, SECOND, template=_whole_template(), repo=REPO)
+
+    (link,) = await _mirrored(db_pool)
+    async with db_pool.connection() as conn:
+        assert await _state(conn) == APPROVED
+        for admin in ADMINS:
+            assert (await _sent(conn, admin))[-1] == _notice(MESSAGE_APPROVED, second)
+    assert (link.state, link.proofs, link.last_receipt) == (APPROVED, 2, SECOND)
+
+
+async def test_first_approval_without_a_repo_tells_the_admins_and_queues_nothing(db_pool: Pool) -> None:
+    """D256, R-5.11: with GitHub off the first receipt's approval is told and no issue is queued."""
+    found = await _record(db_pool, FIRST, template=_whole_template())
+
+    async with db_pool.connection() as conn:
+        assert await _state(conn) == APPROVED
+        assert await _sent(conn, OWNER) == [_notice(MESSAGE_FIRST, found)]
+    assert await _mirrored(db_pool) == []
+
+
+async def test_a_natural_persons_link_approved_at_its_first_receipt_is_not_queued(
+    db_pool: Pool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """D256, R-5.11: a natural person's link the bot wrote whole is approved and told in the chat, and
+    stays out of the repo, with one warning that names only the error's class."""
+    caplog.set_level("WARNING", logger="invoicebot.pipeline.link_learning")
+
+    found = await _record(db_pool, FIRST, template=_whole_template(), repo=REPO, ruc_emisor=PERSON_RUC)
+
+    told = MESSAGES[MESSAGE_FIRST].format(
+        razon_social=RAZON_SOCIAL, ruc_emisor=PERSON_RUC, id=found.invoice_id, host=HOST
+    )
+    async with db_pool.connection() as conn:
+        assert await _state(conn, PERSON_RUC) == APPROVED
+        assert [text for text, _, _ in await _sent(conn, OWNER)] == [told]
+    assert await _mirrored(db_pool) == []
+    assert [(record.message, record.__dict__["error_class"]) for record in caplog.records] == [
+        ("learned link not mirrored", "ValidationError")
+    ]
+    assert str(PERSON_RUC) not in caplog.text
+
+
+async def test_owner_press_rejects_a_link_approved_at_its_first_receipt(db_pool: Pool) -> None:
+    """BR-S12, D256, R-5.11: [Rechazar] on a link approved at its first receipt sets the veto, answers
+    BR-S12_rejected and queues the veto's file after the approval's."""
+    await _record(db_pool, FIRST, template=_whole_template(), repo=REPO)
+
+    await _pressed(db_pool, _press(OWNER), REPO)
+
+    approval, veto = await _mirrored(db_pool)
+    async with db_pool.connection() as conn:
+        assert await _state(conn) == REJECTED
+        answer = (await _sent(conn, OWNER))[-1]
+    assert answer == (MESSAGES[MESSAGE_REJECTED].format(ruc_emisor=ISSUER_RUC), RULE_LINK_LEARNED, [])
+    assert (approval.state, approval.proofs) == (APPROVED, 1)
+    assert (veto.state, veto.template, veto.proofs, veto.last_receipt) == (REJECTED, None, 1, FIRST)
 
 
 async def test_second_receipt_approves_the_link_and_tells_each_admin(db_pool: Pool) -> None:
@@ -622,7 +741,7 @@ async def _last_receipt(conn: AsyncConnection[Any]) -> str | None:
 
 async def test_fetch_job_records_the_proof_of_a_followed_link(db_pool: Pool, tmp_path: Path) -> None:
     """BR-S12: the job that gets the files by the receipt's own link saves the link and tells the admins."""
-    link = FollowedLink(host=HOST, template=_template())
+    link = FollowedLink(host=HOST, template=_template(), written=True)
 
     invoice_id = await _fetch(db_pool, tmp_path, link)
 
