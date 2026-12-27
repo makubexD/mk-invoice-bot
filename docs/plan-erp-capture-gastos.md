@@ -364,6 +364,12 @@ the recommended answer, so every default is built. The owner may still overrule 
    card, then "Constancia de pago". No reminder ends by itself; GA-018 lists the ten oldest expenses and then "y
    {n} más".
 
+The finish review (2026-12-27) changed one thing outside the plan's steps. The inbox's "Vincular" read the 200 oldest
+pending expenses and then kept those without invoice; expenses waiting only for a proof could fill those 200 and hide
+a newer one that awaits its invoice. It now reads every open expense. The review also made the warning of a
+`Comprobantes` subfolder not made name its failure. Not changed: an XML sent as the proof is filed as it is (the
+plan's "Left out").
+
 What is left is in the plan's "After merge (host steps)": the deploy, the notice's setting, the live proof with the
 next receipt paid from the bank, and the voucher of capture #112's expense.
 
