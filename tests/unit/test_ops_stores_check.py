@@ -23,6 +23,12 @@ PULL_REQUEST_COMMAND = (
 )
 
 
+CHANGED_PORTALS_COMMAND = (
+    """git -C ops -c core.quotePath=false diff --name-only "origin/${BASE_REF}...HEAD" -- portals"""
+    ''' > "$RUNNER_TEMP/changed.txt"'''
+)
+
+
 def _text() -> str:
     return WORKFLOW.read_text(encoding="utf-8")
 
@@ -90,7 +96,22 @@ def test_the_pull_request_command_gets_the_changed_portal_files_from_a_file() ->
     (step,) = [step for step in _steps("run") if step.get("if") == "github.event_name == 'pull_request'"]
 
     assert PULL_REQUEST_COMMAND in step["run"]
+    assert CHANGED_PORTALS_COMMAND in step["run"]
     assert step["env"] == {"BASE_REF": "${{ github.base_ref }}"}
+
+
+def test_the_ops_checkout_has_its_history_and_its_place() -> None:
+    """D258, R-11.6: the base diff needs the ops repo's whole history, in ``ops``."""
+    (ops,) = [step for step in _steps("uses") if step.get("with", {}).get("path") == "ops"]
+
+    assert ops["with"]["fetch-depth"] == 0
+
+
+def test_a_symlink_in_the_cards_fails_the_job() -> None:
+    """D258, R-11.6: a card or portal file that is a link could read a file of the runner."""
+    (step,) = [step for step in _steps("run") if "cp -r" in step["run"]]
+
+    assert 'test -z "$(find ops/stores ops/portals -type l)"' in step["run"]
 
 
 def test_the_workflow_uses_no_secret() -> None:

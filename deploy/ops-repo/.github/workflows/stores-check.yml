@@ -49,6 +49,9 @@ jobs:
           set -euo pipefail
           test -d ops/stores
           test -d ops/portals
+          test ! -L ops/stores
+          test ! -L ops/portals
+          test -z "$(find ops/stores ops/portals -type l)"
           rm -rf bot/config/stores bot/config/portals
           cp -r ops/stores ops/portals bot/config/
 
@@ -59,7 +62,7 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
-          git -C ops diff --name-only "origin/${BASE_REF}...HEAD" -- portals > "$RUNNER_TEMP/changed.txt"
+          git -C ops -c core.quotePath=false diff --name-only "origin/${BASE_REF}...HEAD" -- portals > "$RUNNER_TEMP/changed.txt"
           cd bot
           xargs -a "$RUNNER_TEMP/changed.txt" -d '\n' uv run python scripts/check_config.py --pr
 

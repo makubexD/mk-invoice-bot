@@ -11,6 +11,7 @@ needs to open it every day.
 | `portals/<key>.yaml`       | One file per portal: how the bot reads it                    | A person, by pull request, checked by `Stores check`                      |
 | `learned_links/<ruc>.json` | The QR link the bot learned for a store                      | The bot, through an issue and a pull request that merges by itself (D255) |
 | Issues with label `gap`    | A thing the bot could not do, such as a missing portal       | The bot opens and closes them (D257)                                      |
+| `scripts/`                 | The learned-link scripts                                     | The bot's repository, see below                                           |
 | `.github/workflows/`       | `Stores check` and `Learned link`                            | The bot's repository, see below                                           |
 
 ## Add or change a store card or a portal
@@ -28,6 +29,9 @@ needs to open it every day.
    notes: "a short note for the next person"
    ```
 
+   The `ruc` must equal the file's name, and a portal file has no `key`
+   field: its name is the key.
+
    `portal` is `manual` or the name of a file in `portals/`.
 
 2. Open a pull request. `Stores check` runs on it. It is the same check the
@@ -36,7 +40,9 @@ needs to open it every day.
 3. Merge only when `Stores check` is green. GitHub cannot require it here (the
    repository is private on the free plan), so this is a rule for people. A
    portal whose status is `todo` or `broken` fails only the pull request that
-   adds or changes its file.
+   adds or changes its file. Do not make `Stores check` a required check: it
+   runs only when these folders change, so a required one would never report on
+   the bot's own pull requests.
 
 ## Today (2026-12-27)
 
