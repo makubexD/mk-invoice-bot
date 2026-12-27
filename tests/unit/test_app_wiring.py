@@ -1048,7 +1048,7 @@ def test_qr_link_asks_through_the_client_that_keeps_no_cookies(
 def test_qr_link_stands_aside_only_for_a_card_on_an_active_portal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """D257: qr_link is told to stand aside for the issuer whose card names an active portal, not a todo one."""
+    """D257: qr_link stands aside for a card on an active portal, not a todo one."""
     seen: list[QrLinkDeps] = []
     monkeypatch.setattr(app_module, "QrLinkFetcher", seen.append)
 
