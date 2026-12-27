@@ -31,8 +31,8 @@ NOTICE_IDS = ["GA-055", "GA-056"]
 #: E5a's summary lines, written in the quotations spec.
 SUMMARY_SPEC = SPEC.parents[1] / "mvp2b" / "spec.md"
 SUMMARY_IDS = ["GA-039", "GA-040"]
-#: A captured company receipt's questions and notices (R-G57 to R-G68).
-CAPTURE_IDS = [f"GA-{n}" for n in range(612, 664)]
+#: A captured company receipt's questions and notices (R-G57 to R-G69).
+CAPTURE_IDS = [f"GA-{n}" for n in range(612, 667)]
 CAPTURE_TITLES = [
     "capture_tip",
     "capture_name",
@@ -51,6 +51,7 @@ CAPTURE_TITLES = [
     "capture_save",
     "open_folder",
     "open_book",
+    "capture_send_proof",
 ]
 NOW = datetime(2026, 11, 14, 15, 0, tzinfo=UTC)
 
@@ -182,20 +183,24 @@ def test_each_label_and_fragment_equals_its_spec_row(text_id: str) -> None:
 
 @pytest.mark.parametrize("text_id", CAPTURE_IDS)
 def test_each_capture_text_is_in_the_catalog_as_the_spec_writes_it(text_id: str) -> None:
-    """R-G60, R-G62 to R-G68: a captured receipt's texts are in the catalog and equal their spec rows."""
+    """R-G60, R-G62 to R-G69: a captured receipt's texts are in the catalog and equal their spec rows."""
     assert EXPENSES.entries[text_id] == spec_rows(SPEC, "GA-")[text_id]
 
 
 @pytest.mark.parametrize("key", CAPTURE_TITLES)
 def test_each_capture_title_fits_a_button(key: str) -> None:
-    """R-G60, R-G62 to R-G68, R-K16: a captured receipt's button titles are at most 20 characters."""
+    """R-G60, R-G62 to R-G69, R-K16: a captured receipt's button titles are at most 20 characters."""
     assert len(EXPENSES.entries[PIECES[key]]) <= 20
 
 
-@pytest.mark.parametrize(("name", "said"), [("guía", "remisión"), ("Foto del camión", "Foto del camión")])
+@pytest.mark.parametrize(
+    ("name", "said"),
+    [("guía", "remisión"), ("constancia de pago", "voucher"), ("Foto del camión", "Foto del camión")],
+)
 def test_a_missing_document_is_called_as_the_admin_says(name: str, said: str) -> None:
-    """R-A3: our own document words follow the admin; a label a person typed stays."""
-    assert fmt.document_word(name, {**EXPENSES.entries, "GA-530": "remisión"}) == said
+    """R-A3, R-G69: our own document words follow the admin; a label a person typed stays."""
+    texts = {**EXPENSES.entries, "GA-530": "remisión", "GA-666": "voucher"}
+    assert fmt.document_word(name, texts) == said
 
 
 def test_payments_text_follows_the_date_format() -> None:
