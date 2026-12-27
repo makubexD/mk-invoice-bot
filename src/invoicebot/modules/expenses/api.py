@@ -20,7 +20,7 @@ from invoicebot.channels.base import Button
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.files import MediaFile
 from invoicebot.kernel.registry import ModuleContext
-from invoicebot.kernel.storage import Folders, SheetValues, StorageUnavailable
+from invoicebot.kernel.storage import DriveItem, Folders, SheetValues, StorageUnavailable
 from invoicebot.kernel.wiring import SeamSlot
 from invoicebot.modules.expenses import (
     book,
@@ -30,6 +30,7 @@ from invoicebot.modules.expenses import (
     containers,
     drive,
     expenses,
+    hand_rows,
     mail_filing,
     names,
     queries,
@@ -60,6 +61,8 @@ from invoicebot.modules.expenses.mail_filing import MailFiled
 from invoicebot.modules.expenses.queries import PendingRow
 from invoicebot.modules.expenses.reading import typed_amount, typed_date
 from invoicebot.modules.expenses.records import (
+    AdoptedExpense,
+    BookRow,
     Document,
     Expense,
     ExpensesEnv,
@@ -574,3 +577,126 @@ async def save_once(folders: Folders, folder_id: str, name: str, data: bytes, ex
     A file of that name with the same content is reused, so a retry saves it once (E-D122).
     """
     return await drive.save_file(folders, folder_id, "", name, data, drive.mime_of(ext))
+
+
+class NotAdoptable(ValueError):
+    """The rows cannot be adopted together: one is not free, or they differ in vendor or currency."""
+
+
+class PayeeUnknown(ValueError):
+    """The row's concept names no vendor of the catalog (R-G71, GA-668)."""
+
+
+class NeedsCategory(Exception):
+    """The vendor has no earlier expense, so the person must pick the category (R-G71)."""
+
+
+@dataclass(frozen=True)
+class Adopted:
+    """An adopted expense and whether its hand folder was found, not made by the bot (GA-675, GA-676)."""
+
+    expense: Expense
+    folder_found: bool
+
+
+async def _hand_rows(conn: Conn, row_ids: Sequence[int]) -> list[BookRow]:
+    found = await expenses.rows_by_id(conn, row_ids)
+    if len(found) != len(set(row_ids)) or not all(
+        hand_rows.adoptable(row, with_document=True) for row in found
+    ):
+        raise NotAdoptable
+    return found
+
+
+async def _vendor_of(
+    conn: Conn, rows: Sequence[BookRow], labels: Collection[str]
+) -> tuple[int | None, str, int]:
+    """Return the folder number the rows name, the vendor's short name and its id; one vendor only."""
+    payees = {hand_rows.payee_of(row, labels) for row in rows}
+    currencies = {row.out_pen is not None for row in rows}
+    if len(payees) != 1 or len(currencies) != 1:
+        raise NotAdoptable
+    ((nn, key),) = payees
+    cur = await conn.execute("SELECT id, short_name FROM catalog_parties WHERE short_name IS NOT NULL")
+    matches = [
+        (int(i), str(n)) for i, n in await cur.fetchall() if key is not None and names.fold_name(n) == key
+    ]
+    if len(matches) != 1:
+        raise PayeeUnknown
+    return nn, matches[0][1], matches[0][0]
+
+
+async def _hand_folder(env: ExpensesEnv, row_date: date, nn: int | None, key: str) -> DriveItem | None:
+    """Return the hand-made folder the rows name in the month of their date, or None."""
+    parent_id = env.settings.facturas_folder_id
+    for name in drive.month_path(row_date.year, row_date.month):
+        found = await env.folders.child(parent_id, name)
+        if found is None:
+            return None
+        parent_id = found.id
+    labels = env.settings.folder_labels.values()
+    return hand_rows.pick_folder(await env.folders.children(parent_id), nn, key, labels)
+
+
+async def adopt_rows(  # noqa: PLR0913  # the plan fixes this signature (R-G71)
+    conn: Conn,
+    areas: Collection[str],
+    env: ExpensesEnv,
+    *,
+    person: str,
+    row_ids: Sequence[int],
+    category_id: int | None,
+    now: datetime,
+) -> Adopted:
+    """Adopt one or two hand-typed book rows of one vendor into one expense (R-G71, E-D868).
+
+    The vendor comes from the rows' concept, the category from the vendor's last expense unless given, the
+    folder from the hand-made one the rows name; with none, the month's next number names a bot folder.
+    """
+    rights.require(areas, "create", person=person)
+    rows = await _hand_rows(conn, row_ids)
+    labels = list(env.settings.folder_labels.values())
+    nn, short_name, party_id = await _vendor_of(conn, rows, labels)
+    category = category_id if category_id is not None else await queries.last_category(conn, party_id)
+    if category is None:
+        raise NeedsCategory
+    row_date = min(row.row_date for row in rows if row.row_date is not None)
+    folder = await _hand_folder(env, row_date, nn, names.fold_name(short_name))
+    found = None if folder is None else names.folder_key(folder.name, labels)
+    account = next(
+        (a for a in env.settings.accounts if a.active and a.sheet_code == rows[0].sheet_code), None
+    )
+    if account is None or account.currency != ("PEN" if rows[0].out_pen is not None else "USD"):
+        raise NotAdoptable
+    new = AdoptedExpense(
+        year=row_date.year,
+        month=row_date.month,
+        nn=None if found is None else found[0],
+        folder_nns=await drive.month_nns(
+            env.folders, env.settings.facturas_folder_id, row_date.year, row_date.month
+        ),
+        party_id=party_id,
+        category_id=category,
+        short_name=short_name,
+        folder_name=None if folder is None else names.PENDING_MARK.sub("", folder.name).strip(),
+        folder_id=None if folder is None else folder.id,
+        account=account,
+        invoice_expected=True,
+    )
+    expense = await expenses.adopt_hand_rows(conn, rows, new, actor=person, now=now)
+    return Adopted(expense, folder is not None)
+
+
+async def unadopt(conn: Conn, areas: Collection[str], *, person: str, expense_id: int, now: datetime) -> None:
+    """Undo an adoption that has no filed document: "Cancelar" (R-G71)."""
+    await _require_change(conn, areas, person, expense_id)
+    await expenses.unadopt_hand_rows(conn, expense_id, actor=person, now=now)
+
+
+async def row_fit(
+    conn: Conn, expense_id: int, total: Decimal, currency: str, limit_percent: int
+) -> Literal["exact", "over", "mismatch", "not_adopted"]:
+    """Say whether a total fits the rows an adopted expense owns (R-G73); no other expense is checked."""
+    if not await expenses.is_adopted(conn, expense_id):
+        return "not_adopted"
+    return hand_rows.fit(total, currency, await expenses.book_rows(conn, expense_id), limit_percent)

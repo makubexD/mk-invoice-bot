@@ -357,3 +357,10 @@ async def book_rows(conn: Conn, expense_id: int) -> list[BookRow]:
     async with conn.cursor(row_factory=class_row(BookRow)) as cur:
         await cur.execute("SELECT * FROM expenses_book_rows WHERE expense_id = %s ORDER BY id", (expense_id,))
         return await cur.fetchall()
+
+
+async def rows_by_id(conn: Conn, ids: Sequence[int]) -> list[BookRow]:
+    """Return the book rows with these ids, oldest first."""
+    async with conn.cursor(row_factory=class_row(BookRow)) as cur:
+        await cur.execute("SELECT * FROM expenses_book_rows WHERE id = ANY(%s) ORDER BY id", (list(ids),))
+        return await cur.fetchall()
