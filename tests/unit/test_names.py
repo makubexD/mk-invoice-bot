@@ -25,3 +25,19 @@ def test_concept_missing_invoice_ends_with_pending_tail() -> None:
     """R-9.16: a missing invoice's concept still ends with FACTURA PENDIENTE."""
     assert concept("02_Nestle", "missing", None) == f"(02_Nestle) -- {PENDING_TAIL}"
     assert concept("02_Nestle", "missing", None).endswith("FACTURA PENDIENTE")
+
+
+@pytest.mark.parametrize(
+    ("folder", "key"),
+    [
+        ("06_Purpose-Words -- PENDIENTE COMPROBANTE", (6, "purpose-words")),
+        ("05_Vendor Name - GOODS -- FACTURA PENDIENTE", (5, "vendor name - goods")),
+        ("06_Purpose-Words -- PENDIENTE", (6, "purpose-words")),
+    ],
+)
+def test_pending_comprobante_leaves_nothing_in_the_folder_key(folder: str, key: tuple[int, str]) -> None:
+    """R-G71, E-D869: `PENDIENTE COMPROBANTE` is one pending mark, so the key has no word of it."""
+    from invoicebot.modules.expenses.names import folder_key  # noqa: PLC0415  # one test needs it
+
+    assert folder_key(folder) == key
+    assert PENDING_MARK.sub("", folder) == folder.split(" --")[0]

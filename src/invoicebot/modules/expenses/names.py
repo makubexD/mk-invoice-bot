@@ -28,9 +28,11 @@ _CONCEPT: Final = re.compile(r"^\s*\((\d{1,3})_([^)]+)\)\s*(?:--\s*(.*))?$")
 _TIP_MARK: Final = re.compile(r"\s*\[\+\d+(?:\.\d{2})?\s+DE\s+PROPINA\]\s*$", re.IGNORECASE)
 #: The tail a book concept carries while its invoice is missing.
 PENDING_TAIL: Final = "FACTURA PENDIENTE"
-#: The pending mark in a book concept, with the separators before it and a closing ``)`` after it.
+#: The pending mark in a book concept (``PENDIENTE``, ``FACTURA PENDIENTE``, ``PENDIENTE COMPROBANTE``),
+#: with the separators before it and a closing ``)`` after it.
 PENDING_MARK: Final = re.compile(
-    r"(?<![\s\-_(])[\s\-_(]*(?<![^\W_])(?:FACTURA\s+)?PENDIENTE(?!\w)\)?", re.IGNORECASE
+    r"(?<![\s\-_(])[\s\-_(]*(?<![^\W_])(?:FACTURA\s+)?PENDIENTE(?:\s+COMPROBANTE)?(?!\w)\)?",
+    re.IGNORECASE,
 )
 _DATE_TEXT: Final = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
 _PAIR_FORMS: Final = (

@@ -14,10 +14,11 @@ from invoicebot.kernel.storage import DriveItem, StorageUnavailable
 from invoicebot.modules.expenses import api, drive, expenses, hand_rows, names, rights, screens_attach
 from invoicebot.modules.expenses.format import cut
 from invoicebot.modules.expenses.records import BookRow, Expense
-from invoicebot.modules.expenses.screens import PREFIX, Seams, button, screen, step
+from invoicebot.modules.expenses.screens import PREFIX, Seams, ask_at, button, screen, step
 from invoicebot.modules.expenses.screens_actions import allowed_expense
 from invoicebot.modules.expenses.screens_card import show_card
-from invoicebot.modules.expenses.screens_new import categories
+from invoicebot.modules.expenses.screens_new import PARTY_TAKEN, categories, find_payee
+from invoicebot.modules.expenses.screens_proof import REASK, Draft, draft_of, new_draft
 from invoicebot.modules.expenses.texts_es import PIECES
 
 _PAGE: Final = 6
@@ -137,8 +138,11 @@ async def _second_of_two(ctx: ModuleContext, seams: Seams, _msg: InboundMessage,
     await ctx.reply("GA-678", buttons=(*buttons, *turns, button("hand_0", ctx.texts[PIECES["back"]])))
 
 
-_IDS_ARG = re.compile(r"([0-9]{1,18})(?:-([0-9]{1,18}))?(?:_([0-9]{1,18}))?")
-_CATEGORY_PAGE_ARG = re.compile(r"([0-9]{1,18})(?:-([0-9]{1,18}))?_([0-9]{1,6})")
+#: ``<id>[-<id>][p<vendor id>][_<category id>]``: the rows, the vendor the person named, the category asked.
+_IDS_ARG = re.compile(r"([0-9]{1,18})(?:-([0-9]{1,18}))?(?:p([0-9]{1,18}))?(?:_([0-9]{1,18}))?")
+_CATEGORY_PAGE_ARG = re.compile(r"([0-9]{1,18})(?:-([0-9]{1,18}))?(?:p([0-9]{1,18}))?_([0-9]{1,6})")
+_VENDOR_STEP: Final = "fila_proveedor"
+_FLOW: Final = "hand"
 _EXPENSE_ARG = re.compile(r"([0-9]{1,18})")
 _CATEGORY_PAGE: Final = 8
 _DIGEST: Final = 6
@@ -149,8 +153,9 @@ def _row_ids(found: re.Match[str]) -> list[int]:
     return [int(part) for part in found.group(1, 2) if part is not None]
 
 
-def _ids_text(row_ids: Sequence[int]) -> str:
-    return "-".join(str(row_id) for row_id in row_ids)
+def _ids_text(row_ids: Sequence[int], party_id: int | None = None) -> str:
+    text = "-".join(str(row_id) for row_id in row_ids)
+    return text if party_id is None else f"{text}p{party_id}"
 
 
 async def _offered_category(ctx: ModuleContext, raw: str | None) -> int | None:
@@ -165,28 +170,43 @@ async def _offered_category(ctx: ModuleContext, raw: str | None) -> int | None:
 async def _picked(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """Adopt the picked row or pair, then ask for the invoice (R-G71, GA-669).
 
-    ``arg`` is ``<id>``, ``<id>-<id>``, either with ``_<category id>`` once the category was asked.
+    ``arg`` is ``<id>`` or ``<id>-<id>``, then ``p<vendor id>`` once the person named the vendor, then
+    ``_<category id>`` once the category was asked.
     """
     found = _IDS_ARG.fullmatch(arg)
     if found is None or not await _allowed(ctx):
         return
     row_ids = _row_ids(found)
-    category = await _offered_category(ctx, found[3])
+    party_id = None if found[3] is None else int(found[3])
+    category = await _offered_category(ctx, found[4])
     rows = await expenses.rows_by_id(ctx.conn, row_ids)
     taken = {row.expense_id for row in rows if row.expense_id is not None}
     if len(taken) == 1 and len(rows) == len(row_ids) and all(row.expense_id in taken for row in rows):
         await show_card(ctx, taken.pop(), arg)  # a second tap changes nothing
         return
+    await _adopt(ctx, seams, row_ids, party_id, category)
+
+
+async def _adopt(
+    ctx: ModuleContext, seams: Seams, row_ids: Sequence[int], party_id: int | None, category: int | None
+) -> None:
     env = seams.env(ctx.timezone)
     try:
         adopted = await api.adopt_rows(
-            ctx.conn, ctx.areas, env, person=ctx.person, row_ids=row_ids, category_id=category, now=ctx.now
+            ctx.conn,
+            ctx.areas,
+            env,
+            person=ctx.person,
+            row_ids=row_ids,
+            category_id=category,
+            party_id=party_id,
+            now=ctx.now,
         )
     except api.NeedsCategory:
-        await _ask_category(ctx, row_ids, 0)
+        await _ask_category(ctx, row_ids, party_id, 0)
         return
     except api.PayeeUnknown:
-        await ctx.reply("GA-668", buttons=(button("hand_0", ctx.texts[PIECES["back"]]),))
+        await _ask_vendor(ctx, row_ids)
         return
     except expenses.NumberTaken:
         await ctx.reply("GA-677", buttons=(button("hand_0", ctx.texts[PIECES["back"]]),))
@@ -195,6 +215,40 @@ async def _picked(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: s
         await ctx.reply("GA-674", buttons=(button("hand_0", ctx.texts[PIECES["back"]]),))
         return
     await _ask_invoice(ctx, seams, adopted)
+
+
+async def _ask_vendor(ctx: ModuleContext, row_ids: Sequence[int]) -> None:
+    """GA-668: no catalog vendor is the row's; the person names it, as "Nuevo gasto" asks (R-G71, E-D869)."""
+    draft = {**new_draft(_FLOW), "rows": list(row_ids)}
+    await ask_at(ctx, _VENDOR_STEP, draft)
+    await ctx.reply("GA-668", buttons=(button("hand_0", ctx.texts[PIECES["back"]]),))
+
+
+async def _reask_vendor(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
+    await _ask_vendor(ctx, draft["rows"])
+
+
+REASK[_VENDOR_STEP] = _reask_vendor
+
+
+@step(_VENDOR_STEP)
+async def _vendor_typed(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
+    """Search the catalog for the typed vendor, or add it, with the steps of "Nuevo gasto" (R-G5, E-D869)."""
+    draft = draft_of(ctx)
+    name = text[:_QUERY_MAX].strip()
+    if not name or not await _allowed(ctx):
+        await _ask_vendor(ctx, draft["rows"])
+        return
+    await find_payee(ctx, seams, {**draft, "payee": name})
+
+
+async def _vendor_taken(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
+    """The vendor is chosen or added: adopt the rows with it; its first category is asked next (E-D869)."""
+    await ctx.close_focus()
+    await _adopt(ctx, seams, draft["rows"], draft["party_id"], None)
+
+
+PARTY_TAKEN[_FLOW] = _vendor_taken
 
 
 async def _ask_invoice(ctx: ModuleContext, seams: Seams, adopted: api.Adopted) -> None:
@@ -215,10 +269,10 @@ async def _ask_invoice(ctx: ModuleContext, seams: Seams, adopted: api.Adopted) -
     await ctx.reply("GA-669", buttons=buttons, folder_note=note, record=expense.number)
 
 
-async def _ask_category(ctx: ModuleContext, row_ids: Sequence[int], start: int) -> None:
+async def _ask_category(ctx: ModuleContext, row_ids: Sequence[int], party_id: int | None, start: int) -> None:
     """GA-007: the vendor has no earlier expense, so the person picks the category (R-G71)."""
     found = await categories(ctx)
-    ids = _ids_text(row_ids)
+    ids = _ids_text(row_ids, party_id)
     rows = [
         Button(id=f"{PREFIX}handpick_{ids}_{category_id}", title=cut(name), description=group)
         for category_id, name, group in found[start : start + _CATEGORY_PAGE]
@@ -237,7 +291,8 @@ async def _more_categories(ctx: ModuleContext, _seams: Seams, _msg: InboundMessa
     found = _CATEGORY_PAGE_ARG.fullmatch(arg)
     if found is None or not await _allowed(ctx):
         return
-    await _ask_category(ctx, _row_ids(found), int(found[3]))
+    party_id = None if found[3] is None else int(found[3])
+    await _ask_category(ctx, _row_ids(found), party_id, int(found[4]))
 
 
 @screen("handcancel")

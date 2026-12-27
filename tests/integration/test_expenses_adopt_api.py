@@ -160,6 +160,42 @@ async def test_an_unknown_vendor_writes_nothing(conn: Conn, tmp_path: Path) -> N
     assert await cur.fetchone() == (0,)
 
 
+async def test_a_named_vendor_is_taken_and_the_folder_is_found_by_the_rows_own_name(
+    conn: Conn, tmp_path: Path
+) -> None:
+    """R-G71, E-D869: with a vendor named, a row of another name adopts; its own hand folder is found."""
+    category = await _seed(conn, "Acme")
+    row = await _row(conn, "(07_Purpose-Words -- PENDIENTE COMPROBANTE)")
+    cur = await conn.execute("SELECT id FROM catalog_parties WHERE short_name = 'Acme'")
+    [(party,)] = await cur.fetchall()
+    folders = FakeFolders("root")
+    folder = folders.mkdir("root/2026/12/Compras - Pagos/07_Purpose-Words -- PENDIENTE COMPROBANTE")
+
+    adopted = await api.adopt_rows(
+        conn, GASTOS, _env(folders, tmp_path), person="ana", row_ids=[row], category_id=category,
+        party_id=int(party), now=NOW,
+    )  # fmt: skip
+
+    assert adopted.folder_found
+    assert (adopted.expense.folder_name, adopted.expense.folder_id) == ("07_Purpose-Words", folder)
+    assert adopted.expense.party_id == int(party)
+
+
+async def test_a_named_vendor_that_is_not_in_the_catalog_writes_nothing(conn: Conn, tmp_path: Path) -> None:
+    """R-G71, E-D869: a vendor id nobody has raises PayeeUnknown and changes nothing."""
+    category = await _seed(conn, "Acme")
+    row = await _row(conn, "(07_Acme) -- FACTURA PENDIENTE")
+
+    with pytest.raises(api.PayeeUnknown):
+        await api.adopt_rows(
+            conn, GASTOS, _env(FakeFolders(), tmp_path), person="ana", row_ids=[row], category_id=category,
+            party_id=999999, now=NOW,
+        )  # fmt: skip
+
+    cur = await conn.execute("SELECT count(*) FROM expenses_expenses")
+    assert await cur.fetchone() == (0,)
+
+
 async def test_rows_of_two_vendors_are_not_adoptable_together(conn: Conn, tmp_path: Path) -> None:
     """R-G70: "Dos filas" is for one vendor."""
     category = await _seed(conn)

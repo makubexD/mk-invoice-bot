@@ -41,6 +41,7 @@ from invoicebot.modules.expenses.screens_proof import (
     PAYEE_MAX,
     REASK,
     Draft,
+    DraftFn,
     Flow,
     account_off,
     advance,
@@ -55,6 +56,8 @@ from invoicebot.modules.expenses.screens_proof import (
 )
 from invoicebot.modules.expenses.texts_es import PIECES
 
+#: What another flow's draft does once its payee is taken, by its ``flow``; "Nuevo gasto" asks a category.
+PARTY_TAKEN: dict[str, DraftFn] = {}
 PROOF_STEP: Final = "nuevo_comprobante"
 PAYEE_STEP: Final = "nuevo_destinatario"
 _RUC_STEP: Final = "nuevo_ruc"
@@ -92,7 +95,7 @@ async def _proof(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: st
             await ask_at(ctx, PROOF_STEP, draft)
             await ctx.reply("GA-002", buttons=(back_row(ctx),))
             return
-        await _find_payee(ctx, seams, {**draft, "payee": name})
+        await find_payee(ctx, seams, {**draft, "payee": name})
         return
     taken = await take_proof(ctx, seams, msg, draft)
     if taken is None:
@@ -128,7 +131,7 @@ async def _list_payees(
     await ctx.reply("GA-029", buttons=(*rows, none, back_row(ctx)), text=draft["payee"])
 
 
-async def _find_payee(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
+async def find_payee(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
     """Take the one payee of that name, list the others that match, or offer to add it (GA-006)."""
     text = draft["payee"]
     hits, exact = await _payee_hits(ctx, text)
@@ -171,7 +174,7 @@ async def _reask_name(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
 async def _another_name(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
     draft = draft_of(ctx)
     # A photo without a caption is no name: ask again about the one already given.
-    await _find_payee(ctx, seams, {**draft, "payee": text[:PAYEE_MAX].strip() or draft["payee"]})
+    await find_payee(ctx, seams, {**draft, "payee": text[:PAYEE_MAX].strip() or draft["payee"]})
 
 
 @screen("payee")
@@ -220,7 +223,7 @@ async def _typed_ruc(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, tex
     """Add the vendor with the RUC sent, as typed or written out; any other text is a name to search."""
     draft = draft_of(ctx)
     if (ruc := _ruc_in(text)) is None:
-        await _find_payee(ctx, seams, {**draft, "payee": text[:PAYEE_MAX].strip() or draft["payee"]})
+        await find_payee(ctx, seams, {**draft, "payee": text[:PAYEE_MAX].strip() or draft["payee"]})
         return
     name = names.clean_short_name(draft["payee"])
     if name is None:
@@ -276,6 +279,9 @@ async def _add_vendor(ctx: ModuleContext, seams: Seams, draft: Draft, request: c
 
 async def _take_party(ctx: ModuleContext, seams: Seams, draft: Draft, party_id: int, short_name: str) -> None:
     draft = {**draft, "party_id": party_id, "payee": short_name}
+    if (taken := PARTY_TAKEN.get(draft["flow"])) is not None:
+        await taken(ctx, seams, draft)
+        return
     if draft["proof"] is None:
         await _ask_category(ctx, seams, draft)
         return
@@ -347,7 +353,7 @@ REASK[PAYEE_STEP] = _reask_payee
 REASK[_CATEGORY_STEP] = _ask_category
 REASK[_RUC_STEP] = _reoffer_new
 REASK[_NAME_STEP] = _reask_name
-FLOWS["new"] = Flow(fields_done=_find_payee, account_done=_ask_category)
+FLOWS["new"] = Flow(fields_done=find_payee, account_done=_ask_category)
 
 
 @step(_CATEGORY_STEP)

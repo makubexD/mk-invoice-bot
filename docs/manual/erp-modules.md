@@ -539,7 +539,8 @@ tab: after a change typed in an older one, load that tab again.
 #### Fila pendiente (R-G70 to R-G73)
 
 For a row you typed in the book that says "FACTURA PENDIENTE". In `/gastos` tap "Fila pendiente" and pick the row
-(anyone with the expenses area can). The bot finds the folder `NN_Name` in `Compras - Pagos`, or makes it and says so.
+(anyone with the expenses area can). The bot finds the folder `NN_Name` in `Compras - Pagos` (it keeps its name), or makes it and says so. If the vendor is
+not in the catalog the bot asks who it is: type its name or RUC, as in "Nuevo gasto".
 
 1. The invoice is already in the folder: tap "Facturas carpeta", then the file; type the total if asked. The row's
    label becomes `(NN_Name) -- <document>`.
