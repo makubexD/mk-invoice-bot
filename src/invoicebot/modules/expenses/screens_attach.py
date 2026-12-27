@@ -1,4 +1,6 @@
-"""Filing documents on an expense: "Adjuntar" and "Marcar sin factura" (R-G10, R-G11, R-G13, R-G26, D10, D11).
+"""Filing documents on an expense: "Adjuntar", "Marcar sin factura" and a captured payment's proof.
+
+R-G10, R-G11, R-G13, R-G26, R-G69, D10, D11.
 
 The file waiting for its kind, number or total is kept in the focus by reference, as a channel and
 attachment, and read again when it is filed.
@@ -24,6 +26,7 @@ from invoicebot.modules.expenses.texts_es import PIECES
 ATTACH_STEP: Final = "adj_archivo"
 _NUMBER_STEP: Final = "adj_numero"
 _TOTAL_STEP: Final = "adj_total"
+_PROOF_KIND: Final = "payment_proof"
 #: The kinds GA-010 offers, with their row titles.
 _KINDS: Final = (
     ("invoice", "invoice"),
@@ -79,6 +82,20 @@ async def _ask_file(ctx: ModuleContext, state: State) -> None:
     await ctx.set_focus(ATTACH_STEP, state)
     back = button(f"card_{state['expense_id']}", ctx.texts[PIECES["back"]])
     await ctx.reply("GA-011", buttons=(back,), record=state["number"])
+
+
+@screen("capproof")
+async def _captured_proof(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """Ask for the file of the payment proof an expense opened from a capture expects (R-G69)."""
+    expense = await allowed_expense(ctx, row_id(arg), "change")
+    if expense is None:
+        return
+    expected = changes.waiting(await expenses.documents(ctx.conn, expense.id))
+    if not any(d.kind == _PROOF_KIND for d in expected):
+        # Filed, or dropped with "Ya no falta", since the button was sent.
+        await stale(ctx, seams, msg)
+        return
+    await _ask_file(ctx, {**_state_for(expense), "kind": _PROOF_KIND})
 
 
 @screen("kind")

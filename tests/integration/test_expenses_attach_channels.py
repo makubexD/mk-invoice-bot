@@ -27,11 +27,12 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from integration.expenses_db import add_party, category_id, change_text, clear_expenses
 from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeReader, FakeSheet
+from invoicebot.kernel import store
 from invoicebot.kernel.files import FileText
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.expenses import changes, expenses, screens_attach
-from invoicebot.modules.expenses.records import Expense, InvoiceFile, NewExpense, NewPayment
+from invoicebot.modules.expenses.records import Document, Expense, InvoiceFile, NewExpense, NewPayment
 from invoicebot.modules.expenses.settings import Account
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -48,6 +49,10 @@ PDF = b"%PDF-1.4 invoice"
 SCAN = b"%PDF-1.4 scanned"
 XML = b"<invoice/>"
 PROOF = b"payment proof"
+PHOTO = b"\xff\xd8\xff voucher photo"
+PROOF_FOLDER = f"{PENDING_FOLDER}/Comprobantes"
+#: What an old button is answered with when no question is open.
+OLD_BUTTON = ["GA-001"]
 TEXTS = {
     PROOF: FileText("Monto: S/ 1,200.00\nFecha: 14/11/2026\nPara: GRIFO SUR"),
     SCAN: FileText("Factura electrónica F001-77"),
@@ -695,4 +700,136 @@ async def test_volver_on_both_ga013_of_an_invoice_pick_shows_the_card(
     assert first_back.id == retry_back.id == f"gas_card_{expense.id}"
     assert expense.number in first_card[0].text
     assert expense.number in retry_card[0].text
+    await _assert_files_nothing(db_pool, fakes, expense)
+
+
+# --- The button that asks for a captured payment's proof (R-G69) ---
+
+
+async def _expecting_proof(pool: Pool) -> Expense:
+    """Open an expense that expects its payment proof, as one opened from a capture does."""
+    expense = await _expense(pool)
+    async with pool.connection() as conn:
+        await changes.expect_document(conn, expense.id, "payment_proof", None, actor=OWNER, now=OPENED)
+    return expense
+
+
+async def _proofs(pool: Pool, expense: Expense) -> list[Document]:
+    async with pool.connection() as conn:
+        return [d for d in await expenses.documents(conn, expense.id) if d.kind == "payment_proof"]
+
+
+async def _missing(pool: Pool, expense: Expense) -> tuple[str, ...]:
+    async with pool.connection() as conn:
+        return await changes.missing(conn, expense.id)
+
+
+async def _open_step(pool: Pool, chat: CatalogChat) -> str | None:
+    """Return the step the chat's sender has open, if any."""
+    async with pool.connection() as conn:
+        focus = await store.get_focus(conn, await chat.ready())
+    return None if focus is None else focus.step
+
+
+def _saved_proofs(fakes: _Fakes) -> dict[str, bytes]:
+    return fakes.folders.files_in(fakes.folders.mkdir(PROOF_FOLDER))
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_proof_button_asks_for_the_file_and_files_it_as_the_expected_proof(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G69: the tap answers GA-011 at ``adj_archivo``; the photo sent then fills the expected proof."""
+    expense = await _expecting_proof(db_pool)
+    fakes = _Fakes()
+    chat = _chat(db_pool, tmp_path, channel, fakes=fakes)
+
+    asked = await chat.press(f"gas_capproof_{expense.id}")
+    step = await _open_step(db_pool, chat)
+    card = await chat.send_file("voucher.jpg", "image/jpeg", PHOTO)
+
+    assert [r.rule_id for r in asked] == ["GA-011"]
+    assert step == screens_attach.ATTACH_STEP
+    assert [r.rule_id for r in card] == ["GA-009"]
+    assert expense.number in card[0].text
+    assert _saved_proofs(fakes) == {"Pago_01.jpg": PHOTO}
+    (proof,) = await _proofs(db_pool, expense)
+    assert proof.file_name == "Pago_01.jpg"
+    assert proof.file_id is not None
+    assert await _missing(db_pool, expense) == ("factura",)
+
+
+async def test_a_second_tap_on_the_proof_button_is_an_old_button(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G69, R-C22: once the proof is filed the button is an old one, and nothing more is filed."""
+    expense = await _expecting_proof(db_pool)
+    fakes = _Fakes()
+    chat = _chat(db_pool, tmp_path, "telegram", fakes=fakes)
+    await chat.press(f"gas_capproof_{expense.id}")
+    await chat.send_file("voucher.jpg", "image/jpeg", PHOTO)
+
+    again = await chat.press(f"gas_capproof_{expense.id}")
+
+    assert [r.rule_id for r in again] == OLD_BUTTON
+    assert await _open_step(db_pool, chat) != screens_attach.ATTACH_STEP
+    assert list(_saved_proofs(fakes)) == ["Pago_01.jpg"]
+    assert len(await _proofs(db_pool, expense)) == 1
+
+
+async def test_the_proof_button_after_ya_no_falta_is_an_old_button(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G69, R-G13: a proof dropped with "Ya no falta" is not asked for by its button."""
+    expense = await _expecting_proof(db_pool)
+    (waiting,) = await _proofs(db_pool, expense)
+    chat = _chat(db_pool, tmp_path, "telegram")
+    await chat.press(f"gas_unexpect_{expense.id}")
+    await chat.choose(f"gas_undo_{waiting.id}")
+
+    replies = await chat.press(f"gas_capproof_{expense.id}")
+
+    assert [r.rule_id for r in replies] == OLD_BUTTON
+    assert await _open_step(db_pool, chat) != screens_attach.ATTACH_STEP
+    assert await _proofs(db_pool, expense) == []
+
+
+async def test_the_proof_button_of_another_persons_expense_opens_no_step(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G69, R-G23: a person who may not change the expense is told it was not found; no step opens."""
+    expense = await _expecting_proof(db_pool)
+    chat = _chat(db_pool, tmp_path, "telegram", sender=DB_CHATTER)
+
+    replies = await chat.press(f"gas_capproof_{expense.id}")
+
+    assert [r.rule_id for r in replies] == ["GA-017"]
+    assert await _open_step(db_pool, chat) != screens_attach.ATTACH_STEP
+    assert await _missing(db_pool, expense) == ("factura", "constancia de pago")
+
+
+async def test_a_proof_button_that_names_no_expense_opens_no_step(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G69: a button id with no expense behind it is answered GA-017."""
+    expense = await _expecting_proof(db_pool)
+    chat = _chat(db_pool, tmp_path, "telegram")
+
+    replies = await chat.press(f"gas_capproof_{expense.id + 1}")
+
+    assert [r.rule_id for r in replies] == ["GA-017"]
+    assert await _open_step(db_pool, chat) != screens_attach.ATTACH_STEP
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_on_ga011_of_the_proof_button_shows_the_card_and_keeps_the_proof_expected(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G69, R-K46: "Volver" at GA-011 shows the card; the proof is still expected and nothing is filed."""
+    expense = await _expecting_proof(db_pool)
+    fakes = _Fakes()
+    chat = _chat(db_pool, tmp_path, channel, fakes=fakes)
+
+    asked = await chat.press(f"gas_capproof_{expense.id}")
+    back = next(b for b in asked[-1].buttons if b.title == "Volver")
+    card = await chat.press(back.id)
+
+    assert back.id == f"gas_card_{expense.id}"
+    assert [r.rule_id for r in card] == ["GA-009"]
+    assert expense.number in card[0].text
+    assert await _missing(db_pool, expense) == ("factura", "constancia de pago")
     await _assert_files_nothing(db_pool, fakes, expense)
