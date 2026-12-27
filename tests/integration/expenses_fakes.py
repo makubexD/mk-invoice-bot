@@ -135,9 +135,9 @@ class FakeFolders:
         self._failures.check("look")
         if file_id in self.facts:
             return self.facts[file_id]
-        folders = [item for items in self._items.values() for item in items if item.is_folder]
-        name = next((item.name for item in folders if item.id == file_id), None)
-        is_folder = name is not None or file_id in self._items
+        items = [item for children in self._items.values() for item in children]
+        name = next((item.name for item in items if item.id == file_id), None)
+        is_folder = any(item.id == file_id and item.is_folder for item in items) or file_id in self._items
         return FileFacts(name or file_id, is_folder=is_folder, owned=True, writable=True)
 
     async def child(self, parent_id: str, name: str) -> DriveItem | None:

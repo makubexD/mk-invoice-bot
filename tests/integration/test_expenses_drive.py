@@ -452,3 +452,26 @@ async def test_sweep_captured_without_the_folder_does_nothing(tmp_path: Path) ->
     drive.sweep_captured(tmp_path, {7})
 
     assert not (tmp_path / "expenses").exists()
+
+
+async def test_folder_invoices_lists_only_the_pdfs_of_the_folder() -> None:
+    """R-G71: two PDFs, a photo and a sub-folder give the two PDFs, by name."""
+    folders = FakeFolders()
+    folder = folders.mkdir("root/2026/11/Compras - Pagos/01_Acme")
+    await folders.put_file(folder, "b.PDF", b"%PDF-", "application/pdf")
+    await folders.put_file(folder, "a.pdf", b"%PDF-", "application/pdf")
+    await folders.put_file(folder, "c.jpg", b"jpg", "image/jpeg")
+
+    found = await drive.folder_invoices(folders, folder)
+
+    assert [item.name for item in found] == ["a.pdf", "b.PDF"]
+
+
+async def test_folder_invoices_offers_at_most_six() -> None:
+    """R-G71: a folder with eight PDFs offers six."""
+    folders = FakeFolders()
+    folder = folders.mkdir("root/x")
+    for n in range(8):
+        await folders.put_file(folder, f"{n}.pdf", b"%PDF-", "application/pdf")
+
+    assert len(await drive.folder_invoices(folders, folder)) == drive.FOLDER_INVOICES_MAX

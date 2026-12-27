@@ -18,7 +18,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.kernel.files import MediaFile
+from invoicebot.kernel.files import MediaFile, MediaRefused, agrees
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.storage import DriveItem, Folders, SheetValues, StorageUnavailable
 from invoicebot.kernel.wiring import SeamSlot
@@ -406,8 +406,12 @@ async def file_document(  # noqa: PLR0913  # the plan fixes this signature (R-G2
     mime: str,
     invoice: tuple[str, str, Decimal | None, str | None] | None,
     now: datetime,
+    existing_file_id: str | None = None,
 ) -> Document:
     """Save the file on Drive, then record it; an invoice is filed only once saved (R-G11, R-G14).
+
+    With ``existing_file_id`` the file is already in Drive, in the expense's folder: it is recorded under
+    its own id and name, and nothing is uploaded (R-G71).
 
     It may create the expense's folder, so the caller holds ``env.lock`` around the call, taken before
     its transaction locks or updates the expense row.
@@ -433,9 +437,15 @@ async def file_document(  # noqa: PLR0913  # the plan fixes this signature (R-G2
     else:
         named = drive.file_name_for("invoice", ext=ext, doc=fields[1], invoice_kind=fields[0].capitalize())
         name = str(PurePath(named).with_suffix(f".{ext}"))  # a photo keeps its extension (E-D494)
-    pending = fields is None and drive.lacks_invoice(expense)
-    folder_id = await _folder_of(conn, env, expense, pending=pending)
-    file_id, name = await drive.save_file(env.folders, folder_id, kind, name, data, mime)
+    if existing_file_id is not None:
+        facts = await env.folders.look(existing_file_id)
+        if facts is None or facts.is_folder:
+            raise ExistingFileGone(existing_file_id)
+        file_id, name = existing_file_id, facts.name
+    else:
+        pending = fields is None and drive.lacks_invoice(expense)
+        folder_id = await _folder_of(conn, env, expense, pending=pending)
+        file_id, name = await drive.save_file(env.folders, folder_id, kind, name, data, mime)
     if fields is None:
         new = NewDocument(expense.id, kind, False, label, file_id, name)
         return await changes.file_document(conn, new, actor=person, now=now)
@@ -577,6 +587,26 @@ async def save_once(folders: Folders, folder_id: str, name: str, data: bytes, ex
     A file of that name with the same content is reused, so a retry saves it once (E-D122).
     """
     return await drive.save_file(folders, folder_id, "", name, data, drive.mime_of(ext))
+
+
+class ExistingFileGone(ValueError):
+    """The Drive file an invoice was to be recorded from is gone."""
+
+
+async def read_folder_file(folders: Folders, file_id: str) -> MediaFile:
+    """Read a PDF of the expense's hand-made folder; anything else, or over the mail cap, is refused (R-G71).
+
+    Raises:
+        ExistingFileGone: the file is no longer there, or is not a file.
+        MediaRefused: the file is over the cap or does not start as a PDF.
+    """
+    facts = await folders.look(file_id)
+    if facts is None or facts.is_folder:
+        raise ExistingFileGone(file_id)
+    data = await folders.read_file(file_id, mail_filing.MAX_BYTES)
+    if len(data) > mail_filing.MAX_BYTES or not agrees(data, "pdf"):
+        raise MediaRefused(facts.name)
+    return MediaFile(data, "application/pdf", facts.name)
 
 
 class NotAdoptable(ValueError):
