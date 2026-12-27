@@ -32,6 +32,7 @@ from invoicebot.modules.expenses import (
     capture_pick,
     capture_store,
     capture_tip,
+    changes,
     drive,
     expenses,
     names,
@@ -355,7 +356,8 @@ async def _create(env: ExpensesEnv, task: TaskContext, conn: Conn, row: Captured
     """Create the expense with its one payment and save ``row`` as opened.
 
     The payment is in its account's currency. The receipt keeps its own, in which its invoice is then
-    filed (R-G67); one of unknown currency takes the account's.
+    filed (R-G67); one of unknown currency takes the account's. A payment from a bank account also
+    expects its proof, which is never required; one in cash expects none (R-G69).
     """
     paid = payment.paid
     account = paid.account
@@ -373,6 +375,10 @@ async def _create(env: ExpensesEnv, task: TaskContext, conn: Conn, row: Captured
         ),
         now=task.now(),
     )
+    if account.code != CASH_CODE:
+        await changes.expect_document(
+            conn, expense.id, "payment_proof", None, actor=_person(task, row), now=task.now()
+        )
     if payment.key is not None:
         book_row = (await expenses.book_rows(conn, expense.id))[0]
         if not await bank_api.link_line(conn, payment.key, book_row.id):

@@ -754,6 +754,7 @@ async def test_a_dollar_factura_paid_in_soles_from_the_no_payment_text_to_the_ex
     card = await company.chat.press(f"gas_card_{expense.id}")
     assert card[-1].text.endswith(
         "Pagos: S/ 375.00 · 31/10/2026 (pagado S/ 375.00)\nFactura: FF02-2830 · USD 100.00"
+        "\nFalta: constancia de pago"
     )
     assert await _overpaid(company) == ()
 
@@ -803,6 +804,7 @@ async def test_a_soles_boleta_paid_in_dollars_from_the_no_payment_text_to_the_ex
     card = await company.chat.press(f"gas_card_{expense.id}")
     assert card[-1].text.endswith(
         "Pagos: USD 100.00 · 31/10/2026 (pagado USD 100.00)\nFactura: B001-2830 · S/ 375.00"
+        "\nFalta: constancia de pago"
     )
     assert await _overpaid(company) == ()
 

@@ -308,6 +308,23 @@ def _rules(sent: list[OutboundMessage]) -> list[str | None]:
     return [message.rule_id for message in sent]
 
 
+async def _expected_proofs(world: _World) -> list[tuple[str, bool, str | None]]:
+    """Return the kind, expected flag and file name of each document still expected, the invoice aside."""
+    async with world.pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT kind, expected, file_name FROM expenses_documents "
+            "WHERE kind <> 'invoice' AND expected AND file_id IS NULL ORDER BY id"
+        )
+        return [(row[0], row[1], row[2]) for row in await cur.fetchall()]
+
+
+async def _missing(world: _World) -> tuple[str, ...]:
+    """Return what the one expense lacks."""
+    [expense] = await world.expenses()
+    async with world.pool.connection() as conn:
+        return await changes.missing(conn, expense.id)
+
+
 def _links(told: OutboundMessage) -> list[tuple[str, str]]:
     return [(link.title, link.url) for link in told.links]
 
@@ -348,6 +365,38 @@ async def test_a_ready_receipt_with_a_tip_line_is_opened_filed_and_told(world: _
     assert _links(told) == _two_links(expense)
     assert not told.buttons
     assert (await world.receipt()).state == "done"
+
+
+async def test_a_receipt_opened_on_a_bank_line_expects_its_proof(world: _World) -> None:
+    """R-G69: the expense has one expected, unfiled payment proof, its only "falta"."""
+    await _ready(world)
+
+    await world.open()
+
+    assert await _expected_proofs(world) == [("payment_proof", True, None)]
+    assert await _missing(world) == ("constancia de pago",)
+    [payment] = await world.payments()
+    assert payment.proof_document_id is None
+
+
+async def test_a_receipt_opened_in_cash_expects_no_proof(world: _World) -> None:
+    """R-G69, R-G62: the receipt is the evidence of a cash payment, so nothing is expected."""
+    await _ready(world, **CASH)
+
+    await world.open()
+
+    assert await _expected_proofs(world) == []
+    assert await _missing(world) == ()
+
+
+async def test_a_receipt_opened_on_a_payment_named_by_hand_expects_its_proof(world: _World) -> None:
+    """R-G69, R-G65: a line a person chose expects its proof as one the bot found."""
+    await _ready(world, paid=_hand_line("80.00"), line=HAND_KEY, by_hand=True)
+
+    await world.open()
+
+    assert await _expected_proofs(world) == [("payment_proof", True, None)]
+    assert await _missing(world) == ("constancia de pago",)
 
 
 async def test_a_second_call_after_the_opening_changes_nothing(world: _World) -> None:
@@ -500,6 +549,7 @@ async def test_a_link_refused_inside_the_opening_leaves_nothing_behind(
     assert world.sent == []
     assert await world.expenses() == []
     assert await world.bot_rows() == []
+    assert await _expected_proofs(world) == []
     assert (await world.receipt()).state == "ready"
 
 
