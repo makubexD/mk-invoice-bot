@@ -102,6 +102,7 @@ __all__ = [
     "open_line",
     "open_lines",
     "open_statements",
+    "release_links",
     "save_matches",
     "skip_lines",
     "statement_lines",
@@ -382,6 +383,11 @@ async def answer_line(
 async def link_line(conn: store.Conn, key: LineKey, row_id: int) -> bool:
     """Link an open line to a book row found later; never commits (R-G45)."""
     return await store.link_line(conn, key, row_id)
+
+
+async def release_links(conn: store.Conn, row_ids: Sequence[int]) -> int:
+    """Free the lines linked to book rows that left the book (R-G45, E-D737)."""
+    return await store.release_links(conn, row_ids)
 
 
 async def unlink_line(conn: store.Conn, key: LineKey, row_id: int) -> bool:

@@ -5,7 +5,7 @@ Every function takes the caller's connection and never commits; the caller owns 
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, fields
 from datetime import date, datetime
 from decimal import Decimal
@@ -470,6 +470,19 @@ async def link_line(conn: Conn, key: LineKey, row_id: int) -> bool:
         (row_id, code, year, month, nn, list(OPEN_ANSWERS)),
     )
     return cur.rowcount == 1
+
+
+async def release_links(conn: Conn, row_ids: Sequence[int]) -> int:
+    """Free the lines linked to ``row_ids``, rows that left the book (R-G45, E-D737); never commits.
+
+    A line that carries an answer keeps it; only unanswered and open-answer lines are freed.
+    """
+    cur = await conn.execute(
+        "UPDATE bank_lines SET book_row_id = NULL "
+        "WHERE book_row_id = ANY(%s) AND (answer IS NULL OR answer = ANY(%s))",
+        (list(row_ids), list(OPEN_ANSWERS)),
+    )
+    return cur.rowcount
 
 
 async def unlink_line(conn: Conn, key: LineKey, row_id: int) -> bool:
