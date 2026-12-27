@@ -68,7 +68,8 @@ WITH_TIP = "115.80"
 ISSUED = date(2026, 10, 15)
 LINE_KEY = ("BA-PEN", 2026, 10, 1)
 ARG = "BA-PEN:2026-10:1"
-OPENED = {"GA-617"}
+#: What an opening paid from the bank sends: the closing message, then the proof's button (R-G69).
+OPENED = {"GA-617", "GA-664"}
 #: A synthetic WhatsApp number to address a payload to.
 WHATSAPP_TO = "51900000000"
 TELEGRAM_CHAT = 7

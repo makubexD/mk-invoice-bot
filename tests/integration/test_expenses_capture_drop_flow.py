@@ -555,7 +555,7 @@ async def test_a_remembered_vendors_receipt_that_would_open_alone_is_taken_in_si
     async with db_pool.connection() as conn:
         held = await capture_store.held_lines(conn)
     if not remembered:
-        assert (_rules(said), row.state, row.line) == (["GA-617"], "done", LINE_KEY)
+        assert (_rules(said), row.state, row.line) == (["GA-617", "GA-664"], "done", LINE_KEY)
         return
     assert said == []
     assert (row.state, row.line, row.expense_id) == ("dropped", None, None)

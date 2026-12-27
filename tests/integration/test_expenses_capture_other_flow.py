@@ -469,7 +469,7 @@ async def test_registrar_opens_a_known_vendors_expense_paid_in_soles(db_pool: Po
 
     opened = await company.chat.press(_button(confirm, REGISTER))
 
-    assert set(_rules(opened)) == {"GA-652"}
+    assert set(_rules(opened)) == {"GA-652", "GA-664"}
     [told] = opened.texts_with("GA-652")
     assert ", de USD 100.00, en " in told
     assert "Pago: Banco A · PEN el 30/10/2026: S/ 375.00." in told
@@ -525,7 +525,7 @@ async def test_registrar_asks_a_new_vendors_category_and_name(db_pool: Pool, tmp
 
     assert (_rules(category), _rules(name)) == (["GA-661"], ["GA-614"])
     assert (waiting.state, waiting.line) == ("waiting", None)
-    assert set(_rules(opened)) == {"GA-652"}
+    assert set(_rules(opened)) == {"GA-652", "GA-664"}
     [expense] = await company.expenses()
     [payment] = await company.payments(expense)
     assert (expense.invoice_total, expense.invoice_currency) == (USD_TOTAL, "USD")
@@ -553,7 +553,7 @@ async def test_a_soles_receipt_is_paid_with_a_dollar_line(db_pool: Pool, tmp_pat
         "30/10/2026, en Banco A · USD: otra moneda, a un cambio de 3.750 soles por dólar. "
         "¿La registro con ese pago?"
     )
-    assert set(_rules(opened)) == {"GA-652"}
+    assert set(_rules(opened)) == {"GA-652", "GA-664"}
     [text] = opened.texts_with("GA-652")
     assert ", de S/ 375.00, en " in text
     assert "Pago: Banco A · USD el 30/10/2026: USD 100.00." in text
@@ -722,7 +722,7 @@ async def test_a_dollar_factura_paid_in_soles_from_the_no_payment_text_to_the_ex
     ]
     assert _titles(chosen) == ["29/10 USD 50.00", OTHER_CURRENCY]
     assert "a un cambio de 3.750 soles por dólar" in confirm[-1].text
-    assert set(_rules(opened)) == {"GA-652"}
+    assert set(_rules(opened)) == {"GA-652", "GA-664"}
     expense, payment = await _opened(company)
     [row] = await company.book_rows()
     concept = f"({expense.folder_name}) -- {DOC}"
@@ -754,6 +754,7 @@ async def test_a_dollar_factura_paid_in_soles_from_the_no_payment_text_to_the_ex
     card = await company.chat.press(f"gas_card_{expense.id}")
     assert card[-1].text.endswith(
         "Pagos: S/ 375.00 · 31/10/2026 (pagado S/ 375.00)\nFactura: FF02-2830 · USD 100.00"
+        "\nFalta: constancia de pago"
     )
     assert await _overpaid(company) == ()
 
@@ -783,7 +784,7 @@ async def test_a_soles_boleta_paid_in_dollars_from_the_no_payment_text_to_the_ex
     assert _titles(chosen) == ["29/10 S/ 50.00", OTHER_CURRENCY]
     assert "La boleta B001-2830 es de S/ 375.00, del 29/10/2026." in confirm[-1].text
     assert "a un cambio de 3.750 soles por dólar" in confirm[-1].text
-    assert set(_rules(opened)) == {"GA-652"}
+    assert set(_rules(opened)) == {"GA-652", "GA-664"}
     [text] = opened.texts_with("GA-652")
     assert "Registré la boleta B001-2830 de Restaurante Ejemplo, de S/ 375.00, en " in text
     assert "Pago: Banco A · USD el 31/10/2026: USD 100.00." in text
@@ -803,6 +804,7 @@ async def test_a_soles_boleta_paid_in_dollars_from_the_no_payment_text_to_the_ex
     card = await company.chat.press(f"gas_card_{expense.id}")
     assert card[-1].text.endswith(
         "Pagos: USD 100.00 · 31/10/2026 (pagado USD 100.00)\nFactura: B001-2830 · S/ 375.00"
+        "\nFalta: constancia de pago"
     )
     assert await _overpaid(company) == ()
 

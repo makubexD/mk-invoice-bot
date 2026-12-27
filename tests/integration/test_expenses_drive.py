@@ -20,7 +20,7 @@ from integration.expenses_db import add_party, category_id, clear_expenses
 from integration.expenses_fakes import SETTINGS as SECTION
 from integration.expenses_fakes import FakeFolders, FakeSheet
 from invoicebot.kernel.storage import StorageUnavailable
-from invoicebot.modules.expenses import drive, expenses
+from invoicebot.modules.expenses import changes, drive, expenses
 from invoicebot.modules.expenses.records import (
     Expense,
     ExpensesEnv,
@@ -81,6 +81,24 @@ async def expense(db_pool: Pool, tmp_path: Path) -> AsyncIterator[Expense]:
 
 def _ensure_calls(folders: FakeFolders) -> list[str]:
     return [args[1] for method, args in folders.calls if method == "ensure_folder"]
+
+
+async def _child_folders(folders: FakeFolders, folder_id: str) -> list[str]:
+    return [item.name for item in await folders.children(folder_id) if item.is_folder]
+
+
+class _ProofsFolderDown(FakeFolders):
+    """A Drive whose first try at making a ``Comprobantes`` folder fails."""
+
+    def __init__(self, root_id: str) -> None:
+        super().__init__(root_id)
+        self.failed = False
+
+    async def ensure_folder(self, parent_id: str, name: str) -> str:
+        if name == "Comprobantes" and not self.failed:
+            self.failed = True
+            raise StorageUnavailable("ensure_folder")
+        return await super().ensure_folder(parent_id, name)
 
 
 async def test_month_nns_reads_numbered_folders_only() -> None:
@@ -144,6 +162,7 @@ async def test_sync_files_creates_folders_and_saves_the_proof(
         "Compras - Pagos",
         "14_Grifo Sur -- FACTURA PENDIENTE",
         "Comprobantes",
+        "Comprobantes",
     ]
     async with db_pool.connection() as conn:
         stored = await expenses.get(conn, expense.id)
@@ -153,7 +172,69 @@ async def test_sync_files_creates_folders_and_saves_the_proof(
     assert proof.file_id is not None
     proofs = folders.mkdir(f"{ROOT}/2026/11/Compras - Pagos/14_Grifo Sur -- FACTURA PENDIENTE/Comprobantes")
     assert folders.files_in(proofs) == {"Pago_01.jpg": b"proof-bytes"}
+    assert await _child_folders(folders, stored.folder_id) == ["Comprobantes"]
     assert not drive.stage_path(tmp_path, proof.id, "jpg").exists()
+
+
+_MONTH = f"{ROOT}/2026/11/Compras - Pagos"
+
+
+@pytest.mark.parametrize(
+    ("seeded", "pending", "name"),
+    [
+        (None, False, "14_Grifo Sur"),
+        ("14_Grifo Sur", False, "14_Grifo Sur"),
+        ("14_Grifo Sur/Comprobantes", True, "14_Grifo Sur"),
+        (None, True, "14_Grifo Sur -- FACTURA PENDIENTE"),
+    ],
+    ids=["new", "made by hand", "already has it", "new, invoice pending"],
+)
+async def test_an_expense_folder_holds_one_proofs_subfolder(
+    expense: Expense, seeded: str | None, pending: bool, name: str
+) -> None:
+    """R-G10, E-D863: ``Comprobantes`` is there with the folder, new or found, and only once."""
+    folders = FakeFolders(ROOT)
+    if seeded is not None:
+        folders.mkdir(f"{_MONTH}/{seeded}")
+
+    folder_id, suffixed = await drive.ensure_expense_folder(folders, ROOT, expense, pending=pending)
+
+    assert folder_id == folders.mkdir(f"{_MONTH}/{name}")
+    assert suffixed is (pending and seeded is None)
+    assert await _child_folders(folders, folder_id) == ["Comprobantes"]
+
+
+async def test_a_proofs_subfolder_that_fails_does_not_stop_the_folder(
+    db_pool: Pool, expense: Expense, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-G10, E-D144: the folder is recorded as suffixed, the proof makes the subfolder, the rename works."""
+    folders = _ProofsFolderDown(ROOT)
+    env = _env(folders, tmp_path)
+
+    with caplog.at_level("WARNING"):
+        saved = await drive.sync_files(db_pool.connection, env, expense.id)
+
+    assert saved == ["Pago_01.jpg"]
+    [warned] = [r.getMessage() for r in caplog.records]
+    assert warned.startswith(
+        "expense G-2026-11-14: its proofs subfolder was not made "
+        "(StorageUnavailable at test_expenses_drive.py:"
+    )
+    assert warned.endswith("; the first proof tries again")
+    async with db_pool.connection() as conn:
+        stored = await expenses.get(conn, expense.id)
+        await changes.mark_no_invoice(conn, expense.id, actor="ana", now=NOW)
+    assert stored is not None
+    assert stored.folder_suffixed
+    assert stored.folder_id == folders.mkdir(f"{_MONTH}/14_Grifo Sur -- FACTURA PENDIENTE")
+    assert await _child_folders(folders, stored.folder_id) == ["Comprobantes"]
+    assert folders.files_in(folders.mkdir(f"{_MONTH}/14_Grifo Sur -- FACTURA PENDIENTE/Comprobantes")) == {
+        "Pago_01.jpg": b"proof-bytes"
+    }
+
+    await drive.sync_files(db_pool.connection, env, expense.id)
+
+    assert stored.folder_id == folders.mkdir(f"{_MONTH}/14_Grifo Sur")
 
 
 async def test_sync_files_reuses_the_month_folders_already_on_drive(

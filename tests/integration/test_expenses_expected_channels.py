@@ -158,6 +158,31 @@ async def test_ya_no_falta_drops_the_chosen_document(db_pool: Pool, tmp_path: Pa
     assert await _missing(db_pool, expense) == ("factura", "Certificado")
 
 
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_expected_proof_shows_on_the_card_and_ya_no_falta_drops_it(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G12, R-G69: the card names the missing proof; GA-054 lists "Constancia de pago" and drops it."""
+    expense = await _expense(db_pool)
+    async with db_pool.connection() as conn:
+        await changes.expect_document(conn, expense.id, "payment_proof", None, actor="ana", now=OPENED)
+        (waiting,) = changes.waiting(await expenses.documents(conn, expense.id))
+    chat = _chat(db_pool, tmp_path, channel)
+
+    card = await chat.press(f"gas_card_{expense.id}")
+    asked = await chat.press(f"gas_unexpect_{expense.id}")
+    dropped = await chat.choose(f"gas_undo_{waiting.id}")
+
+    assert "Falta: constancia de pago" in card[-1].text
+    assert "Ya no falta" in _titles(card)
+    assert _rules(asked) == ["GA-054"]
+    assert _titles(asked) == ["Constancia de pago", "Volver"]
+    assert _rules(dropped) == ["GA-009"]
+    assert "constancia de pago" not in dropped[-1].text
+    assert "Ya no falta" not in _titles(dropped)
+    assert await _missing(db_pool, expense) == ("factura",)
+
+
 @pytest.mark.parametrize("button_id", ["gas_expect_{}", "gas_unexpect_{}"])
 async def test_another_persons_expense_takes_no_missing_document(
     db_pool: Pool, tmp_path: Path, button_id: str

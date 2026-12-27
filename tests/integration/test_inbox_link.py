@@ -329,6 +329,35 @@ async def test_an_old_more_button_shows_the_expenses_left_not_none(db_pool: Pool
     assert "Más" not in buttons(stale)
 
 
+async def test_expenses_that_lack_only_a_proof_do_not_crowd_out_one_awaiting_its_invoice(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I10, R-G69: 200 older expenses that expect only a proof leave the one without invoice listed."""
+    mail = FakeMail()
+    chat = _chat(db_pool, tmp_path, mail, FakeFolders())
+    await watching(chat)
+    await _expense(db_pool)
+    await _sql(
+        db_pool,
+        "WITH older AS ("
+        "INSERT INTO expenses_expenses (number, year, month, nn, folder_name, party_id, category_id, "
+        "invoice_state, state, created_by, created_at) "
+        "SELECT 'G-2026-10-' || lpad(n::text, 3, '0'), 2026, 10, n, lpad(n::text, 3, '0') || '_Servicios', "
+        "e.party_id, e.category_id, 'not_applicable', 'open', 'owner', e.created_at - interval '1 day' "
+        "FROM generate_series(1, 200) AS n, expenses_expenses e RETURNING id, created_at) "
+        "INSERT INTO expenses_documents (expense_id, kind, expected, created_by, created_at) "
+        "SELECT id, 'payment_proof', true, 'owner', created_at FROM older",
+    )
+    mail.add("t1", subject="Factura", sender=VENDOR, attachment_names=("a.pdf",))
+    await arrive(chat)
+    card = await chat.press(buttons(await chat.send("/correo"))["1"])
+
+    chosen = await chat.press(buttons(card)["Vincular a un gasto"])
+
+    assert "G-2026-11-01" in said(chosen)
+    assert "G-2026-10-" not in said(chosen)
+
+
 async def test_a_pick_after_gastos_is_turned_off_answers(db_pool: Pool, tmp_path: Path) -> None:
     """R-I10: with Gastos off the old button shows the mail again, without "Vincular", and holds nothing."""
     mail = FakeMail()

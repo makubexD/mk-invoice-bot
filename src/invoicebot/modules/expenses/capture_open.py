@@ -30,8 +30,10 @@ from invoicebot.modules.expenses import (
     book,
     book_owner,
     capture_pick,
+    capture_proof,
     capture_store,
     capture_tip,
+    changes,
     drive,
     expenses,
     names,
@@ -355,7 +357,8 @@ async def _create(env: ExpensesEnv, task: TaskContext, conn: Conn, row: Captured
     """Create the expense with its one payment and save ``row`` as opened.
 
     The payment is in its account's currency. The receipt keeps its own, in which its invoice is then
-    filed (R-G67); one of unknown currency takes the account's.
+    filed (R-G67); one of unknown currency takes the account's. A payment from a bank account also
+    expects its proof, which is never required; one in cash expects none (R-G69).
     """
     paid = payment.paid
     account = paid.account
@@ -373,6 +376,10 @@ async def _create(env: ExpensesEnv, task: TaskContext, conn: Conn, row: Captured
         ),
         now=task.now(),
     )
+    if account.code != CASH_CODE:
+        await changes.expect_document(
+            conn, expense.id, "payment_proof", None, actor=_person(task, row), now=task.now()
+        )
     if payment.key is not None:
         book_row = (await expenses.book_rows(conn, expense.id))[0]
         if not await bank_api.link_line(conn, payment.key, book_row.id):
@@ -472,8 +479,9 @@ async def _told(
     """Send GA-617, or GA-618 without the invoice, once the folder and the sheet row exist; say if sent.
 
     GA-652 in place of GA-617 when the payment is in another currency than the invoice (R-G67). Each
-    carries two links, the expense's folder and then the book its row is in (R-G60, E-D861). After a
-    payment named by hand, an expense paid above its invoice is then offered its tip (R-G66).
+    carries two links, the expense's folder and then the book its row is in (R-G60, E-D861). An expense
+    that expects its payment proof is then asked for it (R-G69) and, after a payment named by hand, one
+    paid above its invoice is offered its tip (R-G66).
     """
     if expense.folder_id is None or book_row.state != "present":
         return False
@@ -502,6 +510,7 @@ async def _told(
         row=book_row.sheet_row,
         concept=book.concept_of(expense),
     )
+    await capture_proof.offer(task, conn, expense.id, _person(task, row))
     if row.by_hand:
         await capture_tip.offer(task, conn, expense.id, _person(task, row))
     return True

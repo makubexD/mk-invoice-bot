@@ -343,14 +343,15 @@ async def ask_container(ctx: ModuleContext, slot: SeamSlot, expense: Expense) ->
 async def _file_name(conn: Conn, expense_id: int, kind: str, ext: str, label: str | None) -> str:
     """Name a non-invoice file after its place among its kind, never as a recorded one (R-G10).
 
-    A name already on Drive is taken for an earlier attempt's file and not uploaded again.
+    A name already on Drive is taken for an earlier attempt's file and not uploaded again. The place
+    counts the kind's documents that have a file name: an expected one counts once it is filled.
     """
     await expenses.lock_for_naming(conn, expense_id)
     documents = await expenses.documents(conn, expense_id)
     used = {d.file_name for d in documents}
     refunds = names.PROOF_PREFIXES["in"]  # numbered apart from the payments' proofs
-    same = [d for d in documents if d.kind == kind and not d.expected]
-    place = 1 if kind == "other" else 1 + sum(not (d.file_name or "").startswith(refunds) for d in same)
+    named = [d.file_name for d in documents if d.kind == kind and d.file_name is not None]
+    place = 1 if kind == "other" else 1 + sum(not taken.startswith(refunds) for taken in named)
     while (name := drive.file_name_for(kind, ext=ext, n=place, label=label)) in used:
         place += 1
     return name
@@ -543,9 +544,9 @@ async def open_expenses(
     *,
     person: str,
     offset: int = 0,
-    limit: int = 9,
+    limit: int | None = 9,
 ) -> list[PendingRow]:
-    """Return a page of the open expenses the person sees that still lack something."""
+    """Return a page of the open expenses the person sees that still lack something; all with no limit."""
     if not rights.allowed(areas, "view", person=person, created_by=person):
         return []
     scope = await queries.scope(conn, person, areas)

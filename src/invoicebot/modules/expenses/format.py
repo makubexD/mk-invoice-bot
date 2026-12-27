@@ -14,7 +14,12 @@ _TITLE_MAX = 20
 _ACCOUNT_NAME_MAX = 14
 _INVOICE = "factura"  # the name ``changes.lacking`` gives a missing invoice
 #: The names ``changes.lacking`` gives that are words of ours; any other is a label a person typed.
-_DOCUMENT_WORDS = {_INVOICE: "doc_invoice", "guía": "doc_guia", "cotización": "doc_quote"}
+_DOCUMENT_WORDS = {
+    _INVOICE: "doc_invoice",
+    "guía": "doc_guia",
+    "cotización": "doc_quote",
+    "constancia de pago": "doc_payment_proof",
+}
 
 
 def cut(text: str, limit: int = _TITLE_MAX) -> str:

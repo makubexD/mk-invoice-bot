@@ -102,6 +102,46 @@ async def test_expected_guia_is_missing_until_filed(conn: Conn) -> None:
     assert await changes.missing(conn, expense.id) == ("factura",)
 
 
+async def test_an_expected_proof_is_missing_until_filed_or_dropped(conn: Conn) -> None:
+    """R-G11, R-G69: an expected proof is a "falta", once; a filed proof fills it and a drop ends it."""
+    expense = await _open(conn, paid=False)
+
+    added = await changes.expect_document(conn, expense.id, "payment_proof", None, actor="ana", now=NOW)
+    again = await changes.expect_document(conn, expense.id, "payment_proof", None, actor="ana", now=NOW)
+
+    assert (added, again) == (True, False)
+    assert (await _audit_actions(conn, expense)).count("document_expected") == 1
+    assert await changes.missing(conn, expense.id) == ("factura", "constancia de pago")
+    await changes.mark_no_invoice(conn, expense.id, actor="ana", now=NOW)
+    assert await changes.missing(conn, expense.id) == ("constancia de pago",)
+
+    await changes.file_document(
+        conn,
+        NewDocument(expense.id, "payment_proof", False, None, "p-1", "Pago_01.jpg"),
+        actor="ana",
+        now=NOW,
+    )
+
+    proofs = [d for d in await expenses.documents(conn, expense.id) if d.kind == "payment_proof"]
+    assert [(d.file_id, d.file_name) for d in proofs] == [("p-1", "Pago_01.jpg")]
+    assert await changes.missing(conn, expense.id) == ()
+
+    await changes.expect_document(conn, expense.id, "payment_proof", None, actor="ana", now=NOW)
+    (proof,) = changes.waiting(await expenses.documents(conn, expense.id))
+    assert await changes.drop_expected(conn, expense.id, proof.id, actor="ana", now=NOW)
+    assert await changes.missing(conn, expense.id) == ()
+
+
+async def test_a_cancelled_expense_lacks_no_proof(conn: Conn) -> None:
+    """R-G12, R-G69: cancelling ends the reminders of an expected proof too."""
+    expense = await _open(conn, paid=False)
+    await changes.expect_document(conn, expense.id, "payment_proof", None, actor="ana", now=NOW)
+
+    await changes.cancel(conn, expense.id, actor="ana", now=NOW)
+
+    assert await changes.missing(conn, expense.id) == ()
+
+
 @pytest.mark.parametrize(
     ("kind", "first", "second"), [("guia", None, None), ("other", "Certificado", "CERTIFICADO")]
 )
@@ -146,11 +186,12 @@ async def test_drop_expected_removes_only_an_unfiled_document_of_the_expense(con
     assert [d.kind for d in await expenses.documents(conn, expense.id)] == ["invoice"]
 
 
-async def test_expect_document_refuses_an_invoice(conn: Conn) -> None:
-    """R-G13: only a guía or another document can be expected this way."""
+@pytest.mark.parametrize("kind", ["invoice", "quote"])
+async def test_expect_document_refuses_an_invoice_and_a_quote(conn: Conn, kind: str) -> None:
+    """R-G13, R-G69: only a guía, a payment proof or another document can be expected this way."""
     expense = await _open(conn)
     with pytest.raises(ValueError, match="cannot be expected"):
-        await changes.expect_document(conn, expense.id, "invoice", None, actor="ana", now=NOW)
+        await changes.expect_document(conn, expense.id, kind, None, actor="ana", now=NOW)
 
 
 async def test_file_document_without_expectation_adds_a_filed_one(conn: Conn) -> None:

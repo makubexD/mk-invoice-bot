@@ -204,7 +204,7 @@ cliente** the unlinked plain book rows of the same account, direction and amount
 (default 7) are offered (E-D824): a tap links the line to the row in the database only, **Ninguna** leaves the line
 open and **Deshacer** removes the link.
 
-**Captured company receipts** (`modules/expenses/capture_task.py`, R-G57 to R-G68). Every minute Gastos takes the
+**Captured company receipts** (`modules/expenses/capture_task.py`, R-G57 to R-G69). Every minute Gastos takes the
 receipts capture delivered that are made out to the company. The lookup (`kernel/capture_lookup.py`) is read-only
 and goes by the buyer's RUC, never by a flow name; receipts from before the task's first run are never taken. Gastos
 keeps its own copy of the PDF, opens the expense, writes the book row and the order folder with the PDF, and links
@@ -224,6 +224,19 @@ Sheet row are unchanged.
 - **The closing message (R-G60, R-G67, `capture_open.py`).** GA-617, GA-618 and GA-652 name the folder, the payment
   and the book row, and carry two links, "Abrir carpeta" and "Abrir libro", in place of written addresses
   (`TaskContext.notify_links`). The book linked is the spreadsheet the row is on.
+- **The payment proof (R-G69, E-D863, `capture_proof.py`, `screens_attach.py`).** An expense opened from a capture
+  and paid from a bank account expects its payment proof; one paid in cash expects none. Right after the closing
+  message, and before the tip's offer, GA-664 says the proof can be sent, with the button "Enviar constancia". It
+  opens no question, so a photo sent next is still read as a receipt. A tap asks for the file (GA-011) and saves it
+  as `Comprobantes/Pago_<pp>.<ext>`; once the proof is filed or dropped, the button answers as an old one. The proof
+  is never required: the expense, its book row and its bank link are complete without it.
+- **The expected proof in the reminder (R-G11, R-G21).** While it is expected, the proof is a missing document of the
+  expense, "constancia de pago": on its card, in "Pendientes", in the summary's count and in the daily reminder
+  (GA-018). "Adjuntar", then "Constancia de pago", files it at any time; "Ya no falta" drops it. Nothing else ends
+  the reminder.
+- **The folder's structure (R-G10, `drive.py`).** Every expense folder, captured or typed, is made with the
+  subfolder `Comprobantes`, where the payment proofs go; the invoice sits at the folder's own level. `Guias` and
+  `Cotizaciones` are made at their first file.
 - **The folder's name (R-G9, R-G27, `names.folder_name`).** `<NN>_<short name>`, or `<NN>_<label>_<short name>` when
   the expense's category has a label in `expenses.folder_labels` (category id to label, none by default). The name is
   fixed when the expense opens, and the book concept carries it.

@@ -324,6 +324,55 @@ The finish review (2026-12-26) changed one thing and left three known limits:
 What is left is in the plan's "After merge (host steps)": the deploy, the rehearsal of the insert on a copy of the
 book, the label, the 15 rows, the undo of run #111 and the owner's photo, sent again.
 
+## After the second polish (2026-12-26)
+
+The second polish went live (PR #746) and its proof passed the same day (capture #112, folder
+`07_Comida_<vendor>`). The owner then asked (2026-12-26): "we should have a min structure of folders as the others
+with a folder in this case called Comprobantes and request that in the chat. Is not mandatory and must not block the
+flow. If its available it's fine. Otherwise can be uploaded later, make sure to send reminders about that to upload
+that." `plan-erp-capture-proof.md` builds it (R-G69, E-D863). It is built (2026-12-27); only its host steps are
+left.
+
+1. **Built: every expense folder has `Comprobantes` (R-G10).** The subfolder is made with the folder, for every
+   expense, captured or typed, paid or not. `Guias` and `Cotizaciones` are still made at their first file.
+2. **Built: the proof is an expected document (R-G11, R-G69).** An expense opened from a capture and paid from a
+   bank account expects its payment proof. It is then a missing document of the expense, "constancia de pago": on
+   the card, in "Pendientes", in the summary's count and in the daily reminder. Nothing new is stored: no
+   migration, no config key, no job.
+3. **Built: the chat asks with a button (GA-664, "Enviar constancia").** It follows the closing message (GA-617,
+   GA-618 or GA-652) and comes before the tip's offer. It opens no question, so a photo sent next is still read
+   as a receipt. A tap asks for the file and saves it as `Comprobantes/Pago_<pp>.<ext>`; a tap on a proof already
+   filed or dropped answers as an old button.
+4. **Built: not mandatory, and later.** The expense, its book row and its bank link are complete before the text
+   is sent. "Adjuntar", then "Constancia de pago", files the proof at any time.
+
+Left out: a receipt that joins an expense already waiting (R-G63) is not asked; expenses typed by hand expect no
+proof by themselves; expenses opened before this plan (capture #112's among them) expect none, and their proof goes
+in with "Adjuntar"; the proof is not tied to the payment row and is not read. "Registrar pago" is not the way to send
+it: it adds a second payment.
+
+For the plan's four questions ("Questions for the owner") the owner's word of 2026-12-25 stands: the owner asked for
+the recommended answer, so every default is built. The owner may still overrule any of them.
+
+1. The text and the button: owner asked for the recommended answer. GA-664 as the plan words it, with "Enviar
+   constancia".
+2. Cash: owner asked for the recommended answer. A receipt paid in cash is not asked and not reminded.
+3. How the reminder looks: owner asked for the recommended answer. A host step switches the notice of pending
+   documents from the daily summary to its own daily message (GA-018), which names each expense and what it lacks.
+   That also changes how a missing invoice or guía is reminded.
+4. How a reminder ends without a proof: owner asked for the recommended answer. "Ya no falta" on the expense's
+   card, then "Constancia de pago". No reminder ends by itself; GA-018 lists the ten oldest expenses and then "y
+   {n} más".
+
+The finish review (2026-12-27) changed one thing outside the plan's steps. The inbox's "Vincular" read the 200 oldest
+pending expenses and then kept those without invoice; expenses waiting only for a proof could fill those 200 and hide
+a newer one that awaits its invoice. It now reads every open expense. The review also made the warning of a
+`Comprobantes` subfolder not made name its failure. Not changed: an XML sent as the proof is filed as it is (the
+plan's "Left out").
+
+What is left is in the plan's "After merge (host steps)": the deploy, the notice's setting, the live proof with the
+next receipt paid from the bank, and the voucher of capture #112's expense.
+
 ## After phase 2 merges (host steps)
 
 The session operator runs these with the owner's GO. They are in the phase 2 plan. Phase 1 needs no host step of its

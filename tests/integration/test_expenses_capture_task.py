@@ -395,7 +395,7 @@ async def test_a_known_vendor_with_an_exact_line_is_opened_with_no_question(worl
 
     sent = await world.run()
 
-    assert _rules(sent) == ["GA-617"]
+    assert _rules(sent) == ["GA-617", "GA-664"]
     row = await world.row(invoice_id)
     assert (row.state, row.person) == ("done", OWNER)
     assert await world.expenses() == 1
@@ -472,7 +472,7 @@ async def test_a_book_row_that_could_be_the_payment_turns_the_opening_into_a_que
 
 
 @pytest.mark.parametrize(
-    ("november_in", "rules", "state"), [(False, ["GA-612"], "asked"), (True, ["GA-617"], "done")]
+    ("november_in", "rules", "state"), [(False, ["GA-612"], "asked"), (True, ["GA-617", "GA-664"], "done")]
 )
 async def test_a_receipt_near_the_month_end_needs_the_next_statement_too(
     world: _World, november_in: bool, rules: list[str], state: str
@@ -699,7 +699,7 @@ async def test_drive_down_for_one_receipt_does_not_stop_the_next(world: _World) 
         await world.run()
 
     assert (await world.state(first), await world.state(second)) == ("ready", "done")
-    assert _rules(world.sent) == ["GA-618"]
+    assert _rules(world.sent) == ["GA-618", "GA-664"]
 
 
 @pytest.mark.parametrize("unexpected", [False, True], ids=["line-taken", "unexpected-error"])
@@ -1316,7 +1316,7 @@ async def test_a_refused_expense_no_longer_holds_the_receipt_back(world: _World)
 
     sent = await world.run()
 
-    assert _rules(sent) == ["GA-617"]
+    assert _rules(sent) == ["GA-617", "GA-664"]
     row = await world.row(invoice_id)
     assert (row.state, row.expense_id not in (None, refused)) == ("done", True)
     assert await _invoice_of(world, refused) == ("missing", None)

@@ -358,6 +358,62 @@ async def test_proofs_are_numbered_from_one_count(conn: Conn, env: ExpensesEnv) 
     ]
 
 
+async def _file(conn: Conn, env: ExpensesEnv, expense_id: int, kind: str, ext: str) -> str | None:
+    """File one document of ``kind`` and return the name it got."""
+    mime = "application/pdf" if ext == "pdf" else "image/jpeg"
+    document = await api.file_document(
+        conn, GASTOS, env, person="ana", expense_id=expense_id, kind=kind, label=None,
+        data=ext.encode(), ext=ext, mime=mime, invoice=None, now=NOW,
+    )  # fmt: skip
+    return document.file_name
+
+
+@pytest.mark.parametrize(
+    ("kind", "names"),
+    [("payment_proof", ["Pago_01.jpg", "Pago_02.pdf"]), ("guia", ["Guia_01.jpg", "Guia_02.pdf"])],
+)
+async def test_a_file_after_a_filled_expected_one_takes_the_next_place(
+    conn: Conn, env: ExpensesEnv, kind: str, names: list[str]
+) -> None:
+    """R-G10, R-G69: an expected document that was filled counts, whatever the next file's extension."""
+    expense = await _create(conn, env)
+    await changes.expect_document(conn, expense.id, kind, None, actor="ana", now=NOW)
+
+    first = await _file(conn, env, expense.id, kind, "jpg")
+    second = await _file(conn, env, expense.id, kind, "pdf")
+
+    assert [first, second] == names
+    assert await changes.missing(conn, expense.id) == ("factura",)
+
+
+async def test_two_proofs_with_none_expected_take_places_one_and_two(conn: Conn, env: ExpensesEnv) -> None:
+    """R-G10: with no expected document the places run as before."""
+    expense = await _create(conn, env)
+
+    filed = [await _file(conn, env, expense.id, "payment_proof", ext) for ext in ("jpg", "pdf")]
+
+    assert filed == ["Pago_01.jpg", "Pago_02.pdf"]
+
+
+async def test_a_refunds_proof_is_numbered_apart_from_a_filed_proof(conn: Conn, env: ExpensesEnv) -> None:
+    """R-G10, R-Q16: money back has its own ``Devolucion_`` count and does not move the proofs' places."""
+    expense = await _create(conn, env, with_payment=True)
+    back = NewPayment(Decimal("100.00"), "PEN", date(2026, 11, 15), ACCOUNT, "jpg", direction="in")
+    await api.add_payment(
+        conn, GASTOS, env, person="ana", expense_id=expense.id, payment=back, proof=b"back", now=NOW
+    )
+
+    filed = await _file(conn, env, expense.id, "payment_proof", "pdf")
+
+    docs = await expenses.documents(conn, expense.id)
+    assert sorted(d.file_name or "" for d in docs if d.kind == "payment_proof") == [
+        "Devolucion_01.jpg",
+        "Pago_01.jpg",
+        "Pago_02.pdf",
+    ]
+    assert filed == "Pago_02.pdf"
+
+
 async def _until_blocked(watch: Conn, other: Conn, task: asyncio.Task[None]) -> None:
     async with asyncio.timeout(10):
         while not task.done():

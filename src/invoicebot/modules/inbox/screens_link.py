@@ -20,8 +20,6 @@ from invoicebot.modules.inbox import ids, records, screens, texts_es
 
 logger = logging.getLogger(__name__)
 
-#: Expenses read to choose from; far more than are ever open at once.
-_OPEN_MAX = 200
 _NAME_MAX = 40
 #: How a PDF's name ends once made plain: the dot is a look-alike (R-I5).
 _PDF_ENDINGS = ("․pdf", ".pdf")
@@ -90,7 +88,9 @@ class Linking:
         entry_arg, page = _pair(arg)
         if (entry := await _filable(ctx, msg, entry_arg)) is None:
             return
-        rows = await expenses_api.open_expenses(ctx.conn, ctx.areas, person=ctx.person, limit=_OPEN_MAX)
+        # Every open expense is read: one that lacks only a payment proof must not crowd out one that
+        # awaits its invoice (R-G69).
+        rows = await expenses_api.open_expenses(ctx.conn, ctx.areas, person=ctx.person, limit=None)
         standings = await expenses_api.standings(ctx.conn, [row.expense_id for row in rows])
         waiting = [row for row in rows if standings[row.expense_id].invoice_missing]
         back = screens.button("open", ctx.texts[texts_es.BACK], entry.id)

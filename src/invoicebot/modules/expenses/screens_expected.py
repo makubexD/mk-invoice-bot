@@ -21,16 +21,19 @@ _UNDO_STEP: Final = "exp_quitar"
 _ROWS: Final = 9  # a WhatsApp list holds 10, and one is "Volver"
 #: Our own words for documents and the titles listed beside a name: a name may not be one of them.
 _OUR_WORDS: Final = (
-    *("doc_invoice", "doc_guia", "doc_quote"),
+    *("doc_invoice", "doc_guia", "doc_quote", "doc_payment_proof"),
     *("invoice", "guia", "quote", "payment_proof", "other_document", "back"),
 )
+
+#: The kinds of expected document whose row title is a word of ours; any other has the name it was given.
+_TITLED_KINDS: Final = ("guia", "payment_proof")
 
 type State = dict[str, Any]
 
 
 def document_title(document: Document, texts: Mapping[str, str]) -> str:
-    """Return the row title of an expected document: "Guía", or the name it was given."""
-    return texts[PIECES["guia"]] if document.kind == "guia" else document.label or ""
+    """Return the row title of an expected document: our word for its kind, or the name it was given."""
+    return texts[PIECES[document.kind]] if document.kind in _TITLED_KINDS else document.label or ""
 
 
 async def _state(ctx: ModuleContext, arg: str) -> State | None:
