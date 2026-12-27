@@ -81,7 +81,7 @@ async def _prove(db_pool: AsyncConnectionPool[AsyncConnection[Any]], *receipts: 
     """Record ``TEMPLATE`` as the proof of each receipt."""
     async with db_pool.connection() as conn:
         for receipt in receipts:
-            await learned_links.record_proof(conn, RUC, TEMPLATE.model_dump_json(), receipt)
+            await learned_links.record_proof(conn, RUC, TEMPLATE.model_dump_json(), receipt, written=True)
 
 
 async def test_pool_learned_links_returns_a_worked_template(

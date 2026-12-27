@@ -39,6 +39,7 @@ from invoicebot.sunat.port import (
 
 NOW = datetime(2026, 12, 1, tzinfo=UTC)
 TIMEOUT = 7.5
+ADAPTER_LOGGER = "invoicebot.sunat.mk_adapter"
 LOOKUP_TIMEOUT = 0.05
 #: The fetch cases never touch the padrón, so no pool is needed.
 NO_POOL = cast("Pool", None)
@@ -460,15 +461,65 @@ async def test_validator_passes_sunat_codes_through(monkeypatch: pytest.MonkeyPa
     ]
 
 
+def _info_messages(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """Return what the adapter logged at INFO."""
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == ADAPTER_LOGGER and record.levelname == "INFO"
+    ]
+
+
+@pytest.mark.parametrize("code", ["0", "1", "2", "3", "4"])
+async def test_validator_logs_the_code_apiperu_answered(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, code: str
+) -> None:
+    """R-4.4, R-9.16: an answer is logged once, with its code and nothing of the receipt."""
+    _answering(monkeypatch, code)
+    caplog.set_level("INFO", logger=ADAPTER_LOGGER)
+    reading = _reading()
+
+    status = await _validator().check(reading)
+
+    assert status == CpStatus(estado_cp=int(code), estado_ruc=None, cond_domi_ruc=None)
+    messages = _info_messages(caplog)
+    assert messages == [f"sunat: apiperu answered code {code}"]
+    for name in ("ruc_emisor", "serie", "numero", "fecha_emision", "total"):
+        assert reading.fields[name].value not in messages[0]
+
+
 @pytest.mark.parametrize("code", ["5", "01"])
 async def test_validator_unknown_code_is_no_answer(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, code: str
 ) -> None:
-    """R-4.4: any other code changes nothing, and is logged."""
+    """R-4.4: any other code changes nothing, and is logged as a warning only."""
     _answering(monkeypatch, code)
+    caplog.set_level("INFO", logger=ADAPTER_LOGGER)
 
     assert await _validator().check(_reading()) is None
     assert f"unknown code {code}" in caplog.text
+    assert _info_messages(caplog) == []
+
+
+@pytest.mark.parametrize(
+    ("result", "overrides"),
+    [
+        pytest.param(mk_sunat.ProviderUnavailable("x"), {}, id="library-error"),
+        pytest.param("1", {"total": None}, id="incomplete-reading"),
+    ],
+)
+async def test_validator_with_no_answer_logs_no_answered_code(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    result: str | BaseException,
+    overrides: dict[str, str | None],
+) -> None:
+    """R-4.4: a library error and an incomplete reading log no answered code."""
+    _answering(monkeypatch, result)
+    caplog.set_level("INFO", logger=ADAPTER_LOGGER)
+
+    assert await _validator().check(_reading(**overrides)) is None
+    assert _info_messages(caplog) == []
 
 
 @pytest.mark.parametrize(

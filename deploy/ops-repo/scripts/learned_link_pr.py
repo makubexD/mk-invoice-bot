@@ -17,7 +17,7 @@ from typing import Any
 from urllib.parse import unquote
 
 FORMAT_VERSION = 1
-#: The states a file can hold: a link with one proof is never filed.
+#: The states a file can hold: a link is filed when it is approved, with one proof or more (D256).
 STATES = ("approved", "rejected")
 _APPROVED, _REJECTED = STATES
 #: The ways a receipt value is written in a link: the bot's ``LinkFormat``.

@@ -220,6 +220,7 @@ class ApiperuValidator:
         if answer.codigo not in _ESTADO_CP_CODES:
             logger.warning("sunat: apiperu answered an unknown code %s", answer.codigo)
             return None
+        logger.info("sunat: apiperu answered code %s", answer.codigo)
         return CpStatus(estado_cp=int(answer.codigo), estado_ruc=None, cond_domi_ruc=None)
 
     async def _report(self, err: mk_sunat.SunatError) -> None:

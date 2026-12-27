@@ -1,4 +1,4 @@
-"""Unit tests for the ops repo's rules script, ``learned_link_pr.py`` (D255, R-5.11)."""
+"""Unit tests for the ops repo's rules script, ``learned_link_pr.py`` (D255, D256, R-5.11)."""
 
 from __future__ import annotations
 
@@ -68,6 +68,12 @@ def _veto(changed_at: str) -> dict[str, Any]:
     return _approved(changed_at, state="rejected", template=None)
 
 
+def _first_proof(changed_at: str) -> dict[str, Any]:
+    """Return the file of a link approved at its first proof: 1 proof and a template of formats only."""
+    formats = [param for param in _template()["params"] if param["literal"] is None]
+    return _approved(changed_at, proofs=1, template={"base": BASE, "params": formats})
+
+
 def _body(text: str, ruc: str = RUC) -> str:
     """Return the issue body the bot writes for the file ``text``."""
     return f"<!-- learned-link:{ruc} -->\n\n```json\n{text}```\n"
@@ -96,6 +102,20 @@ def test_issue_with_no_file_yet_merges_its_file() -> None:
         "merge", RUC, "approved", T1, learned_link_pr.canonical(link), learned_link_pr.COMMENT_NEW
     )
     assert decision.text == FILED
+
+
+def test_link_approved_at_its_first_proof_merges_when_the_issuer_has_no_file() -> None:
+    """D256, D255: one proof is enough for an approved link's file to merge."""
+    link = _first_proof(T1)
+
+    decision = learned_link_pr.decide(_issue(link), None)
+
+    assert (decision.verdict, decision.text) == ("merge", learned_link_pr.canonical(link))
+
+
+def test_link_approved_at_its_first_proof_is_in_doubt_over_another_template() -> None:
+    """D256, D255: a first-proof link never replaces another link the file already holds."""
+    assert learned_link_pr.decide(_issue(_first_proof(T2)), FILED).verdict == "in_doubt"
 
 
 def test_issue_that_says_what_the_file_says_is_unchanged() -> None:
@@ -191,6 +211,7 @@ def test_veto_over_a_file_that_does_not_validate_merges() -> None:
         pytest.param(_body(FILED) + " " * learned_link_pr.MAX_BODY_CHARS, id="over-the-size-limit"),
         pytest.param(_body("{not json\n"), id="bad-file"),
         pytest.param(_issue(_approved(state="worked")), id="state-worked"),
+        pytest.param(_issue(_approved(proofs=0)), id="approved-with-no-proof"),
         pytest.param(_body(learned_link_pr.canonical(_approved(ruc="../x")), "../x"), id="ruc-is-a-path"),
     ],
 )

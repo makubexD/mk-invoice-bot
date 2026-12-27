@@ -25,7 +25,7 @@ from invoicebot.config.models import MediaMaxBytes
 from invoicebot.fetchers.base import FetchedFile, FetchInvoice, FetchReason, FetchResult
 from invoicebot.fetchers.browser.link_protocol import LinkOutcome
 from invoicebot.fetchers.link_opener import LinkOpener
-from invoicebot.fetchers.link_template import Candidate, FollowedLink, LinkTemplate, candidates
+from invoicebot.fetchers.link_template import Candidate, FollowedLink, LinkTemplate, candidates, filled
 from invoicebot.fetchers.pdf_match import names_invoice
 from invoicebot.fetchers.portal import sha256_hex, xml_data_reason
 from invoicebot.fetchers.qr_url import (
@@ -192,7 +192,9 @@ class QrLinkFetcher:
                 continue
             ending = await self._try(candidate, run)
             if run.files:
-                return FetchResult(FetchReason.OK, run.files, None, link=_followed(candidate, own_host))
+                return FetchResult(
+                    FetchReason.OK, run.files, None, link=_followed(candidate, own_host, run.invoice)
+                )
             if ending is not None:
                 return FetchResult(ending, (), None)
         if all(https_host(candidate.url) in run.blocked_hosts for candidate in tries):
@@ -287,9 +289,9 @@ def _own_link(url: str | None, known_hosts: frozenset[str]) -> str | None:
 def _usable_template(learned: LearnedLink | None, own_host: str | None) -> LinkTemplate | None:
     """Return the learned template when it may be tried for this receipt.
 
-    An approved one serves every receipt of the issuer. One that only worked is tried for a
-    receipt whose own link is on its host, so one crafted photo cannot send the issuer's
-    later receipts there.
+    An approved one serves every receipt of the issuer. One that only worked, which is one
+    its first receipt did not approve (D256), is tried for a receipt whose own link is on
+    its host, so one crafted photo cannot send the issuer's later receipts there.
     """
     if learned is None or learned.template is None:
         return None
@@ -299,12 +301,14 @@ def _usable_template(learned: LearnedLink | None, own_host: str | None) -> LinkT
     return learned.template if on_its_host else None
 
 
-def _followed(candidate: Candidate, own_host: str | None) -> FollowedLink | None:
+def _followed(candidate: Candidate, own_host: str | None, invoice: FetchInvoice) -> FollowedLink | None:
     """Return what to learn from the try that got the files, ``None`` off the receipt's own host."""
     host = https_host(candidate.url)
     if host is None or host != own_host:
         return None
-    return FollowedLink(host, candidate.template)
+    template = candidate.template
+    written = template is not None and filled(template, invoice) == candidate.url
+    return FollowedLink(host, template, written)
 
 
 def _files_first(links: Sequence[str]) -> list[str]:

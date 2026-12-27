@@ -516,6 +516,10 @@ with the label `learned-link`. A workflow in the ops repo validates the issue
 again, opens a pull request and merges it when nothing is in doubt. The
 database stays the home of a link: the bot never reads the files.
 
+A link can arrive with one proof: one the bot wrote whole is approved at its
+first receipt (D256), and its issue is opened then. Any other link still
+arrives after two.
+
 ### Install the ops repo workflow
 
 `deploy/ops-repo/` is the source of what runs in the ops repo: one workflow and
