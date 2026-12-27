@@ -89,6 +89,7 @@ __all__ = [
     "closed_months",
     "example_file_name",
     "fold",
+    "freeable_lines",
     "host_accounts",
     "link_line",
     "linked_lines",
@@ -385,9 +386,16 @@ async def link_line(conn: store.Conn, key: LineKey, row_id: int) -> bool:
     return await store.link_line(conn, key, row_id)
 
 
-async def release_links(conn: store.Conn, row_ids: Sequence[int], codes: Sequence[str]) -> int:
-    """Free the lines of accounts ``codes`` linked to book rows that left the book (E-D865)."""
-    return await store.release_links(conn, row_ids, codes)
+async def freeable_lines(
+    conn: store.Conn, row_ids: Sequence[int], codes: Sequence[str]
+) -> list[tuple[LineKey, StatementLine]]:
+    """The lines of accounts ``codes`` linked to gone ``row_ids`` that may be freed (E-D865)."""
+    return await store.freeable_lines(conn, row_ids, codes)
+
+
+async def release_links(conn: store.Conn, keys: Iterable[LineKey]) -> None:
+    """Free the lines of ``keys``, keeping their answers (E-D865); never commits."""
+    await store.release_links(conn, keys)
 
 
 async def unlink_line(conn: store.Conn, key: LineKey, row_id: int) -> bool:
