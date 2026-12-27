@@ -85,6 +85,17 @@ def test_directory_path_reads_the_cards_from_another_folder(tmp_path: Path) -> N
     assert runtime.directory.sunat_sol is not None
 
 
+def test_directory_path_naming_a_missing_folder_is_rejected(tmp_path: Path) -> None:
+    """R-5.8: a wrong DIRECTORY_PATH is rejected, not loaded as an empty directory."""
+    base = _settings(tmp_path)
+    settings = Settings(
+        config_path=base.config_path, parsing_rules_path=PARSING_RULES, directory_path=tmp_path / "nowhere"
+    )
+
+    with pytest.raises(ConfigRejected):
+        load_runtime_config(settings)
+
+
 def test_without_directory_path_the_cards_beside_the_config_are_read(tmp_path: Path) -> None:
     """R-5.8: with directory_path unset the folder beside the config is read as before."""
     settings = _settings(tmp_path)

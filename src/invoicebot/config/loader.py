@@ -28,6 +28,15 @@ def load_config(path: str | Path) -> Config:
     return Config.model_validate(_resolve_placeholders(document))
 
 
+def require_directory(directory: Path) -> None:
+    """Refuse an explicitly named store directory that is missing or has no ``stores/`` (R-5.8).
+
+    A wrong ``DIRECTORY_PATH`` must fail loudly, not load as an empty directory.
+    """
+    if not (directory / "stores").is_dir():
+        raise ValueError(f"store directory {directory} has no stores/ folder")
+
+
 def load_directory(config_dir: Path, *, sol_dir: Path | None = None) -> StoreDirectory:
     """Read the store directory from ``stores/`` and ``portals/`` (D47, R-5.8).
 

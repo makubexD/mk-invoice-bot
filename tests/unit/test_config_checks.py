@@ -553,6 +553,13 @@ def test_directory_option_still_checks_the_sol_site_beside_the_config(tmp_path: 
     assert check_config.main([str(sol_dir / "example.yaml"), "--directory", str(directory)]) == 1
 
 
+def test_directory_option_naming_a_missing_folder_exits_1(tmp_path: Path) -> None:
+    """R-5.8: a mistyped --directory fails instead of checking an empty directory."""
+    config_path = _config_dir(tmp_path)
+
+    assert check_config.main([str(config_path), "--directory", str(tmp_path / "nowhere")]) == 1
+
+
 def test_without_directory_option_the_folder_beside_the_config_is_read(tmp_path: Path) -> None:
     """R-11.6: with no --directory the cards beside the config are checked as before."""
     config_path = _config_dir(tmp_path)

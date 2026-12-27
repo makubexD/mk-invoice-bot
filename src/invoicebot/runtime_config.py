@@ -13,7 +13,7 @@ import yaml
 from pydantic import ValidationError
 
 from invoicebot.config.checks import Problem, run_checks
-from invoicebot.config.loader import load_config, load_directory
+from invoicebot.config.loader import load_config, load_directory, require_directory
 from invoicebot.config.models import Config, StoreDirectory
 from invoicebot.extract.parsing_rules import load_rules
 from invoicebot.fetchers.browser.fields import field_problems
@@ -80,6 +80,8 @@ def _load_cfg(settings: Settings) -> Config:
 
 def _load_directory(settings: Settings) -> StoreDirectory:
     try:
+        if settings.directory_path is not None:
+            require_directory(settings.directory_path)
         return load_directory(settings.directory_dir, sol_dir=settings.config_path.parent)
     except ValidationError as err:
         raise ConfigRejected(REASON_VALIDATION) from err

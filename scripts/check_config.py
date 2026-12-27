@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 from invoicebot.config.checks import flow_problems, label_problems, run_checks
-from invoicebot.config.loader import load_config, load_directory
+from invoicebot.config.loader import load_config, load_directory, require_directory
 from invoicebot.runtime_config import portal_field_problems
 from invoicebot.sinks.drive_files import DRIVE_LINK_NAMES
 from invoicebot.sinks.expr import field_names
@@ -51,6 +51,8 @@ def main(argv: list[str] | None = None) -> int:
     config_path = Path(args.path)
     try:
         cfg = load_config(config_path)
+        if args.directory:
+            require_directory(Path(args.directory))
         directory = load_directory(
             Path(args.directory) if args.directory else config_path.parent, sol_dir=config_path.parent
         )
