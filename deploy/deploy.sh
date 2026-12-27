@@ -298,6 +298,9 @@ deploy_tag() {
 
     if ((healthy)); then
         write_current_tag "$tag"
+        if [[ -n "$DIRECTORY_NEW_SHA" ]]; then
+            printf '%s\n' "$DIRECTORY_NEW_SHA" >"$STATE_DIR/directory_commit"
+        fi
         log "deploy succeeded: $tag"
         # Cleanup never changes the result of a deploy that succeeded.
         prune_images "$tag" || log "warning: could not clean up old images"
@@ -366,6 +369,7 @@ validate_in_image() {
 # Every git call ignores the clone's own hooks and fsmonitor. Nothing here runs
 # when DIRECTORY_DIR is empty.
 DIRECTORY_NEW_SHA=""
+DIRECTORY_CHECKED_HEAD=""
 DIRECTORY_OLD_HEAD=""
 DIRECTORY_TMP=""
 trap 'rm -rf "${DIRECTORY_TMP:-}"' EXIT
@@ -395,7 +399,10 @@ directory_state_ok() {
         log "the clone has local changes"
         return 1
     fi
-    if dgit ls-files -v | grep -q '^[a-zS]'; then
+    # Read the whole output first: `grep -q` ending a pipe early can fail it under pipefail.
+    local flagged
+    flagged="$(dgit ls-files -v | grep '^[a-zS]' || true)"
+    if [[ -n "$flagged" ]]; then
         log "the clone hides changes with assume-unchanged or skip-worktree"
         return 1
     fi
@@ -418,15 +425,18 @@ directory_target() {
         ref=FETCH_HEAD
         ahead_of=FETCH_HEAD
     fi
-    if ! dgit rev-parse --verify -q "$ahead_of^{commit}" >/dev/null; then
+    local sha base
+    sha="$(dgit rev-parse --verify "$ref^{commit}")" || return 1
+    base="$(dgit rev-parse --verify -q "$ahead_of^{commit}")" || base=""
+    if [[ -z "$base" ]]; then
         log "the clone has no origin/main to compare with"
         return 1
     fi
-    if [[ "$(dgit rev-list --count "$ahead_of..HEAD")" != 0 ]]; then
+    if [[ "$(dgit rev-list --count "$base..HEAD")" != 0 ]]; then
         log "the clone has commits that are not in the ops repo"
         return 1
     fi
-    dgit rev-parse --verify "$ref^{commit}"
+    printf '%s\n' "$sha"
 }
 
 # check_directory <image> [<config-file>]: pick one commit, export exactly what a
@@ -439,7 +449,9 @@ check_directory() {
     directory_state_ok || return 1
     local sha
     sha="$(directory_target)" || return 1
-    if dgit ls-tree -r "$sha" | grep -q '^120000 '; then
+    local links
+    links="$(dgit ls-tree -r "$sha" | grep '^120000 ' || true)"
+    if [[ -n "$links" ]]; then
         log "the ops repo holds a symbolic link"
         return 1
     fi
@@ -461,6 +473,7 @@ check_directory() {
         return 1
     fi
     DIRECTORY_NEW_SHA="$sha"
+    DIRECTORY_CHECKED_HEAD="$(dgit rev-parse HEAD)" || return 1
 }
 
 # advance_directory: fast-forward the clone to the checked commit.
@@ -468,8 +481,14 @@ advance_directory() {
     [[ -n "$DIRECTORY_NEW_SHA" ]] || return 0
     local head
     head="$(dgit rev-parse HEAD)" || return 1
+    # The backup and the migrations ran since the check: the clone must be as it was.
+    if [[ "$head" != "$DIRECTORY_CHECKED_HEAD" ]] || ! directory_state_ok; then
+        log "the clone changed since the check"
+        return 1
+    fi
     [[ "$head" != "$DIRECTORY_NEW_SHA" ]] || return 0
-    if ! dgit merge -q --ff-only "$DIRECTORY_NEW_SHA" >&2; then
+    if ! dgit merge -q --ff-only "$DIRECTORY_NEW_SHA" >&2 ||
+        [[ "$(dgit rev-parse HEAD)" != "$DIRECTORY_NEW_SHA" ]]; then
         log "could not move the clone to the checked commit"
         return 1
     fi

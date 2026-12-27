@@ -29,6 +29,9 @@ case "$1" in
     ps) printf 'container-id\n' ;;
     inspect) printf 'healthy\n' ;;
     images) ;;
+    compose)
+        if [[ -n "${FAIL_ALEMBIC:-}" && "$*" == *alembic* ]]; then exit 1; fi
+        ;;
     run)
         printf '%s\n' "$*" >"$ARGS"
         (cd "${4%%:*}" && find . | LC_ALL=C sort) >"$SEEN"
@@ -190,6 +193,54 @@ if run_deploy DIRECTORY_DIR="$TMP_ROOT/clone" DIRECTORY_OFFLINE=1 && [[ "$(clone
     grep -q '^./stores/20000000001.yaml$' "$SEEN" && ! grep -q '20000000010' "$SEEN"; then
     pass "DIRECTORY_OFFLINE=1 runs no fetch and checks the clone's commit"
 else fail "DIRECTORY_OFFLINE=1 fetched or checked another commit"; fi
+
+# 9b. a failing migration leaves the clone where it was; the merge comes after alembic.
+fresh
+push_second_commit
+before="$(clone_head)"
+if ! run_deploy DIRECTORY_DIR="$TMP_ROOT/clone" FAIL_ALEMBIC=1 && [[ "$(clone_head)" == "$before" ]]; then
+    pass "a failing migration leaves the clone where it was"
+else fail "a failing migration moved the clone"; fi
+fresh
+push_second_commit
+run_deploy DIRECTORY_DIR="$TMP_ROOT/clone" || true
+if [[ "$(grep -n 'alembic' "$CALLS" | head -1 | cut -d: -f1)" -lt "$(grep -n 'up -d --no-build --force-recreate app' "$CALLS" | head -1 | cut -d: -f1)" ]] &&
+    [[ "$(clone_head)" == "$(git -C "$TMP_ROOT/origin" rev-parse main)" ]]; then
+    pass "the clone reaches the checked commit by the time the app starts"
+else fail "the clone did not reach the checked commit"; fi
+
+# 9c. an export-ignore card is still checked: the snapshot is what a checkout writes.
+fresh
+(cd "$TMP_ROOT/work" && printf 'z\n' >stores/20000000055.yaml &&
+    printf 'stores/20000000055.yaml export-ignore\n' >.gitattributes && "${G[@]}" add -A &&
+    "${G[@]}" commit -q -m ignore && git push -q origin HEAD:main)
+run_deploy DIRECTORY_DIR="$TMP_ROOT/clone" || true
+if grep -q '^./stores/20000000055.yaml$' "$SEEN"; then
+    pass "a card marked export-ignore is in the checked snapshot"
+else fail "an export-ignore card escaped the check"; fi
+
+# 9d. an ignored file, a hidden change and a folder inside another repository are refused.
+fresh
+printf 'stores/20000000066.yaml\n' >"$TMP_ROOT/clone/.git/info/exclude"
+printf 'q\n' >"$TMP_ROOT/clone/stores/20000000066.yaml"
+if ! run_deploy DIRECTORY_DIR="$TMP_ROOT/clone" && no_engine_compose; then
+    pass "an ignored file in the clone is refused"
+else fail "an ignored file was accepted"; fi
+fresh
+git -C "$TMP_ROOT/clone" update-index --assume-unchanged stores/20000000001.yaml
+if ! run_deploy DIRECTORY_DIR="$TMP_ROOT/clone" && no_engine_compose; then
+    pass "an assume-unchanged file is refused"
+else fail "an assume-unchanged file was accepted"; fi
+fresh
+mkdir "$TMP_ROOT/inner"
+if ! run_deploy DIRECTORY_DIR="$TMP_ROOT/inner" && no_engine_compose; then
+    pass "a folder that is not a clone of its own is refused"
+else fail "a plain folder was accepted"; fi
+git init -q "$TMP_ROOT/outer" && mkdir "$TMP_ROOT/outer/inner"
+if ! run_deploy DIRECTORY_DIR="$TMP_ROOT/outer/inner" && no_engine_compose; then
+    pass "a folder inside another repository is refused"
+else fail "a folder inside another repository was accepted"; fi
+rm -rf "$TMP_ROOT/outer" "$TMP_ROOT/inner"
 
 # 10. a failing health check puts the clone back where it was.
 fresh

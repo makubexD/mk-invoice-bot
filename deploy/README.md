@@ -446,7 +446,8 @@ A card is changed in the ops repo only, by a pull request whose `Stores check` p
    app is not healthy, the clone goes back to where it was before the old image is started again.
 
 A failure of steps 1-3 exits 1 before the backup and the migrations; the clone is where it was and the running app
-keeps running. Only one deploy runs at a time (`$STATE_DIR/deploy.lock`). An expired `gh` login stops a deploy the
+keeps running. A successful deploy writes the ops repo commit it ran with to `$STATE_DIR/directory_commit`; a
+hand rollback to an older image should also put the clone back (`git -C "$LIVE_ROOT/ops-repo" reset --keep <that commit's predecessor>`) if the older image rejects a newer card. Only one deploy runs at a time (`$STATE_DIR/deploy.lock`). An expired `gh` login stops a deploy the
 same way: run `gh auth login`, or deploy with `DIRECTORY_OFFLINE=1`, which skips the fetch and checks the clone's
 current commit (a re-deploy or a rollback needs no network).
 
