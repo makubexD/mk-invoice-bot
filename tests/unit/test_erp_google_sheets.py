@@ -69,11 +69,12 @@ async def test_replace_tab_with_fewer_rows_blanks_the_rest() -> None:
     assert sheet.changes == [("PUT", {"values": [["new", ""], ["", ""], ["", ""]]})]
 
 
-async def test_hide_row_sends_one_hidden_row_request() -> None:
-    """R-G16: the row is hidden by its zero-based index; nothing else changes."""
-    sheet = _Sheet('{"sheets": [{"properties": {"title": "2026", "sheetId": 4}}]}')
+@pytest.mark.parametrize("title", ["Copia", "COPIA"])
+async def test_hide_row_sends_one_hidden_row_request(title: str) -> None:
+    """R-G16: the row is hidden by its zero-based index, in the tab of that name whatever its case."""
+    sheet = _Sheet(json.dumps({"sheets": [{"properties": {"title": title, "sheetId": 4}}]}))
 
-    await sheet.rows.hide_row("s", "2026", 9)
+    await sheet.rows.hide_row("s", "Copia", 9)
 
     ((method, body),) = sheet.changes
     update = body["requests"][0]["updateDimensionProperties"]
@@ -172,16 +173,16 @@ async def test_an_unavailable_service_raises_the_ports_error() -> None:
         await sheet.rows.read("s", "2026", 7, None, "A", "C")
 
 
-@pytest.mark.parametrize(("rows", "added"), [(6, 1), (7, 0)])
-async def test_a_write_past_the_grid_adds_the_missing_rows(rows: int, added: int) -> None:
-    """R-G15: a full tab grows; a refusal for any other reason is still a refusal."""
+@pytest.mark.parametrize(("title", "rows", "added"), [("Libro", 6, 1), ("LIBRO", 6, 1), ("Libro", 7, 0)])
+async def test_a_write_past_the_grid_adds_the_missing_rows(title: str, rows: int, added: int) -> None:
+    """R-G15: a full tab grows, whatever the case of its title; any other refusal is still a refusal."""
     posted: list[dict[str, Any]] = []
     puts = 0
 
     def respond(request: httpx.Request) -> httpx.Response:
         nonlocal puts
         if request.method == "GET":
-            grid = {"sheetId": 3, "title": "2026", "gridProperties": {"rowCount": rows}}
+            grid = {"sheetId": 3, "title": title, "gridProperties": {"rowCount": rows}}
             return httpx.Response(200, json={"sheets": [{"properties": grid}]})
         if request.method == "POST":
             posted.append(json.loads(request.content))
@@ -193,13 +194,13 @@ async def test_a_write_past_the_grid_adds_the_missing_rows(rows: int, added: int
     sheet = GoogleSheetRows(http, _Tokens(), account="synthetic-google")
 
     if added:
-        await sheet.write("s", "2026", 7, "A", ["x"])
+        await sheet.write("s", "Libro", 7, "A", ["x"])
         grown = {"sheetId": 3, "dimension": "ROWS", "length": added}
         assert posted == [{"requests": [{"appendDimension": grown}]}]
         assert puts == 2
     else:
         with pytest.raises(StorageUnavailable):
-            await sheet.write("s", "2026", 7, "A", ["x"])
+            await sheet.write("s", "Libro", 7, "A", ["x"])
         assert posted == []
 
 
@@ -260,7 +261,7 @@ def _redirect(location: str) -> httpx.Response:
 
 
 async def test_export_tab_pdf_asks_for_the_tab_and_keeps_the_token_on_google_docs() -> None:
-    """R-Q13: the tab's gid is exported; the signed download address gets no token."""
+    """R-Q13: the tab's gid is exported, whatever its title's case; the signed download gets no token."""
     rows, downloads = _exporting(
         [
             _redirect("https://doc-00-sheets.googleusercontent.com/export/signed"),
@@ -268,7 +269,7 @@ async def test_export_tab_pdf_asks_for_the_tab_and_keeps_the_token_on_google_doc
         ]
     )
 
-    assert await rows.export_tab_pdf("synthetic-sheet", "Cliente") == b"%PDF-1.4 synthetic"
+    assert await rows.export_tab_pdf("synthetic-sheet", "CLIENTE") == b"%PDF-1.4 synthetic"
 
     first, second = downloads
     assert (first.method, first.url.path) == ("GET", "/spreadsheets/d/synthetic-sheet/export")

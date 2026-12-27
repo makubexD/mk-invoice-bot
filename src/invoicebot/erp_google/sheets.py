@@ -53,8 +53,8 @@ _FIRST_INSERTABLE_ROW = 2
 def _tab_id(body: Mapping[str, object], tab: str) -> int:
     """Return the numeric id of ``tab``, found as an A1 range finds it: ignoring case.
 
-    The reads and writes of a book name its tab in A1 notation, so an insert that asked for the exact
-    title would be refused on a tab they still reach. No two tabs of a spreadsheet differ only by case.
+    Reads and writes name a tab in A1 notation, so a request that asked for the exact title would be
+    refused on a tab they still reach. No two tabs of a spreadsheet differ only by case.
     """
     wanted = tab.casefold()
     title = next((title for title in tab_titles(body) if title.casefold() == wanted), tab)
@@ -273,7 +273,7 @@ class GoogleSheetRows:
                 "GET", f"{SHEETS_URL}/{spreadsheet_id}", params={"fields": "sheets.properties"}
             )
             dimension = {
-                "sheetId": sheet_id_of(json_object(found), tab),
+                "sheetId": _tab_id(json_object(found), tab),
                 "dimension": "ROWS",
                 "startIndex": row - 1,
                 "endIndex": row,
@@ -293,7 +293,7 @@ class GoogleSheetRows:
             )
             url = httpx.URL(
                 _EXPORT_URL.format(quote(spreadsheet_id, safe="")),
-                params={"format": "pdf", "gid": str(sheet_id_of(json_object(found), tab))},
+                params={"format": "pdf", "gid": str(_tab_id(json_object(found), tab))},
             )
             return await self._export(url)
 
@@ -351,7 +351,7 @@ class GoogleSheetRows:
         found = json_object(
             await self._send("GET", f"{SHEETS_URL}/{spreadsheet_id}", params={"fields": "sheets.properties"})
         )
-        sheet_id = sheet_id_of(found, tab)
+        sheet_id = _tab_id(found, tab)
         missing = last_row - _row_count(found, sheet_id)
         if missing <= 0:
             return False

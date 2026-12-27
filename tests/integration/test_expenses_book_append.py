@@ -662,10 +662,10 @@ async def test_a_refused_insert_is_made_once_when_the_sheet_takes_it_again(
     _book(sheet, "10/11/2026", "20/11/2026")
     await _sync(db_pool, sheet)
     await _open(db_pool)
-    monkeypatch.setattr(sheet, "insert_row", _refuse)
-    with pytest.raises(StorageRefused):
-        await _append(db_pool, sheet)
-    monkeypatch.undo()
+    with monkeypatch.context() as refusing:
+        refusing.setattr(sheet, "insert_row", _refuse)
+        with pytest.raises(StorageRefused):
+            await _append(db_pool, sheet)
 
     assert (await _append(db_pool, sheet)).written == [8]
 
