@@ -517,8 +517,8 @@ again, opens a pull request and merges it when nothing is in doubt. The
 database stays the home of a link: the bot never reads the files.
 
 A link can arrive with one proof: one the bot wrote whole is approved at its
-first receipt (D256), and its issue is opened then. A link with a value kept as
-read still arrives after two.
+first receipt (D256), and its issue is opened then. Any other link still
+arrives after two.
 
 ### Install the ops repo workflow
 

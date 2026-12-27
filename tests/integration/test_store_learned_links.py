@@ -59,6 +59,8 @@ B = _template(OTHER_BASE, "total_short", **KEPT)
 #: Templates the bot writes whole: no value kept as read (D256).
 WHOLE = _template(BASE, "total_short")
 WHOLE_OTHER_BASE = _template(OTHER_BASE, "total_short")
+#: ``WHOLE`` with its total written another way.
+WHOLE_2 = _template(BASE, "total_2")
 #: The same link with a value that is new in every receipt.
 TOKEN_1 = _template(BASE, "total_short", ticket="aaa")
 TOKEN_2 = _template(BASE, "total_short", ticket="bbb")
@@ -76,6 +78,12 @@ def _total_as_read(template: str) -> str:
         for param in data["params"]
     ]
     return json.dumps({**data, "params": params})
+
+
+def _named(name: str) -> str:
+    """Return ``WHOLE`` with one more parameter the bot writes, called ``name``."""
+    data = json.loads(WHOLE)
+    return json.dumps({**data, "params": [*data["params"], {"name": name, "literal": None, "fmt": "tipo"}]})
 
 
 #: The same parameter names, with the total kept as read where ``A`` has a format.
@@ -190,6 +198,61 @@ async def test_first_proof_reads_the_path_of_the_base(
     assert facts == (json.loads(template), state, 1)
 
 
+@pytest.mark.parametrize(
+    ("template", "proof", "state"),
+    [
+        pytest.param(
+            _template("https://u123.example.pe/consulta", "total_short"),
+            Proof.APPROVED_FIRST,
+            APPROVED,
+            id="three digits in the host",
+        ),
+        pytest.param(_named("campo123"), Proof.APPROVED_FIRST, APPROVED, id="three digits in a name"),
+        pytest.param(_named("a" * 31), Proof.APPROVED_FIRST, APPROVED, id="a name of 31 characters"),
+        pytest.param(
+            _template("https://u1234.example.pe/consulta", "total_short"),
+            Proof.LEARNED,
+            WORKED,
+            id="four digits in the host",
+        ),
+        pytest.param(
+            _template("https://portal.example.pe:443/consulta", "total_short"),
+            Proof.LEARNED,
+            WORKED,
+            id="a port",
+        ),
+        pytest.param(
+            _template("https://portal.example.pe/u/ana@example.pe/c", "total_short"),
+            Proof.LEARNED,
+            WORKED,
+            id="a mail address in the path",
+        ),
+        pytest.param(
+            _template("https://portal.example.pe/u/a%40b.pe/c", "total_short"),
+            Proof.LEARNED,
+            WORKED,
+            id="an escaped mail address in the path",
+        ),
+        pytest.param(_named("dni1234"), Proof.LEARNED, WORKED, id="four digits in a name"),
+        pytest.param(_named("d%31%32%33%34"), Proof.LEARNED, WORKED, id="four escaped digits in a name"),
+        pytest.param(_named("ana@example.pe"), Proof.LEARNED, WORKED, id="a mail address in a name"),
+        pytest.param(_named("a" * 32), Proof.LEARNED, WORKED, id="a name of 32 characters"),
+    ],
+)
+async def test_first_proof_reads_the_host_and_the_names_too(
+    db_pool: Pool, template: str, proof: Proof, state: str
+) -> None:
+    """D256: a host or a parameter's name that can carry a person's document, a mail address or a
+    token, and a base with a port, which the ops repo's file refuses, is not approved at the first
+    receipt."""
+    async with db_pool.connection() as conn:
+        got = await record_proof(conn, RUC, template, FIRST, written=True)
+        facts = await _facts(conn)
+
+    assert got is proof
+    assert facts == (json.loads(template), state, 1)
+
+
 async def test_a_template_approved_at_its_first_receipt_counts_the_next_quietly(db_pool: Pool) -> None:
     """D256: the receipt that approved a link is not counted twice, and the next one adds a proof and
     tells nothing."""
@@ -277,6 +340,34 @@ async def test_a_whole_template_on_another_base_replaces_a_worked_one_as_worked(
 
     assert proof is Proof.LEARNED
     assert facts == (json.loads(WHOLE_OTHER_BASE), WORKED, 1)
+
+
+async def test_a_whole_template_in_another_format_replaces_a_worked_one_as_worked(db_pool: Pool) -> None:
+    """D256: one receipt that writes a value another way does not approve a `worked` link: its
+    template replaces the saved one as `worked`."""
+    async with db_pool.connection() as conn:
+        await record_proof(conn, RUC, WHOLE, FIRST, written=False)
+        proof = await record_proof(conn, RUC, WHOLE_2, SECOND, written=True)
+        facts = await _facts(conn)
+
+    assert proof is Proof.LEARNED
+    assert facts == (json.loads(WHOLE_2), WORKED, 1)
+
+
+async def test_the_receipt_of_a_worked_row_does_not_approve_other_parameters(db_pool: Pool) -> None:
+    """D256: one receipt is one proof: sent again with other parameters on the address, the receipt
+    that saved a `worked` link starts the new template as `worked`, and another receipt approves it."""
+    async with db_pool.connection() as conn:
+        await record_proof(conn, RUC, A, FIRST, written=True)
+        again = await record_proof(conn, RUC, WHOLE, FIRST, written=True)
+        after_again = await _facts(conn)
+        second = await record_proof(conn, RUC, WHOLE, SECOND, written=True)
+        facts = await _facts(conn)
+
+    assert again is Proof.LEARNED
+    assert after_again == (json.loads(WHOLE), WORKED, 1)
+    assert second is Proof.APPROVED
+    assert facts == (json.loads(WHOLE), APPROVED, 2)
 
 
 @pytest.mark.parametrize("approved", [False, True], ids=["worked", "approved"])

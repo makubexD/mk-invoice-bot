@@ -14,21 +14,24 @@ from urllib.parse import unquote, urlsplit
 
 from psycopg import AsyncConnection
 
-#: Its files matched one receipt and the bot did not write the link whole (D256); tried only for
-#: a receipt whose own link is on its host.
+#: Its files matched one receipt, which did not approve it (D256); tried only for a receipt whose
+#: own link is on its host.
 WORKED = "worked"
 #: Proved, at its first receipt when the bot wrote the link whole (D256), else by a second
 #: receipt; tried for every receipt of the issuer.
 APPROVED = "approved"
 #: The owner's veto: no QR link of the issuer is followed.
 REJECTED = "rejected"
-#: The receipts, each another serie-número, that approve a template the bot did not write whole.
+#: The receipts, each another serie-número, that approve a template its first receipt did not.
 PROOFS_TO_APPROVE = 2
-#: A run of this many digits in a base's path can be a person's document or a receipt's token (D256).
-_PATH_DIGITS = 4
+#: A run of this many digits in a base's host or path, or in a parameter's name, can be a person's
+#: document or a receipt's token (D256).
+_DIGITS = 4
 #: A part of a base's path, between slashes, of this many characters can be a token (D256).
 _PATH_PART_CHARS = 16
-_PATH_DIGITS_RUN = re.compile(rf"\d{{{_PATH_DIGITS},}}")
+#: A parameter's name of this many characters can be a token (D256).
+_NAME_CHARS = 32
+_DIGITS_RUN = re.compile(rf"\d{{{_DIGITS},}}")
 
 GET_SQL = """
     SELECT ruc_emisor, template::text, state, proofs, last_receipt, updated_at
@@ -118,9 +121,11 @@ async def record_proof(
     ``template`` is JSON text, ``receipt`` the caller's ``tipo-serie-numero`` and
     ``written`` whether the link that got the files is the template filled for
     that receipt. A template starts ``approved`` when the bot wrote the link
-    whole: ``written``, no value kept as read, and a base whose path holds no
-    long run of digits and no long part. Any other starts ``worked``, and a
-    second receipt with the same template approves it. A template on the saved
+    whole: ``written``, no value kept as read, and a base and parameter names
+    that can hold no token, person's document or mail address (``_first``).
+    Any other starts ``worked``, and a second receipt with the same template
+    approves it. The receipt that saved a ``worked`` row never approves
+    another template in its place. A template on the saved
     one's base, with its parameter names and another value in a parameter both
     keep as read, such as a token per receipt, changes nothing and is reported,
     whatever else differs in its query. Other parameters on the saved one's
@@ -141,7 +146,9 @@ async def record_proof(
     differs = _difference(saved, template)
     if differs is _Differs.NOTHING and receipt == last_receipt:
         return Proof.NONE
-    change = _change(state, proofs, differs, template, written)
+    # One receipt is one proof: the receipt of a ``worked`` row starts nothing as approved (D256).
+    may_approve = written and not (state == WORKED and receipt == last_receipt)
+    change = _change(state, proofs, differs, template, may_approve)
     if change is None:
         return Proof.OTHER
     proof, new_state, new_proofs = change
@@ -193,30 +200,47 @@ def _first(template: str, written: bool) -> tuple[Proof, str]:
 
     It is approved there when the bot wrote the link whole: the link that got the files is
     the template filled (``written``), no parameter is kept as read, a blank one included,
-    and the path of the base holds no run of digits or part that could be a token or a
-    person's document. Only the query is read for values, so a path is never the bot's.
+    and neither the base nor a parameter's name could hold a token, a person's document or
+    a mail address. Only the query's values are read, so the rest is never the bot's.
     """
     link = json.loads(template)
     no_value_as_read = all(param.get("literal") is None for param in link["params"])
-    if written and no_value_as_read and _is_plain_path(urlsplit(link["base"]).path):
+    plain_names = all(_is_plain_name(param["name"]) for param in link["params"])
+    if written and no_value_as_read and plain_names and _is_plain_base(link["base"]):
         return Proof.APPROVED_FIRST, APPROVED
     return Proof.LEARNED, WORKED
 
 
-def _is_plain_path(path: str) -> bool:
-    """Whether ``path`` has no run of ``_PATH_DIGITS`` digits, percent-escaped or not, and no long part."""
-    if _PATH_DIGITS_RUN.search(path) or _PATH_DIGITS_RUN.search(unquote(path)):
+def _is_plain(text: str) -> bool:
+    """Whether ``text``, percent-escaped or not, has no run of ``_DIGITS`` digits and no ``@``."""
+    decoded = unquote(text)
+    return not (_DIGITS_RUN.search(text) or _DIGITS_RUN.search(decoded) or "@" in decoded)
+
+
+def _is_plain_name(name: str) -> bool:
+    """Whether a parameter's ``name`` is plain and short."""
+    return _is_plain(name) and len(name) < _NAME_CHARS
+
+
+def _is_plain_base(base: str) -> bool:
+    """Whether ``base`` has no port, a plain host and a plain path with no long part.
+
+    The ops repo's file refuses a port, so a link with one would be approved and never filed.
+    """
+    parts = urlsplit(base)
+    if ":" in parts.netloc or not _is_plain(parts.netloc + parts.path):
         return False
-    return all(len(part) < _PATH_PART_CHARS for part in path.split("/"))
+    return all(len(part) < _PATH_PART_CHARS for part in parts.path.split("/"))
 
 
 def _change(
-    state: str, proofs: int, differs: _Differs, template: str, written: bool
+    state: str, proofs: int, differs: _Differs, template: str, may_approve: bool
 ) -> tuple[Proof, str, int] | None:
     """Return what a new receipt's proof tells and the row's new state and proofs, None when the row stays.
 
     Other parameters on the saved one's base start as a first receipt's template does, in
-    either state; a ``worked`` row replaced in any other way stays ``worked`` (D256).
+    either state, approved only when the receipt ``may_approve``; a ``worked`` row replaced
+    in any other way stays ``worked`` (D256).
     """
     if differs is _Differs.NOTHING:
         approves = state == WORKED and proofs + 1 >= PROOFS_TO_APPROVE
@@ -224,7 +248,7 @@ def _change(
     if differs is _Differs.LITERALS:
         return None
     if differs is _Differs.QUERY:
-        return (*_first(template, written), 1)
+        return (*_first(template, may_approve), 1)
     if state == WORKED:
         return Proof.LEARNED, WORKED, 1
     if differs is _Differs.FORMATS:

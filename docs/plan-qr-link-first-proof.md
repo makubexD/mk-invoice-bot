@@ -39,6 +39,11 @@ proof is not filed". It is recorded as D256.
   the query is read for values, so a path can carry a token or a person's document, and such a path must not reach
   the ops repo, where history is permanent (D255). Any other template is saved as `worked` and approved by a second
   receipt, as today: only a second receipt can tell a constant from a token of one receipt.
+- **Widened by the finish review (2026-12-27).** The third thing now reads the whole link outside the query's
+  values: the base has no port (the ops repo's file refuses one, so the link would be approved and never filed);
+  its host, its path and every parameter's name hold no run of four or more digits and no `@`, percent-escaped or
+  not; and no name has thirty-two or more characters. And one receipt is one proof: sent again with other
+  parameters, the receipt that saved a `worked` row starts the new template as `worked`.
 - **Where a template takes another's place.** On the same base with other parameters, in either state, the new one
   starts by the same rule. On another base it replaces a `worked` one as `worked` with one proof, as today, so one
   photo cannot put another host in an issuer's row and have it approved at once.
@@ -57,7 +62,8 @@ D254's review made a proof need a second receipt so that one crafted photo could
 plan one photo can: a real receipt of the issuer (SUNAT's code 1 proves the receipt, not the link) carrying another
 QR, whose link holds only receipt values and whose host answers with a PDF that names them. That host would then
 be asked about every later receipt of the issuer, with its series, number, date and total, and its files would be
-filed as the receipt's. Before, this took two such photos (D254's open point, default "automatic").
+filed as the receipt's. The buyer's document goes too when the link carries it, as the link of capture #112 does
+(added by the finish review, 2026-12-27; the owner has not read this sentence yet). Before, this took two such photos (D254's open point, default "automatic").
 
 - **What still stands.** The host must be public and `https` (the guarded client). The admins get the notice with
   the host and [Rechazar]. The link is filed in the ops repo, where it can be read. An issuer whose link is already
@@ -80,6 +86,8 @@ reads this section.
   receipt without a QR can then fail on the approved link. One with a QR corrects the formats, but that change
   arrives at the ops repo as `in_doubt` and waits for the owner there. The same holds when an approved link takes
   other parameters on its base. These are the cases that still call the owner.
+- **Digits split by a separator are not seen.** A path such as `/456-789-12/` holds no run of four digits, so a
+  document written that way does not keep its link at `worked` (finish review, 2026-12-27).
 - **"Straight to the known link" has conditions,** unchanged: SUNAT's code 1 is stored, the issuer has no store
   file and no veto, and the reading has every value the link needs.
 
@@ -129,7 +137,7 @@ Cases (D256):
 
 - A variant the bot wrote (the total with a dot) gets the files: `written` is True.
 - The receipt's link as read gets the files and equals what the bot writes: True.
-- The link as read gets the files but the bot writes it another way (a date with a bare `/`, a fragment): False.
+- The link as read gets the files but the bot writes it another way (a date with a bare `/`, a lower-case escape): False. A fragment cannot get here: `followable` refuses one.
 - The files came from a link with no template: False.
 - The learned template, filled, gets the files on the receipt's own host: True.
 

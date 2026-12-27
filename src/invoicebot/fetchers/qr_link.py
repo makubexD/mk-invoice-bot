@@ -290,8 +290,8 @@ def _usable_template(learned: LearnedLink | None, own_host: str | None) -> LinkT
     """Return the learned template when it may be tried for this receipt.
 
     An approved one serves every receipt of the issuer. One that only worked, which is one
-    with a value kept as read (D256), is tried for a receipt whose own link is on its host,
-    so one crafted photo cannot send the issuer's later receipts there.
+    its first receipt did not approve (D256), is tried for a receipt whose own link is on
+    its host, so one crafted photo cannot send the issuer's later receipts there.
     """
     if learned is None or learned.template is None:
         return None

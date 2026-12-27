@@ -20,7 +20,7 @@ delivery asks first (BR-F30).
 
 **An unknown QR link (D254).** After SUNAT code 1, `qr_link` opens the link in the sandboxed browser, as read and then
 with one value written another way (6 tries), downloads the files the page lists and keeps the ones that match. What
-worked is saved per issuer and approved by itself at its first receipt when the bot writes every value, else after
+worked is saved per issuer and approved by itself at its first receipt when the bot writes the link whole, else after
 two (D256), and from then on serves that issuer's receipts with or without a QR. The admins are told every time and
 the owner can reject it (BR-S12). An approved link and a veto are also kept as a file in the ops repo,
 `learned_links/<ruc>.json` (D255, R-5.11): the bot only opens an issue, at that approval or veto, the ops repo's
@@ -300,7 +300,8 @@ The ERP's own Google access (company mail and Drive) is in `src/invoicebot/erp_g
 One more place is written outside the sinks: the ops repo's `learned_links/<ruc>.json`, one file per issuer with an
 approved learned link or a veto (D255, R-5.11). The bot does not write it. It queues an issue (outbox, channel
 `github`, op `learned_link`) when the link is approved, which can be at its first receipt (D256), or vetoed, and the
-ops repo's workflow validates the issue again and writes the file by pull request. Nothing in the bot reads the files except `invoicebot learned-links-load`, run by hand after a restore.
+ops repo's workflow validates the issue again and writes the file by pull request. Nothing in the bot reads the
+files except `invoicebot learned-links-load`, run by hand after a restore.
 
 Channels (`src/invoicebot/channels/`): `telegram`, `whatsapp`, `console` (rehearsal), `fake` (tests). The pipeline sees
 only canonical messages (`channels/base.py`); wiring is in `src/invoicebot/wiring/`.
