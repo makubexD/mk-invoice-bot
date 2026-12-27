@@ -87,6 +87,20 @@ async def test_an_eleventh_expense_is_counted_not_listed(db_pool: Pool, tmp_path
     assert lines[-1] == "y 1 más"
 
 
+async def test_an_expense_that_lacks_only_its_proof_is_reminded_of_it(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G69, R-G21: an expense that needs no invoice and still expects its payment proof is named with it."""
+    expense = await _expense(db_pool)
+    async with db_pool.connection() as conn:
+        await changes.mark_no_invoice(conn, expense.id, actor=OWNER, now=expense.created_at)
+        await changes.expect_document(
+            conn, expense.id, "payment_proof", None, actor=OWNER, now=expense.created_at
+        )
+
+    [sent] = await _daily(db_pool, tmp_path, "telegram")
+
+    assert _lines(sent) == [f"{expense.number} · Grifo Sur · falta constancia de pago"]
+
+
 async def test_a_cancelled_expense_is_absent(db_pool: Pool, tmp_path: Path) -> None:
     """R-G21: a cancelled expense lacks nothing."""
     cancelled = await _expense(db_pool)

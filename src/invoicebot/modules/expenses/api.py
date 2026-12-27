@@ -544,9 +544,9 @@ async def open_expenses(
     *,
     person: str,
     offset: int = 0,
-    limit: int = 9,
+    limit: int | None = 9,
 ) -> list[PendingRow]:
-    """Return a page of the open expenses the person sees that still lack something."""
+    """Return a page of the open expenses the person sees that still lack something; all with no limit."""
     if not rights.allowed(areas, "view", person=person, created_by=person):
         return []
     scope = await queries.scope(conn, person, areas)

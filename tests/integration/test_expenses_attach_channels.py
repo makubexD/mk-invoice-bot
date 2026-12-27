@@ -804,6 +804,21 @@ async def test_the_proof_button_of_another_persons_expense_opens_no_step(
     assert await _missing(db_pool, expense) == ("factura", "constancia de pago")
 
 
+async def test_the_proof_button_of_a_cancelled_expense_opens_no_step(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G69, R-G12: a cancelled expense takes no file; the tap shows its card and asks for nothing."""
+    expense = await _expecting_proof(db_pool)
+    async with db_pool.connection() as conn:
+        await changes.cancel(conn, expense.id, actor=OWNER, now=OPENED)
+    chat = _chat(db_pool, tmp_path, "telegram")
+
+    replies = await chat.press(f"gas_capproof_{expense.id}")
+
+    assert "GA-011" not in [r.rule_id for r in replies]
+    assert expense.number in replies[0].text
+    assert await _open_step(db_pool, chat) != screens_attach.ATTACH_STEP
+    assert [proof.file_id for proof in await _proofs(db_pool, expense)] == [None]
+
+
 async def test_a_proof_button_that_names_no_expense_opens_no_step(db_pool: Pool, tmp_path: Path) -> None:
     """R-G69: a button id with no expense behind it is answered GA-017."""
     expense = await _expecting_proof(db_pool)

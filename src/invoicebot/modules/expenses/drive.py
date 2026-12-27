@@ -12,6 +12,7 @@ from collections.abc import Collection
 from pathlib import Path
 
 from invoicebot.kernel.capture_lookup import CAPTURED_DIRECTORY
+from invoicebot.kernel.log import error_where
 from invoicebot.kernel.storage import PURCHASES_FOLDER, Folders, StorageUnavailable
 from invoicebot.modules.expenses import changes, expenses, names
 from invoicebot.modules.expenses.records import Expense, ExpensesEnv, StagedFile, Tx
@@ -102,13 +103,16 @@ async def _ensure_proofs_folder(folders: Folders, folder_id: str, expense: Expen
     """Make the expense folder's ``Comprobantes`` subfolder when it is missing (R-G10, E-D863).
 
     Best effort: the folder itself exists by now and must be recorded with its suffix flag, so a failure
-    here is not raised. The first proof saved makes the subfolder anyway (``save_file``).
+    here is not raised. The first proof saved tries the subfolder again (``save_file``).
     """
     try:
         await folders.ensure_folder(folder_id, SUBFOLDERS["payment_proof"])
-    except StorageUnavailable:
+    except StorageUnavailable as err:
         logger.warning(
-            "expense %s: its proofs subfolder was not made; the first proof makes it", expense.number
+            "expense %s: its proofs subfolder was not made (%s at %s); the first proof tries again",
+            expense.number,
+            type(err).__name__,
+            error_where(err),
         )
 
 

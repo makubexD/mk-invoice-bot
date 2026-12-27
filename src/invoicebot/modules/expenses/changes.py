@@ -103,7 +103,7 @@ async def expect_document(
 async def drop_expected(conn: Conn, expense_id: int, document_id: int, *, actor: str, now: datetime) -> bool:
     """Stop expecting a document that has no file; False when nothing matched (R-G13)."""
     expense = await _open(conn, expense_id)
-    # The row goes: one left behind would count when the next file of its kind is numbered.
+    # The row goes: a row with no file is what expecting means, so one left behind would still be waited for.
     cur = await conn.execute(
         "DELETE FROM expenses_documents WHERE id = %s AND expense_id = %s AND kind <> 'invoice' "
         "AND expected AND file_id IS NULL RETURNING kind, label",

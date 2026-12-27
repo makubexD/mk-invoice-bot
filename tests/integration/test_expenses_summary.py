@@ -24,7 +24,7 @@ from invoicebot.channels.base import Channel, OutboundMessage
 from invoicebot.kernel.held import HeldNotice
 from invoicebot.kernel.registry import SummaryLine, SummaryScope
 from invoicebot.kernel.summary import BACK_PRESS, PENDING_PRESS
-from invoicebot.modules.expenses import daily
+from invoicebot.modules.expenses import changes, daily
 from invoicebot.modules.expenses.texts_es import EXPENSES
 from invoicebot.queue.outbox import OutboxSender, add
 from invoicebot.store.invoices import touch_window
@@ -107,6 +107,20 @@ async def test_the_summary_line_counts_in_singular_and_plural(
     [line] = await _lines(db_pool, tmp_path, OWNER, everyone=True)
 
     assert EXPENSES.entries[line.text_id].format(**line.values) == said
+
+
+async def test_an_expense_that_lacks_only_its_proof_is_counted(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G69, R-Q5: an expense that needs no invoice and still expects its proof counts in the line."""
+    expense = await _expense(db_pool)
+    async with db_pool.connection() as conn:
+        await changes.mark_no_invoice(conn, expense.id, actor=OWNER, now=expense.created_at)
+        await changes.expect_document(
+            conn, expense.id, "payment_proof", None, actor=OWNER, now=expense.created_at
+        )
+
+    [line] = await _lines(db_pool, tmp_path, OWNER, everyone=True)
+
+    assert EXPENSES.entries[line.text_id].format(**line.values) == "1 gasto sin documento."
 
 
 async def test_someone_not_an_admin_gets_only_what_they_created(db_pool: Pool, tmp_path: Path) -> None:

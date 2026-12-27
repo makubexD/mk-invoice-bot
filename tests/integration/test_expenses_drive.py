@@ -215,9 +215,12 @@ async def test_a_proofs_subfolder_that_fails_does_not_stop_the_folder(
         saved = await drive.sync_files(db_pool.connection, env, expense.id)
 
     assert saved == ["Pago_01.jpg"]
-    assert [r.getMessage() for r in caplog.records] == [
-        "expense G-2026-11-14: its proofs subfolder was not made; the first proof makes it"
-    ]
+    [warned] = [r.getMessage() for r in caplog.records]
+    assert warned.startswith(
+        "expense G-2026-11-14: its proofs subfolder was not made "
+        "(StorageUnavailable at test_expenses_drive.py:"
+    )
+    assert warned.endswith("; the first proof tries again")
     async with db_pool.connection() as conn:
         stored = await expenses.get(conn, expense.id)
         await changes.mark_no_invoice(conn, expense.id, actor="ana", now=NOW)
