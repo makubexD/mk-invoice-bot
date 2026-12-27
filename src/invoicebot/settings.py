@@ -21,6 +21,8 @@ class Settings(BaseSettings):
 
     database_url: str | None = None
     config_path: Path = RUNTIME_CONFIG_DIR / "config.yaml"
+    #: Folder holding ``stores/`` and ``portals/`` (the ops repo clone); unset: beside the config.
+    directory_path: Path | None = None
     #: Rules ship with the code, not with the operator's config folder.
     parsing_rules_path: Path = Path("/app/config/parsing_rules.yaml")
     secrets_path: Path | None = None
@@ -30,6 +32,11 @@ class Settings(BaseSettings):
     helper_sandbox: bool = False
     #: tmpfs cap of a browser helper's temp folder, D147.
     helper_tmp_mb: int = Field(default=256, ge=1)
+
+    @property
+    def directory_dir(self) -> Path:
+        """Folder holding ``stores/`` and ``portals/``: ``directory_path``, else beside the config."""
+        return self.directory_path or self.config_path.parent
 
     def runtime_files_present(self) -> bool:
         """True when both the config and the secrets file exist on disk."""
