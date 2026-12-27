@@ -267,8 +267,8 @@ async def adopt_hand_rows(
         for row in rows:
             currency = "PEN" if row.out_pen is not None else "USD"
             amount = row.out_pen if row.out_pen is not None else row.out_usd
-            assert amount is not None  # noqa: S101  # adoptable rows have one amount
-            assert row.row_date is not None  # noqa: S101  # adoptable rows have a date
+            if amount is None or row.row_date is None:  # the caller took adoptable rows only
+                raise RowChanged
             payment = NewPayment(amount, currency, row.row_date, new.account, None)
             await record_payment(conn, expense, payment, actor=actor, now=now, book_row=False)
             await conn.execute(
