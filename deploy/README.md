@@ -522,8 +522,8 @@ arrives after two.
 
 ### Install the ops repo workflow
 
-`deploy/ops-repo/` is the source of what runs in the ops repo: one workflow and
-two scripts. Install it before the bot is deployed, because an issue opened
+`deploy/ops-repo/` is the source of what runs in the ops repo: two workflows,
+two scripts and the README. Install it before the bot is deployed, because an issue opened
 before the workflow exists never runs.
 
 1. Copy `deploy/ops-repo/` to the ops repo's root by pull request, and merge
@@ -534,8 +534,11 @@ before the workflow exists never runs.
    git archive HEAD:deploy/ops-repo | tar -x -C <clone of the ops repo>
    ```
 
-   It writes `.github/workflows/learned-link.yml`,
-   `scripts/learned_link_pr.py` and `scripts/learned_link_run.py`.
+   The ops repo must already hold `stores/` and `portals/`, added by an earlier
+   pull request of their own (R-11.6). It writes `.github/workflows/learned-link.yml`,
+   `.github/workflows/stores-check.yml`, `scripts/learned_link_pr.py`,
+   `scripts/learned_link_run.py` and `README.md`. It replaces the ops repo's
+   README with this one.
 
 2. Create the three labels. `invalid` is one of GitHub's default labels, and
    `--force` lets the command pass when a label is already there:
