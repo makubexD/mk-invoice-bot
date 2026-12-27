@@ -69,17 +69,100 @@ async def test_replace_tab_with_fewer_rows_blanks_the_rest() -> None:
     assert sheet.changes == [("PUT", {"values": [["new", ""], ["", ""], ["", ""]]})]
 
 
-async def test_hide_row_sends_one_hidden_row_request() -> None:
-    """R-G16: the row is hidden by its zero-based index; nothing else changes."""
-    sheet = _Sheet('{"sheets": [{"properties": {"title": "2026", "sheetId": 4}}]}')
+@pytest.mark.parametrize("title", ["Copia", "COPIA"])
+async def test_hide_row_sends_one_hidden_row_request(title: str) -> None:
+    """R-G16: the row is hidden by its zero-based index, in the tab of that name whatever its case."""
+    sheet = _Sheet(json.dumps({"sheets": [{"properties": {"title": title, "sheetId": 4}}]}))
 
-    await sheet.rows.hide_row("s", "2026", 9)
+    await sheet.rows.hide_row("s", "Copia", 9)
 
     ((method, body),) = sheet.changes
     update = body["requests"][0]["updateDimensionProperties"]
     assert (method, len(body["requests"])) == ("POST", 1)
     assert update["range"] == {"sheetId": 4, "dimension": "ROWS", "startIndex": 8, "endIndex": 9}
     assert update["properties"] == {"hiddenByUser": True}
+
+
+_ONE_TAB = '{"sheets": [{"properties": {"title": "2026", "sheetId": 4}}]}'
+_INSERTED: list[Any] = ["BCP-S", "29/10/2026", "=1+1", None, Decimal("115.80")]
+
+
+async def test_insert_row_sends_the_insert_and_its_cells_in_one_request() -> None:
+    """R-G15: one batchUpdate inserts the row and writes it, so both happen or neither."""
+    sheet = _Sheet(_ONE_TAB)
+
+    await sheet.rows.insert_row("s", "2026", 9, _INSERTED)
+
+    ((method, body),) = sheet.changes
+    insert, update = body["requests"]
+    assert method == "POST"
+    assert insert == {
+        "insertDimension": {
+            "range": {"sheetId": 4, "dimension": "ROWS", "startIndex": 8, "endIndex": 9},
+            "inheritFromBefore": True,
+        }
+    }
+    cells = update["updateCells"]
+    assert cells["start"] == {"sheetId": 4, "rowIndex": 8, "columnIndex": 0}
+    assert cells["fields"] == "userEnteredValue"
+    assert cells["rows"] == [
+        {
+            "values": [
+                {"userEnteredValue": {"stringValue": "BCP-S"}},
+                {"userEnteredValue": {"stringValue": "29/10/2026"}},
+                {"userEnteredValue": {"stringValue": "=1+1"}},
+                {},
+                {"userEnteredValue": {"numberValue": 115.8}},
+            ]
+        }
+    ]
+
+
+async def test_insert_row_is_sent_once_when_the_service_is_unavailable() -> None:
+    """R-G15: a failed insert is never retried here; the caller reads the row before it calls again."""
+    posts = 0
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal posts
+        if request.method == "GET":
+            return httpx.Response(200, text=_ONE_TAB)
+        posts += 1
+        return httpx.Response(503, json={})
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    sheet = GoogleSheetRows(http, _Tokens(), account="synthetic-google")
+
+    with pytest.raises(StorageUnavailable):
+        await sheet.insert_row("s", "2026", 9, _INSERTED)
+    assert posts == 1
+
+
+async def test_insert_row_in_a_tab_the_spreadsheet_lacks_sends_nothing() -> None:
+    """R-G15: with no tab of that name nothing is inserted."""
+    sheet = _Sheet(_ONE_TAB)
+
+    with pytest.raises(StorageRefused):
+        await sheet.rows.insert_row("s", "2025", 9, _INSERTED)
+    assert sheet.changes == []
+
+
+async def test_insert_row_finds_a_tab_whose_title_differs_only_in_case() -> None:
+    """R-G15: the tab is found ignoring case, as the reads and writes of the same book find it."""
+    sheet = _Sheet('{"sheets": [{"properties": {"title": "MOVIMIENTOS", "sheetId": 4}}]}')
+
+    await sheet.rows.insert_row("s", "Movimientos", 9, _INSERTED)
+
+    ((_, body),) = sheet.changes
+    assert body["requests"][0]["insertDimension"]["range"]["sheetId"] == 4
+
+
+async def test_insert_row_refuses_the_first_row_before_any_request() -> None:
+    """R-G15: the new row takes the format of the row above it, and row 1 has none."""
+    sheet = _Sheet(_ONE_TAB)
+
+    with pytest.raises(ValueError, match="under another row"):
+        await sheet.rows.insert_row("s", "2026", 1, _INSERTED)
+    assert (sheet.reads, sheet.changes) == ([], [])
 
 
 async def test_an_unavailable_service_raises_the_ports_error() -> None:
@@ -90,16 +173,16 @@ async def test_an_unavailable_service_raises_the_ports_error() -> None:
         await sheet.rows.read("s", "2026", 7, None, "A", "C")
 
 
-@pytest.mark.parametrize(("rows", "added"), [(6, 1), (7, 0)])
-async def test_a_write_past_the_grid_adds_the_missing_rows(rows: int, added: int) -> None:
-    """R-G15: a full tab grows; a refusal for any other reason is still a refusal."""
+@pytest.mark.parametrize(("title", "rows", "added"), [("Libro", 6, 1), ("LIBRO", 6, 1), ("Libro", 7, 0)])
+async def test_a_write_past_the_grid_adds_the_missing_rows(title: str, rows: int, added: int) -> None:
+    """R-G15: a full tab grows, whatever the case of its title; any other refusal is still a refusal."""
     posted: list[dict[str, Any]] = []
     puts = 0
 
     def respond(request: httpx.Request) -> httpx.Response:
         nonlocal puts
         if request.method == "GET":
-            grid = {"sheetId": 3, "title": "2026", "gridProperties": {"rowCount": rows}}
+            grid = {"sheetId": 3, "title": title, "gridProperties": {"rowCount": rows}}
             return httpx.Response(200, json={"sheets": [{"properties": grid}]})
         if request.method == "POST":
             posted.append(json.loads(request.content))
@@ -111,13 +194,13 @@ async def test_a_write_past_the_grid_adds_the_missing_rows(rows: int, added: int
     sheet = GoogleSheetRows(http, _Tokens(), account="synthetic-google")
 
     if added:
-        await sheet.write("s", "2026", 7, "A", ["x"])
+        await sheet.write("s", "Libro", 7, "A", ["x"])
         grown = {"sheetId": 3, "dimension": "ROWS", "length": added}
         assert posted == [{"requests": [{"appendDimension": grown}]}]
         assert puts == 2
     else:
         with pytest.raises(StorageUnavailable):
-            await sheet.write("s", "2026", 7, "A", ["x"])
+            await sheet.write("s", "Libro", 7, "A", ["x"])
         assert posted == []
 
 
@@ -178,7 +261,7 @@ def _redirect(location: str) -> httpx.Response:
 
 
 async def test_export_tab_pdf_asks_for_the_tab_and_keeps_the_token_on_google_docs() -> None:
-    """R-Q13: the tab's gid is exported; the signed download address gets no token."""
+    """R-Q13: the tab's gid is exported, whatever its title's case; the signed download gets no token."""
     rows, downloads = _exporting(
         [
             _redirect("https://doc-00-sheets.googleusercontent.com/export/signed"),
@@ -186,7 +269,7 @@ async def test_export_tab_pdf_asks_for_the_tab_and_keeps_the_token_on_google_doc
         ]
     )
 
-    assert await rows.export_tab_pdf("synthetic-sheet", "Cliente") == b"%PDF-1.4 synthetic"
+    assert await rows.export_tab_pdf("synthetic-sheet", "CLIENTE") == b"%PDF-1.4 synthetic"
 
     first, second = downloads
     assert (first.method, first.url.path) == ("GET", "/spreadsheets/d/synthetic-sheet/export")

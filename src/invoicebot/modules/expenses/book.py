@@ -1,4 +1,8 @@
-"""The bot's rows in the owner's book: appended once, only to columns A to G (R-G15)."""
+"""The bot's rows in the owner's book: written once, where their date belongs, only to columns A to G.
+
+A row is inserted above the first dated row that follows the last one dated on or before it, or written
+after the last row when it is the latest (R-G15, E-D862).
+"""
 
 from __future__ import annotations
 
@@ -44,6 +48,7 @@ _FIRST_COL = "A"
 _LAST_BOT_COL = "G"
 #: The columns scanned for the last used row: the bot's A to G and the owner's notes up to K.
 LAST_SCANNED_COL = "K"
+_DATE_INDEX = 1
 _CONCEPT_INDEX = 2
 _BOT_COLUMNS = 7
 _ACTOR = "bot"
@@ -64,6 +69,7 @@ ITF_CORRECTED: Final = "itf_corrected"
 _NO_EXPENSE = (_INCOME, _ITF, _FEE, _MOVEMENT, _TRANSFER)
 #: Audit markers of one append, in order: chosen before the write, written right after it, confirmed by the
 #: read-back (``book_row_written``). They tell a write that never landed from one the sheet then changed.
+#: The first says ``inserted`` when the row is inserted, the second when the rows under it were renumbered.
 _STARTED = "book_row_append_started"
 LANDED = "book_row_append_landed"
 _CONFIRMED = "book_row_written"
@@ -76,7 +82,8 @@ class AppendResult:
     """The sheet rows written by one run, whether it stopped early, and the book rows held for the admin.
 
     A held row was written, then changed on the sheet: it is never appended again (R-G15) and a person
-    resolves it.
+    resolves it. A number in ``written`` is the row's place when it was written: a later insert of the same
+    run, above it, moves it one down.
     """
 
     written: list[int]
@@ -138,7 +145,9 @@ async def _pending(tx: Tx) -> list[int]:
             "WHERE origin = 'bot' AND state = 'pending' "
             "AND (expense_id IS NOT NULL OR kind IN ('income', 'itf', 'fee', 'movement', 'transfer')) "
             "AND NOT (kind = 'itf' AND sheet_row IS NULL AND coalesce(out_pen, out_usd) = 0) "
-            "ORDER BY id"
+            # E-D862: a row an earlier attempt placed is settled before a new one is placed, so the numbers
+            # an unanswered insert left stale are put right before any row is read off the sheet.
+            "ORDER BY (sheet_row IS NULL), id"
         )
         return [int(found[0]) for found in await cur.fetchall()]
 
@@ -169,13 +178,45 @@ async def _read_row(sheets: SheetValues, book: BookSettings, sheet_row: int) -> 
     return rows[0] if rows else []
 
 
-async def next_free_row(sheets: SheetValues, book: BookSettings) -> int:
-    """Return one past the last row with anything in columns A to K, never before the first data row."""
-    rows = await sheets.read(
+async def _data_rows(sheets: SheetValues, book: BookSettings) -> list[list[Cell]]:
+    return await sheets.read(
         book.spreadsheet_id, book.tab, book.first_row, None, _FIRST_COL, LAST_SCANNED_COL
     )
+
+
+def _free_row(rows: list[list[Cell]], book: BookSettings) -> int:
     used = [index for index, cells in enumerate(rows) if any(cell not in (None, "") for cell in cells)]
     return book.first_row + (used[-1] + 1 if used else 0)
+
+
+async def next_free_row(sheets: SheetValues, book: BookSettings) -> int:
+    """Return one past the last row with anything in columns A to K, never before the first data row."""
+    return _free_row(await _data_rows(sheets, book), book)
+
+
+def _date_of(cells: list[Cell]) -> date | None:
+    """Return the date a sheet row carries in column B; a cell that is not a text date is no date."""
+    cell = cells[_DATE_INDEX] if len(cells) > _DATE_INDEX else None
+    return names.parse_date_text(cell) if isinstance(cell, str) else None
+
+
+async def _place(sheets: SheetValues, book: BookSettings, row: BookRow) -> tuple[int, bool]:
+    """Return the sheet row ``row`` goes to and whether a row is inserted there (R-G15, E-D862).
+
+    It goes right above the first dated row under the last row dated on or before its own, so the rows
+    with no date in between stay with the row above them. With no such pair (no date of its own, dated
+    before every row, or the latest of the book) it goes to the free row and nothing is inserted.
+    """
+    rows = await _data_rows(sheets, book)
+    free = _free_row(rows, book), False
+    if row.row_date is None:
+        return free
+    dates = [_date_of(cells) for cells in rows]
+    upto = [index for index, day in enumerate(dates) if day is not None and day <= row.row_date]
+    if not upto:
+        return free
+    later = next((index for index in range(upto[-1] + 1, len(dates)) if dates[index] is not None), None)
+    return free if later is None else (book.first_row + later, True)
 
 
 async def _mark_present(tx: Tx, row: BookRow, now: datetime, *, concept: str, sheet_row: int | None) -> None:
@@ -229,13 +270,28 @@ async def _landed_unconfirmed(tx: Tx, row: BookRow) -> bool:
     return bool(landed) and not confirmed
 
 
+async def _insert_unmarked(tx: Tx, row: BookRow) -> bool:
+    """Tell whether ``row``'s last attempt was an insert that left no landed marker: its answer was lost."""
+    async with tx() as conn:
+        cur = await conn.execute(
+            "SELECT (array_agg(detail->>'inserted' ORDER BY id DESC) FILTER (WHERE action = %s))[1], "
+            "bool_or(action = %s) FROM k_audit "
+            "WHERE module = 'expenses' AND action IN (%s, %s) AND detail->>'book_row' = %s",
+            (_STARTED, LANDED, _STARTED, LANDED, str(row.id)),
+        )
+        inserted, landed = (await cur.fetchone()) or (None, None)
+    return inserted == "true" and not landed
+
+
 async def settle_earlier_attempt(
     tx: Tx, sheets: SheetValues, book: BookSettings, row: BookRow, now: datetime
 ) -> tuple[BookRow | None, bool]:
     """Check the row an earlier attempt chose; return the row to append (None when done) and if it is held.
 
     A mismatch after a write that landed is held, never appended again; one where no write landed (the
-    attempt stopped before it, or the owner typed there since) is cleared for a retry.
+    attempt stopped before it, or the owner typed there since) is cleared for a retry. A row found at its
+    place after an insert whose answer was lost gets its landed marker now, which renumbers the rows under
+    it (E-D862).
     """
     if row.sheet_row is None:
         return row, False
@@ -243,6 +299,8 @@ async def settle_earlier_attempt(
     async with tx() as conn:
         target = await target_concept(conn, row)
     if same_values(cells, row, {row.concept, target}):
+        if await _insert_unmarked(tx, row):
+            await _mark_landed(tx, row, book, now, inserted=True)
         await _mark_present(tx, row, now, concept=str(cells[_CONCEPT_INDEX]), sheet_row=row.sheet_row)
         return None, False
     if await _landed_unconfirmed(tx, row):
@@ -255,9 +313,16 @@ async def settle_earlier_attempt(
 
 
 async def _choose_row(
-    tx: Tx, row_id: int, sheet_row: int, book: BookSettings, now: datetime
+    tx: Tx, row_id: int, place: tuple[int, bool], book: BookSettings, now: datetime
 ) -> BookRow | None:
-    """Store the chosen sheet row and return the row as stored now, whose concept is then frozen."""
+    """Store the chosen place and return the row as stored now, whose concept is then frozen.
+
+    ``place`` is the sheet row and whether a row is inserted there, which the started marker records.
+    """
+    sheet_row, inserted = place
+    detail: dict[str, Any] = {"book_row": row_id, "sheet_row": sheet_row}
+    if inserted:
+        detail["inserted"] = True
     async with tx() as conn, conn.cursor(row_factory=class_row(BookRow)) as cur:
         await cur.execute(
             "UPDATE expenses_book_rows SET sheet_row = %s, spreadsheet_id = %s, tab = %s "
@@ -266,34 +331,54 @@ async def _choose_row(
         )
         chosen = await cur.fetchone()
         if chosen is not None:
-            await _audit(conn, chosen, now, _STARTED, {"book_row": row_id, "sheet_row": sheet_row})
+            await _audit(conn, chosen, now, _STARTED, detail)
         return chosen
 
 
 # shortcut: the landed marker is written after ``sheets.write`` returns, so a write applied on Google's side
 # whose reply was lost (``StorageUnavailable``) leaves no marker; if the owner then edits that row, it is
 # appended again. The two cases cannot be told apart; part 3's adapters bound each call to keep this rare.
-async def _mark_landed(tx: Tx, row: BookRow, sheet_row: int, now: datetime) -> None:
+# After an insert whose answer was lost and whose row was then moved or edited, the rows under it keep their
+# old numbers until the owner sync follows them.
+async def _mark_landed(tx: Tx, row: BookRow, book: BookSettings, now: datetime, *, inserted: bool) -> None:
+    """Record that ``row``'s write landed; after an insert, renumber the rows it pushed down (E-D862).
+
+    The marker and the renumbering share a transaction, so the rows under an insert move once.
+    """
+    detail: dict[str, Any] = {"book_row": row.id, "sheet_row": row.sheet_row}
+    where = book_of(row, book)
     async with tx() as conn:
-        await _audit(conn, row, now, LANDED, {"book_row": row.id, "sheet_row": sheet_row})
+        if inserted:
+            detail["inserted"] = True
+            await conn.execute(
+                "UPDATE expenses_book_rows SET sheet_row = sheet_row + 1 "
+                "WHERE id <> %s AND state <> 'gone' AND sheet_row >= %s "
+                "AND spreadsheet_id = %s AND lower(tab) = lower(%s)",
+                (row.id, row.sheet_row, where.spreadsheet_id, where.tab),
+            )
+        await _audit(conn, row, now, LANDED, detail)
 
 
 async def _append_one(
     tx: Tx, sheets: SheetValues, book: BookSettings, row: BookRow, now: datetime
 ) -> tuple[int | None, bool, bool]:
-    """Append one row; return the sheet row written (if any), whether the run must stop, and if it is held."""
+    """Write one row; return the sheet row written (if any), whether the run must stop, and if it is held."""
     book = _kept_book(row, book)  # E-D092: also once an earlier attempt's sheet row is cleared
     settled, held = await settle_earlier_attempt(tx, sheets, book, row, now)
     if held:
         return None, False, True
     if settled is None:
         return None, False, False
-    chosen_row = await _choose_row(tx, row.id, await next_free_row(sheets, book), book, now)
+    place = await _place(sheets, book, settled)
+    chosen_row = await _choose_row(tx, row.id, place, book, now)
     if chosen_row is None or chosen_row.sheet_row is None:
         return None, False, False
-    target = chosen_row.sheet_row
-    await sheets.write(book.spreadsheet_id, book.tab, target, _FIRST_COL, row_values(chosen_row))
-    await _mark_landed(tx, chosen_row, target, now)
+    target, inserted = place
+    if inserted:
+        await sheets.insert_row(book.spreadsheet_id, book.tab, target, row_values(chosen_row))
+    else:
+        await sheets.write(book.spreadsheet_id, book.tab, target, _FIRST_COL, row_values(chosen_row))
+    await _mark_landed(tx, chosen_row, book, now, inserted=inserted)
     cells = await _read_row(sheets, book, target)
     if not same_values(cells, chosen_row, {chosen_row.concept}):
         logger.warning("book row %s: sheet row %s changed after the write", row.id, target)
@@ -303,8 +388,9 @@ async def _append_one(
 
 
 async def append_pending(tx: Tx, sheets: SheetValues, book: BookSettings, now: datetime) -> AppendResult:
-    """Append every pending bot row once, in id order (R-G15).
+    """Write every pending bot row once, where its date belongs (R-G15, E-D862).
 
+    The rows an earlier attempt placed come first, then the others, each group in id order.
     A row stores its chosen sheet row, with an audit marker, before the write, and a second marker right after
     it, so the next run can tell a write that never landed (retried) from one the sheet then changed (held,
     never appended again, listed in ``held``). A write that is not read back as written stops the run.

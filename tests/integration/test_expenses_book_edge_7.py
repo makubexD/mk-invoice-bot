@@ -39,7 +39,7 @@ async def test_a_pick_above_the_first_book_row_is_refused(db_pool: Pool) -> None
     """R-G16: a row above ``first_row`` that looks like the bot's row is never rewritten."""
     sheet = FakeSheet()
     for row in range(7, BOT_ROW):
-        sheet.seed("book-sheet-id", "2026", row, ["owner", f"{row}/11/2026", f"c {row}", None, Decimal(row)])
+        sheet.seed("book-sheet-id", "2026", row, ["owner", f"{row}/10/2026", f"c {row}", None, Decimal(row)])
     async with db_pool.connection() as conn:
         party_id = await add_party(conn, "Grifo Sur")
         new = NewExpense(

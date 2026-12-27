@@ -105,6 +105,9 @@ async def _pick(task: TaskContext, env: ExpensesEnv, book_row_id: int, sheet_row
         logger.warning("book row %s: the sheet is unavailable; not rewritten", row.id)
         return
     if not done:
+        # shortcut: the button keeps the row number it was sent with. A bot row inserted above since then
+        # (R-G15) moves the row one down, so a press reports a row that is still in the book as gone, or,
+        # of two equal rows, rewrites the twin. Nothing wrong is written: ``rewrite_at`` compares the values.
         async with task.transaction() as conn:
             await _tell_gone(task, conn, row)
         return

@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -98,6 +99,31 @@ async def test_create_expense_numbers_after_the_folders_and_stages_the_proof(
     assert expense.number == "G-2026-11-03"
     assert drive.stage_path(env.data_dir, proof.id, "jpg").read_bytes() == b"proof"
     assert [c for c in folders.calls[writes:] if c[0] in ("ensure_folder", "put_file")] == []
+
+
+def _labelled(env: ExpensesEnv, labels: dict[int, str]) -> ExpensesEnv:
+    return replace(env, settings=SETTINGS.model_copy(update={"folder_labels": labels}))
+
+
+async def test_create_expense_names_the_folder_with_its_categorys_label(conn: Conn, env: ExpensesEnv) -> None:
+    """R-G9: a category with a folder label puts it before the short name, in the folder and the concept."""
+    fuel = await category_id(conn, "Combustible")
+
+    expense = await _create(conn, _labelled(env, {fuel: "Grifos"}), with_payment=True)
+
+    assert expense.folder_name == "03_Grifos_Grifo Sur"
+    assert expense.number == "G-2026-11-03"
+    (row,) = await expenses.book_rows(conn, expense.id)
+    assert row.concept == "(03_Grifos_Grifo Sur) -- FACTURA PENDIENTE"
+
+
+async def test_create_expense_ignores_another_categorys_label(conn: Conn, env: ExpensesEnv) -> None:
+    """R-G9: a label belongs to its category; an expense of another one gets number and short name."""
+    fuel = await category_id(conn, "Combustible")
+
+    expense = await _create(conn, _labelled(env, {fuel + 1: "Comida"}))
+
+    assert expense.folder_name == "03_Grifo Sur"
 
 
 async def test_create_expense_without_the_area_is_denied(conn: Conn, env: ExpensesEnv) -> None:

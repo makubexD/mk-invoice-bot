@@ -57,7 +57,7 @@ async def _next_nn(conn: Conn, new: NewExpense) -> int:
 
 
 async def _insert_expense(conn: Conn, new: NewExpense, nn: int, actor: str, now: datetime) -> Expense:
-    folder = names.folder_name(nn, new.short_name)
+    folder = names.folder_name(nn, new.short_name, new.folder_label)
     async with conn.cursor(row_factory=class_row(Expense)) as cur:
         await cur.execute(
             "INSERT INTO expenses_expenses (number, year, month, nn, party_id, category_id, folder_name, "

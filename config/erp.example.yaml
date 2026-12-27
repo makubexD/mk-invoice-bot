@@ -169,6 +169,9 @@ modules: {}
   #   itf_start: ""
   #   # R-G58: a payment on a receipt's date may exceed its total by this percent and be total plus tip (0-100).
   #   tip_limit_percent: 15
+  #   # R-G9: the word a category's expense folders carry before the short name (13_Comida_<name>), by category
+  #   # id; a category with none adds nothing. At most 20 characters, no parenthesis, slash or line break.
+  #   folder_labels: {3: "Comida"}
   # purchases:
   #   # Purchases also needs operations_folder_id, mail and modules.expenses.account (its Drive).
   #   # /admin changes these two (defaults shown); without default_account, the first active PEN account.

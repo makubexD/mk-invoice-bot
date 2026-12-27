@@ -362,9 +362,12 @@ One record per expense (`G-YYYY-MM-NN`) with its Facturas folder, its rows in th
 and the monthly check, under the Menú command `/gastos`. It needs the area **Gastos**: the owner and every
 `admin: true` profile hold it, anyone else gets it from **Permisos** (step 3) or an invite.
 
-- **What it writes in your files.** New folders and files under `Facturas`; rows at the end of the book tab (columns A
-  to G), and later the concept (column C) of its own rows; the whole accountants' copy tab, which receives the book's columns A to M. It never deletes or
+- **What it writes in your files.** New folders and files under `Facturas`; rows in the book tab (columns A to G),
+  and later the concept (column C) of its own rows; the whole accountants' copy tab, which receives the book's columns A to M. It never deletes or
   renames anything it did not create.
+- **Where a book row goes (R-G15).** By its date: the bot inserts the row under the last row dated on or before it
+  (and under any undated rows right below that one), and the rows under it move one down. A row that no dated row
+  comes after is written at the end, with no insert; so is a row with no date or dated before the whole book.
 - **Config** is `modules.expenses` in `$LIVE_ROOT/config/erp.yaml`; `config/erp.example.yaml` shows the shape.
 
   | Key                   | Value                                                                                                                                                                                        |
@@ -380,6 +383,7 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
   | `copy_delay_minutes`  | 1 to 1440, default 5: how often pending work and the copy are written                                                                                                                        |
   | `itf_start`           | empty (default) = off; the 1st of a month, `DD/MM/YYYY`: ITF is calculated from that day. Set it in /admin (which takes no month before the current one), and stop typing ITF rows from then |
   | `tip_limit_percent`   | 0 to 100, default 15: how far above a receipt's total a payment on its date may be and count as total plus tip                                                                               |
+  | `folder_labels`       | category id to label, none by default, as `{3: "Comida"}`: the word that category's folders carry before the short name (`13_Comida_<name>`), 20 characters at most. Old folders keep theirs |
 
 - **Bank accounts** come from `modules.bank.accounts` (E-D047). Gastos reads `code`, `name`, `currency`,
   `sheet_code` (what column A of the book holds for that account) and `active`. Write at least one active account,
@@ -397,7 +401,8 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
     once, and lists as unpaid every folder that has no row; that report is saved and never runs again. To add rows
     later, insert them: pasting over a row the bot wrote makes it report that row as gone (GA-021).
   - **Dates** in column B read `dd/mm/yyyy` on screen (File → Settings → Locale: Peru). A date shown another way is
-    read as no date, or with day and month swapped.
+    read as no date, or with day and month swapped. The bot places its own rows by these dates: a row far down
+    whose date is wrongly early draws the bot's earlier rows down under it.
   - **Nothing below the last movement** in columns A to K: no formula that shows a value and no checkbox. The bot
     writes under the last filled cell of those columns.
 
@@ -407,7 +412,8 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
   1. Copy the book and the accountants' copy in Drive, and make a test `Facturas` folder with this month's
      `<YYYY>/<MM>/Compras - Pagos` and one folder made by hand. Put those three ids in the test `erp.yaml`.
   2. Create an expense with a payment proof. Check the folder number follows the hand-made one, the proof is in
-     `Comprobantes/`, and one row was added right under the last movement of the book.
+     `Comprobantes/`, and one row was added where its date belongs: under the last movement dated on or before the
+     payment, or at the end of the book when no dated row comes after that.
   3. Attach its invoice. The row's concept changes to the invoice number; no other row changes.
   4. Type a row by hand, wait `copy_delay_minutes`, and compare the accountants' copy with the book (row 4 hidden).
      Real date cells and checkboxes arrive as text (E-D094).

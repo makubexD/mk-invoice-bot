@@ -226,7 +226,17 @@ async def create_expense(  # noqa: PLR0913  # the plan fixes this signature (R-G
     _check_proof(payment, proof)
     year, month = names.month_of(opened_at, env.tz)
     folder_nns = await drive.month_nns(env.folders, env.settings.facturas_folder_id, year, month)
-    new = NewExpense(year, month, folder_nns, party_id, short_name, category_id, invoice_expected, payment)
+    new = NewExpense(
+        year,
+        month,
+        folder_nns,
+        party_id,
+        short_name,
+        category_id,
+        invoice_expected,
+        payment,
+        folder_label=env.settings.folder_labels.get(category_id, ""),
+    )
     expense = await expenses.open_expense(conn, new, actor=person, now=now)
     if proof is None or payment is None:
         return expense, None

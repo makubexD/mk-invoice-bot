@@ -224,6 +224,15 @@ Sheet row are unchanged.
 - **The closing message (R-G60, R-G67, `capture_open.py`).** GA-617, GA-618 and GA-652 name the folder, the payment
   and the book row, and carry two links, "Abrir carpeta" and "Abrir libro", in place of written addresses
   (`TaskContext.notify_links`). The book linked is the spreadsheet the row is on.
+- **The folder's name (R-G9, R-G27, `names.folder_name`).** `<NN>_<short name>`, or `<NN>_<label>_<short name>` when
+  the expense's category has a label in `expenses.folder_labels` (category id to label, none by default). The name is
+  fixed when the expense opens, and the book concept carries it.
+- **Where a book row goes (R-G15, E-D862, `book.append_pending`).** Every row the bot writes in the book (expenses,
+  fees, ITF, movements, money in) is placed by its date in column B: right above the first dated row that follows
+  the last row dated on or before it. The row and its values go in one insert request
+  (`GoogleSheetRows.insert_row`), and the stored numbers of the rows under it go up by one. The latest row, and a
+  row with no date or dated before the whole book, is written after the last row with no insert. The mail filing
+  (R-9.16) writes its rows with its own code and is not changed.
 
 - **Several payments (R-G64, `screens_captured_pick.py`).** When more than one line fits (several of the exact
   total, or several with a tip), the receipt is told GA-636 or GA-637 once: a row for each line and "Ninguno de

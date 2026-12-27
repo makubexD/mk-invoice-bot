@@ -370,3 +370,33 @@ def test_a_tip_limit_percent_out_of_range_is_refused(percent: int) -> None:
     """R-G58: tip_limit_percent below 0 or above 100 is refused."""
     with pytest.raises(ValidationError):
         ExpenseSettings.from_erp(_erp({"expenses": {**SECTION, "tip_limit_percent": percent}}))
+
+
+def test_folder_labels_default_to_none() -> None:
+    """R-G27: a section without folder_labels gives no category a label."""
+    assert ExpenseSettings.from_erp(_erp({"expenses": SECTION})).folder_labels == {}
+
+
+def test_a_folder_label_is_read_back_as_given() -> None:
+    """R-G27: folder_labels maps a category id to the word its folders carry."""
+    settings = ExpenseSettings.from_erp(_erp({"expenses": {**SECTION, "folder_labels": {3: "Comida"}}}))
+
+    assert settings.folder_labels == {3: "Comida"}
+
+
+@pytest.mark.parametrize(
+    "label",
+    ["", "Comida (local)", "Comida  rápida", "x" * 21, "a/b", "a\\b", "Comida\nrápida"],
+    ids=["empty", "parenthesis", "two spaces", "21 characters", "slash", "backslash", "line break"],
+)
+def test_a_folder_label_that_cannot_be_in_a_folder_name_is_refused(label: str) -> None:
+    """R-G27: a label is at most 20 characters, with no parenthesis, slash or line break."""
+    with pytest.raises(ValidationError, match="category 3's label"):
+        ExpenseSettings.from_erp(_erp({"expenses": {**SECTION, "folder_labels": {3: label}}}))
+
+
+def test_a_folder_label_of_twenty_characters_is_accepted() -> None:
+    """R-G27: the limit of 20 characters is itself allowed."""
+    settings = ExpenseSettings.from_erp(_erp({"expenses": {**SECTION, "folder_labels": {3: "x" * 20}}}))
+
+    assert settings.folder_labels == {3: "x" * 20}
