@@ -25,7 +25,9 @@ two (D256), and from then on serves that issuer's receipts with or without a QR.
 the owner can reject it (BR-S12). An approved link and a veto are also kept as a file in the ops repo,
 `learned_links/<ruc>.json` (D255, R-5.11): the bot only opens an issue, at that approval or veto, the ops repo's
 workflow (`deploy/ops-repo/`) writes the file, and only `invoicebot learned-links-load` reads it back, to rebuild the
-links after a lost database.
+links after a lost database. `qr_link` stands aside only for an issuer whose store card names an `active` portal or
+`manual`; a card on a `todo` or `broken` portal leaves the issuer to it. A receipt fetched by its issuer's approved
+link closes that issuer's `PORTAL_MISSING` gap and its issue (D257).
 
 **A QR link not followed (BR-F31).** When nothing followed the link (`qr_url` blocked it and `qr_link` did not run or
 found nothing), the admins get the link as plain text, to tap or copy, with no preview asked for (D253). The sender's
@@ -303,6 +305,16 @@ approved learned link or a veto (D255, R-5.11). The bot does not write it. It qu
 `github`, op `learned_link`) when the link is approved, which can be at its first receipt (D256), or vetoed, and the
 ops repo's workflow validates the issue again and writes the file by pull request. Nothing in the bot reads the
 files except `invoicebot learned-links-load`, run by hand after a restore.
+
+**Where store knowledge lives (D258).** The ops repo is its one home: the learned links today, and the store cards
+(`stores/<ruc>.yaml`) and portal files (`portals/<key>.yaml`) as `docs/plan-stores-one-place.md` moves them. Until
+that roadmap's last phase is live the bot reads the copy in this repo, `config/stores/` and `config/portals/`, and a
+change to a card is made in both places.
+
+**Gaps that end by themselves (D257).** The daily digest lists the digest kinds and, every `realert_days`, each open
+gap of another kind, so an open gap is never silent. Besides the re-check at a start (D157), a `PORTAL_MISSING` gap
+closes when a receipt is fetched by its issuer's approved learned link, and a `PARSER_MISS` gap when a receipt of its
+issuer is read whole.
 
 Channels (`src/invoicebot/channels/`): `telegram`, `whatsapp`, `console` (rehearsal), `fake` (tests). The pipeline sees
 only canonical messages (`channels/base.py`); wiring is in `src/invoicebot/wiring/`.

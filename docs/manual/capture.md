@@ -87,14 +87,17 @@ Use this when a portal's site changed and every fetch fails.
 ## 6. Handle a gap issue
 
 The bot opens one issue per gap in the ops repo and sends a daily digest. `/gaps` in chat lists the open ones.
+The digest names an open gap again every 7 days (`gaps.realert_days`) until it is fixed, closed or ignored (D257).
 
 1. Read the issue's kind and subject.
 2. Fix it by kind:
-   - `PORTAL_MISSING`: [section 2](#2-add-a-portal-and-a-store).
+   - `PORTAL_MISSING`: [section 2](#2-add-a-portal-and-a-store). No fix is needed when the bot learned the store's
+     own link: the gap and its issue close by themselves at the next receipt that link fetches (D257).
    - `PORTAL_BROKEN`: [section 4](#4-set-a-portal-to-broken).
    - `TEMPLATE_INVALID`: [section 3](#3-install-or-replace-the-excel-template-d86-r-710).
    - `PARSER_MISS` and `UNROUTED_BUYER`: these never resume on their own. Fix the parsing rules or the routing
-     rules, then handle the parked invoices by hand.
+     rules, then handle the parked invoices by hand. A `PARSER_MISS` gap and its issue close by themselves when a
+     later receipt of that issuer is read whole (D257).
 3. A fix you don't want to make: send `/gap ignorar <fingerprint>` in chat (the fingerprint is the code `/gaps` shows on each line). The bot stops reporting that gap.
 
 ## 12. Switch a flow's mail between review, if_doubtful and auto (D194, D203)
