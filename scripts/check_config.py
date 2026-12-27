@@ -4,11 +4,10 @@
 Usage: ``check_config.py [path] [--directory DIR] [--pr [FILE ...]]``. The store
 directory is read from the ``stores/`` and ``portals/`` folders of ``DIR`` (default:
 the config file's folder); ``sunat_sol.yaml`` is always read beside the config
-file. Exits 1 on
-a load/validation error or any blocking problem, 0 otherwise. On a pull request,
-``--pr`` takes the files it changes: a todo/broken portal blocks only when its
-own ``portals/<key>.yaml`` is one of them, so other portals' status never
-freezes unrelated work.
+file. Exits 1 on a load/validation error or any blocking problem, 0 otherwise. On
+a pull request, ``--pr`` takes the files it changes: a todo/broken portal blocks
+only when its own ``portals/<key>.yaml`` is one of them, so other portals'
+status never freezes unrelated work.
 """
 
 from __future__ import annotations

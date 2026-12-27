@@ -528,6 +528,9 @@ def _directory_with_card(tmp_path: Path, portal: str) -> Path:
 def test_directory_option_reads_cards_from_another_folder(tmp_path: Path) -> None:
     """R-11.6: --directory reads stores/ from DIR while the config lives elsewhere."""
     config_path = _config_dir(tmp_path)
+    (config_path.parent / "stores" / "20000000002.yaml").write_text(
+        _card("20000000002", "nowhere"), encoding="utf-8"
+    )
     directory = _directory_with_card(tmp_path, "manual")
 
     assert check_config.main([str(config_path), "--directory", str(directory)]) == 0
@@ -544,13 +547,16 @@ def test_directory_option_card_naming_a_missing_portal_exits_1(
     assert "stores/20000000001.yaml:portal" in capsys.readouterr().out
 
 
-def test_directory_option_still_checks_the_sol_site_beside_the_config(tmp_path: Path) -> None:
+def test_directory_option_still_checks_the_sol_site_beside_the_config(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     """R-9.10: sunat_sol.yaml is read from the config's folder, so a bad login there still fails."""
     sol_dir = _sol_config_dir(tmp_path, status="todo", login_url="https://evil.test/login")
     shutil.copy(EXAMPLE, sol_dir / "example.yaml")
     directory = _directory_with_card(tmp_path, "manual")
 
     assert check_config.main([str(sol_dir / "example.yaml"), "--directory", str(directory)]) == 1
+    assert "hard-coded" in capsys.readouterr().err
 
 
 def test_directory_option_naming_a_missing_folder_exits_1(tmp_path: Path) -> None:

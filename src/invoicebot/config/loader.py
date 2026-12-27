@@ -37,16 +37,16 @@ def require_directory(directory: Path) -> None:
         raise ValueError(f"store directory {directory} has no stores/ folder")
 
 
-def load_directory(config_dir: Path, *, sol_dir: Path | None = None) -> StoreDirectory:
+def load_directory(directory_dir: Path, *, sol_dir: Path | None = None) -> StoreDirectory:
     """Read the store directory from ``stores/`` and ``portals/`` (D47, R-5.8).
 
     A store file is named after its RUC and a portal file after its key, so
     both are checked against the file name. ``sunat_sol.yaml`` is read into the
-    optional SOL site from ``sol_dir`` (default: ``config_dir``, beside them).
+    optional SOL site from ``sol_dir`` (default: ``directory_dir``, beside them).
     Only ``yaml.safe_load`` is used.
     """
     stores: dict[str, Store] = {}
-    for path in sorted((config_dir / "stores").glob("*.yaml")):
+    for path in sorted((directory_dir / "stores").glob("*.yaml")):
         document = _read_mapping(path)
         ruc = path.stem
         if document.get("ruc") != ruc:
@@ -54,13 +54,13 @@ def load_directory(config_dir: Path, *, sol_dir: Path | None = None) -> StoreDir
         stores[ruc] = Store.model_validate(document)
 
     portals: dict[str, Portal] = {}
-    for path in sorted((config_dir / "portals").glob("*.yaml")):
+    for path in sorted((directory_dir / "portals").glob("*.yaml")):
         document = _read_mapping(path)
         if "key" in document:
             raise ValueError(f"{path}: a portal file must not set 'key'; it is the file name")
         portals[path.stem] = Portal.model_validate({"key": path.stem, **document})
 
-    sol_path = (sol_dir or config_dir) / "sunat_sol.yaml"
+    sol_path = (sol_dir or directory_dir) / "sunat_sol.yaml"
     sunat_sol = SunatSolSite.model_validate(_read_mapping(sol_path)) if sol_path.exists() else None
 
     return StoreDirectory(stores=stores, portals=portals, sunat_sol=sunat_sol)
