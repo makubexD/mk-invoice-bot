@@ -198,16 +198,19 @@ Files: `src/invoicebot/store/gaps.py`, `tests/integration/test_store_gaps.py`, `
 `tests/integration/test_pipeline_gaps.py`.
 
 Change in `store/gaps.py`, `mark_reported` only: the `CASE` keeps the state when it is `ignored` or `closed`
-(`CASE WHEN state IN ('ignored', 'closed') THEN state ELSE 'reported' END`); the URL is stored as today. Its
-docstring says so and cites D257.
+(`CASE WHEN state IN ('ignored', 'closed') THEN state ELSE 'reported' END`); the URL is stored as today. The
+statement gains `RETURNING state` and the function returns that state (`str | None`, `None` for an unknown
+fingerprint). Its docstring says so and cites D257.
 
-Change in `pipeline/gaps.py`, `issue_opened` only: after `mark_reported`, and before the existing condition, when
-the gap exists, its state (as read by `get_gap` before the update) is `closed` and its stored `issue_url` is not
-the new one, call `_queue_close(conn, issue_url, gaps_cfg.github.repo)` and return. No alert is queued and
-`mark_alerted` is not called. This holds for every kind, a digest kind included. The docstring gains one sentence
-and cites D257. A repeated call with the same URL queues nothing, as today.
+Change in `pipeline/gaps.py`, `issue_opened` only: keep the state `mark_reported` returns. Before the existing
+condition, when that returned state is `closed` and the `issue_url` read by `get_gap` is not the new one, call
+`_queue_close(conn, issue_url, gaps_cfg.github.repo)` and return. No alert is queued and `mark_alerted` is not
+called. The state is the one after the update, not the one `get_gap` read: a fetch or an extraction can close the
+gap between the two statements, and the update waits for it. This holds for every kind, a digest kind included.
+The docstring gains one sentence and cites D257. A repeated call with the same URL queues nothing, as today.
 
-Tests (docstrings start with `R-11.5, D257`). In `test_store_gaps.py`:
+Tests (docstrings start with `R-11.5, D257`). In `test_store_gaps.py`, where each row also checks that
+`mark_reported` returns the state the row expects, and one more row checks `None` for an unknown fingerprint:
 
 | Case                              | Expected                                    |
 | --------------------------------- | ------------------------------------------- |

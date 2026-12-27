@@ -114,7 +114,8 @@ file after it (the pull-request form when no portal file changed, which is the s
 must exit 0. `--pr` followed by the name of a `todo` portal's file exits non-zero: that is R-11.6, and the reason
 for the two pull requests.
 
-Test:
+Test: `git add deploy/ops-repo/.github/workflows/stores-check.yml` first (`test_repo_name.py` reads only tracked
+files), then
 `uv run pytest -q tests/unit/test_ops_stores_check.py tests/unit/test_ops_repo_workflow.py tests/unit/test_repo_name.py`
 
 ## Step 2: the ops repo's README `[inline: docs a person follows]`

@@ -41,8 +41,8 @@ What changed from the first lane map, after reading the code:
   The reason is an import cycle: `reevaluate` imports `resume`, which imports `fetch`, so the fetch step cannot
   call the re-check.
 - Lane B needs no test of the fetch step, so `tests/integration/test_pipeline_fetch.py` belongs to lane A alone.
-- Lane C's two files are new and live under `deploy/ops-repo/`, where the ops repo's workflow already has its
-  source. Its last part is a pull request in the ops repo, not in this one.
+- Lane C's two files under `deploy/ops-repo/` are new, beside the ops repo's existing workflow source. Its last
+  part is two pull requests in the ops repo, not in this one.
 
 ## Rules for the lanes
 
