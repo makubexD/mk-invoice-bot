@@ -48,13 +48,16 @@ APP_IMAGE_REPO="${APP_IMAGE_REPO:-localhost/invoicebot-app}"
 BACKUP_DIR="${BACKUP_DIR:-/data/backups}"
 STATE_DIR="${STATE_DIR:-/data/deploy}"
 CONFIG_DIR="${CONFIG_DIR:-$REPO_DIR/config}"
+# A clone of the ops repo holding stores/ and portals/ (D258). Empty: the bot keeps
+# reading them from CONFIG_DIR and the deploy does nothing about them.
+DIRECTORY_DIR="${DIRECTORY_DIR:-}"
 HEALTH_URL="${HEALTH_URL:-http://localhost:8080/health}"
 HEALTH_TIMEOUT_S="${HEALTH_TIMEOUT_S:-60}"
 CURRENT_TAG_FILE="$STATE_DIR/current_tag"
 
 # APP_IMAGE and CONFIG_DIR are interpolated by docker-compose.yml.
 APP_IMAGE=""
-export APP_IMAGE CONFIG_DIR
+export APP_IMAGE CONFIG_DIR DIRECTORY_DIR
 
 log() {
     printf 'deploy: %s\n' "$*" >&2
@@ -258,6 +261,10 @@ deploy_tag() {
     mkdir -p "$STATE_DIR"
     log "deploying $image (previous: ${previous:-none})"
 
+    if ! refresh_directory "$image"; then
+        log "deploy aborted: the config or the store directory is not usable; the running app is untouched"
+        exit 1
+    fi
     ensure_db_secrets
     if ! ensure_postgres; then
         log "deploy aborted: postgres is not healthy"
@@ -345,6 +352,74 @@ validate_in_image() {
     return "$rc"
 }
 
+# refresh_directory <image> [<config-file>]: bring the ops repo clone (DIRECTORY_DIR) to the
+# newest main, checked first (D258, R-9.6); <config-file> is the one checked with it
+# (default: the live config). The running app has the clone
+# mounted, so nothing may move it before <image>'s check_config.py passed over a
+# snapshot of the new commit; then, and only then, it is fast-forwarded. Any
+# failure returns 1 with the clone where it was. DIRECTORY_OFFLINE=1 skips the
+# fetch and checks the clone's current commit. Does nothing when DIRECTORY_DIR is empty.
+refresh_directory() {
+    local image="$1" config_file="${2:-$CONFIG_DIR/config.yaml}"
+    [[ -n "$DIRECTORY_DIR" ]] || return 0
+    local -a git=(git -C "$DIRECTORY_DIR")
+    local target=HEAD
+
+    if ! "${git[@]}" rev-parse --git-dir >/dev/null 2>&1; then
+        log "$DIRECTORY_DIR is not a git clone"
+        return 1
+    fi
+    if [[ "$("${git[@]}" rev-parse --abbrev-ref HEAD)" != main ]]; then
+        log "the clone is not on main"
+        return 1
+    fi
+    if [[ -n "$("${git[@]}" status --porcelain)" ]]; then
+        log "the clone has local changes"
+        return 1
+    fi
+    if [[ -n "$(find "$DIRECTORY_DIR" -path "$DIRECTORY_DIR/.git" -prune -o -type l -print -quit)" ]]; then
+        log "the clone holds a symbolic link"
+        return 1
+    fi
+    if [[ "${DIRECTORY_OFFLINE:-}" != 1 ]]; then
+        if ! GIT_TERMINAL_PROMPT=0 git -c 'credential.helper=!gh auth git-credential' \
+            -C "$DIRECTORY_DIR" fetch -q origin main >&2; then
+            log "could not fetch the ops repo"
+            return 1
+        fi
+        target=FETCH_HEAD
+    fi
+    if [[ "$("${git[@]}" rev-list --count "$target..HEAD")" != 0 ]]; then
+        log "the clone has commits that are not in the ops repo"
+        return 1
+    fi
+
+    local snapshot rc=0
+    snapshot="$(mktemp -d)"
+    chmod 755 "$snapshot"
+    if ! "${git[@]}" archive "$target" | tar -x -C "$snapshot"; then
+        rm -rf "$snapshot"
+        log "could not export the ops repo snapshot"
+        return 1
+    fi
+    if [[ -n "$(find "$snapshot" -type l -print -quit)" ]]; then
+        rm -rf "$snapshot"
+        log "the ops repo holds a symbolic link"
+        return 1
+    fi
+    log "checking the store directory at $("${git[@]}" rev-parse --short "$target")"
+    validate_in_image "$image" "$config_file" "$snapshot" || rc=$?
+    rm -rf "$snapshot"
+    if ((rc != 0)); then
+        log "the store directory was rejected; the clone stays where it was"
+        return 1
+    fi
+    if [[ "$target" == FETCH_HEAD ]] && ! "${git[@]}" merge -q --ff-only FETCH_HEAD >&2; then
+        log "could not move the clone to the checked commit"
+        return 1
+    fi
+}
+
 update_config() {
     local candidate="$1"
     if [[ ! -f "$candidate" ]]; then
@@ -367,7 +442,13 @@ update_config() {
         exit 1
     fi
 
-    if ! validate_in_image "$image" "$candidate"; then
+    if [[ -n "$DIRECTORY_DIR" ]]; then
+        # The candidate is checked with the new store directory, which moves with it.
+        if ! refresh_directory "$image" "$candidate"; then
+            log "config rejected: $candidate, or the store directory is not usable"
+            exit 1
+        fi
+    elif ! validate_in_image "$image" "$candidate"; then
         log "config rejected: $candidate"
         exit 1
     fi
