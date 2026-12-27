@@ -429,7 +429,7 @@ memory=2GB
 
 `stores/` and `portals/` live in the private ops repo, not in this one. The host keeps a clone at
 `$LIVE_ROOT/ops-repo`, made once with the `gh` login the host already has
-(`gh repo clone makubexD/mk-invoice-bot-ops "$LIVE_ROOT/ops-repo"`). While that folder exists,
+(`gh repo clone <owner>/<the ops repo> "$LIVE_ROOT/ops-repo"`). While that folder exists,
 `deploy-live.sh` sets `DIRECTORY_DIR` to it, compose mounts it read-only at `/app/runtime-directory` and the app
 reads the cards from there (`DIRECTORY_PATH`); `sunat_sol.yaml` is still read beside `config.yaml`. With no clone,
 nothing changes: the bot reads the live config folder.
