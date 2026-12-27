@@ -50,13 +50,14 @@ def payee_of(row: BookRow, labels: Collection[str] = ()) -> tuple[int | None, st
 def pick_folder(
     children: Sequence[DriveItem], nn: int | None, key: str, labels: Collection[str] = ()
 ) -> DriveItem | None:
-    """Return the hand folder a row names: the one with its number, else the one with its name (R-G71).
+    """Return the hand folder a row names: by number and name, else by name (R-G71).
 
-    Two folders that match give None, since nobody can tell which one is meant.
+    A folder with the row's number but another name is another vendor's, so it is never taken. Two folders
+    that match give None, since nobody can tell which one is meant.
     """
     keyed = [(item, names.folder_key(item.name, labels)) for item in children if item.is_folder]
     for matches in (
-        [item for item, found in keyed if found is not None and nn is not None and found[0] == nn],
+        [item for item, found in keyed if found is not None and nn is not None and found == (nn, key)],
         [item for item, found in keyed if found is not None and found[1] == key],
     ):
         if matches:

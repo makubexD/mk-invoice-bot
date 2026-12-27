@@ -226,6 +226,10 @@ _DATA_TITLES = frozenset(
         "modules.expenses.capture_task: cut(f'{day:%d/%m} {names.money(amount, account.currency)}')",
         # A month's name and its count of open lines, cut to fit a button.
         "modules.expenses.screens_unknown: cut(f'{bank_api.month_name(month).capitalize()} ({count})')",
+        # A hand row's day and amount, its concept, and a Drive file's name, cut to the button limit (R-G70).
+        "modules.expenses.screens_hand: _title(row)",
+        "modules.expenses.screens_hand: cut(name)",
+        "modules.expenses.screens_hand: cut(item.name)",
         # The phone number itself, to choose among a card's numbers.
         "modules.admin.invite_number: f'+{c.number}'",
         "modules.admin.handler: names.get(c.covered, c.covered)[:TITLE_MAX_CHARS]",

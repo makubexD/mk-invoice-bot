@@ -195,3 +195,15 @@ async def test_row_fit_checks_only_adopted_expenses(conn: Conn, tmp_path: Path) 
     )
     assert cur.rowcount == 1
     assert await api.row_fit(conn, adopted.expense.id, Decimal("118.00"), "PEN", 15) == "not_adopted"
+
+
+async def test_only_the_creator_cancels_an_adoption(conn: Conn, tmp_path: Path) -> None:
+    """R-G71: "Cancelar" deletes the expense, so another person of the area cannot do it."""
+    category = await _seed(conn)
+    row = await _row(conn, "(07_Acme) -- FACTURA PENDIENTE")
+    adopted = await _adopt(conn, _env(FakeFolders(), tmp_path), [row], category=category)
+
+    with pytest.raises(ExpensesDenied):
+        await api.unadopt(conn, GASTOS, person="luis", expense_id=adopted.expense.id, now=NOW)
+
+    await api.unadopt(conn, GASTOS, person="ana", expense_id=adopted.expense.id, now=NOW)

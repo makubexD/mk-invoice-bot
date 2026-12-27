@@ -719,7 +719,8 @@ async def adopt_rows(  # noqa: PLR0913  # the plan fixes this signature (R-G71)
 
 async def unadopt(conn: Conn, areas: Collection[str], *, person: str, expense_id: int, now: datetime) -> None:
     """Undo an adoption that has no filed document: "Cancelar" (R-G71)."""
-    await _require_change(conn, areas, person, expense_id)
+    expense = await _require_change(conn, areas, person, expense_id)
+    rights.require(areas, "cancel", person=person, created_by=expense.created_by)
     await expenses.unadopt_hand_rows(conn, expense_id, actor=person, now=now)
 
 

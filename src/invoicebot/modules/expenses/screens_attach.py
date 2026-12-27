@@ -281,7 +281,7 @@ async def _save(
             mime=file.mime,
             invoice=invoice,
             now=ctx.now,
-            existing_file_id=state.get("file", {}).get(DRIVE_FILE),
+            existing_file_id=state.get("file", {}).get(DRIVE_FILE) if state["kind"] == "invoice" else None,
         )
 
 

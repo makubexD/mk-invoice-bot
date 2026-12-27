@@ -82,7 +82,7 @@ async def _show(
 
 @screen("hand")
 async def _list(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    """The rows waiting for their invoice, newest first, seven to a page (R-G70)."""
+    """The rows waiting for their invoice, newest first, six to a page (R-G70)."""
     found = _OFFSET_ARG.fullmatch(arg or "0")
     if found is None or not await _allowed(ctx):
         return
@@ -124,7 +124,7 @@ async def _second_of_two(ctx: ModuleContext, seams: Seams, _msg: InboundMessage,
         and (row.out_pen is None) == (chosen.out_pen is None)
     ]
     if not same:
-        await ctx.reply("GA-673", buttons=(button("hand_0", ctx.texts[PIECES["back"]]),))
+        await ctx.reply("GA-688", buttons=(button("hand_0", ctx.texts[PIECES["back"]]),))
         return
     page = same[offset : offset + _PAGE]
     buttons = [_row_button("handpick", row, f"{first}-{row.id}") for row in page]
@@ -153,6 +153,14 @@ def _ids_text(row_ids: Sequence[int]) -> str:
     return "-".join(str(row_id) for row_id in row_ids)
 
 
+async def _offered_category(ctx: ModuleContext, raw: str | None) -> int | None:
+    """Return the category id a button carried when the picker offers it; else None, so it is asked again."""
+    if raw is None:
+        return None
+    offered = {category_id for category_id, _name, _group in await categories(ctx)}
+    return int(raw) if int(raw) in offered else None
+
+
 @screen("handpick")
 async def _picked(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """Adopt the picked row or pair, then ask for the invoice (R-G71, GA-669).
@@ -163,7 +171,7 @@ async def _picked(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: s
     if found is None or not await _allowed(ctx):
         return
     row_ids = _row_ids(found)
-    category = None if found[3] is None else int(found[3])
+    category = await _offered_category(ctx, found[3])
     rows = await expenses.rows_by_id(ctx.conn, row_ids)
     taken = {row.expense_id for row in rows if row.expense_id is not None}
     if len(taken) == 1 and len(rows) == len(row_ids) and all(row.expense_id in taken for row in rows):

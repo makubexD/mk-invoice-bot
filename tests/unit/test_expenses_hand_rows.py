@@ -75,8 +75,15 @@ def _folders(*names: str) -> list[DriveItem]:
 def test_pick_folder_finds_by_number_then_by_name() -> None:
     """R-G71: the number wins; without one the name is used."""
     folders = _folders("07_Acme", "08_Otro")
-    assert pick_folder(folders, 7, "otro") == folders[0]
+    assert pick_folder(folders, 7, "acme") == folders[0]
     assert pick_folder(folders, None, "otro") == folders[1]
+
+
+def test_pick_folder_never_takes_another_vendors_number() -> None:
+    """R-G71: a typo'd row `07_Otro` does not take the folder `07_Acme`; its own name finds its folder."""
+    folders = _folders("07_Acme", "08_Otro")
+    assert pick_folder(folders, 7, "otro") == folders[1]
+    assert pick_folder(_folders("07_Acme"), 7, "otro") is None
 
 
 def test_pick_folder_refuses_two_matches_and_none() -> None:
