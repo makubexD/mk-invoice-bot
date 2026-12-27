@@ -764,7 +764,7 @@ def _directory(portal: str | None, status: str | None = None) -> StoreDirectory:
 def test_issuers_served_only_for_an_active_or_manual_portal(
     portal: str | None, status: str | None, served: bool
 ) -> None:
-    """D257: a card settles the fetch with an active portal or `manual`, not with todo, broken, none or a missing key."""
+    """D257: a card settles the fetch only with an active or `manual` portal."""
     assert (SYNTHETIC_RUC in issuers_served(_directory(portal, status))) is served
 
 
