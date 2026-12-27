@@ -183,6 +183,12 @@ async def test_backing_out_after_the_vendor_leaves_the_row_free(world: _HandWorl
     await chat.press(chat.button_for("gas_sinruc_si"))
     category = await chat.send("Taller Uno")
     assert category[-1].rule_id == "GA-007"
+    page = category
+    while more := next(
+        (b.id for b in page[-1].buttons if "handcat_" in b.id and "_0" not in b.id[-3:]), None
+    ):
+        page = await chat.press(more)  # every page of the list fits the channel's ten rows
+        assert len(page[-1].buttons) <= 10
     back = next(b.id for b in category[-1].buttons if b.id == "gas_hand_0")
     listed = await chat.press(back)
 

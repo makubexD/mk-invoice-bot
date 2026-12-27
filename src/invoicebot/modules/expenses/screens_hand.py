@@ -285,7 +285,10 @@ async def _ask_category(ctx: ModuleContext, row_ids: Sequence[int], party_id: in
         button(f"handcat_{ids}_{start + _CATEGORY_PAGE}", ctx.texts[PIECES["more"]]),
         button(f"handcat_{ids}_0", ctx.texts[PIECES["back"]]),
     )
-    await ctx.reply("GA-007", buttons=(*rows, *turns, button("hand_0", ctx.texts[PIECES["back"]])))
+    root = (
+        (button("hand_0", ctx.texts[PIECES["back"]]),) if start == 0 else ()
+    )  # a page holds ten rows at most
+    await ctx.reply("GA-007", buttons=(*rows, *turns, *root))
 
 
 @screen("handcat")

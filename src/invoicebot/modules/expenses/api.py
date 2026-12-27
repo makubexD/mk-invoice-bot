@@ -658,7 +658,10 @@ async def _vendor_of(conn: Conn, key: str | None, party_id: int | None) -> tuple
         )
         matches = [(int(i), str(n)) for i, n in await cur.fetchall()]
     else:
-        cur = await conn.execute("SELECT id, short_name FROM catalog_parties WHERE short_name IS NOT NULL")
+        cur = await conn.execute(
+            "SELECT id, short_name FROM catalog_parties WHERE short_name IS NOT NULL "
+            "AND kind IN ('supplier', 'vendor') AND hidden_at IS NULL"
+        )
         matches = [
             (int(i), str(n)) for i, n in await cur.fetchall() if key is not None and names.fold_name(n) == key
         ]
