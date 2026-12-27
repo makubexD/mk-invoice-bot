@@ -490,3 +490,29 @@ async def test_other_row_does_not_list_a_row_tied_to_a_bot_expense(
 
     assert none[-1].rule_id == "GA-686"
     assert nothing[-1].rule_id == "GA-686"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_payment_proof_alone_goes_to_the_hand_folders_comprobantes(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G72: "Adjuntar" then "Constancia de pago" files Pago_01 in Comprobantes and leaves the invoice open."""
+    chat, folders, _row_id, folder = await _folder_chat(db_pool, tmp_path, channel)
+    expense_id = await _adopted_id(db_pool)
+
+    await chat.press(f"gas_attach_{expense_id}")
+    kinds = await chat.send_file("proof.jpg", "image/jpeg", b"proof")
+    await chat.choose("gas_kind_payment_proof")
+
+    proofs = await folders.ensure_folder(folder, "Comprobantes")
+    assert folders.files_in(proofs) == {"Pago_01.jpg": b"proof"}
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT invoice_state FROM expenses_expenses WHERE adopted")
+        assert await cur.fetchall() == [("missing",)]
+
+
+async def _adopted_id(pool: Pool) -> int:
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT id FROM expenses_expenses WHERE adopted")
+        [(expense_id,)] = await cur.fetchall()
+    return int(expense_id)
