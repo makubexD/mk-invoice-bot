@@ -9,8 +9,11 @@ ROOT = Path(__file__).resolve().parents[2]
 OLD_NAME = "mk-invoice-bot"
 #: History, not references: specs, archived and dated plans, and test data.
 _SKIPPED_PREFIXES = ("specs/", "docs/archive/", "tests/")
-#: The OneDrive backup folder (live dumps stay where they are) and the ops-repo placeholder.
-KEPT = frozenset({"config/example.yaml", "docs/manual/host.md"})
+#: The OneDrive backup folder (live dumps stay where they are), the ops-repo placeholder and the ops
+#: repo's check, which checks this repository out.
+KEPT = frozenset(
+    {"config/example.yaml", "docs/manual/host.md", "deploy/ops-repo/.github/workflows/stores-check.yml"}
+)
 
 
 def _tracked() -> list[str]:
