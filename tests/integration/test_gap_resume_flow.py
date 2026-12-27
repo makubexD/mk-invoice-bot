@@ -33,6 +33,7 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONFIG_DIR = REPO_ROOT / "config"
+FIXTURE_DIRECTORY = REPO_ROOT / "tests" / "fixtures" / "directory"
 EXAMPLE = CONFIG_DIR / "example.yaml"
 # From tests/synthetic_rucs.txt; no real RUC may appear here.
 ISSUER_RUC = "20000000001"
@@ -94,8 +95,8 @@ async def _clean_gap_state(
 def _copy_directory_fixture(tmp_path: Path) -> Path:
     """Copy the ``stores``/``portals`` fixture ``load_directory`` reads into ``tmp_path`` (D47)."""
     config_dir = tmp_path / "config"
-    shutil.copytree(CONFIG_DIR / "stores", config_dir / "stores")
-    shutil.copytree(CONFIG_DIR / "portals", config_dir / "portals")
+    shutil.copytree(FIXTURE_DIRECTORY / "stores", config_dir / "stores")
+    shutil.copytree(FIXTURE_DIRECTORY / "portals", config_dir / "portals")
     shutil.copy(CONFIG_DIR / "sunat_sol.yaml", config_dir / "sunat_sol.yaml")
     return config_dir
 

@@ -28,6 +28,7 @@ from invoicebot.sinks.expr import field_names
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / "config" / "example.yaml"
 SCRIPT = ROOT / "scripts" / "check_config.py"
+FIXTURE_DIRECTORY = ROOT / "tests" / "fixtures" / "directory"
 
 
 def _load_script() -> ModuleType:
@@ -141,7 +142,7 @@ def test_example_config_has_no_problems() -> None:
 def test_example_config_dni_flow_has_no_blocking_problem() -> None:
     """D142: the shipped personal_dni flow and its BR-R10 rule pass every blocking check."""
     cfg = load_config(EXAMPLE)
-    directory = load_directory(ROOT / "config")
+    directory = load_directory(FIXTURE_DIRECTORY, sol_dir=ROOT / "config")
 
     problems = run_checks(cfg, directory, changed_portals=frozenset())
 
@@ -152,7 +153,7 @@ def test_example_config_dni_flow_has_no_blocking_problem() -> None:
 def test_repo_config_has_no_blocking_problems() -> None:
     """R-5.8: the shipped config and its store directory pass every blocking check."""
     cfg = load_config(Path("config/example.yaml"))
-    directory = load_directory(Path("config"))
+    directory = load_directory(FIXTURE_DIRECTORY, sol_dir=Path("config"))
 
     problems = run_checks(cfg, directory, changed_portals=frozenset())
 
@@ -163,7 +164,7 @@ def test_repo_config_has_no_blocking_problems() -> None:
 def test_repo_sunat_sol_stays_todo_without_a_problem() -> None:
     """R-5.2: the shipped config/ folder loads its todo SOL site and reports no problem for it."""
     cfg = load_config(EXAMPLE)
-    directory = load_directory(ROOT / "config")
+    directory = load_directory(FIXTURE_DIRECTORY, sol_dir=ROOT / "config")
 
     assert directory.sunat_sol is not None
     assert directory.sunat_sol.status == "todo"
