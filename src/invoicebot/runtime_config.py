@@ -80,7 +80,7 @@ def _load_cfg(settings: Settings) -> Config:
 
 def _load_directory(settings: Settings) -> StoreDirectory:
     try:
-        return load_directory(settings.config_path.parent)
+        return load_directory(settings.directory_dir, sol_dir=settings.config_path.parent)
     except ValidationError as err:
         raise ConfigRejected(REASON_VALIDATION) from err
     except (yaml.YAMLError, ValueError) as err:
