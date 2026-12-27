@@ -81,6 +81,7 @@ async def ensure_expense_folder(
 
     A folder already there under either name is used as it is. Only one created here, with ``pending``,
     counts as suffixed: the company names folders that way by hand, and those are never renamed (E-D144).
+    The folder also gets its ``Comprobantes`` subfolder when it has none (R-G10, E-D863).
     """
     parent_id = root_id
     for name in month_path(expense.year, expense.month):
@@ -89,9 +90,26 @@ async def ensure_expense_folder(
     for name in (expense.folder_name, suffixed):
         found = await folders.child(parent_id, name)
         if found is not None and found.is_folder:
+            await _ensure_proofs_folder(folders, found.id, expense)
             return found.id, False
     name = suffixed if pending else expense.folder_name
-    return await folders.ensure_folder(parent_id, name), pending
+    folder_id = await folders.ensure_folder(parent_id, name)
+    await _ensure_proofs_folder(folders, folder_id, expense)
+    return folder_id, pending
+
+
+async def _ensure_proofs_folder(folders: Folders, folder_id: str, expense: Expense) -> None:
+    """Make the expense folder's ``Comprobantes`` subfolder when it is missing (R-G10, E-D863).
+
+    Best effort: the folder itself exists by now and must be recorded with its suffix flag, so a failure
+    here is not raised. The first proof saved makes the subfolder anyway (``save_file``).
+    """
+    try:
+        await folders.ensure_folder(folder_id, SUBFOLDERS["payment_proof"])
+    except StorageUnavailable:
+        logger.warning(
+            "expense %s: its proofs subfolder was not made; the first proof makes it", expense.number
+        )
 
 
 def lacks_invoice(expense: Expense) -> bool:
