@@ -781,6 +781,7 @@ async def test_fetch_todo_portal_card_still_follows_an_approved_learned_link(tmp
     learned = _learned(_total_2_template(), approved=True)
     result = await _fetch(NO_LINK, tmp_path, web, opener, learned=learned, served_rucs=served)
     assert result.reason is FetchReason.OK
+    assert _kinds(result) == ["pdf", "xml"]
     assert opener.calls == [TOTAL_2_LINK]
 
 
@@ -791,3 +792,5 @@ async def test_fetch_todo_portal_card_follows_a_qr_link_on_an_unknown_host(tmp_p
     result = await _fetch(INVOICE, tmp_path, web, opener, served_rucs=issuers_served(_directory("p", "todo")))
     assert result.reason is FetchReason.OK
     assert result.link is not None
+    assert result.link.host == HOST
+    assert opener.calls == [LINK]
