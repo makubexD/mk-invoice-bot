@@ -18,6 +18,9 @@
 #   DB_SECRETS_DIR    database password files    (default: $LIVE_ROOT/db)
 #   COMPOSE_PROJECT   Compose project name       (default: invoicebot-live)
 #   COMPOSE_OVERRIDE  live Compose override      (default: <repo>/deploy/compose.live.yml)
+#   DIRECTORY_DIR     ops repo clone with stores/ and portals/ (D258); default:
+#                     $LIVE_ROOT/ops-repo when that folder exists, else unset and
+#                     the bot reads them from CONFIG_DIR
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -30,6 +33,13 @@ DB_SECRETS_DIR="${DB_SECRETS_DIR:-$LIVE_ROOT/db}"
 COMPOSE_PROJECT="${COMPOSE_PROJECT:-invoicebot-live}"
 COMPOSE_OVERRIDE="${COMPOSE_OVERRIDE:-$REPO_DIR/deploy/compose.live.yml}"
 
+if [[ -z "${DIRECTORY_DIR:-}" && -d "$LIVE_ROOT/ops-repo" ]]; then
+    DIRECTORY_DIR="$LIVE_ROOT/ops-repo"
+fi
+if [[ -n "${DIRECTORY_DIR:-}" ]]; then
+    export DIRECTORY_DIR
+fi
+
 export LIVE_ROOT CONFIG_DIR BACKUP_DIR STATE_DIR DB_SECRETS_DIR COMPOSE_PROJECT COMPOSE_OVERRIDE
 
 if [[ "${1:-}" == "--print-env" ]] && (($# == 1)); then
@@ -39,6 +49,9 @@ if [[ "${1:-}" == "--print-env" ]] && (($# == 1)); then
     printf 'DB_SECRETS_DIR=%s\n' "$DB_SECRETS_DIR"
     printf 'COMPOSE_PROJECT=%s\n' "$COMPOSE_PROJECT"
     printf 'COMPOSE_OVERRIDE=%s\n' "$COMPOSE_OVERRIDE"
+    if [[ -n "${DIRECTORY_DIR:-}" ]]; then
+        printf 'DIRECTORY_DIR=%s\n' "$DIRECTORY_DIR"
+    fi
     exit 0
 fi
 

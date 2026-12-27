@@ -181,7 +181,9 @@ podman build -f deploy/Dockerfile -t localhost/invoicebot-app:$(git rev-parse --
 ```
 
 A deploy copies no `stores/`, `portals/` or `sunat_sol.yaml`: the live ones are
-beside the live `config.yaml` and may hold your edits. After a `git pull`, list
+beside the live `config.yaml` and may hold your edits. Until the ops repo clone
+exists (below), the live copy of `stores/` and `portals/` is the one the bot
+uses; after it, only `sunat_sol.yaml` is read from there. After a `git pull`, list
 what the repo has and they lack, and add it by hand. It only reads, and prints
 file and key names, never a value. Keys inside list entries are not compared:
 
@@ -423,6 +425,36 @@ memory=2GB
 5. Polls `HEALTH_URL` every 2 s until 200 or `HEALTH_TIMEOUT_S`.
 6. On success, writes the tag to `STATE_DIR/current_tag` atomically and exits 0.
 
+## The store directory comes from the ops repo (D258, R-5.8)
+
+`stores/` and `portals/` live in the private ops repo, not in this one. The host keeps a clone at
+`$LIVE_ROOT/ops-repo`, made once with the `gh` login the host already has
+(`gh repo clone <owner>/<the ops repo> "$LIVE_ROOT/ops-repo"`). While that folder exists,
+`deploy-live.sh` sets `DIRECTORY_DIR` to it, compose mounts it read-only at `/app/runtime-directory` and the app
+reads the cards from there (`DIRECTORY_PATH`); `sunat_sol.yaml` is still read beside `config.yaml`. With no clone,
+nothing changes: the bot reads the live config folder.
+
+A card is changed in the ops repo only, by a pull request whose `Stores check` passes. The next deploy (or
+`deploy-live.sh --config <file>`) brings it to the host, and it fails closed:
+
+1. It refuses a clone that is not a git repository of its own, is not on `main`, has local changes (ignored files
+   included), local commits or a symbolic link, and an ops repo commit that holds a symbolic link.
+2. It fetches `origin/main` (with `gh`'s credential, for this command only) and resolves it to one commit.
+3. It writes that commit's files to a temporary snapshot, as a checkout would, and the new image's
+   `check_config.py --directory` must exit 0 over it.
+4. Only after the migrations, just before the new app starts, the clone is fast-forwarded to that commit. If the
+   app is not healthy, the clone goes back to where it was before the old image is started again.
+
+A failure of steps 1-3 exits 1 before the backup and the migrations; the clone is where it was and the running app
+keeps running. A successful deploy writes the ops repo commit it ran with to `$STATE_DIR/directory_commit`; a
+hand rollback to an older image should also put the clone back (`git -C "$LIVE_ROOT/ops-repo" reset --keep <that commit's predecessor>`) if the older image rejects a newer card. Only one deploy runs at a time (`$STATE_DIR/deploy.lock`). An expired `gh` login stops a deploy the
+same way: run `gh auth login`, or deploy with `DIRECTORY_OFFLINE=1`, which skips the fetch and checks the clone's
+current commit (a re-deploy or a rollback needs no network).
+
+The ops repo's `Stores check` pins a commit of this repo. After a deploy whose commit changes `config/`,
+`scripts/check_config.py` or the checks it runs, open one pull request in the ops repo that moves only the `ref:`
+of `stores-check.yml` to the deployed commit.
+
 ## Rollback (R-9.13)
 
 On a health failure the script prints the last app logs, redeploys the tag stored
@@ -457,6 +489,8 @@ the older image on the migrated database, skip the script (rehearsed on a throwa
 cd <repo checkout>                            # the -f paths are relative
 LIVE_ROOT="${LIVE_ROOT:-$HOME/.local/share/invoicebot}"
 podman image exists localhost/invoicebot-app:<old tag> && echo present   # a deploy keeps the running image and 4 others
+# The ops repo clone, once it exists (D258); before that the app reads CONFIG_DIR.
+[[ -d "$LIVE_ROOT/ops-repo" ]] && export DIRECTORY_DIR="$LIVE_ROOT/ops-repo"
 APP_IMAGE=localhost/invoicebot-app:<old tag> CONFIG_DIR="$LIVE_ROOT/config" DB_SECRETS_DIR="$LIVE_ROOT/db" \
     podman compose -p invoicebot-live -f deploy/docker-compose.yml -f deploy/compose.live.yml \
     up -d --no-build --force-recreate app

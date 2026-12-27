@@ -56,6 +56,7 @@ def test_the_trial_stack_shares_nothing_with_the_live_one() -> None:
     assert "ports: !reset" not in text
     assert app["volumes"] == [
         "${TRIAL_ROOT:?}/config:/app/runtime-config:ro",
+        "${TRIAL_ROOT:?}/config:/app/runtime-directory:ro",
         "${TRIAL_ROOT:?}/db/pgpass:/run/invoicebot/pgpass:ro",
     ]
     assert app["restart"] == postgres["restart"] == "no"

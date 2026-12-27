@@ -16,8 +16,11 @@ services:
       SECRETS_PATH: /app/runtime-config/secrets.age
       AGE_IDENTITY_PATH: /app/runtime-config/age-identity.txt
       DATA_DIR: /data
+      # stores/ and portals/ (D258): the ops repo clone when DIRECTORY_DIR is set, else CONFIG_DIR.
+      DIRECTORY_PATH: /app/runtime-directory
     volumes:
       - ${CONFIG_DIR:-../config}:/app/runtime-config:ro
+      - ${DIRECTORY_DIR:-${CONFIG_DIR:-../config}}:/app/runtime-directory:ro
       - appdata:/data
     # Loopback only: the same file is used on the deploy host, where the tunnel
     # reaches the app locally and nothing may listen on a public interface.

@@ -11,8 +11,9 @@ services:
     environment:
       DATABASE_URL: postgresql://invoicebot@postgres:5432/invoicebot?passfile=/run/invoicebot/pgpass
     volumes:
-      # Required: without it the base file would mount the checkout's config/.
+      # Required: without them the base file would mount the checkout's config/.
       - ${TRIAL_ROOT:?}/config:/app/runtime-config:ro
+      - ${TRIAL_ROOT:?}/config:/app/runtime-directory:ro
       - ${TRIAL_ROOT:?}/db/pgpass:/run/invoicebot/pgpass:ro
     ports: !override
       - "127.0.0.1:8081:8080"

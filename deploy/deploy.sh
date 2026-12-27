@@ -48,13 +48,16 @@ APP_IMAGE_REPO="${APP_IMAGE_REPO:-localhost/invoicebot-app}"
 BACKUP_DIR="${BACKUP_DIR:-/data/backups}"
 STATE_DIR="${STATE_DIR:-/data/deploy}"
 CONFIG_DIR="${CONFIG_DIR:-$REPO_DIR/config}"
+# A clone of the ops repo holding stores/ and portals/ (D258). Empty: the bot keeps
+# reading them from CONFIG_DIR and the deploy does nothing about them.
+DIRECTORY_DIR="${DIRECTORY_DIR:-}"
 HEALTH_URL="${HEALTH_URL:-http://localhost:8080/health}"
 HEALTH_TIMEOUT_S="${HEALTH_TIMEOUT_S:-60}"
 CURRENT_TAG_FILE="$STATE_DIR/current_tag"
 
 # APP_IMAGE and CONFIG_DIR are interpolated by docker-compose.yml.
 APP_IMAGE=""
-export APP_IMAGE CONFIG_DIR
+export APP_IMAGE CONFIG_DIR DIRECTORY_DIR
 
 log() {
     printf 'deploy: %s\n' "$*" >&2
@@ -258,6 +261,10 @@ deploy_tag() {
     mkdir -p "$STATE_DIR"
     log "deploying $image (previous: ${previous:-none})"
 
+    if ! check_directory "$image"; then
+        log "deploy aborted: the config or the store directory is not usable; the running app is untouched"
+        exit 1
+    fi
     ensure_db_secrets
     if ! ensure_postgres; then
         log "deploy aborted: postgres is not healthy"
@@ -274,6 +281,11 @@ deploy_tag() {
         exit 1
     fi
 
+    if ! advance_directory; then
+        log "deploy aborted: the store directory could not be updated; the previous app keeps running"
+        exit 1
+    fi
+
     log "starting app with $image"
     local healthy=0
     if start_app "$image"; then
@@ -286,6 +298,9 @@ deploy_tag() {
 
     if ((healthy)); then
         write_current_tag "$tag"
+        if [[ -n "$DIRECTORY_NEW_SHA" ]]; then
+            printf '%s\n' "$DIRECTORY_NEW_SHA" >"$STATE_DIR/directory_commit"
+        fi
         log "deploy succeeded: $tag"
         # Cleanup never changes the result of a deploy that succeeded.
         prune_images "$tag" || log "warning: could not clean up old images"
@@ -296,6 +311,7 @@ deploy_tag() {
     log "app is not healthy after ${HEALTH_TIMEOUT_S}s; recent logs:"
     compose logs --tail=50 app >&2 || true
 
+    restore_directory
     if [[ -n "$previous" ]]; then
         log "rolling back to $previous"
         if start_app "$APP_IMAGE_REPO:$previous" && wait_for_health "$HEALTH_TIMEOUT_S"; then
@@ -308,6 +324,186 @@ deploy_tag() {
     fi
     log "deploy failed: $tag"
     exit 1
+}
+
+# validate_in_image <image> <config-file> [<directory>]: run check_config.py of
+# <image> over a readable copy of <config-file> with the store files beside it:
+# those of CONFIG_DIR, or the stores/ and portals/ of <directory> when it is given
+# (sunat_sol.yaml always comes from CONFIG_DIR). Returns the check's status.
+validate_in_image() {
+    local image="$1" candidate="$2" directory="${3:-}"
+    # Validate a readable copy: the image runs as an unprivileged user and the
+    # candidate's own directory may not be traversable from inside the container.
+    local check_dir rc=0
+    # No `set -e` inside a function used as a condition: every step is checked by hand.
+    check_dir="$(mktemp -d)" || return 1
+    chmod 755 "$check_dir" || return 1
+    # The app reads these beside config.yaml, and some checks span both (D47).
+    local beside
+    for beside in stores portals sunat_sol.yaml; do
+        local from="$CONFIG_DIR"
+        if [[ -n "$directory" && "$beside" != sunat_sol.yaml ]]; then
+            from="$directory"
+        fi
+        if [[ -e "$from/$beside" ]]; then
+            cp -r "$from/$beside" "$check_dir/" || { rm -rf "$check_dir"; return 1; }
+        fi
+    done
+    cp "$candidate" "$check_dir/config.yaml" || { rm -rf "$check_dir"; return 1; }
+    chmod -R a+rX "$check_dir" || { rm -rf "$check_dir"; return 1; }
+    log "validating $candidate with $image"
+    local args=(/candidate/config.yaml)
+    if [[ -n "$directory" ]]; then
+        args+=(--directory /candidate)
+    fi
+    "$ENGINE" run --rm -v "$check_dir:/candidate:ro" "$image" \
+        python scripts/check_config.py "${args[@]}" >&2 || rc=$?
+    rm -rf "$check_dir"
+    return "$rc"
+}
+
+# --- the ops repo clone (D258, R-9.6) -------------------------------------------
+# The running app has the clone mounted, so the clone moves only to a commit that
+# <image>'s check_config.py passed over a snapshot, and only once the migrations
+# are done (advance_directory); a failed start puts it back (restore_directory).
+# Every git call ignores the clone's own hooks and fsmonitor. Nothing here runs
+# when DIRECTORY_DIR is empty.
+DIRECTORY_NEW_SHA=""
+DIRECTORY_CHECKED_HEAD=""
+DIRECTORY_OLD_HEAD=""
+DIRECTORY_TMP=""
+trap 'rm -rf "${DIRECTORY_TMP:-}"' EXIT
+
+dgit() {
+    git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C "$DIRECTORY_DIR" "$@"
+}
+
+# directory_state_ok: the clone is a repository of its own, on main, clean (ignored
+# files included), with no symbolic link and no hidden-change flag.
+directory_state_ok() {
+    local top
+    if [[ "$DIRECTORY_DIR" != /* || "$DIRECTORY_DIR" == *:* ]]; then
+        log "DIRECTORY_DIR must be an absolute path without ':'"
+        return 1
+    fi
+    top="$(dgit rev-parse --show-toplevel 2>/dev/null)" || top=""
+    if [[ -z "$top" || "$top" != "$(realpath "$DIRECTORY_DIR")" ]]; then
+        log "$DIRECTORY_DIR is not a git clone of its own"
+        return 1
+    fi
+    if [[ "$(dgit rev-parse --abbrev-ref HEAD)" != main ]]; then
+        log "the clone is not on main"
+        return 1
+    fi
+    if [[ -n "$(dgit status --porcelain --ignored --untracked-files=all)" ]]; then
+        log "the clone has local changes"
+        return 1
+    fi
+    # Read the whole output first: `grep -q` ending a pipe early can fail it under pipefail.
+    local flagged
+    flagged="$(dgit ls-files -v | grep '^[a-zS]' || true)"
+    if [[ -n "$flagged" ]]; then
+        log "the clone hides changes with assume-unchanged or skip-worktree"
+        return 1
+    fi
+    if [[ -n "$(find "$DIRECTORY_DIR" -path "$DIRECTORY_DIR/.git" -prune -o -type l -print -quit)" ]]; then
+        log "the clone holds a symbolic link"
+        return 1
+    fi
+}
+
+# directory_target: print the commit to check, after the fetch (not with
+# DIRECTORY_OFFLINE=1, which takes the clone's HEAD). Refuses local commits.
+directory_target() {
+    local ref=HEAD ahead_of=refs/remotes/origin/main
+    if [[ "${DIRECTORY_OFFLINE:-}" != 1 ]]; then
+        if ! GIT_TERMINAL_PROMPT=0 dgit -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+            fetch -q origin main >&2; then
+            log "could not fetch the ops repo"
+            return 1
+        fi
+        ref=FETCH_HEAD
+        ahead_of=FETCH_HEAD
+    fi
+    local sha base
+    sha="$(dgit rev-parse --verify "$ref^{commit}")" || return 1
+    base="$(dgit rev-parse --verify -q "$ahead_of^{commit}")" || base=""
+    if [[ -z "$base" ]]; then
+        log "the clone has no origin/main to compare with"
+        return 1
+    fi
+    if [[ "$(dgit rev-list --count "$base..HEAD")" != 0 ]]; then
+        log "the clone has commits that are not in the ops repo"
+        return 1
+    fi
+    printf '%s\n' "$sha"
+}
+
+# check_directory <image> [<config-file>]: pick one commit, export exactly what a
+# checkout would write (no .gitattributes export rules) to a snapshot and run the
+# image's check over it with <config-file> (default: the live config). Sets
+# DIRECTORY_NEW_SHA; the clone does not move.
+check_directory() {
+    local image="$1" config_file="${2:-$CONFIG_DIR/config.yaml}"
+    [[ -n "$DIRECTORY_DIR" ]] || return 0
+    directory_state_ok || return 1
+    local sha
+    sha="$(directory_target)" || return 1
+    local links
+    links="$(dgit ls-tree -r "$sha" | grep '^120000 ' || true)"
+    if [[ -n "$links" ]]; then
+        log "the ops repo holds a symbolic link"
+        return 1
+    fi
+    DIRECTORY_TMP="$(mktemp -d)" || return 1
+    chmod 755 "$DIRECTORY_TMP" || return 1
+    local index="$DIRECTORY_TMP/index" snapshot="$DIRECTORY_TMP/snapshot" rc=0
+    mkdir "$snapshot" || return 1
+    if ! GIT_INDEX_FILE="$index" dgit read-tree "$sha" ||
+        ! GIT_INDEX_FILE="$index" dgit checkout-index -a --prefix="$snapshot/"; then
+        log "could not export the ops repo snapshot"
+        return 1
+    fi
+    log "checking the store directory at $(dgit rev-parse --short "$sha")"
+    validate_in_image "$image" "$config_file" "$snapshot" || rc=$?
+    rm -rf "$DIRECTORY_TMP"
+    DIRECTORY_TMP=""
+    if ((rc != 0)); then
+        log "the store directory was rejected; the clone stays where it was"
+        return 1
+    fi
+    DIRECTORY_NEW_SHA="$sha"
+    DIRECTORY_CHECKED_HEAD="$(dgit rev-parse HEAD)" || return 1
+}
+
+# advance_directory: fast-forward the clone to the checked commit.
+advance_directory() {
+    [[ -n "$DIRECTORY_NEW_SHA" ]] || return 0
+    local head
+    head="$(dgit rev-parse HEAD)" || return 1
+    # The backup and the migrations ran since the check: the clone must be as it was.
+    if [[ "$head" != "$DIRECTORY_CHECKED_HEAD" ]] || ! directory_state_ok; then
+        log "the clone changed since the check"
+        return 1
+    fi
+    [[ "$head" != "$DIRECTORY_NEW_SHA" ]] || return 0
+    if ! dgit merge -q --ff-only "$DIRECTORY_NEW_SHA" >&2 ||
+        [[ "$(dgit rev-parse HEAD)" != "$DIRECTORY_NEW_SHA" ]]; then
+        log "could not move the clone to the checked commit"
+        return 1
+    fi
+    DIRECTORY_OLD_HEAD="$head"
+}
+
+# restore_directory: put the clone back where advance_directory found it.
+restore_directory() {
+    [[ -n "$DIRECTORY_OLD_HEAD" ]] || return 0
+    if dgit reset -q --keep "$DIRECTORY_OLD_HEAD" >&2; then
+        log "the store directory is back at $(dgit rev-parse --short HEAD)"
+    else
+        log "warning: could not put the store directory back"
+    fi
+    DIRECTORY_OLD_HEAD=""
 }
 
 update_config() {
@@ -332,25 +528,13 @@ update_config() {
         exit 1
     fi
 
-    # Validate a readable copy: the image runs as an unprivileged user and the
-    # candidate's own directory may not be traversable from inside the container.
-    local check_dir rc=0
-    check_dir="$(mktemp -d)"
-    chmod 755 "$check_dir"
-    # The app reads these beside config.yaml, and some checks span both (D47).
-    local beside
-    for beside in stores portals sunat_sol.yaml; do
-        if [[ -e "$CONFIG_DIR/$beside" ]]; then
-            cp -r "$CONFIG_DIR/$beside" "$check_dir/"
+    if [[ -n "$DIRECTORY_DIR" ]]; then
+        # The candidate is checked with the new store directory, which moves with it.
+        if ! check_directory "$image" "$candidate" || ! advance_directory; then
+            log "config rejected: $candidate, or the store directory is not usable"
+            exit 1
         fi
-    done
-    cp "$candidate" "$check_dir/config.yaml"
-    chmod -R a+rX "$check_dir"
-    log "validating $candidate with $image"
-    "$ENGINE" run --rm -v "$check_dir:/candidate:ro" "$image" \
-        python scripts/check_config.py /candidate/config.yaml >&2 || rc=$?
-    rm -rf "$check_dir"
-    if ((rc != 0)); then
+    elif ! validate_in_image "$image" "$candidate"; then
         log "config rejected: $candidate"
         exit 1
     fi
@@ -372,6 +556,15 @@ update_config() {
 main() {
     if (($# == 0)); then
         usage
+    fi
+    if [[ -n "$DIRECTORY_DIR" ]]; then
+        # One deploy at a time: the clone and its checked commit must not move under another run.
+        mkdir -p "$STATE_DIR"
+        exec 9>"$STATE_DIR/deploy.lock"
+        if ! flock -n 9; then
+            log "another deploy is running"
+            exit 1
+        fi
     fi
     case "$1" in
         --config)
