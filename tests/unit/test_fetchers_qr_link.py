@@ -794,3 +794,14 @@ async def test_fetch_todo_portal_card_follows_a_qr_link_on_an_unknown_host(tmp_p
     assert result.link is not None
     assert result.link.host == HOST
     assert opener.calls == [LINK]
+
+
+async def test_fetch_todo_portal_card_still_honours_the_owners_veto(tmp_path: Path) -> None:
+    """D257, D254: a card on a todo portal does not lift the owner's veto: no request, no open."""
+    web, opener = Web(), FakeOpener()
+    learned = _learned(_recognised(), approved=True, rejected=True)
+    served = issuers_served(_directory("p", "todo"))
+    result = await _fetch(INVOICE, tmp_path, web, opener, learned=learned, served_rucs=served)
+    _assert_failed(result, FetchReason.NO_URL)
+    assert web.requests == []
+    assert opener.calls == []
