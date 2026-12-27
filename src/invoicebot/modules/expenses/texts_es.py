@@ -344,6 +344,28 @@ EXPENSES = Catalog(
         ),
         "GA-665": "Enviar constancia",
         "GA-666": "constancia de pago",
+        # R-G70 to R-G73 (E-D866 to E-D868): documents for a hand-typed book row.
+        "GA-667": "Filas pendientes del libro ({n}):",
+        "GA-668": (
+            "No encontré a qué proveedor es esta fila. Revisa que su concepto empiece con (NN_Nombre) "
+            "o que el proveedor esté en el catálogo. No cambié nada."
+        ),
+        "GA-669": '{folder_note} Mándame la factura (PDF), o toca "Sin factura".',
+        "GA-670": "Encontré estas facturas en la carpeta {folder}. ¿Cuál es?",
+        "GA-671": "La factura {doc} suma {total} y la fila dice {amount}. No la archivé.",
+        "GA-672": "Factura {doc} archivada. La fila ahora dice: {concept}",
+        "GA-673": "No hay filas pendientes en el libro.",
+        "GA-674": "Esa fila ya no está pendiente o cambió. Elige otra.",
+        "GA-675": "La carpeta ya existía: {folder}.",
+        "GA-676": "No había carpeta: la hice yo, {folder}.",
+        "GA-677": "Ese número de carpeta ya es de otro gasto del mes. No cambié nada.",
+        "GA-678": "Elige la segunda fila (la suma de las dos debe ser el total de la factura).",
+        "GA-679": "Dos filas: {amount}. Mándame la factura (PDF).",
+        "GA-680": "Fila pendiente",
+        "GA-681": "Dos filas",
+        "GA-682": "Facturas carpeta",
+        "GA-683": "Otra fila",
+        "GA-684": "Cancelar",
         "GA-128": "Está bien",
         "GA-129": "Corregir",
         "GA-041": "¿De qué embarque es?",
@@ -404,6 +426,7 @@ EXPENSES = Catalog(
         **dict.fromkeys(("GA-638", "GA-639", "GA-644", "GA-648", "GA-653", "GA-656"), LABEL),
         **dict.fromkeys(("GA-660", "GA-662", "GA-663", "GA-665"), LABEL),
         "GA-666": VALUE_WORD,
+        **dict.fromkeys(("GA-680", "GA-681", "GA-682", "GA-683", "GA-684"), LABEL),
         "GA-588": LABEL,
         "GA-590": LABEL,
         "GA-591": LABEL,
@@ -665,4 +688,10 @@ PIECES = {
     "open_folder": "GA-662",
     "open_book": "GA-663",
     "capture_send_proof": "GA-665",
+    # R-G70 to R-G73: the screen of a hand-typed row.
+    "pending_row": "GA-680",
+    "two_rows": "GA-681",
+    "folder_invoices": "GA-682",
+    "other_row": "GA-683",
+    "cancel_adoption": "GA-684",
 }

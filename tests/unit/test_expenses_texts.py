@@ -3,6 +3,7 @@
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
+from string import Formatter
 
 import pytest
 
@@ -34,6 +35,19 @@ SUMMARY_SPEC = SPEC.parents[1] / "mvp2b" / "spec.md"
 SUMMARY_IDS = ["GA-039", "GA-040"]
 #: A captured company receipt's questions and notices (R-G57 to R-G69).
 CAPTURE_IDS = [f"GA-{n}" for n in range(612, 667)]
+#: The texts and titles of the hand-typed row's screen (R-G70 to R-G73).
+PENDING_ROW_IDS = [f"GA-{n}" for n in range(667, 685)]
+PENDING_ROW_PLACEHOLDERS = {
+    "GA-667": {"n"},
+    "GA-669": {"folder_note"},
+    "GA-670": {"folder"},
+    "GA-671": {"doc", "total", "amount"},
+    "GA-672": {"doc", "concept"},
+    "GA-675": {"folder"},
+    "GA-676": {"folder"},
+    "GA-679": {"amount"},
+}
+PENDING_ROW_TITLES = ["pending_row", "two_rows", "folder_invoices", "other_row", "cancel_adoption"]
 CAPTURE_TITLES = [
     "capture_tip",
     "capture_name",
@@ -191,6 +205,25 @@ def test_each_capture_text_is_in_the_catalog_as_the_spec_writes_it(text_id: str)
 @pytest.mark.parametrize("key", CAPTURE_TITLES)
 def test_each_capture_title_fits_a_button(key: str) -> None:
     """R-G60, R-G62 to R-G69, R-K16: a captured receipt's button titles are at most 20 characters."""
+    assert len(EXPENSES.entries[PIECES[key]]) <= 20
+
+
+@pytest.mark.parametrize("text_id", PENDING_ROW_IDS)
+def test_each_pending_row_text_is_in_the_catalog_as_the_spec_writes_it(text_id: str) -> None:
+    """R-G70 to R-G73: the hand-typed row's texts are in the catalog and equal their spec rows."""
+    assert EXPENSES.entries[text_id] == spec_rows(SPEC, "GA-")[text_id]
+
+
+@pytest.mark.parametrize("text_id", sorted(PENDING_ROW_PLACEHOLDERS))
+def test_each_pending_row_text_has_its_placeholders(text_id: str) -> None:
+    """R-G70 to R-G73: a text names exactly the parts the screens fill in."""
+    fields = {name for _, name, _, _ in Formatter().parse(EXPENSES.entries[text_id]) if name}
+    assert fields == PENDING_ROW_PLACEHOLDERS[text_id]
+
+
+@pytest.mark.parametrize("key", PENDING_ROW_TITLES)
+def test_each_pending_row_title_fits_a_button(key: str) -> None:
+    """R-G70, R-K16: the hand-typed row's button titles are at most 20 characters."""
     assert len(EXPENSES.entries[PIECES[key]]) <= 20
 
 
