@@ -26,8 +26,9 @@ REGISTER_IDS = ["GA-044", "GA-045", "GA-046", "GA-047"]
 RUC_IDS = ["GA-048", "GA-049"]
 #: Saying a document is missing, or no longer is (E-D699).
 EXPECTED_IDS = [f"GA-{n:03d}" for n in range(50, 55)]
-#: A vendor's invoice number already on another expense (R-G40), and a held book row (R-G15).
-NOTICE_IDS = ["GA-055", "GA-056"]
+#: A vendor's invoice number already on another expense (R-G40), a held book row (R-G15), and where a
+#: document that is not the invoice was saved (R-G13, E-D864).
+NOTICE_IDS = ["GA-055", "GA-056", "GA-057"]
 #: E5a's summary lines, written in the quotations spec.
 SUMMARY_SPEC = SPEC.parents[1] / "mvp2b" / "spec.md"
 SUMMARY_IDS = ["GA-039", "GA-040"]

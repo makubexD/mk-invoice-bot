@@ -366,6 +366,8 @@ EXPENSES = Catalog(
             "Si la moviste o el cambio está bien, no hagas nada. "
             "Si la cambiaste por error, vuelve a poner eso en la fila {row}."
         ),
+        # R-G13 (E-D864): a filed document that is not the invoice says where it was saved.
+        "GA-057": "Archivo guardado: {path}",
         "GA-048": "Ese RUC no es válido ({reason}). Envíamelo de nuevo.",
         "GA-049": "SUNAT no tiene el RUC {ruc}. Revísalo y envíamelo de nuevo.",
         "GA-123": "De ninguno",

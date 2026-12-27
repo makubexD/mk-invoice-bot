@@ -252,12 +252,12 @@ async def _save(
     *,
     label: str | None = None,
     invoice: tuple[str, str, Decimal | None, str | None] | None = None,
-) -> None:
+) -> Document:
     """Save the file on Drive and record it; an unreachable Drive fails the message and records nothing."""
     env = seams.env(ctx.timezone)
     # The slot first, so at most two messages wait for the lock with a connection in hand.
     async with seams.slots.hold(), env.lock:
-        await api.file_document(
+        return await api.file_document(
             ctx.conn,
             ctx.areas,
             env,
@@ -274,6 +274,7 @@ async def _save(
 
 
 async def _file_other(ctx: ModuleContext, seams: Seams, state: State, file: MediaFile) -> None:
+    """File any document but the invoice, say where it was saved (GA-057) and show the card (R-G13)."""
     expense = await allowed_expense(ctx, state["expense_id"], "change")
     if expense is None:
         return
@@ -281,7 +282,9 @@ async def _file_other(ctx: ModuleContext, seams: Seams, state: State, file: Medi
     label = None
     if state["kind"] == "other":
         label = state.get("label") or names.clean_label(PurePosixPath(file.name).stem) or None
-    await _save(ctx, seams, state, file, label=label)
+    saved = await _save(ctx, seams, state, file, label=label)
+    path = drive.place_of(saved.kind, saved.file_name or "")  # a filed document always has its name
+    await ctx.reply("GA-057", record=expense.number, path=path)
     await show_card(ctx, expense.id, expense.number)
 
 
