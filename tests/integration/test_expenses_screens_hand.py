@@ -516,3 +516,21 @@ async def _adopted_id(pool: Pool) -> int:
         cur = await conn.execute("SELECT id FROM expenses_expenses WHERE adopted")
         [(expense_id,)] = await cur.fetchall()
     return int(expense_id)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize("typed", ["   ", "%", "A_m", "\\", "x" * 500, "ac\x00me"])
+async def test_other_row_odd_text_never_lists_an_unrelated_row_or_fails(
+    db_pool: Pool, tmp_path: Path, channel: Channel, typed: str
+) -> None:
+    """R-G70: blank, wildcard, backslash, oversized or NUL text lists no wrong row; the bot answers."""
+    await _vendor(db_pool)
+    await _row(db_pool, "(07_Acme) -- F001-99", 5)
+    chat = _chat(db_pool, tmp_path, channel)
+
+    await chat.send("/gastos")
+    await chat.press("gas_handother")
+    answer = await chat.send(typed)
+
+    assert answer[-1].rule_id in {"GA-685", "GA-686"}
+    assert not [b for b in answer[-1].buttons if "handpick" in b.id]
