@@ -865,3 +865,103 @@ async def test_a_list_that_no_longer_stands_frees_its_lines(
     [question] = await _sent(db_pool, before)
     assert question.buttons[0].id == "gas_lin_x:BA-PEN:2026-11:1"
     assert await _stored(db_pool, ("BA-PEN", 2026, 11, 1)) == (None, True, None, None)
+
+
+async def _set_gone(db_pool: Any, row_id: int) -> None:
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE expenses_book_rows SET state = 'gone' WHERE id = %s", (row_id,))
+        await conn.commit()
+
+
+_LINE = (Line(DAY, "TRANSFERENCIA EJEMPLO", "out", Decimal("100.00")),)
+_KEY = ("BA-PEN", 2026, 11, 1)
+
+
+async def test_a_line_whose_row_went_gone_is_linked_to_an_equal_present_row(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """E-D865, R-G43: a linked line whose row is gone ends linked to the equal present row."""
+    await _matched(db_pool, "BA-PEN", 2026, 11, _LINE)
+    old = await _book_row(db_pool)
+    await _link(db_pool, _KEY, old)
+    await _set_gone(db_pool, old)
+    new = await _book_row(db_pool, concept="Factura")
+    before = await _max_outbox(db_pool)
+
+    await unknown.run(env, task)
+
+    assert await _sent(db_pool, before) == []
+    assert await _stored(db_pool, _KEY) == (None, False, new, None)
+
+
+async def test_a_line_whose_row_went_gone_with_no_equal_row_is_asked(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """E-D865, R-G45: with no equal present row the freed line is open and asked as unknown."""
+    await _matched(db_pool, "BA-PEN", 2026, 11, _LINE)
+    old = await _book_row(db_pool)
+    await _link(db_pool, _KEY, old)
+    await _set_gone(db_pool, old)
+    before = await _max_outbox(db_pool)
+
+    await unknown.run(env, task)
+
+    [question] = await _sent(db_pool, before)
+    assert question.buttons[0].id == "gas_lin_x:BA-PEN:2026-11:1"
+    assert await _stored(db_pool, _KEY) == (None, True, None, None)
+
+
+async def test_a_line_whose_row_is_present_keeps_its_link_and_a_second_run_changes_nothing(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """E-D865: a present row's link is untouched; a second run after a relink changes nothing."""
+    await _matched(db_pool, "BA-PEN", 2026, 11, _LINE)
+    row = await _book_row(db_pool)
+    await _link(db_pool, _KEY, row)
+    await unknown.run(env, task)
+    assert await _stored(db_pool, _KEY) == (None, False, row, None)
+
+    await _set_gone(db_pool, row)
+    new = await _book_row(db_pool, concept="Factura")
+    await unknown.run(env, task)
+    await unknown.run(env, task)
+
+    assert await _stored(db_pool, _KEY) == (None, False, new, None)
+
+
+async def test_a_line_answered_sale_keeps_its_answer_when_its_row_goes_gone(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """E-D865, E-D824: the answer of a freed line keeps its meaning."""
+    await _matched(db_pool, "BA-PEN", 2026, 11, _LINE)
+    async with db_pool.connection() as conn:
+        assert await bank_api.answer_line(conn, _KEY, "sale")
+        await conn.commit()
+    old = await _book_row(db_pool)
+    await _link(db_pool, _KEY, old)
+    await _set_gone(db_pool, old)
+
+    await unknown.run(env, task)
+
+    assert await _stored(db_pool, _KEY) == ("sale", False, None, None)
+
+
+async def test_a_line_answered_exchange_keeps_its_link_when_its_row_goes_gone(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """E-D865: a line whose answer is not an open one keeps its link and is not asked."""
+    await _matched(db_pool, "BA-PEN", 2026, 11, _LINE)
+    old = await _book_row(db_pool)
+    async with db_pool.connection() as conn:
+        assert await bank_api.answer_line(conn, _KEY, "exchange")
+        await conn.execute(
+            "UPDATE bank_lines SET book_row_id = %s WHERE account_code = 'BA-PEN' AND nn = 1", (old,)
+        )
+        await conn.commit()
+    await _set_gone(db_pool, old)
+    before = await _max_outbox(db_pool)
+
+    await unknown.run(env, task)
+
+    assert await _sent(db_pool, before) == []
+    assert await _stored(db_pool, _KEY) == ("exchange", False, old, None)

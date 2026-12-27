@@ -125,8 +125,10 @@ async def close_gone_differences(
     """Return the open lines of ``accounts``, after closing differences that can no longer be asked.
 
     A difference whose book row left the book is stored ``gone``, so its line is asked as an unknown
-    line (R-G45, E-D737).
+    line (R-G45, E-D737). A line linked to a row that left the book is freed first, so it is open
+    again and the same run links it to an equal present row or asks it.
     """
+    await _release_gone_links(conn, list(accounts))
     lines = [line for line in await bank_api.open_lines(conn) if line.code in accounts]
     for line in lines:
         if line.difference_row is None or line.answer is not None:
@@ -134,6 +136,17 @@ async def close_gone_differences(
         if await reconcile.difference_question(task, conn, accounts[line.code], line) is None:
             await bank_api.answer_difference(conn, line.code, line.year, line.month, line.line.nn, "gone")
     return [line for line in await bank_api.open_lines(conn) if line.code in accounts]
+
+
+async def _release_gone_links(conn: Conn, codes: Sequence[str]) -> None:
+    """Free the bank lines whose linked book row is stored ``gone`` (E-D865)."""
+    cur = await conn.execute(
+        "SELECT id FROM expenses_book_rows WHERE state = 'gone' AND id = ANY(%s)",
+        (list(await bank_api.linked_rows(conn)),),
+    )
+    gone = [row_id for (row_id,) in await cur.fetchall()]
+    if gone:
+        await bank_api.release_links(conn, gone, codes)
 
 
 async def send_question(
