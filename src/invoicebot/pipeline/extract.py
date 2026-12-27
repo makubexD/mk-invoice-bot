@@ -50,7 +50,7 @@ from invoicebot.extract.validate import (
 from invoicebot.gaps.kinds import fingerprint
 from invoicebot.github.issue_text import IssueFields
 from invoicebot.helper import run_helper
-from invoicebot.pipeline.gaps import GapContext, GapSighting, raise_gap
+from invoicebot.pipeline.gaps import GapContext, GapSighting, close_open, raise_gap
 from invoicebot.pipeline.handlers import (
     EXTRACT_STEP,
     RULE_MEDIA_REJECTED,
@@ -184,7 +184,8 @@ def make_extract_handler(
     unsupported document type end the invoice with BR-E01, BR-E02 or BR-E05 and a message to
     the sender. A BR-E01 reading that still shows the issuer's 11-digit RUC counts one
     PARSER_MISS sighting for that issuer. A reading that passes them is stored and the invoice
-    moves to ``ROUTING`` with a ``route`` job. A reading whose issuer is one of
+    moves to ``ROUTING`` with a ``route`` job and closes its issuer's PARSER_MISS gap (D257).
+    A reading whose issuer is one of
     ``inputs.own_rucs`` and whose buyer is not has the two swapped before any of this (D199);
     with no buyer read, that RUC becomes the buyer and the issuer is asked for (D222).
     A QR that is not inferred and names ``inputs.owner_ruc`` as the issuer ends the invoice
@@ -280,6 +281,7 @@ def make_extract_handler(
 
         async with pool.connection() as conn, conn.transaction():
             await save_reading(conn, job.invoice_id, reading)
+            await _close_parser_gap(conn, reading, gaps)
             await set_state(conn, job.invoice_id, ROUTING, expected=EXTRACTING)
             await enqueue(conn, job.invoice_id, ROUTE_STEP)
         _log_outcome(job.invoice_id, result, None, started)
@@ -573,6 +575,13 @@ async def _finish(
             and (sighting := _parser_miss_sighting(invoice_id, failure.reading)) is not None
         ):
             await raise_gap(conn, gaps, sighting)
+
+
+async def _close_parser_gap(conn: AsyncConnection[Any], reading: Reading, gaps: GapContext) -> None:
+    """End the issuer's PARSER_MISS gap: a receipt of that issuer was read whole (D257)."""
+    ruc_emisor = reading.value("ruc_emisor")
+    if ruc_emisor is not None:
+        await close_open(conn, fingerprint(PARSER_MISS, ruc_emisor), gaps.gaps_cfg.github.repo)
 
 
 def _parser_miss_sighting(invoice_id: int, reading: Reading | None) -> GapSighting | None:

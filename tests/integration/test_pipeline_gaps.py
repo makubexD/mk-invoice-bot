@@ -1,5 +1,6 @@
 """Integration tests for raising gaps, their alerts and the issue callback (R-11.2, R-11.5, R-11.8)."""
 
+import asyncio
 import logging
 import re
 from collections.abc import AsyncIterator
@@ -23,6 +24,8 @@ from invoicebot.pipeline.gaps import (
     GapContext,
     GapSighting,
     close_if_fixed,
+    close_open,
+    close_served,
     daily_digest,
     issue_opened,
     raise_gap,
@@ -756,3 +759,355 @@ async def test_writes_today_counts_a_close_as_two_writes(
         )
 
     assert await writes_today(db_pool, "America/Lima") == 3
+
+
+REPO = "owner/mk-invoice-bot-ops"
+BROKEN_FP = "portal_broken:synthetic_portal"
+OTHER_FP = "portal_missing:20000000002"
+
+
+async def _gap_with(
+    conn: AsyncConnection[Any],
+    kind: str,
+    gap_fingerprint: str,
+    *,
+    state: str = "reported",
+    alerted_days_ago: int | None = 8,
+    raised_hours_ago: int = 1,
+) -> None:
+    """Insert a raised gap in ``state``; one that was alerted has an issue too (reminder tests)."""
+    subject = f"RUC {gap_fingerprint.split(':')[1]}"
+    await conn.execute(
+        """
+        INSERT INTO gaps (fingerprint, kind, subject, state, raised_at, last_alert_at, issue_url)
+        VALUES (%s, %s, %s, %s, now() - make_interval(hours => %s),
+                CASE WHEN %s::int IS NULL THEN NULL ELSE now() - make_interval(days => %s::int) END, %s)
+        """,
+        (
+            gap_fingerprint,
+            kind,
+            subject,
+            state,
+            raised_hours_ago,
+            alerted_days_ago,
+            alerted_days_ago,
+            ISSUE_URL if alerted_days_ago is not None else None,
+        ),
+    )
+
+
+async def _state_of(conn: AsyncConnection[Any], gap_fingerprint: str) -> str:
+    """Return a gap's state."""
+    cur = await conn.execute("SELECT state FROM gaps WHERE fingerprint = %s", (gap_fingerprint,))
+    row = await cur.fetchone()
+    assert row is not None
+    return str(row[0])
+
+
+async def _digest_texts(conn: AsyncConnection[Any]) -> list[tuple[str, str]]:
+    """Return the digest rows' recipients and texts."""
+    return await _rule_rows(conn, "GAP_DIGEST_admin")
+
+
+async def test_digest_names_a_reported_portal_gap_again_after_the_window(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-11.8, D257: a reported portal gap alerted 8 days ago is in the digest; a second run adds none."""
+    ctx = _context(github_enabled=False)
+    async with db_pool.connection() as conn:
+        await _gap_with(conn, "PORTAL_MISSING", GAP_FINGERPRINT)
+
+    await daily_digest(db_pool, ctx.profiles, ctx.gaps_cfg)
+    async with db_pool.connection() as conn:
+        first = await _digest_texts(conn)
+        cur = await conn.execute(
+            "SELECT last_alert_at > now() - interval '1 minute' FROM gaps WHERE fingerprint = %s",
+            (GAP_FINGERPRINT,),
+        )
+        stamped = await cur.fetchone()
+    await daily_digest(db_pool, ctx.profiles, ctx.gaps_cfg)
+    async with db_pool.connection() as conn:
+        second = await _digest_texts(conn)
+
+    assert [recipient for recipient, _ in first] == ["segundo", "yo"]
+    assert all(f"portal de descarga desconocido — {SUBJECT}" in text for _, text in first)
+    assert stamped == (True,)
+    assert second == first
+
+
+async def test_digest_skips_a_gap_alerted_two_days_ago(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-11.8, D257: a reported gap alerted 2 days ago is not named."""
+    ctx = _context(github_enabled=False)
+    async with db_pool.connection() as conn:
+        await _gap_with(conn, "PORTAL_MISSING", GAP_FINGERPRINT, alerted_days_ago=2)
+
+    await daily_digest(db_pool, ctx.profiles, ctx.gaps_cfg)
+
+    async with db_pool.connection() as conn:
+        assert await _digest_texts(conn) == []
+
+
+async def test_a_never_alerted_portal_gap_is_no_reminder_and_no_overdue_alert(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-11.8, D257: a gap raised 1 h ago and never alerted gets no digest, no overdue alert, no stamp."""
+    ctx = _context(github_enabled=False)
+    async with db_pool.connection() as conn:
+        await _gap_with(conn, "PORTAL_MISSING", GAP_FINGERPRINT, state="open", alerted_days_ago=None)
+
+    await daily_digest(db_pool, ctx.profiles, ctx.gaps_cfg)
+
+    async with db_pool.connection() as conn:
+        assert await _digest_texts(conn) == []
+        assert await _rule_rows(conn, "GAP_admin") == []
+        cur = await conn.execute("SELECT last_alert_at FROM gaps WHERE fingerprint = %s", (GAP_FINGERPRINT,))
+        assert await cur.fetchone() == (None,)
+
+
+@pytest.mark.parametrize("state", ["closed", "ignored"])
+async def test_digest_skips_a_closed_or_ignored_gap(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], state: str
+) -> None:
+    """R-11.8, D257: a closed or ignored gap last alerted 8 days ago is not named."""
+    ctx = _context(github_enabled=False)
+    async with db_pool.connection() as conn:
+        await _gap_with(conn, "PORTAL_MISSING", GAP_FINGERPRINT, state=state)
+        await _gap_with(conn, "PORTAL_BROKEN", BROKEN_FP, state=state)
+
+    await daily_digest(db_pool, ctx.profiles, ctx.gaps_cfg)
+
+    async with db_pool.connection() as conn:
+        assert await _digest_texts(conn) == []
+
+
+async def test_a_closed_gap_with_no_issue_and_no_alert_raises_no_overdue_alert(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-11.11, D257: a closed PORTAL_MISSING gap raised 25 h ago without alert gets nothing."""
+    ctx = _context(github_enabled=False)
+    async with db_pool.connection() as conn:
+        await _gap_with(
+            conn,
+            "PORTAL_MISSING",
+            GAP_FINGERPRINT,
+            state="closed",
+            alerted_days_ago=None,
+            raised_hours_ago=25,
+        )
+
+    await daily_digest(db_pool, ctx.profiles, ctx.gaps_cfg)
+
+    async with db_pool.connection() as conn:
+        assert await _digest_texts(conn) == []
+        assert await _rule_rows(conn, "GAP_admin") == []
+
+
+async def test_digest_lists_digest_kinds_before_reminders_and_stamps_both(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-11.8, D257: one message per admin, the PARSER_MISS line first, then the reminder; both stamped."""
+    ctx = _context(github_enabled=False)
+    async with db_pool.connection() as conn:
+        await _gap_with(conn, "PORTAL_MISSING", GAP_FINGERPRINT)
+        await _gap_with(
+            conn,
+            "PARSER_MISS",
+            "parser_miss:20000000005",
+            state="open",
+            alerted_days_ago=None,
+        )
+
+    await daily_digest(db_pool, ctx.profiles, ctx.gaps_cfg)
+
+    async with db_pool.connection() as conn:
+        rows = await _digest_texts(conn)
+        cur = await conn.execute(
+            "SELECT count(*) FROM gaps WHERE last_alert_at > now() - interval '1 minute'"
+        )
+        stamped = await cur.fetchone()
+    assert [recipient for recipient, _ in rows] == ["segundo", "yo"]
+    for _, text in rows:
+        assert text.index("RUC 20000000005") < text.index("RUC 20000000001")
+    assert stamped == (2,)
+
+
+async def test_close_open_closes_a_reported_gap_and_its_issue(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D257: close_open closes a reported gap and queues one close_issue row with its URL."""
+    async with db_pool.connection() as conn:
+        await _gap_with(conn, "PORTAL_MISSING", GAP_FINGERPRINT)
+        await close_open(conn, GAP_FINGERPRINT, REPO)
+        await close_open(conn, GAP_FINGERPRINT, REPO)
+        state = await _state_of(conn, GAP_FINGERPRINT)
+        payloads = await _github_payloads(conn)
+
+    assert state == "closed"
+    assert payloads == [(REPO, {"op": "close_issue", "issue_url": ISSUE_URL})]
+
+
+async def test_close_open_closes_an_open_gap_without_an_issue_row(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D257: an open gap with no issue closes and queues no github row."""
+    async with db_pool.connection() as conn:
+        await _gap_with(conn, "PORTAL_MISSING", GAP_FINGERPRINT, state="open", alerted_days_ago=None)
+        await close_open(conn, GAP_FINGERPRINT, REPO)
+        state = await _state_of(conn, GAP_FINGERPRINT)
+        ops = await _github_ops(conn)
+
+    assert (state, ops) == ("closed", [])
+
+
+async def test_close_open_on_an_unknown_fingerprint_does_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D257: close_open on a fingerprint with no row changes nothing and does not fail."""
+    async with db_pool.connection() as conn:
+        await close_open(conn, GAP_FINGERPRINT, REPO)
+        assert await _github_ops(conn) == []
+
+
+@pytest.mark.parametrize("state", ["ignored", "fixed"])
+async def test_close_open_leaves_an_ignored_or_fixed_gap(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], state: str
+) -> None:
+    """D257: close_open keeps an ignored or fixed gap and queues no row."""
+    async with db_pool.connection() as conn:
+        await _gap_with(conn, "PORTAL_MISSING", GAP_FINGERPRINT, state=state)
+        await close_open(conn, GAP_FINGERPRINT, REPO)
+        after = await _state_of(conn, GAP_FINGERPRINT)
+        ops = await _github_ops(conn)
+
+    assert (after, ops) == (state, [])
+
+
+@pytest.mark.parametrize(
+    ("link_state", "closes"), [("approved", True), ("worked", False), ("rejected", False), (None, False)]
+)
+async def test_close_served_closes_the_portal_gap_only_for_an_approved_link(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], link_state: str | None, closes: bool
+) -> None:
+    """D257: close_served closes the issuer's PORTAL_MISSING gap only when its link is approved."""
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM learned_links WHERE ruc_emisor = %s", (ISSUER_RUC_INT,))
+        if link_state is not None:
+            await conn.execute(
+                "INSERT INTO learned_links (ruc_emisor, template, state) VALUES (%s, '{}'::jsonb, %s)",
+                (ISSUER_RUC_INT, link_state),
+            )
+        await _gap_with(conn, "PORTAL_MISSING", GAP_FINGERPRINT)
+        await close_served(conn, ISSUER_RUC_INT, REPO)
+        state = await _state_of(conn, GAP_FINGERPRINT)
+        ops = await _github_ops(conn)
+        await conn.execute("DELETE FROM learned_links WHERE ruc_emisor = %s", (ISSUER_RUC_INT,))
+
+    assert (state, ops) == (("closed", ["close_issue"]) if closes else ("reported", []))
+
+
+async def test_close_served_with_an_approved_link_and_no_gap_does_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D257: an approved link and no gap changes nothing and does not fail."""
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM learned_links WHERE ruc_emisor = %s", (ISSUER_RUC_INT,))
+        await conn.execute(
+            "INSERT INTO learned_links (ruc_emisor, template, state) VALUES (%s, '{}'::jsonb, 'approved')",
+            (ISSUER_RUC_INT,),
+        )
+        await close_served(conn, ISSUER_RUC_INT, REPO)
+        ops = await _github_ops(conn)
+        await conn.execute("DELETE FROM learned_links WHERE ruc_emisor = %s", (ISSUER_RUC_INT,))
+
+    assert ops == []
+
+
+@pytest.mark.parametrize("kind", ["PORTAL_MISSING", "PARSER_MISS"])
+async def test_issue_opened_for_a_closed_gap_closes_the_new_issue_at_once(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], kind: str
+) -> None:
+    """R-11.5, D257: an issue that opens for a closed gap is closed, with no alert, even when retried."""
+    ctx = _context(github_enabled=True)
+    gap_fp = GAP_FINGERPRINT if kind == "PORTAL_MISSING" else PARSER_FINGERPRINT
+    async with db_pool.connection() as conn:
+        await _gap_with(conn, kind, gap_fp, state="closed", alerted_days_ago=None)
+
+    await issue_opened(db_pool, ctx.profiles, ctx.gaps_cfg, gap_fp, ISSUE_URL)
+    await issue_opened(db_pool, ctx.profiles, ctx.gaps_cfg, gap_fp, ISSUE_URL)
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT state, issue_url, last_alert_at FROM gaps WHERE fingerprint = %s", (gap_fp,)
+        )
+        row = await cur.fetchone()
+        payloads = await _github_payloads(conn)
+        alerts = await _rule_rows(conn, "GAP_admin")
+
+    assert row == ("closed", ISSUE_URL, None)
+    assert payloads == [(REPO, {"op": "close_issue", "issue_url": ISSUE_URL})]
+    assert alerts == []
+
+
+async def test_issue_opened_for_an_open_portal_gap_still_alerts(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-11.5, D257: an open gap goes to reported, alerts and queues no close_issue row."""
+    ctx = _context(github_enabled=True)
+    async with db_pool.connection() as conn:
+        await raise_gap(conn, ctx, _portal_sighting())
+        # the create_issue row stays; only close_issue rows matter here
+
+    await issue_opened(db_pool, ctx.profiles, ctx.gaps_cfg, GAP_FINGERPRINT, ISSUE_URL)
+
+    async with db_pool.connection() as conn:
+        state = await _state_of(conn, GAP_FINGERPRINT)
+        ops = await _github_ops(conn)
+        alerts = await _rule_rows(conn, "GAP_admin")
+
+    assert state == "reported"
+    assert "close_issue" not in ops
+    assert len(alerts) == 2
+
+
+async def test_an_issue_that_opens_while_the_gap_closes_is_closed_at_once(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-11.5, D257: issue_opened waits for a close in flight and acts on the state after its own update."""
+    ctx = _context(github_enabled=True)
+    async with db_pool.connection() as conn:
+        await _gap_with(conn, "PORTAL_MISSING", GAP_FINGERPRINT, state="open", alerted_days_ago=None)
+    async with db_pool.connection() as closer, closer.transaction():
+        await close_open(closer, GAP_FINGERPRINT, REPO)
+        opened = asyncio.create_task(
+            issue_opened(db_pool, ctx.profiles, ctx.gaps_cfg, GAP_FINGERPRINT, ISSUE_URL)
+        )
+        try:
+            for _ in range(100):
+                await closer.execute("SELECT pg_stat_clear_snapshot()")
+                cur = await closer.execute(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE wait_event_type = 'Lock' AND datname = current_database()"
+                )
+                if (await cur.fetchone()) != (0,):
+                    break
+                await asyncio.sleep(0.05)
+            else:
+                raise AssertionError("issue_opened never waited on the closing transaction")
+            assert not opened.done()
+        except BaseException:
+            opened.cancel()
+            raise
+    await opened
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT state, issue_url, last_alert_at FROM gaps WHERE fingerprint = %s", (GAP_FINGERPRINT,)
+        )
+        row = await cur.fetchone()
+        payloads = await _github_payloads(conn)
+        alerts = await _rule_rows(conn, "GAP_admin")
+    assert row == ("closed", ISSUE_URL, None)
+    assert payloads == [(REPO, {"op": "close_issue", "issue_url": ISSUE_URL})]
+    assert alerts == []

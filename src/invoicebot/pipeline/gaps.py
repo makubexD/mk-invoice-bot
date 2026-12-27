@@ -4,7 +4,9 @@
 enabled it queues a ``create_issue`` outbox row, and the issue callback
 :func:`issue_opened` later stores the URL and alerts with it. With GitHub
 disabled the owner alert goes out when the gap is raised. Kinds in
-``gaps.digest_kinds`` never alert one by one. Every function takes the caller's connection or pool and
+``gaps.digest_kinds`` never alert one by one. The daily digest also names again, every
+``gaps.realert_days``, an open gap of another kind that was alerted before (D257).
+Every function takes the caller's connection or pool and
 never opens a transaction of its own except :func:`issue_opened`, the outbox
 transport's callback.
 """
@@ -21,17 +23,18 @@ from uuid import uuid4
 from psycopg import AsyncConnection
 
 from invoicebot.config.models import Gaps, Profile
-from invoicebot.gaps.kinds import GAP_KINDS, fingerprint
+from invoicebot.gaps.kinds import GAP_KINDS, fingerprint, portal_gap_fingerprint
 from invoicebot.github.issue_text import IssueFields
 from invoicebot.pipeline.outgoing import queue_admin_alert
 from invoicebot.pipeline.probe_report import add_probe_report
 from invoicebot.queue import outbox
 from invoicebot.rules.messages_es import GAP_DIGEST_LINE, KIND_DESC, MESSAGES
-from invoicebot.store import padron, portal_probes
+from invoicebot.store import learned_links, padron, portal_probes
 from invoicebot.store.db import Pool
 from invoicebot.store.gaps import (
     GapRow,
     alert_due,
+    close_open_gap,
     get_gap,
     linked_gap,
     mark_alerted,
@@ -118,11 +121,15 @@ async def issue_opened(
     Called by the GitHub transport after it creates or reuses an issue. A kind
     in ``gaps.digest_kinds`` is reported but never alerted one by one. A repeated
     call for a URL already stored, as when the outbox row is retried after this
-    commit, alerts nothing. An ignored gap gets its URL but no alert (D139).
+    commit, alerts nothing. An ignored gap gets its URL but no alert (D139). A gap that closed
+    before its issue opened keeps its state and the new issue is closed at once, with no alert (D257).
     """
     async with pool.connection() as conn, conn.transaction():
         gap = await get_gap(conn, gap_fingerprint)
-        await mark_reported(conn, gap_fingerprint, issue_url)
+        state = await mark_reported(conn, gap_fingerprint, issue_url)
+        if state == "closed" and gap is not None and gap.issue_url != issue_url:
+            await _queue_close(conn, issue_url, gaps_cfg.github.repo)
+            return
         if (
             gap is None
             or gap.state == "ignored"
@@ -144,7 +151,8 @@ async def daily_digest(pool: Pool, profiles: Mapping[str, Profile], gaps_cfg: Ga
 
     The digest lists every due gap of ``gaps.digest_kinds``, then stamps their
     alert time. A non-digest gap raised over a day ago that has neither a link
-    nor an alert is alerted on its own, without a link.
+    nor an alert is alerted on its own, without a link. An open gap of another kind that
+    was alerted before is listed again once its window passes (D257).
     """
     async with pool.connection() as conn, conn.transaction():
         digests = await _queue_digest(conn, profiles, gaps_cfg)
@@ -159,12 +167,12 @@ async def close_gap(conn: AsyncConnection[Any], gap: GapRow, repo: str) -> None:
     """
     await mark_closed(conn, gap.fingerprint)
     if gap.issue_url is not None:
-        await outbox.add(
-            conn,
-            "github",
-            repo,
-            {"op": "close_issue", "issue_url": gap.issue_url},
-        )
+        await _queue_close(conn, gap.issue_url, repo)
+
+
+async def _queue_close(conn: AsyncConnection[Any], issue_url: str, repo: str) -> None:
+    """Queue the outbox row that closes one issue (D157)."""
+    await outbox.add(conn, "github", repo, {"op": "close_issue", "issue_url": issue_url})
 
 
 async def close_if_fixed(conn: AsyncConnection[Any], invoice_id: int, kind: str, repo: str) -> None:
@@ -179,20 +187,48 @@ async def close_if_fixed(conn: AsyncConnection[Any], invoice_id: int, kind: str,
         await close_gap(conn, gap, repo)
 
 
+async def close_open(conn: AsyncConnection[Any], gap_fingerprint: str, repo: str) -> None:
+    """Close the gap when it is open or reported, and its issue with it (D257).
+
+    Does not commit; the caller owns the transaction.
+    """
+    gap = await close_open_gap(conn, gap_fingerprint)
+    if gap is not None and gap.issue_url is not None:
+        await _queue_close(conn, gap.issue_url, repo)
+
+
+async def close_served(conn: AsyncConnection[Any], ruc_emisor: int, repo: str) -> None:
+    """Close the issuer's PORTAL_MISSING gap when its learned link is approved (D257).
+
+    Does not commit; the caller owns the transaction.
+    """
+    link = await learned_links.get(conn, ruc_emisor)
+    if link is None or link.state != learned_links.APPROVED:
+        return
+    await close_open(conn, portal_gap_fingerprint(ruc_emisor), repo)
+
+
 async def _queue_digest(conn: AsyncConnection[Any], profiles: Mapping[str, Profile], gaps_cfg: Gaps) -> int:
-    """Queue one digest per admin listing every due digest gap, then stamp them (R-11.8).
+    """Queue one digest per admin: due digest gaps, then reminders, all stamped (R-11.8, D257).
 
     Return the number of digests queued per admin, 0 or 1.
     """
     due = await alert_due(conn, gaps_cfg.realert_days, gaps_cfg.digest_kinds)
-    if not due:
+    other_kinds = [kind for kind in GAP_KINDS if kind not in gaps_cfg.digest_kinds]
+    reminders = [
+        gap
+        for gap in await alert_due(conn, gaps_cfg.realert_days, other_kinds)
+        if gap.last_alert_at is not None
+    ]
+    listed = [*due, *reminders]
+    if not listed:
         return 0
     lines = "\n".join(
-        GAP_DIGEST_LINE.format(kind_desc=KIND_DESC[gap.kind], subject=gap.subject) for gap in due
+        GAP_DIGEST_LINE.format(kind_desc=KIND_DESC[gap.kind], subject=gap.subject) for gap in listed
     )
     text = MESSAGES[RULE_GAP_DIGEST].format(gap_lines=lines)
     await queue_admin_alert(conn, profiles, RULE_GAP_DIGEST, text)
-    await mark_alerted(conn, [gap.fingerprint for gap in due])
+    await mark_alerted(conn, [gap.fingerprint for gap in listed])
     return 1
 
 

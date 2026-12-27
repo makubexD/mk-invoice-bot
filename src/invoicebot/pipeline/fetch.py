@@ -73,7 +73,7 @@ from invoicebot.pipeline.captcha import AskContext, AskedInvoice, CaptchaResumer
 from invoicebot.pipeline.deliver import AUTH_PROVIDER_SLUGS, RULE_AUTH_ADMIN
 from invoicebot.pipeline.docs_help import asked_portal
 from invoicebot.pipeline.flow_docs import FlowResolver, as_configured
-from invoicebot.pipeline.gaps import GapContext, GapSighting, close_if_fixed, raise_gap
+from invoicebot.pipeline.gaps import GapContext, GapSighting, close_if_fixed, close_served, raise_gap
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
 from invoicebot.pipeline.link_learning import FoundByLink, mirror_repo, record_found
 from invoicebot.pipeline.manual_message import PORTAL_FETCHER as PORTAL_FETCHER
@@ -680,7 +680,10 @@ def _after_wrong(attempts: Sequence[Attempt], fetcher: str) -> bool:
 async def _record_found(
     conn: AsyncConnection[Any], inputs: _Inputs, reading: Reading, fetcher: str, result: FetchResult
 ) -> None:
-    """Store an ``ok`` result's files, say so, and move the invoice on to deliver (R-5.1)."""
+    """Store an ``ok`` result's files, say so, and move the invoice on to deliver (R-5.1, D257).
+
+    A receipt the ``qr_link`` fetcher served closes its issuer's portal gap when the link is approved.
+    """
     # shortcut: a fetched file's local_path stays under tmp/ until deliver moves it.
     for fetched in result.files:
         await add_file(
@@ -698,10 +701,13 @@ async def _record_found(
     await _prove_learned_entry(conn, result.portal_key)
     if result.link is not None:
         await _prove_followed_link(conn, inputs, reading, result.link)
+    repo = inputs.cfg.gaps.github.repo
+    if fetcher == QR_LINK_FETCHER:
+        # When the issuer's learned link is approved, a qr_link receipt ends its portal gap (D257).
+        await close_served(conn, int(inputs.invoice.ruc_emisor), repo)
     await _found_notice(conn, inputs, reading, fetcher, result)
     await enqueue(conn, inputs.job.invoice_id, DELIVER_STEP)
     # The invoice got past the fetch step, so its fixed portal gaps close (R-11.9).
-    repo = inputs.cfg.gaps.github.repo
     await close_if_fixed(conn, inputs.job.invoice_id, PORTAL_MISSING, repo)
     await close_if_fixed(conn, inputs.job.invoice_id, PORTAL_BROKEN, repo)
 

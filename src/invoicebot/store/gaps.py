@@ -155,17 +155,23 @@ async def is_linked(conn: AsyncConnection[Any], invoice_id: int, fingerprint: st
     return await cur.fetchone() is not None
 
 
-async def mark_reported(conn: AsyncConnection[Any], fingerprint: str, issue_url: str) -> None:
-    """Store the issue URL and move the gap to reported unless it is ignored (D116, D139); does not commit."""
-    await conn.execute(
+async def mark_reported(conn: AsyncConnection[Any], fingerprint: str, issue_url: str) -> str | None:
+    """Store the issue URL and move the gap to reported unless it is ignored or closed (D116, D139, D257).
+
+    Return the state after the update, None for an unknown fingerprint. Does not commit.
+    """
+    cur = await conn.execute(
         """
         UPDATE gaps
-        SET state = CASE WHEN state = 'ignored' THEN state ELSE 'reported' END,
+        SET state = CASE WHEN state IN ('ignored', 'closed') THEN state ELSE 'reported' END,
             issue_url = %s
         WHERE fingerprint = %s
+        RETURNING state
         """,
         (issue_url, fingerprint),
     )
+    row = await cur.fetchone()
+    return None if row is None else str(row[0])
 
 
 async def mark_alerted(conn: AsyncConnection[Any], fingerprints: Sequence[str]) -> None:
@@ -243,7 +249,7 @@ async def linked_gap(conn: AsyncConnection[Any], invoice_id: int, kind: str) -> 
 
 
 async def alert_due(conn: AsyncConnection[Any], realert_days: int, kinds: Sequence[str]) -> list[GapRow]:
-    """Return raised, non-ignored gaps of these kinds not alerted within ``realert_days`` (R-11.8).
+    """Return raised, open or reported gaps of these kinds not alerted within ``realert_days`` (R-11.8, D257).
 
     A gap is due when it was never alerted or its last alert is older than the
     window. Does not commit.
@@ -254,7 +260,7 @@ async def alert_due(conn: AsyncConnection[Any], realert_days: int, kinds: Sequen
                raised_at, last_alert_at, issue_url, hint_url, raised_with
         FROM gaps
         WHERE raised_at IS NOT NULL
-          AND state <> 'ignored'
+          AND state IN ('open', 'reported')
           AND kind = ANY(%s)
           AND (last_alert_at IS NULL OR last_alert_at < now() - make_interval(days => %s))
         ORDER BY raised_at, fingerprint
@@ -265,7 +271,7 @@ async def alert_due(conn: AsyncConnection[Any], realert_days: int, kinds: Sequen
 
 
 async def unreported_overdue(conn: AsyncConnection[Any]) -> list[GapRow]:
-    """Return raised, non-ignored gaps with no issue and no alert more than 24 h after the raise (R-11.11).
+    """Return raised, open or reported gaps with no issue or alert 24 h after the raise (R-11.11, D257).
 
     Does not commit.
     """
@@ -275,7 +281,7 @@ async def unreported_overdue(conn: AsyncConnection[Any]) -> list[GapRow]:
                raised_at, last_alert_at, issue_url, hint_url, raised_with
         FROM gaps
         WHERE raised_at IS NOT NULL
-          AND state <> 'ignored'
+          AND state IN ('open', 'reported')
           AND raised_at < now() - interval '24 hours'
           AND issue_url IS NULL
           AND last_alert_at IS NULL
@@ -314,6 +320,21 @@ async def mark_fixed(conn: AsyncConnection[Any], fingerprint: str) -> None:
 async def mark_closed(conn: AsyncConnection[Any], fingerprint: str) -> None:
     """Move the gap to closed (D157); does not commit."""
     await conn.execute("UPDATE gaps SET state = 'closed' WHERE fingerprint = %s", (fingerprint,))
+
+
+async def close_open_gap(conn: AsyncConnection[Any], fingerprint: str) -> GapRow | None:
+    """Close an open or reported gap and return it, None when nothing moved (D257); does not commit."""
+    cur = await conn.execute(
+        """
+        UPDATE gaps SET state = 'closed'
+        WHERE fingerprint = %s AND state IN ('open', 'reported')
+        RETURNING fingerprint, kind, subject, state, count,
+                  raised_at, last_alert_at, issue_url, hint_url, raised_with
+        """,
+        (fingerprint,),
+    )
+    row = await cur.fetchone()
+    return None if row is None else _gap_row(row)
 
 
 async def stuck_invoices(conn: AsyncConnection[Any], fingerprint: str, rule_id: str) -> list[int]:
