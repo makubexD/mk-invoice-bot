@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
@@ -429,11 +428,6 @@ def _row_digest(row: BookRow) -> str:
     return row.idem_key.removeprefix(_IDEM_PREFIX).rpartition("#")[0]
 
 
-def fold_name(text: str) -> str:
-    decomposed = unicodedata.normalize("NFKD", text)
-    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
-
-
 def months_allowed(row_date: date) -> set[tuple[int, int]]:
     """Return the months whose folders a row of that date may name: its own and the two before."""
     allowed = set()
@@ -456,7 +450,7 @@ async def _linked_expense(
         expense = await expenses.get(conn, expense_id)
         if (
             expense is not None
-            and fold_name(names.short_name_of(expense.folder_name)) == fold_name(parsed.name)
+            and names.fold_name(names.short_name_of(expense.folder_name)) == names.fold_name(parsed.name)
             and (expense.year, expense.month) in months_allowed(row_date)
             and (best is None or (expense.year, expense.month) > (best.year, best.month))
         ):

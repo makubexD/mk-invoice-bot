@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -84,6 +84,30 @@ def pending_folder_name(name: str) -> str:
 def short_name_of(name: str) -> str:
     """Return the part of a folder name after its first underscore."""
     return name.partition("_")[2]
+
+
+def fold_name(text: str) -> str:
+    """Return a name without accents and in one case, to compare two spellings of it."""
+    decomposed = unicodedata.normalize("NFKD", text)
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
+
+
+def folder_key(name: str, labels: Collection[str] = ()) -> tuple[int, str] | None:
+    """Return a folder's number and folded payee name, or None with no number (R-G8, R-G9).
+
+    The pending ending and a leading category label (``13_Comida_Pan del Sur`` with the label ``Comida``) are
+    left out of the name.
+    """
+    number = nn_prefix(name)
+    if number is None:
+        return None
+    payee = PENDING_MARK.sub("", short_name_of(name))
+    for label in labels:
+        word = _file_safe(label)
+        if word and payee.startswith(f"{word}_"):
+            payee = payee[len(word) + 1 :]
+            break
+    return number, fold_name(payee)
 
 
 def nn_prefix(name: str) -> int | None:
