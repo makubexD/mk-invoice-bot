@@ -368,6 +368,20 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
 - **Where a book row goes (R-G15).** By its date: the bot inserts the row under the last row dated on or before it
   (and under any undated rows right below that one), and the rows under it move one down. A row that no dated row
   comes after is written at the end, with no insert; so is a row with no date or dated before the whole book.
+- **The payment proof of a captured receipt (R-G69).** Every expense folder is made with `Comprobantes/`. An expense
+  the bot opens from a captured receipt that was paid from a bank account expects its payment proof (the voucher or
+  the screenshot of the transfer); one paid in cash expects none. After the closing message the person gets "Si
+  tienes la constancia de pago del gasto ..." with the button "Enviar constancia": a tap, then the file, saves it as
+  `Comprobantes/Pago_<pp>.<ext>`. The proof is never required, and the expense is complete without it.
+  - **To send it later:** open the expense's card, tap "Adjuntar", then "Constancia de pago", and send the file. Do
+    not use "Registrar pago" for this: it adds a second payment with its own book row and leaves the proof missing.
+  - **The reminder.** While the proof is missing the card says "Falta: constancia de pago", the expense is in
+    "Pendientes", and it counts in the notice "Gastos pendientes". How that notice arrives is the chat setting in
+    `/admin` → "Avisos": "En el resumen" (the default) is one count in the daily summary; "Al momento" is a daily
+    message of its own that names each expense and what it lacks (the ten oldest, then "y {n} más"). The setting
+    is the same for a missing invoice or guía.
+  - **To end the reminder without a proof:** on the card, tap "Ya no falta", then "Constancia de pago". No reminder
+    ends by itself.
 - **Config** is `modules.expenses` in `$LIVE_ROOT/config/erp.yaml`; `config/erp.example.yaml` shows the shape.
 
   | Key                   | Value                                                                                                                                                                                        |
