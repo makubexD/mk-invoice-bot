@@ -410,7 +410,7 @@ async def test_one_tap_a_category_and_a_name_open_the_expense(db_pool: Pool, tmp
         DROP,
     ]
     assert (_rules(walk.category), _rules(walk.name)) == (["GA-661"], ["GA-614"])
-    assert set(_rules(walk.opened)) == {"GA-617"}
+    assert set(_rules(walk.opened)) == {"GA-617", "GA-664"}
     expense = walk.expense
     assert (expense.number, expense.folder_name) == ("G-2026-10-09", FOLDER)
     assert (expense.invoice_state, expense.invoice_doc, expense.tip) == ("filed", DOC, Decimal("3.00"))
@@ -548,7 +548,7 @@ async def test_si_guardar_saves_the_written_name_and_opens_the_expense(db_pool: 
 
     opened = await company.chat.press(_button(confirm, SAVE))
 
-    assert set(_rules(opened)) == {"GA-617"}
+    assert set(_rules(opened)) == {"GA-617", "GA-664"}
     assert await _vendors(company) == [TYPED]
     [expense] = await company.expenses()
     assert expense.folder_name == f"09_{TYPED}"
@@ -568,7 +568,7 @@ async def test_another_name_written_at_the_confirmation_is_the_one_saved(
 
     assert _rules(second) == ["GA-659"]
     assert f'como "{RETYPED}"' in second[-1].text
-    assert set(_rules(opened)) == {"GA-617"}
+    assert set(_rules(opened)) == {"GA-617", "GA-664"}
     assert await _vendors(company) == [RETYPED]
 
 
@@ -680,7 +680,7 @@ async def test_a_name_written_for_an_issuer_with_no_proposed_name_is_confirmed(
 
     assert (_rules(at.name), _rules(confirm)) == (["GA-028"], ["GA-659"])
     assert f'Voy a guardar a {RUC} como "{TYPED}".' in confirm[-1].text
-    assert set(_rules(opened)) == {"GA-617"}
+    assert set(_rules(opened)) == {"GA-617", "GA-664"}
     assert await _vendors(company) == [TYPED]
 
 
@@ -1436,7 +1436,7 @@ async def test_a_picked_line_opens_a_known_vendors_expense(db_pool: Pool, tmp_pa
     opened = await company.chat.press(_pick(invoice_id))
 
     assert _rules(told) == ["GA-636"]
-    assert set(_rules(opened)) == {"GA-617"}
+    assert set(_rules(opened)) == {"GA-617", "GA-664"}
     [_, expense] = await company.expenses()
     [payment] = await company.payments(expense)
     assert (payment.account_code, payment.amount, payment.paid_on) == ("BA-PEN", TOTAL, ISSUED)
@@ -1459,7 +1459,7 @@ async def test_a_line_picked_by_hand_makes_the_receipt_ready_by_hand(db_pool: Po
     opened = await company.chat.press(f"gas_testhand_{invoice_id}_BA-PEN:2026-11:1")
 
     assert _rules(told) == ["GA-615"]
-    assert set(_rules(opened)) == {"GA-617", "GA-643"}
+    assert set(_rules(opened)) == {"GA-617", "GA-664", "GA-643"}
     [_, expense] = await company.expenses()
     [payment] = await company.payments(expense)
     assert (payment.amount, payment.paid_on) == (far.amount, far.day)
@@ -1482,7 +1482,7 @@ async def test_a_picked_line_of_a_new_vendor_asks_the_category_and_the_name(
     assert (_rules(category), _rules(name)) == (["GA-661"], ["GA-614"])
     # The draft holds the line: until the last answer the receipt waits with none.
     assert (waiting.state, waiting.line, waiting.person) == ("waiting", None, None)
-    assert set(_rules(opened)) == {"GA-617"}
+    assert set(_rules(opened)) == {"GA-617", "GA-664"}
     assert await company.rows("SELECT short_name FROM catalog_parties WHERE ruc = %s", RUC) == [(VENDOR,)]
     [expense] = await company.expenses()
     [payment] = await company.payments(expense)
@@ -1699,7 +1699,7 @@ async def test_a_factura_that_is_not_the_waiting_expenses_gets_its_own_from_the_
     opened = await company.chat.press(_button(proposed, "Registrar"))
 
     assert (_rules(answer), _rules(proposed)) == (["GA-634"], ["GA-612"])
-    assert set(_rules(opened)) == {"GA-617"}
+    assert set(_rules(opened)) == {"GA-617", "GA-664"}
     first, own = await company.expenses()
     assert (first.id, first.invoice_state, first.invoice_doc) == (written.id, "missing", None)
     assert (own.number, own.invoice_state, own.invoice_doc) == ("G-2026-10-01", "filed", DOC)

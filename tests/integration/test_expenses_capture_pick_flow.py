@@ -173,7 +173,7 @@ async def test_a_tap_on_a_row_opens_a_known_vendors_expense(db_pool: Pool, tmp_p
         f"gas_capnone_{invoice_id}_{capture_pick.offer_mark((FIRST, SECOND))}",
         f"gas_capdrop_{invoice_id}",
     ]
-    assert set(_rules(opened)) == {"GA-617"}
+    assert set(_rules(opened)) == {"GA-617", "GA-664"}
     assert BANK_PAID in opened.texts_with("GA-617")[0]
     [_, expense] = await company.expenses()
     [payment] = await company.payments(expense)
@@ -195,7 +195,7 @@ async def test_a_tap_on_a_row_of_the_tip_list_opens_the_expense_with_its_tip(
     opened = await company.chat.press(_row(told, 1))
 
     assert _rules(told) == ["GA-637"]
-    assert set(_rules(opened)) == {"GA-617"}
+    assert set(_rules(opened)) == {"GA-617", "GA-664"}
     [_, expense] = await company.expenses()
     assert expense.tip == Decimal("3.00")
     [row] = await company.book_rows()
@@ -214,7 +214,7 @@ async def test_a_tap_on_a_row_asks_a_new_vendors_category_and_name(db_pool: Pool
     opened = await company.chat.press(_button(name, "Usar ese nombre"))
 
     assert (_rules(category), _rules(name)) == (["GA-661"], ["GA-614"])
-    assert set(_rules(opened)) == {"GA-617"}
+    assert set(_rules(opened)) == {"GA-617", "GA-664"}
     assert await company.rows("SELECT short_name FROM catalog_parties WHERE ruc = %s", RUC) == [(VENDOR,)]
     [expense] = await company.expenses()
     [payment] = await company.payments(expense)
@@ -272,7 +272,7 @@ async def test_a_row_under_the_no_payment_text_that_fits_with_a_tip_is_confirmed
     opened = await company.chat.press(_button(confirm, REGISTER))
 
     assert _rules(confirm) == ["GA-642"]
-    assert set(_rules(opened)) == {"GA-617", "GA-643"}
+    assert set(_rules(opened)) == {"GA-617", "GA-664", "GA-643"}
     assert "Si los S/ 12.20 de más son propina" in opened.texts_with("GA-643")[0]
     [_, expense] = await company.expenses()
     [payment] = await company.payments(expense)
@@ -502,7 +502,7 @@ async def test_a_payment_of_another_day_is_confirmed_and_opens_the_expense_in_it
     )
     assert _titles(confirm) == [REGISTER, BACK]
     assert (waiting.state, waiting.line, waiting.told) == ("waiting", None, "GA-615")
-    assert set(_rules(opened)) == {"GA-617"}
+    assert set(_rules(opened)) == {"GA-617", "GA-664"}
     [_, expense] = await company.expenses()
     assert expense.number.startswith("G-2026-11-")
     [payment] = await company.payments(expense)
@@ -524,7 +524,7 @@ async def test_a_payment_above_the_total_opens_the_expense_and_offers_the_tip(
     opened = await company.chat.press(_button(confirm, REGISTER))
 
     rules = _rules(opened)
-    assert set(rules) == {"GA-617", "GA-643"}
+    assert set(rules) == {"GA-617", "GA-664", "GA-643"}
     assert rules.index("GA-617") < rules.index("GA-643")
     assert "Si los S/ 17.20 de más son propina" in opened.texts_with("GA-643")[0]
     [_, expense] = await company.expenses()
@@ -544,7 +544,7 @@ async def test_a_payment_below_the_total_opens_the_expense_paid_in_part(
     confirm = await company.chat.press(_line_row(invoice_id, UNDER_AT))
     opened = await company.chat.press(_button(confirm, REGISTER))
 
-    assert set(_rules(opened)) == {"GA-617"}
+    assert set(_rules(opened)) == {"GA-617", "GA-664"}
     [_, expense] = await company.expenses()
     [payment] = await company.payments(expense)
     assert payment.amount == UNDER.amount
@@ -670,7 +670,7 @@ async def test_a_dollar_line_picked_for_a_receipt_of_unknown_currency_opens_it_i
 
     assert _titles(listed) == ["29/10 USD 100.00"]
     assert "El pago que elegiste es de USD 100.00, del 29/10/2026, en Banco A · USD." in confirm[-1].text
-    assert set(_rules(opened)) == {"GA-617"}
+    assert set(_rules(opened)) == {"GA-617", "GA-664"}
     [_, expense] = await company.expenses()
     [payment] = await company.payments(expense)
     assert (payment.account_code, payment.amount, payment.currency) == ("BA-USD", Decimal("100.00"), "USD")
@@ -926,7 +926,7 @@ async def test_two_equal_payments_on_one_day_from_the_list_to_the_expense(
     assert _rules(told) == ["GA-636"]
     assert _titles(told) == ["29/10 S/ 112.80", "29/10 S/ 112.80 2", NONE, DROP]
     assert meanwhile == []
-    assert set(_rules(opened)) == {"GA-617"}
+    assert set(_rules(opened)) == {"GA-617", "GA-664"}
     [_, expense] = await company.expenses()
     assert expense.number.startswith("G-2026-10-")
     assert (expense.invoice_state, expense.invoice_doc) == ("filed", DOC)
@@ -962,12 +962,12 @@ async def test_two_receipts_and_two_equal_payments_take_one_line_each(db_pool: P
     assert [[button.id for button in message.buttons[:2]] for message in told] == [
         [_line_row(invoice_id, FIRST), _line_row(invoice_id, SECOND)] for invoice_id in (first, second)
     ]
-    assert set(_rules(opened)) == {"GA-617"}
+    assert set(_rules(opened)) == {"GA-617", "GA-664"}
     assert (_rules(asked), asked[0].profile_id) == (["GA-612"], OWNER)
     assert "la factura FF02-2831" in asked[0].text
     assert BANK_PAID in asked[0].text
     assert _rules(old) == HOME
-    assert set(_rules(registered)) == {"GA-617"}
+    assert set(_rules(registered)) == {"GA-617", "GA-664"}
     [_, one, other] = await company.expenses()
     assert (one.invoice_doc, other.invoice_doc) == (DOC, "FF02-2831")
     [one_row, other_row] = await company.book_rows()
@@ -993,7 +993,7 @@ async def test_a_payment_of_another_day_from_the_no_payment_text_to_the_expense(
     opened = await company.chat.press(_button(confirm, REGISTER))
 
     assert (_rules(told), _rules(listed), _rules(confirm)) == (["GA-615"], ["GA-640"], ["GA-642"])
-    assert set(_rules(opened)) == {"GA-617"}
+    assert set(_rules(opened)) == {"GA-617", "GA-664"}
     [_, expense] = await company.expenses()
     assert expense.number == "G-2026-11-01"
     assert _filed_pdf(company, expense, "root/2026/11/Compras - Pagos") == {f"Factura_{DOC}.pdf": PDF}
