@@ -19,13 +19,15 @@ from invoicebot.store.reset import ResetBusy
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONFIG_PATH = REPO_ROOT / "config" / "example.yaml"
-# config/portals/facturactiva-la-lena.yaml is the only active portal.
+#: Synthetic stores/ and portals/ (a frozen copy of the portals, no real RUC).
+DIRECTORY_PATH = REPO_ROOT / "tests" / "fixtures" / "directory"
+# portals/facturactiva-la-lena.yaml is the only active portal.
 PORTAL_KEY = "facturactiva-la-lena"
-# config/portals/infofact.yaml is still todo, so ``portal-test`` must activate it for the run.
+# portals/infofact.yaml is still todo, so ``portal-test`` must activate it for the run.
 TODO_PORTAL_KEY = "infofact"
-# The store's RUC lives only in config/stores/ (D47), so the test reads it from there.
+# The synthetic store card names the RUC, so the test reads it from there.
 (STORE_RUC,) = [
-    ruc for ruc, store in load_directory(REPO_ROOT / "config").stores.items() if store.portal == PORTAL_KEY
+    ruc for ruc, store in load_directory(DIRECTORY_PATH).stores.items() if store.portal == PORTAL_KEY
 ]
 UNKNOWN_KEY = "no-such-portal"
 TIPO = "01"
@@ -116,6 +118,7 @@ def test_portal_test_ok_exits_zero_with_two_file_lines(
 ) -> None:
     """R-5.7: a matching sample exits 0 and prints one line per downloaded file."""
     monkeypatch.setenv("CONFIG_PATH", str(CONFIG_PATH))
+    monkeypatch.setenv("DIRECTORY_PATH", str(DIRECTORY_PATH))
     sample = _write_sample(tmp_path, STORE_RUC)
     helper = _write_helper(tmp_path)
 
@@ -138,6 +141,7 @@ def test_portal_test_todo_portal_exits_zero(
 ) -> None:
     """R-5.7: a portal whose status is todo can be tried before it goes live."""
     monkeypatch.setenv("CONFIG_PATH", str(CONFIG_PATH))
+    monkeypatch.setenv("DIRECTORY_PATH", str(DIRECTORY_PATH))
     sample = _write_sample(tmp_path, STORE_RUC)
     helper = _write_helper(tmp_path)
 
@@ -155,6 +159,7 @@ def test_portal_test_unknown_key_exits_two_and_names_it(
 ) -> None:
     """R-5.7: an unknown portal key exits 2 and the message names the key."""
     monkeypatch.setenv("CONFIG_PATH", str(CONFIG_PATH))
+    monkeypatch.setenv("DIRECTORY_PATH", str(DIRECTORY_PATH))
     sample = _write_sample(tmp_path, STORE_RUC)
 
     with pytest.raises(SystemExit) as exit_info:
@@ -169,6 +174,7 @@ def test_portal_test_output_holds_no_sample_value(
 ) -> None:
     """R-5.7: stdout and stderr never hold an invoice field value or the sample path."""
     monkeypatch.setenv("CONFIG_PATH", str(CONFIG_PATH))
+    monkeypatch.setenv("DIRECTORY_PATH", str(DIRECTORY_PATH))
     sample = _write_sample(tmp_path, STORE_RUC)
     helper = _write_helper(tmp_path)
 
