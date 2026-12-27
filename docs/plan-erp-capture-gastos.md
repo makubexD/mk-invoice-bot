@@ -279,7 +279,7 @@ sent again.
 
 The first polish went live (PR #745) and its proof passed the same day (capture #111, expense G-2026-10-08). The
 owner then raised four points. `plan-erp-capture-polish-2.md` builds two of them (2026-12-26), sets one right with a
-host step and leaves one as it is.
+host step and leaves one as it is. It is built and reviewed (2026-12-26); only its host steps are left.
 
 1. **Built: a folder may say what was bought (R-G9, R-G27).** A category may have a folder label in
    `expenses.folder_labels`, and its folders are then `<NN>_<label>_<short name>`. Live gets one, the food category
@@ -311,8 +311,9 @@ answer is taken, so every default is built. The owner may still overrule any of 
 
 The finish review (2026-12-26) changed one thing and left three known limits:
 
-- Changed: the insert finds the book's tab by its title ignoring case, as the reads and writes do. Asked by its
-  exact title, a tab renamed only in case would have refused every insert and stopped the rows after it.
+- Changed: the Sheets adapter finds a tab by its title ignoring case in every request that needs the tab's id
+  (the insert, growing a full tab, hiding a row, exporting a tab), as the reads and writes do. Asked by its exact
+  title, a tab renamed only in case would have refused every insert and stopped the rows after it.
 - A "Fila N" button (GA-022) keeps the row number it was sent with. After a bot row is inserted above, a press
   says the row is gone (GA-021) though it is in the book, or, of two equal rows, rewrites the twin. Nothing wrong
   is written. Marked `shortcut:` in `after.py`.
