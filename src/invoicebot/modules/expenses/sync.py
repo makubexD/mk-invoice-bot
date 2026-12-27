@@ -24,6 +24,7 @@ from invoicebot.modules.expenses import (
     drive,
     expenses,
     generated,
+    hand_rewrite,
     itf,
     reconcile,
     rights,
@@ -211,6 +212,11 @@ async def _stale(task: TaskContext) -> list[Expense]:
             expense = await expenses.get(conn, expense_id)
             if expense is not None and concept != book.concept_of(expense):
                 stale[expense_id] = expense
+        for (expense_id,) in await (await conn.execute(hand_rewrite.STALE_CANDIDATES_SQL)).fetchall():
+            expense = await expenses.get(conn, expense_id)
+            rows = [] if expense is None else await hand_rewrite.owner_rows(conn, expense_id)
+            if expense is not None and any(row.concept != book.concept_of(expense) for row in rows):
+                stale[expense_id] = expense
     return list(stale.values())
 
 
@@ -222,6 +228,15 @@ async def _rewrite_stale(env: ExpensesEnv, task: TaskContext, refused: list[str]
             )
             for row, found in result.ambiguous:
                 await _ask_creator(task, expense, row, found)
+            for row, candidates in await hand_rewrite.rewrite(
+                task.transaction,
+                env.sheets,
+                env.settings.book,
+                expense,
+                actor=hand_rewrite.ACTOR,
+                now=task.now(),
+            ):
+                await _ask_creator(task, expense, row, candidates)
 
 
 async def _ask_creator(task: TaskContext, expense: Expense, row: BookRow, found: Sequence[int]) -> None:
