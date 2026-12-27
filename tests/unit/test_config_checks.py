@@ -151,7 +151,10 @@ def test_example_config_dni_flow_has_no_blocking_problem() -> None:
 
 
 def test_repo_config_has_no_blocking_problems() -> None:
-    """R-5.8: the shipped config and its store directory pass every blocking check."""
+    """R-5.8: the shipped config with the fixture store directory passes every blocking check.
+
+    The live cards are covered by the ``check_config.py`` step of CI, not by this test.
+    """
     cfg = load_config(Path("config/example.yaml"))
     directory = load_directory(FIXTURE_DIRECTORY, sol_dir=Path("config"))
 

@@ -206,7 +206,6 @@ def _patch_forget(
 ) -> list[tuple[bool, bool, bool, bool]]:
     """Fake the pool, the drive and ``forget``; return what each call received."""
     monkeypatch.setenv("CONFIG_PATH", str(CONFIG_PATH))
-    monkeypatch.setenv("DIRECTORY_PATH", str(DIRECTORY_PATH))
     monkeypatch.setenv("DATABASE_URL", "postgresql://unused")
     calls: list[tuple[bool, bool, bool, bool]] = []
 
@@ -302,7 +301,6 @@ def test_invoice_forget_needs_database_url(
 ) -> None:
     """D196: without DATABASE_URL the command is a parser error."""
     monkeypatch.setenv("CONFIG_PATH", str(CONFIG_PATH))
-    monkeypatch.setenv("DIRECTORY_PATH", str(DIRECTORY_PATH))
     monkeypatch.delenv("DATABASE_URL", raising=False)
 
     with pytest.raises(SystemExit) as exit_info:
@@ -315,7 +313,6 @@ def test_invoice_forget_needs_database_url(
 def _patch_reset(monkeypatch: pytest.MonkeyPatch, outcome: list[str] | Exception) -> list[tuple[bool, bool]]:
     """Fake the pool, the drive and ``reset``; return (drive given, apply) per call."""
     monkeypatch.setenv("CONFIG_PATH", str(CONFIG_PATH))
-    monkeypatch.setenv("DIRECTORY_PATH", str(DIRECTORY_PATH))
     monkeypatch.setenv("DATABASE_URL", "postgresql://unused")
     calls: list[tuple[bool, bool]] = []
 

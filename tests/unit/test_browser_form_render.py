@@ -86,7 +86,7 @@ def test_unknown_template_name_is_rejected() -> None:
 
 
 def test_every_shipped_portal_renders_its_templates() -> None:
-    """D228: every portal in the fixture directory renders against the sample invoice."""
+    """D228: every portal in the fixture directory (a copy taken at D258) renders."""
     portals = load_directory(Path("tests/fixtures/directory")).portals
 
     assert portals
