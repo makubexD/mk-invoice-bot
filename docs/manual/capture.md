@@ -8,14 +8,14 @@ Shared shell variables (`LIVE_ROOT`, `APP`) and what **reload** means are define
 
 Use this for a gap issue of kind `PORTAL_MISSING`, or for a new issuer.
 
-1. In the repo, add `config/stores/<ruc>.yaml` and, for a new portal, `config/portals/<key>.yaml` with
+1. In the ops repo, add `stores/<ruc>.yaml` and, for a new portal, `portals/<key>.yaml` with
    `status: active`. Start from an existing file.
-2. Run `uv run python scripts/check_config.py` (what CI runs; it reads the repo's `config/example.yaml`, `config/stores` and
-   `config/portals`). It must exit 0.
-3. Open a PR. CI runs the same check with `--pr` and blocks a portal that is not `active`.
-4. After the merge, copy the two files to `$LIVE_ROOT/config/stores/` and `$LIVE_ROOT/config/portals/` (mode
-   `0644`), then **reload**.
-5. What happens next: on the restart, each `PORTAL_MISSING` gap whose RUC now has an `active` portal is fixed. Its
+2. Open a pull request there. Its `Stores check` runs `check_config.py --pr` over the whole directory with a pinned
+   bot commit and blocks a portal that is not `active`. To run it yourself: `uv run python scripts/check_config.py
+--directory <ops repo clone> <config.yaml>`. It must exit 0.
+3. After the merge, run `deploy-live.sh --config "$LIVE_ROOT/config/config.yaml"`: it fetches the ops repo into
+   `$LIVE_ROOT/ops-repo`, checks the new cards (the files stay mode `0644`) and **reloads**.
+4. What happens next: on the restart, each `PORTAL_MISSING` gap whose RUC now has an `active` portal is fixed. Its
    invoices go back to `FETCHING_DOCS`, and each sender gets BR-F12. Once an invoice gets past the fetch, the gap
    closes and its GitHub issue is commented and closed. If the fetch fails again, the gap goes back to `reported`,
    without a second issue.
@@ -47,7 +47,7 @@ captcha:
 
 A form that requires the buyer's document takes `{num_doc_adq}` in a field, and `{doc_adq_label}` for its type: map
 each SUNAT document type to the site's option text in `doc_adq_labels: { "6": "RUC", "1": "DNI" }`, as `tipo_labels`
-does for the tipo (`config/portals/apisunat.yaml`). An invoice without a buyer, or with a type the map lacks, fails
+does for the tipo (`portals/apisunat.yaml` in the ops repo). An invoice without a buyer, or with a type the map lacks, fails
 that portal's fetch as a technical failure. An XML download that comes as a zip needs no setting: the helper opens
 it, takes its one `.xml` entry within the XML size limit and the zip limits, and rejects anything else.
 
@@ -78,11 +78,11 @@ owner's own file: it never goes in git (D86).
 
 Use this when a portal's site changed and every fetch fails.
 
-1. Set `status: broken` in `$LIVE_ROOT/config/portals/<key>.yaml`, then **reload**. The bot stops calling that
-   portal (`PORTAL_INACTIVE`), and its invoices go to the next fetcher or to `MANUAL_REQUIRED`.
-2. Don't commit the change to the repo: a PR that sets a portal to `broken` fails CI on purpose (R-11.6).
-3. To fix it, update the portal's file in a PR, set it back to `active`, copy it to `$LIVE_ROOT/config/portals/`
-   and **reload**. A `PORTAL_BROKEN` gap is fixed only when the portal is `active` and its entry changed (D157).
+1. Set `status: broken` in `portals/<key>.yaml` of the ops repo by a pull request, then deploy it as in section 2.
+   The `Stores check` fails that pull request on purpose (R-11.6), so the owner merges it with that one red check
+   (the bot's alert is the reason). The bot stops calling that portal (`PORTAL_INACTIVE`), and its invoices go to
+   the next fetcher or to `MANUAL_REQUIRED`.
+2. To fix it, update the portal's file in a pull request, set it back to `active`, deploy as in section 2. A `PORTAL_BROKEN` gap is fixed only when the portal is `active` and its entry changed (D157).
 
 ## 6. Handle a gap issue
 

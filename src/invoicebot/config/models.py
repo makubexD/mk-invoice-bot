@@ -1226,7 +1226,7 @@ class Brand(BaseModel):
 
 
 class Store(BaseModel):
-    """One issuer in ``config/stores/<ruc>.yaml``, keyed by its RUC (D47, R-5.8)."""
+    """One issuer in ``stores/<ruc>.yaml`` of the ops repo, keyed by its RUC (D47, R-5.8)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -1306,7 +1306,7 @@ DEFAULT_RETRY_SCHEDULE: tuple[timedelta, ...] = (
 
 
 class Portal(BaseModel):
-    """One portal site in ``config/portals/<key>.yaml`` (R-5.8, D82).
+    """One portal site in ``portals/<key>.yaml`` of the ops repo (R-5.8, D82).
 
     The ``key`` is the file name, never a field of the file itself. A
     ``retry_schedule`` entry is a D65 delay such as ``1h``. ``captcha`` is

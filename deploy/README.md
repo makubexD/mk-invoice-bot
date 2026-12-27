@@ -180,11 +180,9 @@ podman build -f deploy/Dockerfile -t localhost/invoicebot-app:$(git rev-parse --
 ./deploy/deploy-live.sh --config <candidate>
 ```
 
-A deploy copies no `stores/`, `portals/` or `sunat_sol.yaml`: the live ones are
-beside the live `config.yaml` and may hold your edits. Until the ops repo clone
-exists (below), the live copy of `stores/` and `portals/` is the one the bot
-uses; after it, only `sunat_sol.yaml` is read from there. After a `git pull`, list
-what the repo has and they lack, and add it by hand. It only reads, and prints
+A deploy copies no `sunat_sol.yaml`: the live one is beside the live `config.yaml` and may hold your edits. The
+`stores/` and `portals/` come from the ops repo clone (below). After a `git pull`, list what the repo's
+`sunat_sol.yaml` has and the live one lacks, and add it by hand. It only reads, and prints
 file and key names, never a value. Keys inside list entries are not compared:
 
 ```sh
@@ -429,10 +427,9 @@ memory=2GB
 
 `stores/` and `portals/` live in the private ops repo, not in this one. The host keeps a clone at
 `$LIVE_ROOT/ops-repo`, made once with the `gh` login the host already has
-(`gh repo clone <owner>/<the ops repo> "$LIVE_ROOT/ops-repo"`). While that folder exists,
-`deploy-live.sh` sets `DIRECTORY_DIR` to it, compose mounts it read-only at `/app/runtime-directory` and the app
-reads the cards from there (`DIRECTORY_PATH`); `sunat_sol.yaml` is still read beside `config.yaml`. With no clone,
-nothing changes: the bot reads the live config folder.
+(`gh repo clone <owner>/<the ops repo> "$LIVE_ROOT/ops-repo"`). `deploy-live.sh` requires that folder, sets
+`DIRECTORY_DIR` to it, compose mounts it read-only at `/app/runtime-directory` and the app reads the cards from
+there (`DIRECTORY_PATH`); `sunat_sol.yaml` is still read beside `config.yaml`. With no clone, `deploy-live.sh` exits 1.
 
 A card is changed in the ops repo only, by a pull request whose `Stores check` passes. The next deploy (or
 `deploy-live.sh --config <file>`) brings it to the host, and it fails closed:
@@ -489,8 +486,8 @@ the older image on the migrated database, skip the script (rehearsed on a throwa
 cd <repo checkout>                            # the -f paths are relative
 LIVE_ROOT="${LIVE_ROOT:-$HOME/.local/share/invoicebot}"
 podman image exists localhost/invoicebot-app:<old tag> && echo present   # a deploy keeps the running image and 4 others
-# The ops repo clone, once it exists (D258); before that the app reads CONFIG_DIR.
-[[ -d "$LIVE_ROOT/ops-repo" ]] && export DIRECTORY_DIR="$LIVE_ROOT/ops-repo"
+# The ops repo clone (D258).
+export DIRECTORY_DIR="$LIVE_ROOT/ops-repo"
 APP_IMAGE=localhost/invoicebot-app:<old tag> CONFIG_DIR="$LIVE_ROOT/config" DB_SECRETS_DIR="$LIVE_ROOT/db" \
     podman compose -p invoicebot-live -f deploy/docker-compose.yml -f deploy/compose.live.yml \
     up -d --no-build --force-recreate app

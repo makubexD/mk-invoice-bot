@@ -26,7 +26,7 @@ FULL_TEXT = """\
 | RUC emisor | text | ruc_emisor |
 | Observacion | text | sin dato |
 
-Borrador de `config/portals/<clave>.yaml`:
+Borrador de `portals/<clave>.yaml`:
 
 ```yaml
 adapter: generic_form

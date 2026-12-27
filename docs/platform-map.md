@@ -307,9 +307,10 @@ ops repo's workflow validates the issue again and writes the file by pull reques
 files except `invoicebot learned-links-load`, run by hand after a restore.
 
 **Where store knowledge lives (D258).** The ops repo is its one home: the learned links today, and the store cards
-(`stores/<ruc>.yaml`) and portal files (`portals/<key>.yaml`) as `docs/plan-stores-one-place.md` moves them. Until
-that roadmap's last phase is live the bot reads the copy in this repo, `config/stores/` and `config/portals/`, and a
-change to a card is made in both places.
+(`stores/<ruc>.yaml`) and portal files (`portals/<key>.yaml`) as `docs/plan-stores-one-place.md` moves them. The
+bot reads a clone of the ops repo on its host (`$LIVE_ROOT/ops-repo`, mounted at `/app/runtime-directory`).
+`deploy-live.sh` fetches it, runs the new image's `check_config.py --directory` over a snapshot and only then moves
+the clone, so a bad card stops the deploy before anything changes. This repo holds no card.
 
 **Gaps that end by themselves (D257).** The daily digest lists the digest kinds and, every `realert_days`, each open
 gap of another kind, so an open gap is never silent. Besides the re-check at a start (D157), a `PORTAL_MISSING` gap

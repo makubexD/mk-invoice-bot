@@ -45,7 +45,7 @@ def render_probe(url: str, report: ProbeReport) -> str | None:
         lines += ["| Etiqueta | Tipo | Dato |", "| --- | --- | --- |"]
         lines += [_row(field) for field in report.fields]
         lines.append("")
-    lines += ["Borrador de `config/portals/<clave>.yaml`:", "", "```yaml", dumped.rstrip("\n"), "```"]
+    lines += ["Borrador de `portals/<clave>.yaml`:", "", "```yaml", dumped.rstrip("\n"), "```"]
     return hide_person_rucs("\n".join(lines))
 
 
