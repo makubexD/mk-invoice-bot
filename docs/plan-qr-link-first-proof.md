@@ -63,7 +63,8 @@ plan one photo can: a real receipt of the issuer (SUNAT's code 1 proves the rece
 QR, whose link holds only receipt values and whose host answers with a PDF that names them. That host would then
 be asked about every later receipt of the issuer, with its series, number, date and total, and its files would be
 filed as the receipt's. The buyer's document goes too when the link carries it, as the link of capture #112 does
-(added by the finish review, 2026-12-27; the owner has not read this sentence yet). Before, this took two such photos (D254's open point, default "automatic").
+(added by the finish review, 2026-12-27; the owner has not read this sentence yet). Before, this took two such
+photos (D254's open point, default "automatic").
 
 - **What still stands.** The host must be public and `https` (the guarded client). The admins get the notice with
   the host and [Rechazar]. The link is filed in the ops repo, where it can be read. An issuer whose link is already
@@ -87,7 +88,8 @@ reads this section.
   arrives at the ops repo as `in_doubt` and waits for the owner there. The same holds when an approved link takes
   other parameters on its base. These are the cases that still call the owner.
 - **Digits split by a separator are not seen.** A path such as `/456-789-12/` holds no run of four digits, so a
-  document written that way does not keep its link at `worked` (finish review, 2026-12-27).
+  document written that way does not keep its link at `worked` (finish review, 2026-12-27). Nor is a token of
+  letters in the host, which has no length check, or in a name of under thirty-two characters.
 - **"Straight to the known link" has conditions,** unchanged: SUNAT's code 1 is stored, the issuer has no store
   file and no veto, and the reading has every value the link needs.
 
@@ -137,7 +139,8 @@ Cases (D256):
 
 - A variant the bot wrote (the total with a dot) gets the files: `written` is True.
 - The receipt's link as read gets the files and equals what the bot writes: True.
-- The link as read gets the files but the bot writes it another way (a date with a bare `/`, a lower-case escape): False. A fragment cannot get here: `followable` refuses one.
+- The link as read gets the files but the bot writes it another way (a date with a bare `/`, a lower-case escape):
+  False. A fragment cannot get here: `followable` refuses one.
 - The files came from a link with no template: False.
 - The learned template, filled, gets the files on the receipt's own host: True.
 

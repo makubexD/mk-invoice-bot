@@ -122,7 +122,8 @@ async def record_proof(
     ``written`` whether the link that got the files is the template filled for
     that receipt. A template starts ``approved`` when the bot wrote the link
     whole: ``written``, no value kept as read, and a base and parameter names
-    that can hold no token, person's document or mail address (``_first``).
+    that pass ``_first``'s checks for a token, a person's document or a mail
+    address.
     Any other starts ``worked``, and a second receipt with the same template
     approves it. The receipt that saved a ``worked`` row never approves
     another template in its place. A template on the saved
