@@ -266,6 +266,7 @@ async def test_an_unreachable_drive_records_nothing(db_pool: Pool, tmp_path: Pat
     ("kind", "sent", "folder", "saved"),
     [
         ("guia", "x.pdf", "/Guias", "Guia_01.pdf"),
+        ("quote", "x.pdf", "/Cotizaciones", "Cotizacion_01.pdf"),
         ("other", "contrato marco.pdf", None, "contrato marco.pdf"),
     ],
 )
@@ -283,6 +284,7 @@ async def test_other_documents_are_saved_under_the_bots_name(
     assert [r.rule_id for r in replies] == ["GA-057", "GA-009"]
     place = f"{folder.removeprefix('/')}/{saved}" if folder else saved
     assert replies[0].text.endswith(f"Archivo guardado: {place}")
+    assert expense.number in replies[0].text
     async with db_pool.connection() as conn:
         document = next(d for d in await expenses.documents(conn, expense.id) if d.kind == kind)
     assert document.file_name == saved
@@ -477,15 +479,17 @@ async def test_no_invoice_losing_to_a_filed_invoice_shows_the_card(
 
 
 async def test_a_second_other_document_of_the_same_name_is_saved_too(db_pool: Pool, tmp_path: Path) -> None:
-    """R-G10: two photos are both named "foto"; the second never reuses the first one's file."""
+    """R-G10, R-G13: two files of one name are both kept; GA-057 gives each the name it was saved under."""
     expense = await _expense(db_pool)
     fakes = _Fakes()
     chat = _chat(db_pool, tmp_path, "telegram", fakes=fakes)
 
+    told = []
     for data in (b"%PDF-1 first", b"%PDF-1 second"):
         await _choose_kind(chat, expense, "other")
-        await _pdf(chat, "scan.pdf", data)
+        told.append((await _pdf(chat, "scan.pdf", data))[0].text)
 
+    assert [text.rsplit(": ", 1)[-1] for text in told] == ["scan.pdf", "scan_02.pdf"]
     saved = fakes.folders.files_in(fakes.folders.mkdir(PENDING_FOLDER))
     assert (saved["scan.pdf"], saved["scan_02.pdf"]) == (b"%PDF-1 first", b"%PDF-1 second")
 
@@ -754,6 +758,7 @@ async def test_the_proof_button_asks_for_the_file_and_files_it_as_the_expected_p
     assert step == screens_attach.ATTACH_STEP
     assert [r.rule_id for r in card] == ["GA-057", "GA-009"]
     assert card[0].text.endswith("Archivo guardado: Comprobantes/Pago_01.jpg")
+    assert expense.number in card[0].text
     assert expense.number in card[1].text
     assert _saved_proofs(fakes) == {"Pago_01.jpg": PHOTO}
     (proof,) = await _proofs(db_pool, expense)
