@@ -347,7 +347,7 @@ EXPENSES = Catalog(
         # R-G70 to R-G73 (E-D866 to E-D868): documents for a hand-typed book row.
         "GA-667": "Filas pendientes del libro ({n}):",
         "GA-668": (
-            "Ese proveedor no está en el catálogo. Escríbeme su nombre (o su RUC) y lo busco o lo registro. "
+            "No sé a qué proveedor es esta fila. Escríbeme su nombre (o su RUC) y lo busco o lo registro. "
             "Aún no cambié nada."
         ),
         "GA-669": '{folder_note} Mándame la factura (PDF), o toca "Sin factura".',

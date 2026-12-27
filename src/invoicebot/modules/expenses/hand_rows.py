@@ -43,7 +43,7 @@ def payee_of(row: BookRow, labels: Collection[str] = ()) -> tuple[int | None, st
     if parsed is not None:
         key = names.folder_key(f"{names.nn_text(parsed.nn)}_{parsed.name}", labels)
         return key if key is not None else (None, None)
-    words = names.fold_name(" ".join(names.PENDING_MARK.sub(" ", row.concept).split()))
+    words = names.fold_name(" ".join(names.HAND_PENDING_MARK.sub(" ", row.concept).split()))
     return (None, words or None)
 
 

@@ -614,7 +614,7 @@ class NotAdoptable(ValueError):
 
 
 class PayeeUnknown(ValueError):
-    """The row's concept names no vendor of the catalog (R-G71, GA-668)."""
+    """No one catalog vendor is the row's: none or several match, or the named one is gone (GA-668)."""
 
 
 class NeedsCategory(Exception):
@@ -627,6 +627,7 @@ class Adopted:
 
     expense: Expense
     folder_found: bool
+    drive_name: str | None = None  # the found folder's own name, mark included
 
 
 async def _hand_rows(conn: Conn, row_ids: Sequence[int]) -> list[BookRow]:
@@ -649,12 +650,18 @@ def _one_payee(rows: Sequence[BookRow], labels: Collection[str]) -> tuple[int | 
 
 async def _vendor_of(conn: Conn, key: str | None, party_id: int | None) -> tuple[str, int]:
     """Return the vendor's short name and id: the one given, else the one party the key names (R-G71)."""
-    cur = await conn.execute("SELECT id, short_name FROM catalog_parties WHERE short_name IS NOT NULL")
-    parties = [(int(i), str(n)) for i, n in await cur.fetchall()]
     if party_id is not None:
-        matches = [(i, n) for i, n in parties if i == party_id]
+        cur = await conn.execute(
+            "SELECT id, short_name FROM catalog_parties WHERE id = %s AND short_name IS NOT NULL "
+            "AND kind IN ('supplier', 'vendor') AND hidden_at IS NULL",
+            (party_id,),
+        )
+        matches = [(int(i), str(n)) for i, n in await cur.fetchall()]
     else:
-        matches = [(i, n) for i, n in parties if key is not None and names.fold_name(n) == key]
+        cur = await conn.execute("SELECT id, short_name FROM catalog_parties WHERE short_name IS NOT NULL")
+        matches = [
+            (int(i), str(n)) for i, n in await cur.fetchall() if key is not None and names.fold_name(n) == key
+        ]
     if len(matches) != 1:
         raise PayeeUnknown
     return matches[0][1], matches[0][0]
@@ -715,13 +722,13 @@ async def adopt_rows(  # noqa: PLR0913  # the plan fixes this signature (R-G71)
         party_id=party_id,
         category_id=category,
         short_name=short_name,
-        folder_name=None if folder is None else names.PENDING_MARK.sub("", folder.name).strip(),
+        folder_name=None if folder is None else names.HAND_PENDING_MARK.sub("", folder.name).strip(),
         folder_id=None if folder is None else folder.id,
         account=account,
         invoice_expected=True,
     )
     expense = await expenses.adopt_hand_rows(conn, rows, new, actor=person, now=now)
-    return Adopted(expense, folder is not None)
+    return Adopted(expense, folder is not None, None if folder is None else folder.name)
 
 
 async def unadopt(conn: Conn, areas: Collection[str], *, person: str, expense_id: int, now: datetime) -> None:

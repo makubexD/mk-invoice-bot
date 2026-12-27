@@ -10,7 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from integration.catalog_chat import CatalogChat, clean_catalog_chat  # noqa: F401  autouse once imported
+from integration.catalog_chat import OWNER, CatalogChat, clean_catalog_chat  # noqa: F401  autouse once imported
+from integration.expenses_db import add_party, category_id
 from integration.expenses_fakes import FakeFolders, FakeSheet
 from integration.test_expenses_hand_rewrite import (
     BOOK,
@@ -22,7 +23,9 @@ from integration.test_expenses_hand_rewrite import (
     _HandWorld,
     env_now,
 )
-from invoicebot.modules.expenses import book_owner
+from invoicebot.kernel import store
+from invoicebot.modules.expenses import book_owner, expenses
+from invoicebot.modules.expenses.records import NewExpense
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -172,7 +175,7 @@ async def test_backing_out_at_the_first_question_leaves_nothing(world: _HandWorl
 
 
 async def test_backing_out_after_the_vendor_leaves_the_row_free(world: _HandWorld, db_pool: Pool) -> None:
-    """R-G71, E-D869: the vendor added by the steps stays, as in "Nuevo gasto"; the row is not adopted."""
+    """R-G71, E-D869: "Volver" at the category adopts nothing; the vendor the steps added stays."""
     chat, row_id = await _book(world, "Mantenimiento Pendiente")
 
     await _pick_from_list(chat, row_id)
@@ -180,10 +183,43 @@ async def test_backing_out_after_the_vendor_leaves_the_row_free(world: _HandWorl
     await chat.press(chat.button_for("gas_sinruc_si"))
     category = await chat.send("Taller Uno")
     assert category[-1].rule_id == "GA-007"
-    await chat.press("gas_hand_0")
+    back = next(b.id for b in category[-1].buttons if b.id == "gas_hand_0")
+    listed = await chat.press(back)
 
+    assert listed[-1].rule_id == "GA-667"
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT expense_id FROM expenses_book_rows WHERE id = %s", (row_id,))
         assert await cur.fetchone() == (None,)
         cur = await conn.execute("SELECT count(*) FROM expenses_expenses")
         assert await cur.fetchone() == (0,)
+
+
+async def test_a_vendor_with_an_earlier_expense_goes_straight_on(world: _HandWorld, db_pool: Pool) -> None:
+    """R-G71, E-D869: a typed name the catalog has, with a category before, adopts with no question."""
+    folder = world.folders.mkdir(f"{MONTH}/06_Purpose-Words -- PENDIENTE COMPROBANTE")
+    chat, row_id = await _book(world, "(06_Purpose-Words -- PENDIENTE COMPROBANTE)")
+    async with db_pool.connection() as conn:
+        party = await add_party(conn, "Acme")
+        category = await category_id(conn, "Combustible")
+        new = NewExpense(2026, 11, frozenset(), party, "Acme", category, True, None)
+        await expenses.open_expense(conn, new, actor=OWNER, now=await store.db_now(conn))
+
+    await _pick_from_list(chat, row_id)
+    done = await chat.send("Acme")
+
+    assert done[-1].rule_id == "GA-669"
+    assert "06_Purpose-Words -- PENDIENTE COMPROBANTE" in done[-1].text  # GA-675 names the folder as it is
+    assert world.folders.files_in(folder) == {}
+
+
+async def test_volver_from_the_ruc_question_asks_for_the_vendor_again(world: _HandWorld) -> None:
+    """R-G71, E-D869: "Volver" at GA-006 comes back to GA-668 with the row still free."""
+    chat, row_id = await _book(world, "Mantenimiento Pendiente")
+
+    await _pick_from_list(chat, row_id)
+    asked = await chat.send("Taller Uno")
+    assert asked[-1].rule_id == "GA-006"
+    back = next(b.id for b in asked[-1].buttons if b.id.startswith("gas_back_"))
+    again = await chat.press(back)
+
+    assert again[-1].rule_id == "GA-668"

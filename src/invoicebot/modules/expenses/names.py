@@ -28,9 +28,12 @@ _CONCEPT: Final = re.compile(r"^\s*\((\d{1,3})_([^)]+)\)\s*(?:--\s*(.*))?$")
 _TIP_MARK: Final = re.compile(r"\s*\[\+\d+(?:\.\d{2})?\s+DE\s+PROPINA\]\s*$", re.IGNORECASE)
 #: The tail a book concept carries while its invoice is missing.
 PENDING_TAIL: Final = "FACTURA PENDIENTE"
-#: The pending mark in a book concept (``PENDIENTE``, ``FACTURA PENDIENTE``, ``PENDIENTE COMPROBANTE``),
-#: with the separators before it and a closing ``)`` after it.
+#: The pending mark in a book concept, with the separators before it and a closing ``)`` after it.
 PENDING_MARK: Final = re.compile(
+    r"(?<![\s\-_(])[\s\-_(]*(?<![^\W_])(?:FACTURA\s+)?PENDIENTE(?!\w)\)?", re.IGNORECASE
+)
+#: The mark of a hand row or folder, also ``PENDIENTE COMPROBANTE`` (E-D869); the link keeps the one above.
+HAND_PENDING_MARK: Final = re.compile(
     r"(?<![\s\-_(])[\s\-_(]*(?<![^\W_])(?:FACTURA\s+)?PENDIENTE(?:\s+COMPROBANTE)?(?!\w)\)?",
     re.IGNORECASE,
 )
@@ -103,7 +106,7 @@ def folder_key(name: str, labels: Collection[str] = ()) -> tuple[int, str] | Non
     number = nn_prefix(name)
     if number is None:
         return None
-    payee = PENDING_MARK.sub("", short_name_of(name))
+    payee = HAND_PENDING_MARK.sub("", short_name_of(name))
     for label in labels:
         word = _file_safe(label)
         if word and payee.startswith(f"{word}_"):

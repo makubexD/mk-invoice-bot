@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from invoicebot.modules.expenses.names import PENDING_MARK, PENDING_TAIL, concept
+from invoicebot.modules.expenses.names import HAND_PENDING_MARK, PENDING_MARK, PENDING_TAIL, concept
 
 
 @pytest.mark.parametrize(
@@ -40,4 +40,11 @@ def test_pending_comprobante_leaves_nothing_in_the_folder_key(folder: str, key: 
     from invoicebot.modules.expenses.names import folder_key  # noqa: PLC0415  # one test needs it
 
     assert folder_key(folder) == key
-    assert PENDING_MARK.sub("", folder) == folder.split(" --")[0]
+    assert HAND_PENDING_MARK.sub("", folder) == folder.split(" --")[0]
+
+
+def test_the_link_mark_keeps_to_pendiente() -> None:
+    """R-9.16, E-D869: flow B's link mark does not take PENDIENTE COMPROBANTE; only a hand row does."""
+    found = PENDING_MARK.search("(06_Purpose-Words -- PENDIENTE COMPROBANTE)")
+    assert found is not None
+    assert found.end() < len("(06_Purpose-Words -- PENDIENTE COMPROBANTE)".rstrip())

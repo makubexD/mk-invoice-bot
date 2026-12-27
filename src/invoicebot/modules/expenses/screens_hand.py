@@ -18,7 +18,7 @@ from invoicebot.modules.expenses.screens import PREFIX, Seams, ask_at, button, s
 from invoicebot.modules.expenses.screens_actions import allowed_expense
 from invoicebot.modules.expenses.screens_card import show_card
 from invoicebot.modules.expenses.screens_new import PARTY_TAKEN, categories, find_payee
-from invoicebot.modules.expenses.screens_proof import REASK, Draft, draft_of, new_draft
+from invoicebot.modules.expenses.screens_proof import PAYEE_MAX, REASK, Draft, draft_of, new_draft
 from invoicebot.modules.expenses.texts_es import PIECES
 
 _PAGE: Final = 6
@@ -235,8 +235,10 @@ REASK[_VENDOR_STEP] = _reask_vendor
 async def _vendor_typed(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
     """Search the catalog for the typed vendor, or add it, with the steps of "Nuevo gasto" (R-G5, E-D869)."""
     draft = draft_of(ctx)
-    name = text[:_QUERY_MAX].strip()
-    if not name or not await _allowed(ctx):
+    name = text[:PAYEE_MAX].strip()
+    if not await _allowed(ctx):
+        return
+    if not name:
         await _ask_vendor(ctx, draft["rows"])
         return
     await find_payee(ctx, seams, {**draft, "payee": name})
@@ -255,7 +257,7 @@ async def _ask_invoice(ctx: ModuleContext, seams: Seams, adopted: api.Adopted) -
     """GA-669 with the folder note and its buttons; a PDF sent now is the invoice."""
     expense = adopted.expense
     note_id = "GA-675" if adopted.folder_found else "GA-676"
-    note = ctx.texts[note_id].format(folder=expense.folder_name)
+    note = ctx.texts[note_id].format(folder=adopted.drive_name or expense.folder_name)
     await ctx.set_focus(screens_attach.ATTACH_STEP, screens_attach.invoice_state(expense))
     in_folder = adopted.folder_found and bool(await _folder_pdfs(seams, expense))
     folder = (button(f"handfolder_{expense.id}", ctx.texts[PIECES["folder_invoices"]]),) if in_folder else ()
@@ -283,7 +285,7 @@ async def _ask_category(ctx: ModuleContext, row_ids: Sequence[int], party_id: in
         button(f"handcat_{ids}_{start + _CATEGORY_PAGE}", ctx.texts[PIECES["more"]]),
         button(f"handcat_{ids}_0", ctx.texts[PIECES["back"]]),
     )
-    await ctx.reply("GA-007", buttons=(*rows, *turns))
+    await ctx.reply("GA-007", buttons=(*rows, *turns, button("hand_0", ctx.texts[PIECES["back"]])))
 
 
 @screen("handcat")
