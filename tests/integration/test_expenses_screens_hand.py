@@ -496,12 +496,12 @@ async def test_other_row_does_not_list_a_row_tied_to_a_bot_expense(
 async def test_a_payment_proof_alone_goes_to_the_hand_folders_comprobantes(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
-    """R-G72: "Adjuntar" then "Constancia de pago" files Pago_01 in Comprobantes and leaves the invoice open."""
+    """R-G72: "Adjuntar", "Constancia de pago" files Pago_01 in Comprobantes; the invoice stays open."""
     chat, folders, _row_id, folder = await _folder_chat(db_pool, tmp_path, channel)
     expense_id = await _adopted_id(db_pool)
 
     await chat.press(f"gas_attach_{expense_id}")
-    kinds = await chat.send_file("proof.jpg", "image/jpeg", b"proof")
+    await chat.send_file("proof.jpg", "image/jpeg", b"proof")
     await chat.choose("gas_kind_payment_proof")
 
     proofs = await folders.ensure_folder(folder, "Comprobantes")

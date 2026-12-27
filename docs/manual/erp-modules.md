@@ -536,6 +536,23 @@ before. Switching over is not built yet (R-G39, E-D041). Gastos must already be 
 From then on each monthly check ends with "Libro antiguo y libro nuevo". The bot keeps reading only the configured
 tab: after a change typed in an older one, load that tab again.
 
+#### Fila pendiente (R-G70 to R-G73)
+
+For a row you typed in the book that says "FACTURA PENDIENTE". In `/gastos` tap "Fila pendiente" and pick the row
+(anyone with the expenses area can). The bot finds the folder `NN_Name` in `Compras - Pagos`, or makes it and says so.
+
+1. The invoice is already in the folder: tap "Facturas carpeta", then the file; type the total if asked. The row's
+   label becomes `(NN_Name) -- <document>`.
+2. The invoice is not there yet: send the PDF, or tap "Sin factura" (the row ends `-- SIN FACTURA`).
+3. The label cites a wrong number: tap "Otra fila", type the vendor's name, pick the row, then as in 1; the label is
+   corrected from the file.
+4. Only the payment proof: pick the row, "Adjuntar", "Constancia de pago", send the file; it goes to the folder's
+   `Comprobantes` and the invoice stays open.
+
+One invoice paid by two rows: "Dos filas". The invoice total must match the row to the cent (a row above it by up to
+the tip limit asks "Es propina"); otherwise the bot answers and files nothing. "Cancelar" frees the rows while nothing
+is filed.
+
 ### Estados de cuenta (R-G29–R-G35)
 
 Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `admin`. It is off until you follow

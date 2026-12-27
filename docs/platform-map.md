@@ -268,6 +268,17 @@ Sheet row are unchanged.
   imply, with no limit on that rate. The expense opens in the month of the line's day with the line's amount in the
   line's currency, its invoice is filed in the receipt's currency, and GA-652 closes it with both amounts. No tip is
   assumed or offered.
+- **Documents for a hand-typed row (R-G70 to R-G73, `hand_rows.py`, `screens_hand.py`, `hand_rewrite.py`).** `/gastos`
+  → "Fila pendiente" lists the owner's pending rows (`expenses.hand_candidates`, `hand_rows.adoptable`), six to a
+  page, with "Dos filas" (two rows, one invoice) and "Otra fila" (a typed word, also a row that cites a wrong
+  document, `expenses.hand_search`). Picking adopts the row: one expense marked `adopted` (migration 0094), tied to the
+  owner row by `expense_id`, one payment and no new book row; "Cancelar" undoes it while nothing is filed. The hand
+  folder is found by the row's `NN_` or name, else the bot makes one (GA-675, GA-676). The invoice is a PDF sent in chat
+  or tapped in "Facturas carpeta" (read in place, no copy); its total must equal the row's amount (one row may exceed
+  it by the tip limit and R-G66's offer asks), else GA-671. Filed, `book_owner.correct_concept` rewrites column C and
+  the row key together, so the bank line keeps its row (E-D865); `sync._rewrite_stale` retries a failed write. The
+  mail path skips adopted rows (`mailbox_filing._read_book_lines`). A payment proof alone goes to `Comprobantes` through
+  "Adjuntar".
 - **The tip afterwards (R-G66, `capture_tip.py`, `screens_captured_tip.py`).** After an opening by hand or "Sí,
   adjuntarla", an expense with no tip that is paid above its invoice's total gets GA-643 with "Es propina". The tap
   writes the difference as the expense's tip (R-G59): the rows are rewritten and it no longer shows as paid over.
