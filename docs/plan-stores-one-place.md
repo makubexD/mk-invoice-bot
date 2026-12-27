@@ -25,14 +25,14 @@ Two decisions carry it, both written in `specs/05-open-questions.md`:
 A lane touches only the files its plan lists. No file is in two lanes: a file two lanes would need is in the docs
 phase or in the last phase. The three lanes of phase 1 run at the same time.
 
-| Phase | Lane       | Plan                                  | Branch                      | Files                                                                                                                                                                 | State            |
-| ----- | ---------- | ------------------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
-| 0     | docs       | this file                             | `docs/stores-one-place`     | `specs/02`, `specs/05`, `specs/06`, `docs/platform-map.md`, `docs/manual/capture.md`, the plan files                                                                  | done, 2026-12-27 |
-| 1     | A, gaps    | `docs/plan-stores-one-place-gaps.md`  | `capture/stores-gaps`       | `pipeline/gaps.py`, `store/gaps.py`, `pipeline/fetch.py`, `pipeline/extract.py` and their four tests                                                                  | not started      |
-| 1     | B, fetch   | `docs/plan-stores-one-place-fetch.md` | `capture/stores-fetch`      | `fetchers/qr_link.py`, `app.py`, `tests/unit/test_fetchers_qr_link.py`, `tests/unit/test_app_wiring.py`                                                               | not started      |
-| 1     | C, ops     | `docs/plan-stores-one-place-ops.md`   | `capture/stores-ops`        | `deploy/ops-repo/` (two new files), `deploy/README.md` (one section), `tests/unit/test_ops_stores_check.py`, `tests/unit/test_repo_name.py`, then the ops repo itself | not started      |
-| 1     | D, expense | none (built before this roadmap)      | `erp/proof-saved-text-1227` | `modules/expenses/` (GA-057, "Archivo guardado")                                                                                                                      | merged, PR #752  |
-| 2     | move       | `docs/plan-stores-one-place-move.md`  | `capture/stores-move`       | deploy scripts, `scripts/check_config.py`, `scripts/check_fixtures.py`, CI, `config/stores`, `config/portals`, R-5.8, R-9.17, the manual                              | after A, B and C |
+| Phase | Lane       | Plan                                  | Branch                      | Files                                                                                                                                                                 | State               |
+| ----- | ---------- | ------------------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| 0     | docs       | this file                             | `docs/stores-one-place`     | `specs/02`, `specs/05`, `specs/06`, `docs/platform-map.md`, `docs/manual/capture.md`, the plan files                                                                  | done, 2026-12-27    |
+| 1     | A, gaps    | `docs/plan-stores-one-place-gaps.md`  | `capture/stores-gaps`       | `pipeline/gaps.py`, `store/gaps.py`, `pipeline/fetch.py`, `pipeline/extract.py` and their four tests                                                                  | merged, PR #756     |
+| 1     | B, fetch   | `docs/plan-stores-one-place-fetch.md` | `capture/stores-fetch`      | `fetchers/qr_link.py`, `app.py`, `tests/unit/test_fetchers_qr_link.py`, `tests/unit/test_app_wiring.py`                                                               | merged, PR #755     |
+| 1     | C, ops     | `docs/plan-stores-one-place-ops.md`   | `capture/stores-ops`        | `deploy/ops-repo/` (two new files), `deploy/README.md` (one section), `tests/unit/test_ops_stores_check.py`, `tests/unit/test_repo_name.py`, then the ops repo itself | merged, PR #754     |
+| 1     | D, expense | none (built before this roadmap)      | `erp/proof-saved-text-1227` | `modules/expenses/` (GA-057, "Archivo guardado")                                                                                                                      | merged, PR #752     |
+| 2     | move       | `docs/plan-stores-one-place-move.md`  | `capture/stores-move`       | deploy scripts, `scripts/check_config.py`, `scripts/check_fixtures.py`, CI, `config/stores`, `config/portals`, R-5.8, R-9.17, the manual                              | planned, 2026-12-27 |
 
 What changed from the first lane map, after reading the code:
 
@@ -62,9 +62,9 @@ What changed from the first lane map, after reading the code:
   starts phase 2.
 - Nothing is deployed by a lane. Each plan's "After merge" lists what waits for the owner's GO.
 
-## Phase 2, the move (not planned yet)
+## Phase 2, the move (planned)
 
-Written as `docs/plan-stores-one-place-move.md` when A, B and C are merged. It runs alone, so it may touch any
+Written as `docs/plan-stores-one-place-move.md` (A, B and C are merged). It runs alone, so it may touch any
 file. Its scope, from D258:
 
 - The host gets a clone of the ops repo, and the bot reads `stores/` and `portals/` from it. How the clone is
