@@ -272,7 +272,7 @@ async def test_an_unreachable_drive_records_nothing(db_pool: Pool, tmp_path: Pat
 async def test_other_documents_are_saved_under_the_bots_name(
     db_pool: Pool, tmp_path: Path, kind: str, sent: str, folder: str | None, saved: str
 ) -> None:
-    """R-G10, D10: each kind in its place; "Otro documento" is labelled by the file's name."""
+    """R-G10, R-G13, D10: each kind in its place, named in GA-057; "Otro documento" takes the file's name."""
     expense = await _expense(db_pool)
     fakes = _Fakes()
     chat = _chat(db_pool, tmp_path, "telegram", fakes=fakes)
@@ -280,7 +280,9 @@ async def test_other_documents_are_saved_under_the_bots_name(
 
     replies = await _pdf(chat, sent)
 
-    assert [r.rule_id for r in replies] == ["GA-009"]
+    assert [r.rule_id for r in replies] == ["GA-057", "GA-009"]
+    place = f"{folder.removeprefix('/')}/{saved}" if folder else saved
+    assert replies[0].text.endswith(f"Archivo guardado: {place}")
     async with db_pool.connection() as conn:
         document = next(d for d in await expenses.documents(conn, expense.id) if d.kind == kind)
     assert document.file_name == saved
@@ -739,7 +741,7 @@ def _saved_proofs(fakes: _Fakes) -> dict[str, bytes]:
 async def test_the_proof_button_asks_for_the_file_and_files_it_as_the_expected_proof(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
-    """R-G69: the tap answers GA-011 at ``adj_archivo``; the photo sent then fills the expected proof."""
+    """R-G69, R-G13: the tap answers GA-011; the photo sent then fills the proof, GA-057 says where."""
     expense = await _expecting_proof(db_pool)
     fakes = _Fakes()
     chat = _chat(db_pool, tmp_path, channel, fakes=fakes)
@@ -750,8 +752,9 @@ async def test_the_proof_button_asks_for_the_file_and_files_it_as_the_expected_p
 
     assert [r.rule_id for r in asked] == ["GA-011"]
     assert step == screens_attach.ATTACH_STEP
-    assert [r.rule_id for r in card] == ["GA-009"]
-    assert expense.number in card[0].text
+    assert [r.rule_id for r in card] == ["GA-057", "GA-009"]
+    assert card[0].text.endswith("Archivo guardado: Comprobantes/Pago_01.jpg")
+    assert expense.number in card[1].text
     assert _saved_proofs(fakes) == {"Pago_01.jpg": PHOTO}
     (proof,) = await _proofs(db_pool, expense)
     assert proof.file_name == "Pago_01.jpg"

@@ -372,7 +372,8 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
   the bot opens from a captured receipt that was paid from a bank account expects its payment proof (the voucher or
   the screenshot of the transfer); one paid in cash expects none. After the closing message the person gets "Si
   tienes la constancia de pago del gasto ..." with the button "Enviar constancia": a tap, then the file, saves it as
-  `Comprobantes/Pago_<pp>.<ext>`. The proof is never required, and the expense is complete without it.
+  `Comprobantes/Pago_<pp>.<ext>`, and the bot answers "Archivo guardado: Comprobantes/Pago_<pp>.<ext>" before the
+  card. The proof is never required, and the expense is complete without it.
   - **To send it later:** open the expense's card, tap "Adjuntar", then "Constancia de pago", and send the file. Do
     not use "Registrar pago" for this: it adds a second payment with its own book row and leaves the proof missing.
   - **The reminder.** While the proof is missing the card says "Falta: constancia de pago", the expense is in

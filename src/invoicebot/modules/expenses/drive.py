@@ -189,6 +189,12 @@ def file_name_for(
     return f"{stem}{place}.{ext}"
 
 
+def place_of(kind: str, name: str) -> str:
+    """Return where a saved file sits inside its expense folder: under its kind's subfolder, if it has one."""
+    subfolder = SUBFOLDERS.get(kind)
+    return name if subfolder is None else f"{subfolder}/{name}"
+
+
 async def save_file(
     folders: Folders, expense_folder_id: str, kind: str, name: str, data: bytes, mime: str
 ) -> tuple[str, str]:
