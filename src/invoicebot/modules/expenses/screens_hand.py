@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Sequence
 from typing import Final
@@ -9,10 +10,12 @@ from typing import Final
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.registry import AREA_TITLES, ModuleContext
 from invoicebot.kernel.screens import page_turns
-from invoicebot.modules.expenses import api, expenses, hand_rows, names, rights, screens_attach
+from invoicebot.kernel.storage import DriveItem, StorageUnavailable
+from invoicebot.modules.expenses import api, drive, expenses, hand_rows, names, rights, screens_attach
 from invoicebot.modules.expenses.format import cut
-from invoicebot.modules.expenses.records import BookRow
+from invoicebot.modules.expenses.records import BookRow, Expense
 from invoicebot.modules.expenses.screens import PREFIX, Seams, button, screen
+from invoicebot.modules.expenses.screens_actions import allowed_expense
 from invoicebot.modules.expenses.screens_card import show_card
 from invoicebot.modules.expenses.screens_new import categories
 from invoicebot.modules.expenses.texts_es import PIECES
@@ -134,6 +137,8 @@ _IDS_ARG = re.compile(r"([0-9]{1,18})(?:-([0-9]{1,18}))?(?:_([0-9]{1,18}))?")
 _CATEGORY_PAGE_ARG = re.compile(r"([0-9]{1,18})(?:-([0-9]{1,18}))?_([0-9]{1,6})")
 _EXPENSE_ARG = re.compile(r"([0-9]{1,18})")
 _CATEGORY_PAGE: Final = 8
+_DIGEST: Final = 6
+_FILE_ARG = re.compile(r"([0-9]{1,18})_([0-9]{1,2})_([0-9a-f]{6})")
 
 
 def _row_ids(found: re.Match[str]) -> list[int]:
@@ -177,16 +182,19 @@ async def _picked(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: s
     except (api.NotAdoptable, expenses.RowChanged):
         await ctx.reply("GA-674", buttons=(button("hand_0", ctx.texts[PIECES["back"]]),))
         return
-    await _ask_invoice(ctx, adopted)
+    await _ask_invoice(ctx, seams, adopted)
 
 
-async def _ask_invoice(ctx: ModuleContext, adopted: api.Adopted) -> None:
+async def _ask_invoice(ctx: ModuleContext, seams: Seams, adopted: api.Adopted) -> None:
     """GA-669 with the folder note and its buttons; a PDF sent now is the invoice."""
     expense = adopted.expense
     note_id = "GA-675" if adopted.folder_found else "GA-676"
     note = ctx.texts[note_id].format(folder=expense.folder_name)
     await ctx.set_focus(screens_attach.ATTACH_STEP, screens_attach.invoice_state(expense))
+    in_folder = adopted.folder_found and bool(await _folder_pdfs(seams, expense))
+    folder = (button(f"handfolder_{expense.id}", ctx.texts[PIECES["folder_invoices"]]),) if in_folder else ()
     buttons = (
+        *folder,
         button(f"noinv_{expense.id}", ctx.texts[PIECES["no_invoice"]]),
         button(f"attach_{expense.id}", ctx.texts[PIECES["attach"]]),
         button(f"handcancel_{expense.id}", ctx.texts[PIECES["cancel_adoption"]]),
@@ -239,3 +247,61 @@ async def _cancelled(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, ar
         await ctx.reply("K-002", area=AREA_TITLES[rights.AREA])
         return
     await _list(ctx, _seams, _msg, "0")
+
+
+async def _folder_pdfs(seams: Seams, expense: Expense) -> list[DriveItem]:
+    """Return the PDFs in the expense's hand-made folder; none when Drive cannot be read now."""
+    if expense.folder_id is None:
+        return []
+    try:
+        return await drive.folder_invoices(seams.folders, expense.folder_id)
+    except StorageUnavailable:
+        return []
+
+
+def _file_key(index: int, item: DriveItem) -> str:
+    """Name a listed file by its place and a short digest of its Drive id, so a changed folder is noticed."""
+    return f"{index}_{hashlib.sha1(item.id.encode(), usedforsecurity=False).hexdigest()[:_DIGEST]}"
+
+
+@screen("handfolder")
+async def _folder(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """GA-670: the PDFs in the folder; the folder is read again each time (R-G71)."""
+    found = _EXPENSE_ARG.fullmatch(arg)
+    expense = None if found is None else await allowed_expense(ctx, int(found[1]), "change")
+    if expense is None or not await _adopted_waiting(ctx, expense):
+        return
+    pdfs = await _folder_pdfs(seams, expense)
+    if not pdfs:
+        await ctx.reply("GA-011", buttons=(button(f"attach_{expense.id}", ctx.texts[PIECES["attach"]]),))
+        return
+    rows = [
+        Button(id=f"{PREFIX}handfile_{expense.id}_{_file_key(i, item)}", title=cut(item.name))
+        for i, item in enumerate(pdfs)
+    ]
+    back = button("hand_0", ctx.texts[PIECES["back"]])
+    await ctx.reply("GA-670", buttons=(*rows, back), folder=expense.folder_name)
+
+
+async def _adopted_waiting(ctx: ModuleContext, expense: Expense) -> bool:
+    """Say whether the expense is an adopted one still waiting for its invoice; else show its card."""
+    if await expenses.is_adopted(ctx.conn, expense.id) and expense.invoice_state == "missing":
+        return True
+    await show_card(ctx, expense.id, expense.number)
+    return False
+
+
+@screen("handfile")
+async def _file(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """Read the tapped PDF of the folder as the invoice; a file no longer there lists the folder again."""
+    found = _FILE_ARG.fullmatch(arg)
+    expense = None if found is None else await allowed_expense(ctx, int(found[1]), "change")
+    if found is None or expense is None or not await _adopted_waiting(ctx, expense):
+        return
+    pdfs = await _folder_pdfs(seams, expense)
+    index = int(found[2])
+    if index >= len(pdfs) or _file_key(index, pdfs[index]) != f"{found[2]}_{found[3]}":
+        await _folder(ctx, seams, msg, str(expense.id))
+        return
+    state = {**screens_attach.invoice_state(expense), "file": {screens_attach.DRIVE_FILE: pdfs[index].id}}
+    await screens_attach.take(ctx, seams, state)

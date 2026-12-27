@@ -41,6 +41,8 @@ _DEFAULT_CURRENCY: Final = "PEN"
 _NAMED_ROWS: Final = 4  # a WhatsApp list holds 10: four names, the five kinds and "Volver"
 _NAMED: Final = "doc"  # GA-010's choice of an expected document is this and its id
 #: What a file's reading, or the sender about that file, adds to the draft.
+#: The key of the kept file that holds a Drive file id, in place of a channel attachment.
+DRIVE_FILE: Final = "drive_file_id"
 _DOCUMENT_KEYS: Final = frozenset({"doc", "doc_kind", "total", "currency"})
 
 type State = dict[str, Any]
@@ -123,7 +125,7 @@ async def _picked_kind(ctx: ModuleContext, seams: Seams, msg: InboundMessage, ar
         await stale(ctx, seams, msg)
         return
     if "file" in state:
-        await _take(ctx, seams, state)
+        await take(ctx, seams, state)
         return
     await _ask_file(ctx, state)
 
@@ -140,7 +142,7 @@ async def _sent(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _text: st
     if "kind" not in state:
         await _ask_kind(ctx, state)
     elif msg.attachments:
-        await _take(ctx, seams, state)
+        await take(ctx, seams, state)
     else:
         await _ask_file(ctx, state)
 
@@ -149,8 +151,11 @@ async def _read(seams: Seams, state: State) -> MediaFile | None:
     """Return the kept file's bytes; None for one too large or of a type no expense saves."""
     kept = state["file"]
     try:
-        file = await seams.media.read(kept["channel"], Attachment.model_validate(kept["attachment"]))
-    except MediaRefused:
+        if DRIVE_FILE in kept:  # the invoice is already in the expense's hand-made folder (R-G71)
+            file = await api.read_folder_file(seams.folders, kept[DRIVE_FILE])
+        else:
+            file = await seams.media.read(kept["channel"], Attachment.model_validate(kept["attachment"]))
+    except (MediaRefused, api.ExistingFileGone):
         return None
     ext = _EXTENSION_OF.get(file.mime)
     return file if ext is not None and agrees(file.data, ext) else None
@@ -164,7 +169,7 @@ def _without_document(state: State) -> State:
     return {key: value for key, value in state.items() if key not in _DOCUMENT_KEYS}
 
 
-async def _take(ctx: ModuleContext, seams: Seams, state: State) -> None:
+async def take(ctx: ModuleContext, seams: Seams, state: State) -> None:
     """File the kept file as its kind; one that cannot be that kind asks for another (GA-011)."""
     async with seams.slots.hold():
         file = await _read(seams, state)
@@ -276,6 +281,7 @@ async def _save(
             mime=file.mime,
             invoice=invoice,
             now=ctx.now,
+            existing_file_id=state.get("file", {}).get(DRIVE_FILE),
         )
 
 

@@ -19,6 +19,7 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
     OWNER,
     CatalogChat,
     Channel,
+    Replies,
     clean_catalog_chat,
 )
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
@@ -341,3 +342,101 @@ async def test_two_rows_give_one_expense_with_two_payments(
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT count(*) FROM expenses_payments")
         assert (await cur.fetchone())[0] == 2  # type: ignore[index]
+
+
+def _file_button(listed: Replies) -> str:
+    """The id of the first listed folder file."""
+    return next(b.id for b in listed[-1].buttons if "handfile" in b.id)
+
+
+HAND = "root/2026/12/Compras - Pagos/07_Acme -- FACTURA PENDIENTE"
+PDF = b"%PDF-1.4 invoice"
+
+
+async def _folder_chat(
+    db_pool: Pool, tmp_path: Path, channel: Channel, names: tuple[str, ...] = ("F001-123.pdf",)
+) -> tuple[CatalogChat, FakeFolders, int, str]:
+    """A vendor, a pending row and a hand folder holding ``names``; the row is picked already."""
+    await _vendor(db_pool)
+    row = await _row(db_pool, "(07_Acme) -- FACTURA PENDIENTE", 5)
+    folders = FakeFolders("root")
+    folder = folders.mkdir(HAND)
+    for name in names:
+        await folders.put_file(folder, name, PDF, "application/pdf")
+    chat = _chat(db_pool, tmp_path, channel, folders)
+    await chat.send("/gastos")
+    picked = await chat.press(f"gas_handpick_{row}")
+    assert picked[-1].rule_id == "GA-669"
+    return chat, folders, row, folder
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_folder_invoice_is_listed_read_and_filed_without_a_copy(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G71: the PDF in the hand folder is listed, its total asked, and filed in place (no second file)."""
+    chat, folders, _row_id, folder = await _folder_chat(db_pool, tmp_path, channel)
+
+    listed = await chat.choose("gas_handfolder")
+    asked = await chat.press(_file_button(listed))
+    done = await chat.send("118")
+
+    assert listed[-1].rule_id == "GA-670"
+    assert asked[-1].rule_id == "GA-013"
+    assert done[0].rule_id == "GA-014"
+    assert list(folders.files_in(folder)) == ["F001-123.pdf"]
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT invoice_state, invoice_doc FROM expenses_expenses WHERE adopted")
+        assert await cur.fetchall() == [("filed", "F001-123")]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_different_total_is_refused_with_ga_671(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G73: a total that is not the row's files nothing from the folder either."""
+    chat, _folders, _row_id, _folder = await _folder_chat(db_pool, tmp_path, channel)
+    listed = await chat.choose("gas_handfolder")
+    await chat.press(_file_button(listed))
+
+    replies = await chat.send("100")
+
+    assert replies[0].rule_id == "GA-671"
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT invoice_state FROM expenses_expenses WHERE adopted")
+        assert await cur.fetchall() == [("missing",)]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_number_already_on_another_expense_gives_ga_055(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G40: the vendor's number filed on another expense is refused."""
+    chat, _folders, _row_id, _folder = await _folder_chat(db_pool, tmp_path, channel)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE expenses_expenses SET invoice_doc = 'F001-123' WHERE NOT adopted")
+    listed = await chat.choose("gas_handfolder")
+
+    replies = await chat.press(_file_button(listed))
+    replies = replies if any(r.rule_id == "GA-055" for r in replies) else await chat.send("118")
+
+    assert any(r.rule_id == "GA-055" for r in replies)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_file_removed_since_the_list_lists_again(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G71: a tapped file that is no longer there answers with the folder again, nothing filed."""
+    chat, folders, _row_id, folder = await _folder_chat(db_pool, tmp_path, channel)
+    listed = await chat.choose("gas_handfolder")
+    old = _file_button(listed)
+    await folders.trash_file(next(i.id for i in await folders.children(folder)))
+    await folders.put_file(folder, "other.pdf", PDF, "application/pdf")
+
+    replies = await chat.press(old)
+
+    assert replies[-1].rule_id in {"GA-670", "GA-011"}
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT invoice_state FROM expenses_expenses WHERE adopted")
+        assert await cur.fetchall() == [("missing",)]
