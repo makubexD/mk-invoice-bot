@@ -135,6 +135,23 @@ async def of_parties(
     return await _rows(conn, found[offset : offset + limit])
 
 
+async def joinable(
+    conn: Conn, scope_: Scope, expense: Expense, *, offset: int = 0, limit: int = _PAGE
+) -> list[Expense]:
+    """Return a page of the open expenses of ``expense``'s payee that it may be joined with (R-G74).
+
+    Newest first; not adopted ones, and none with a filed invoice when ``expense`` has one.
+    """
+    both_invoiced = " AND e.invoice_state <> 'filed'" if expense.invoice_state == "filed" else ""
+    return await _expenses(
+        conn,
+        "e.party_id = %s AND e.id <> %s AND e.state = 'open' AND NOT e.adopted "
+        f"AND {_IN_SCOPE}{both_invoiced}",
+        (expense.party_id, expense.id, scope_.all, list(scope_.creators), limit, offset),
+        "e.created_at DESC, e.id DESC LIMIT %s OFFSET %s",
+    )
+
+
 async def missing_by_creator(conn: Conn) -> dict[str, list[PendingRow]]:
     """Return every open expense that lacks something, by creator, oldest first (R-G21)."""
     grouped: dict[str, list[PendingRow]] = {}

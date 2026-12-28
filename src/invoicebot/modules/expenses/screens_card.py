@@ -179,6 +179,7 @@ def _actions(
         ("attach", "attach", may(ctx, "change", expense, scope)),
         ("recat", "change_category", may(ctx, "change_category", expense, scope)),
         ("noinv", "no_invoice", may(ctx, "change", expense, scope) and expense.invoice_state == "missing"),
+        ("join", "join", may(ctx, "cancel", expense, scope)),
         ("void", "cancel", may(ctx, "cancel", expense, scope) and not paid),
         ("expect", "missing_document", may(ctx, "change", expense, scope)),
         ("unexpect", "no_longer_missing", may(ctx, "change", expense, scope) and expected),

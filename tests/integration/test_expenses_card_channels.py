@@ -273,6 +273,7 @@ async def test_the_card_shows_payments_and_the_missing_invoice(
         "Adjuntar",
         "Cambiar categoría",
         "Marcar sin factura",
+        "Unir con otro gasto",
         "Falta un documento",
         "Volver",
     ]
