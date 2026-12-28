@@ -32,9 +32,9 @@ PENDING_TAIL: Final = "FACTURA PENDIENTE"
 PENDING_MARK: Final = re.compile(
     r"(?<![\s\-_(])[\s\-_(]*(?<![^\W_])(?:FACTURA\s+)?PENDIENTE(?!\w)\)?", re.IGNORECASE
 )
-#: The mark of a hand row or folder, also ``PENDIENTE COMPROBANTE`` (E-D869); the link keeps the one above.
 #: The label of the photo that stands in for an invoice no PDF of which exists yet (D260).
 PHOTO_LABEL: Final = "Foto del comprobante"
+#: The mark of a hand row or folder, also ``PENDIENTE COMPROBANTE`` (E-D869); the link keeps the one above.
 HAND_PENDING_MARK: Final = re.compile(
     r"(?<![\s\-_(])[\s\-_(]*(?<![^\W_])(?:FACTURA\s+)?PENDIENTE(?:\s+COMPROBANTE)?(?!\w)\)?",
     re.IGNORECASE,

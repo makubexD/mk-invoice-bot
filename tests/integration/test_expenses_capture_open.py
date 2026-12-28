@@ -438,6 +438,67 @@ async def test_without_a_copy_of_the_pdf_the_invoice_stays_missing(world: _World
     assert (await world.receipt()).state == "done"
 
 
+async def _photo_documents(world: _World) -> list[tuple[str, str | None, str | None]]:
+    """Return the kind, label and file name of each filed document of the one expense, the invoice aside."""
+    async with world.pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT kind, label, file_name FROM expenses_documents "
+            "WHERE kind <> 'invoice' AND file_id IS NOT NULL ORDER BY id"
+        )
+        return [(row[0], row[1], row[2]) for row in await cur.fetchall()]
+
+
+async def _ready_with_photo_only(world: _World) -> None:
+    """A ready receipt whose only copy is its photo (D260)."""
+    await _ready(world, copy=False)
+    source = world.env.data_dir / "capture.jpg"
+    source.write_bytes(b"\xff\xd8\xff photo")
+    assert drive.keep_captured(world.env.data_dir, INVOICE_ID, source)
+
+
+async def test_a_photo_only_receipt_opens_one_expense_with_its_photo_and_says_so(world: _World) -> None:
+    """R-G57, D260: no PDF but a photo: one expense, invoice missing, the photo filed once, GA-713 sent."""
+    await _ready_with_photo_only(world)
+
+    sent = await world.open()
+
+    [expense] = await world.expenses()
+    assert expense.invoice_state == "missing"
+    assert [(kind, label) for kind, label, _ in await _photo_documents(world)] == [
+        ("other", "Foto del comprobante")
+    ]
+    [row] = await world.bot_rows()
+    assert (row.concept, row.state) == (PENDING, "present")
+    assert _rules(sent) == ["GA-713", "GA-664"]
+    assert (await world.receipt()).state == "done"
+
+
+async def test_a_photo_only_opening_run_again_adds_nothing(world: _World) -> None:
+    """R-G57, D260: a second call adds no second photo, expense, book row or message."""
+    await _ready_with_photo_only(world)
+    await world.open()
+    photos = await _photo_documents(world)
+    writes = len(world.sheet.writes)
+
+    sent = await world.open()
+
+    assert sent == []
+    assert await _photo_documents(world) == photos
+    assert len(await world.expenses()) == 1
+    assert len(await world.bot_rows()) == 1
+    assert len(world.sheet.writes) == writes
+
+
+async def test_a_receipt_with_its_pdf_files_no_photo(world: _World) -> None:
+    """R-G57, D260: a receipt that has its PDF is opened as before: GA-617 and no photo document."""
+    await _ready(world)
+
+    sent = await world.open()
+
+    assert _rules(sent)[0] == "GA-617"
+    assert await _photo_documents(world) == []
+
+
 @pytest.mark.parametrize(("tapped", "told"), [(False, []), (True, ["GA-625"])])
 async def test_a_line_linked_meanwhile_sends_the_receipt_back_to_waiting(
     world: _World, tapped: bool, told: list[str]

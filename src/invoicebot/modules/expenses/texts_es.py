@@ -409,6 +409,11 @@ EXPENSES = Catalog(
         "GA-710": "dólares",
         "GA-711": "Completo: ya no falta nada.",
         "GA-712": "Más opciones",
+        "GA-713": (
+            "Registré la {kind} {doc} de {vendor} en {path} con su foto: aún no tengo el PDF. "
+            "Pago: {account} el {paid}: {amount}. Fila {row} del libro: {concept}. "
+            "Si te llega el PDF, envíalo y lo adjunto aquí."
+        ),
         "GA-687": "Filas que dicen «{text}» ({n}):",
         "GA-128": "Está bien",
         "GA-129": "Corregir",
@@ -604,6 +609,7 @@ EXPENSES = Catalog(
                 "GA-642.paid",
                 "GA-651.paid",
                 "GA-652.paid",
+                "GA-713.paid",
             ),
             ("el día del pago", "29/10"),
         ),
