@@ -479,10 +479,19 @@ async def test_readers_filter_the_month_and_documentless_rows(db_pool: Pool) -> 
                 serie_numero="F001-3",
                 path="Empresa/Exportaciones/2025/09_Cliente",
             )
+            await _inventory_row(
+                conn,
+                f"{prefix}file-quote",
+                modified_at="2025-09-02T00:00:00Z",
+                serie_numero="F001-4",
+                path="Empresa/Facturas/2025/09/Compras - Pagos/01_Foo/Cotizaciones",
+            )
             await _book_row(
                 conn,
                 f"{prefix}other-book",
-                _Row(date(2025, 9, 9), "Otro libro", in_pen=Decimal("8.00"), spreadsheet_id="old-trial-book"),
+                _Row(
+                    date(2025, 9, 9), "(01_Foo) -- F009-9", in_pen=Decimal("8.00"), spreadsheet_id=OTHER_BOOK
+                ),
             )
             await _inventory_row(
                 conn, f"{prefix}file-null", modified_at="2025-09-16T10:00:00Z", serie_numero=None

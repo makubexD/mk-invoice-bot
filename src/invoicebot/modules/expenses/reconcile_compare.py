@@ -47,7 +47,8 @@ _OUT_USD_INDEX: Final = 6
 _MONTH_FORM: Final = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
 _DOC_NUMBER: Final = re.compile(r"^[A-Za-z0-9]+-[0-9]+$")
 _INVOICE_PATH: Final = re.compile(r"^[^/]+/Facturas/(\d{4})/(0[1-9]|1[0-2])(?:/|$)")
-_GUIDES_SEGMENT: Final = SUBFOLDERS["guia"]
+#: Drive subfolders under a month that hold guides, quotes and proofs, never invoices.
+_NOT_INVOICE_FOLDERS: Final = frozenset(SUBFOLDERS.values())
 
 
 class CompareFolder(Protocol):
@@ -164,6 +165,7 @@ def sheet_lines(cells: Sequence[Sequence[Cell]], tab: str, first_row: int) -> li
     return lines
 
 
+# shortcut: the book in use is told by its spreadsheet only, not its tab; one tab is written today.
 _BOOK_ROWS_SQL = (
     "SELECT id, row_date, concept, in_pen, out_pen, in_usd, out_usd FROM expenses_book_rows "
     "WHERE state <> 'gone' AND (spreadsheet_id IS NULL OR spreadsheet_id = %s) "
@@ -190,7 +192,8 @@ async def db_lines(conn: AsyncConnection[Any], month: str, book_id: str) -> list
 async def inventory_files(conn: AsyncConnection[Any], month: str | None) -> list[InventoryFile]:
     """Read the invoice files filed under ``Facturas/YYYY/MM`` of ``month``, or of every month (R-9.16).
 
-    A file's month is the one in its folder path. Guides and anything outside ``Facturas`` are left out.
+    A file's month is the one in its folder path. Guides, quotes, proofs and anything outside ``Facturas`` are
+    left out.
     """
     if month is not None:
         _month_range(month)
@@ -201,7 +204,7 @@ async def inventory_files(conn: AsyncConnection[Any], month: str | None) -> list
     files: list[InventoryFile] = []
     for drive_id, serie_numero, folder_path in await cur.fetchall():
         found = _INVOICE_PATH.match(folder_path)
-        if found is None or _GUIDES_SEGMENT in folder_path.split("/"):
+        if found is None or not _NOT_INVOICE_FOLDERS.isdisjoint(folder_path.split("/")):
             continue
         year, mon = int(found.group(1)), int(found.group(2))
         if month is None or f"{year:04d}-{mon:02d}" == month:

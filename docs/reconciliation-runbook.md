@@ -100,7 +100,7 @@ armado desde la base de datos) se escriben en paralelo.
    si las cuatro pasan, 1 si alguna falla, 2 si el mes está mal escrito, falta `DATABASE_URL`, no se puede leer `erp.yaml` (o falta `modules.bank`) o la base de datos no responde.
 3. `open_lines`: líneas del estado de cuenta sin fila del libro y sin respuesta, o con respuesta `later`, `gone`,
    `expense` o `sale` sin fila, aunque el estado aún no esté conciliado; cuentan como abiertas. Una línea aparcada (`skip`) no falla.
-4. `without_document`: líneas enlazadas a un gasto cuyo documento sigue en `missing`.
+4. `without_document`: líneas enlazadas a un gasto cuyo documento sigue en `missing`, o a una fila escrita a mano, sin gasto, que aún lleva la marca PENDIENTE.
 5. `totals`: estados de cuenta del mes sin totales, cuyas líneas nunca se leyeron o fallaron al leerse, o cuyos totales
    no coinciden con la suma de sus líneas; suma además una falla por cada cuenta activa sin estado de cuenta archivado
    para el mes. Compara los totales del estado de cuenta con sus líneas leídas; la comparación con el libro de la hoja

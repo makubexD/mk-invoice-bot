@@ -15,7 +15,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from integration.expenses_db import add_party, category_id
 from invoicebot.modules.bank.store import OPEN_ANSWERS
-from invoicebot.modules.expenses.names import PENDING_MARK
+from invoicebot.modules.expenses.names import HAND_PENDING_MARK as PENDING_MARK
 from invoicebot.ops.reconcile_month_done import month_done, render
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -237,6 +237,7 @@ async def test_without_document_counts_lines_of_missing_invoices(
     ("concept", "expected"),
     [
         ("(05_Foo) -- FACTURA PENDIENTE", 1),
+        ("(05_Foo) -- PENDIENTE COMPROBANTE", 1),
         ("(05_Foo) -- F001-77", 0),
     ],
 )
