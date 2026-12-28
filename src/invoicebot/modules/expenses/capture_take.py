@@ -19,11 +19,14 @@ from invoicebot.kernel.registry import TaskContext
 from invoicebot.modules.expenses import candidates, capture_pick, capture_store, drive, names
 from invoicebot.modules.expenses.capture_store import Captured
 from invoicebot.modules.expenses.records import ExpensesEnv
+from invoicebot.states import CANCELLED, DONE
 
 Conn = AsyncConnection[Any]
 
 #: A receipt in one of these states made no expense, so it goes when its capture invoice does.
 _FORGOTTEN_WITH_ITS_INVOICE = frozenset({"waiting", "asked", "ready", "known", "dropped"})
+#: The capture states in which a photo-only receipt is no longer one (D260).
+_GONE_STATES = frozenset({CANCELLED})
 #: Forgetting a receipt in one of these states brings no later copy of its document back (R-G57, R-G68).
 _RELEASES_NOTHING = frozenset({"known", "dropped"})
 
@@ -37,6 +40,7 @@ async def take(env: ExpensesEnv, task: TaskContext) -> None:
     async with task.transaction() as conn:
         since = await capture_store.since(conn)
         await _forget_gone(conn)
+        await _refresh_photo_rows(env, conn)
         open_ids = [row.invoice_id for row in await capture_store.open_rows(conn)]
     await asyncio.to_thread(drive.sweep_captured, env.data_dir, open_ids)
     async with task.transaction() as conn:
@@ -65,6 +69,24 @@ async def _forget_gone(conn: Conn) -> None:
         await capture_store.delete(conn, invoice_id)
         if row.state not in _RELEASES_NOTHING:
             await capture_store.release_document(conn, row.ruc, row.kind, row.doc)
+
+
+async def _refresh_photo_rows(env: ExpensesEnv, conn: Conn) -> None:
+    """Forget a photo-only receipt whose capture invoice was voided, or now holds its PDF (D260).
+
+    A voided invoice's receipt is gone; one that reached ``DONE`` is taken again by this same call as an
+    ordinary receipt, with its PDF. Any other state leaves the row as it is. Only a row with no expense yet.
+    """
+    for row in await capture_store.open_rows(conn):
+        if row.state == "opened" or not await asyncio.to_thread(
+            drive.photo_only, env.data_dir, row.invoice_id
+        ):
+            continue
+        now = await capture_lookup.state_of(conn, row.invoice_id, env.data_dir)
+        if now is None or now.state in _GONE_STATES or (now.state == DONE and now.has_pdf):
+            locked = await capture_store.get(conn, row.invoice_id, lock=True)
+            if locked is not None and locked.state in _FORGOTTEN_WITH_ITS_INVOICE:
+                await capture_store.delete(conn, row.invoice_id)
 
 
 async def _take_one(env: ExpensesEnv, task: TaskContext, receipt: CompanyReceipt) -> None:

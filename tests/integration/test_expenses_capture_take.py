@@ -302,6 +302,54 @@ async def test_the_photo_copy_of_a_dropped_vendor_s_receipt_is_not_kept(world: _
     assert drive.read_captured_photo(world.env.data_dir, invoice_id) is None
 
 
+async def _set_capture_state(world: _World, invoice_id: int, state: str) -> None:
+    async with world.pool.connection() as conn:
+        await conn.execute("UPDATE invoices SET state = %s WHERE id = %s", (state, invoice_id))
+
+
+async def test_a_photo_receipt_whose_invoice_was_voided_goes_with_its_copy(world: _World) -> None:
+    """R-G57, D260: [Anular] on the capture invoice forgets the waiting receipt and its photo's copy."""
+    await world.started()
+    invoice_id = await world.parked()
+    await world.take()
+    await _set_capture_state(world, invoice_id, "CANCELLED")
+
+    await world.take()
+
+    assert await world.row(invoice_id) is None
+    assert drive.read_captured_photo(world.env.data_dir, invoice_id) is None
+
+
+async def test_a_photo_receipt_sent_back_to_fetching_stays_as_it_is(world: _World) -> None:
+    """D260: [Reintentar] puts the capture invoice back to fetching; the waiting receipt is left alone."""
+    await world.started()
+    invoice_id = await world.parked()
+    await world.take()
+    await _set_capture_state(world, invoice_id, "FETCHING_DOCS")
+
+    await world.take()
+
+    assert await world.state(invoice_id) == "waiting"
+    assert drive.read_captured_photo(world.env.data_dir, invoice_id) is not None
+
+
+async def test_a_photo_receipt_whose_pdf_arrived_is_taken_again_with_the_pdf(world: _World) -> None:
+    """R-G61, D260: the invoice finishing DONE with its PDF swaps the photo's copy for the PDF's."""
+    await world.started()
+    invoice_id = await world.parked()
+    await world.take()
+    await _set_capture_state(world, invoice_id, DONE)
+    keep_documents(world.env.data_dir, invoice_id, [("factura.pdf", PDF_SOLES)])
+
+    await world.take()
+
+    row = await world.row(invoice_id)
+    assert row is not None
+    assert (row.state, row.currency) == ("waiting", "PEN")
+    assert world.copy(invoice_id) == PDF_SOLES
+    assert drive.read_captured_photo(world.env.data_dir, invoice_id) is None
+
+
 async def test_the_issuer_s_name_is_saved_as_one_short_line(world: _World) -> None:
     """R-G60: the name a file gave is cut and loses its line breaks before any message can carry it."""
     await world.started()

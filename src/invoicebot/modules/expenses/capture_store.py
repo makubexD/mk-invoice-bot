@@ -90,6 +90,8 @@ _AWAITING = """
         LEFT JOIN expenses_payments pay ON pay.expense_id = e.id AND pay.direction = 'out'
         WHERE p.ruc = %(ruc)s AND e.state <> 'cancelled' AND e.invoice_state = 'missing'
           AND e.id <> ALL (%(skip)s::bigint[])
+          AND NOT EXISTS (SELECT 1 FROM expenses_documents d
+                          WHERE d.expense_id = e.id AND d.label = %(photo_label)s)
         GROUP BY e.id
     ) w
     WHERE w.payments = 0
@@ -330,6 +332,7 @@ async def awaiting_invoice(conn: Conn, row: Captured, ceiling: Decimal) -> Await
         "issued_on": row.issued_on,
         "days": capture_pick.HAND_DAYS,
         "invoice_id": row.invoice_id,
+        "photo_label": names.PHOTO_LABEL,
     }
     async with conn.cursor(row_factory=class_row(Awaited)) as cur:
         await cur.execute(_AWAITING, values)

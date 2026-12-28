@@ -336,6 +336,14 @@ def read_captured_photo(data_dir: Path, invoice_id: int) -> tuple[bytes, str] | 
     return None
 
 
+def photo_only(data_dir: Path, invoice_id: int) -> bool:
+    """Say whether Gastos holds a photo copy of the receipt and no PDF copy (D260)."""
+    directory = _captured_directory(data_dir)
+    if directory is None or (directory / f"{invoice_id}.pdf").is_file():
+        return False
+    return any((directory / f"{invoice_id}.{extension}").is_file() for extension in _PHOTO_EXTENSIONS)
+
+
 def sweep_captured(data_dir: Path, keep: Collection[int]) -> None:
     """Delete every copy, finished or half written, whose invoice id is not in ``keep`` (R-G61).
 

@@ -251,7 +251,9 @@ async def _decide_waiting(env: ExpensesEnv, task: TaskContext, conn: Conn, row: 
     once (R-G57, R-G61).
     """
     person = row.sender if row.sender in await task.holders(conn, rights.AREA) else task.owner
-    awaited = await capture_store.awaiting_invoice(conn, row, _ceiling(env, row))
+    # A receipt with only its photo files nothing on an expense that awaits an invoice (D260).
+    photo_only = await asyncio.to_thread(drive.photo_only, env.data_dir, row.invoice_id)
+    awaited = None if photo_only else await capture_store.awaiting_invoice(conn, row, _ceiling(env, row))
     if awaited is not None:
         return await _settle_awaited(env, task, conn, row, person, awaited)
     unwritten = await capture_store.unwritten_lines(conn, capture_open.accounts_of(env))

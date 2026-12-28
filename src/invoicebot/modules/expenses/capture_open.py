@@ -255,6 +255,8 @@ async def _already_there(env: ExpensesEnv, task: TaskContext, conn: Conn, row: C
         if row.tapped:
             await task.notify(conn, _person(task, row), _ALREADY, kind=row.kind, doc=row.doc)
         return True
+    if await asyncio.to_thread(drive.photo_only, env.data_dir, row.invoice_id):
+        return False
     awaited = await capture_store.awaiting_invoice(conn, row, ceiling)
     if awaited is None:
         return False
