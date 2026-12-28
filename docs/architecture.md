@@ -523,6 +523,32 @@ receipt is not valid and try again later. Where the code differs today:
 | On no: say so and try again later                         | BR-V01 says so and re-checks; the free fetchers still run meanwhile                                                                                                                        | owner to say |
 | Always end with the digital PDF                           | with no PDF anywhere the receipt waits in `MANUAL_REQUIRED` and Gastos never makes its expense                                                                                             | owner to say |
 
+### A sent PDF
+
+When the sender sends a PDF, not a photo (read from the code on 2026-12-28). The owner's expected order: a digital
+PDF is already what the bot looks for, so nothing should search for it again; flow B then needs only the XML, from
+the store's site when the bot knows it, else the sender chooses between Perunio and sending it.
+
+```mermaid
+flowchart TD
+    A[PDF arrives] --> B{"Page 1 has a text layer?<br/>(40 characters or more, R-2.15)"}
+    B -- yes --> C[Fields parsed from the text, no OCR]
+    B -- "no, a scan" --> D[Page rendered, then OCR]
+    C --> E["QR on the page is read too;<br/>route, then the SUNAT check as for a photo"]
+    D --> E
+    E --> F{Flow}
+    F -- "A: PDF only" --> G["Today: the fetch chain still runs and<br/>may ask for the PDF it holds"]
+    F -- "B: XML and PDF" --> H["Today: the whole chain runs;<br/>BR-F07 asks for the PDF and the XML"]
+```
+
+| The owner expects                                                  | Today                                                                         | State     |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------------------- | --------- |
+| A digital PDF needs no OCR                                         | read from its text layer; a scan is OCR'd                                     | built     |
+| The SUNAT check stays for a PDF (owner, 2026-12-28)                | checked like a photo (D243)                                                   | built     |
+| Flow A: the sent PDF is the document, nothing searches for it      | the chain runs; BR-F13 and BR-F07 may ask for a PDF the bot holds             | not built |
+| Flow B: only the XML is looked for, from the store's site if known | the whole chain runs and a result without both files is dropped               | not built |
+| Flow B, no XML found: the sender chooses Perunio or sends it       | no such choice; BR-F07 asks for both files, a sent XML alone does complete it | not built |
+
 ## Flow A (RK EXPORT, Google)
 
 The owner's company invoices. Only the PDF is required (D142); the result goes
