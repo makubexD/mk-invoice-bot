@@ -322,6 +322,67 @@ async def test_the_card_leaves_a_confirmed_tip_out_of_the_payment_state(
     assert payments_line.endswith(state)
 
 
+@pytest.mark.parametrize(
+    ("tip_extra", "invoice", "gap", "complete"),
+    [
+        (("3.00", None), True, None, True),
+        (("3.00", "1.00"), True, None, False),
+        (("3.00", None), False, None, False),
+        (("3.00", None), True, "guia", False),
+        ((None, None), False, "no_invoice", True),
+    ],
+)
+async def test_the_card_says_when_nothing_is_left(
+    db_pool: Pool,
+    tmp_path: Path,
+    tip_extra: tuple[str | None, str | None],
+    invoice: bool,
+    gap: str | None,
+    complete: bool,
+) -> None:
+    """R-G12: GA-711 ends the card of a paid expense that lacks nothing; any gap or overpayment hides it."""
+    expense = await _receipt_paid_with(db_pool, *tip_extra, invoice=invoice)
+    async with db_pool.connection() as conn:
+        if gap == "no_invoice":
+            await changes.mark_no_invoice(conn, expense.id, actor=OWNER, now=OPENED)
+        if gap == "guia":
+            await changes.expect_document(conn, expense.id, "guia", None, actor=OWNER, now=OPENED)
+    chat = _chat(db_pool, tmp_path, "telegram")
+
+    replies = await chat.press(f"gas_card_{expense.id}")
+
+    assert ("Completo: ya no falta nada." in replies[0].text) is complete
+    assert replies[0].text.endswith("Completo: ya no falta nada.") is complete
+
+
+async def test_a_refunded_sin_factura_expense_is_not_complete(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G12: "sin factura" with its payment refunded in full has nothing settled, so no GA-711."""
+    expense = await _receipt_paid_with(db_pool, None, None, invoice=False)
+    async with db_pool.connection() as conn:
+        await changes.mark_no_invoice(conn, expense.id, actor=OWNER, now=OPENED)
+        await changes.add_payment(conn, expense.id, replace(PAID, direction="in"), actor=OWNER, now=OPENED)
+    chat = _chat(db_pool, tmp_path, "telegram")
+
+    replies = await chat.press(f"gas_card_{expense.id}")
+
+    assert "Completo" not in replies[0].text
+
+
+async def test_a_part_paid_or_cancelled_card_has_no_complete_line(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G12: "pago parcial" and "Anulado" cards never say complete."""
+    part = await _receipt_paid_with(db_pool, "3.00", None, invoice=True)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE expenses_expenses SET invoice_total = 500 WHERE id = %s", (part.id,))
+    cancelled = (await _expenses(db_pool, 1))[0]
+    async with db_pool.connection() as conn:
+        await changes.cancel(conn, cancelled.id, actor=OWNER, now=SENT)
+    chat = _chat(db_pool, tmp_path, "telegram")
+
+    for expense in (part, cancelled):
+        replies = await chat.press(f"gas_card_{expense.id}")
+        assert "Completo" not in replies[0].text
+
+
 async def _cover(pool: Pool, holder: str, area: str) -> None:
     async with pool.connection() as conn:
         cur = await conn.execute("SELECT now()")
