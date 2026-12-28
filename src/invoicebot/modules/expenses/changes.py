@@ -328,6 +328,41 @@ async def join_plan(conn: Conn, first_id: int, second_id: int) -> tuple[Expense,
     return kept, closed
 
 
+async def join(conn: Conn, first_id: int, second_id: int, *, actor: str, now: datetime) -> Expense:
+    """Join two expenses of one order into the one that stays, and return it (R-G74).
+
+    The closed one's payments, documents (its invoice placeholder aside) and book rows pass to the survivor;
+    rows not yet on the sheet take the survivor's concept now, the sheet's own rows are rewritten after the
+    commit by the usual sync (R-G16). The closed one is cancelled as ``cancel`` does and recorded as joined.
+    Drive files stay where they are (R-G10). All of it is one transaction.
+
+    Raises:
+        ExpenseMoved: one was already joined into another.
+        JoinRefused: a rule of R-G74 forbids this join.
+    """
+    async with conn.transaction():
+        kept, closed = await join_plan(conn, first_id, second_id)
+        concept = names.concept(kept.folder_name, kept.invoice_state, kept.invoice_doc, kept.tip)
+        await _rewrite_pending_concepts(conn, closed, concept)
+        for table, where in (
+            ("expenses_book_rows", ""),
+            ("expenses_payments", ""),
+            ("expenses_documents", " AND kind <> 'invoice'"),
+        ):
+            await conn.execute(
+                f"UPDATE {table} SET expense_id = %s WHERE expense_id = %s{where}",  # noqa: S608  # nosec B608  # fixed text above
+                (kept.id, closed.id),
+            )
+        await conn.execute(
+            "UPDATE expenses_expenses SET state = 'cancelled', cancelled_at = %s WHERE id = %s",
+            (now, closed.id),
+        )
+        await expenses.record_join(conn, closed.id, kept.id)
+        for expense, other in ((kept, closed), (closed, kept)):
+            await audit_change(conn, now, actor, "expenses_joined", expense.number, {"with": other.number})
+    return kept
+
+
 async def set_folder(conn: Conn, expense_id: int, folder_id: str, *, suffixed: bool) -> None:
     """Record the Drive folder of an expense; Drive's own doing, so no audit row."""
     await conn.execute(
