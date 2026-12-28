@@ -270,9 +270,9 @@ ADMIN_CATALOG = Catalog(
         "AD-606": "Envía la imagen en PNG o JPG, de hasta 3 MB y 4000 píxeles por lado. "
         "Si tiene fondo transparente, envíala como archivo.",
         "AD-607": "Esa no sirve. Envía una imagen PNG o JPG de hasta 3 MB y 4000 píxeles por lado.",
-        "AD-892": "Para cambiar «{setting}», toca «Cambiar» primero.",
         "AD-608": "sin imagen",
         "AD-609": "imagen guardada",
+        "AD-892": "Para cambiar «{setting}», usa los botones de la ficha.",
         "AD-033": "{who} guardó tu correo para las copias: {email}.",
         "AD-034": "{who} quitó tu correo para las copias ({email}).",
         "AD-036": '¿Correo de {name}? Lo uso solo para ponerle en copia. Escribe "-" para quitarlo.',

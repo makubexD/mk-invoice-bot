@@ -430,3 +430,14 @@ async def test_text_typed_on_a_choice_card_says_to_tap_cambiar(owner: Owner) -> 
 
     assert [m.rule_id for m in answered] == ["AD-892", "AD-066"]
     assert await owner.rows() == {}
+
+
+@pytest.mark.parametrize("card", ["", "ad_s_card_shop.close_day"])
+async def test_the_admin_command_typed_on_a_screen_opens_the_menu(owner: Owner, card: str) -> None:
+    """R-A42: "admin" on a setting card or any other settings screen is the command, never a value."""
+    await owner.say(button_id=card) if card else await owner.say("/admin")
+
+    [menu] = await owner.say("admin")
+
+    assert menu.rule_id == "AD-001"
+    assert await owner.rows() == {}
