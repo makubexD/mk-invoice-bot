@@ -15,7 +15,7 @@ from invoicebot.kernel.screens import page_turns
 from invoicebot.modules.catalog import api as catalog
 from invoicebot.modules.expenses import changes, expenses, names, queries, rights
 from invoicebot.modules.expenses.format import invoice_text, missing_text, payment_state, payments_text
-from invoicebot.modules.expenses.records import Expense, Payment
+from invoicebot.modules.expenses.records import Document, Expense, Payment
 from invoicebot.modules.expenses.screens import PREFIX, SCREENS, Seams, button, screen, step
 from invoicebot.modules.expenses.texts_es import PIECES
 
@@ -155,10 +155,28 @@ async def show_card(ctx: ModuleContext, expense_id: int | None, asked: str) -> N
         category=category,
         payments=payments,
         invoice=invoice_text(expense, ctx.texts),
-        missing="\n" + ctx.texts[PIECES["cancelled"]]
-        if expense.state == "cancelled"
-        else missing_text(changes.lacking(expense, documents), ctx.texts),
+        missing=await _tail(ctx, expense, documents),
     )
+
+
+async def _tail(ctx: ModuleContext, expense: Expense, documents: Sequence[Document]) -> str:
+    """Return the card's last lines: ``Anulado``, what is missing, or that nothing is left (R-G12)."""
+    if expense.state == "cancelled":
+        return "\n" + ctx.texts[PIECES["cancelled"]]
+    lacking = changes.lacking(expense, documents)
+    if lacking:
+        return missing_text(lacking, ctx.texts)
+    if await _settled(ctx, expense):
+        return "\n" + ctx.texts[PIECES["complete"]]
+    return ""
+
+
+async def _settled(ctx: ModuleContext, expense: Expense) -> bool:
+    """Say whether payments settle the expense: "pagado", or net money out when there is no invoice."""
+    if expense.invoice_state == "not_applicable":
+        sums = await changes.paid(ctx.conn, expense.id)
+        return bool(sums) and all(amount > 0 for amount in sums.values())
+    return await _state(ctx, expense) == ctx.texts[PIECES["paid_full"]]
 
 
 async def _joined_into(ctx: ModuleContext, expense: Expense) -> Expense | None:

@@ -407,6 +407,7 @@ EXPENSES = Catalog(
         ),
         "GA-709": "soles",
         "GA-710": "dólares",
+        "GA-711": "Completo: ya no falta nada.",
         "GA-687": "Filas que dicen «{text}» ({n}):",
         "GA-128": "Está bien",
         "GA-129": "Corregir",
@@ -456,6 +457,7 @@ EXPENSES = Catalog(
         "GA-578": VALUE_WORD,
         "GA-709": VALUE_WORD,
         "GA-710": VALUE_WORD,
+        "GA-711": VALUE_WORD,
         "GA-582": LABEL,
         "GA-583": LABEL,
         "GA-584": LABEL,
@@ -644,6 +646,7 @@ TITLES = {
 PIECES = {
     "soles": "GA-709",
     "dollars": "GA-710",
+    "complete": "GA-711",
     "mail_heading": "GA-532",
     "mail_line": "GA-533",
     "unknown_sender": "GA-534",
