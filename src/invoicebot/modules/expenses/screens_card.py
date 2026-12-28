@@ -172,11 +172,15 @@ async def _tail(ctx: ModuleContext, expense: Expense, documents: Sequence[Docume
 
 
 async def _settled(ctx: ModuleContext, expense: Expense) -> bool:
-    """Say whether payments settle the expense: "pagado", or net money out when there is no invoice."""
+    """Say whether payments settle the expense: the invoice total paid (R-G14), else net money out."""
+    sums = await changes.paid(ctx.conn, expense.id)
     if expense.invoice_state == "not_applicable":
-        sums = await changes.paid(ctx.conn, expense.id)
-        return bool(sums) and all(amount > 0 for amount in sums.values())
-    return await _state(ctx, expense) == ctx.texts[PIECES["paid_full"]]
+        amounts = [amount for amount in sums.values() if amount]
+        return bool(amounts) and all(amount > 0 for amount in amounts)
+    total, currency = expense.invoice_total, expense.invoice_currency
+    if total is None or currency is None or set(sums) != {currency}:
+        return False
+    return sums[currency] - (expense.tip or Decimal(0)) == total
 
 
 async def _joined_into(ctx: ModuleContext, expense: Expense) -> Expense | None:

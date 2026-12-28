@@ -323,7 +323,7 @@ async def test_the_card_leaves_a_confirmed_tip_out_of_the_payment_state(
 
 
 @pytest.mark.parametrize(
-    ("paid_with", "invoice", "gap", "complete"),
+    ("tip_extra", "invoice", "gap", "complete"),
     [
         (("3.00", None), True, None, True),
         (("3.00", "1.00"), True, None, False),
@@ -335,13 +335,13 @@ async def test_the_card_leaves_a_confirmed_tip_out_of_the_payment_state(
 async def test_the_card_says_when_nothing_is_left(
     db_pool: Pool,
     tmp_path: Path,
-    paid_with: tuple[str | None, str | None],
+    tip_extra: tuple[str | None, str | None],
     invoice: bool,
     gap: str | None,
     complete: bool,
 ) -> None:
     """R-G12: GA-711 ends the card of a paid expense that lacks nothing; any gap or overpayment hides it."""
-    expense = await _receipt_paid_with(db_pool, *paid_with, invoice=invoice)
+    expense = await _receipt_paid_with(db_pool, *tip_extra, invoice=invoice)
     async with db_pool.connection() as conn:
         if gap == "no_invoice":
             await changes.mark_no_invoice(conn, expense.id, actor=OWNER, now=OPENED)
@@ -351,7 +351,21 @@ async def test_the_card_says_when_nothing_is_left(
 
     replies = await chat.press(f"gas_card_{expense.id}")
 
+    assert ("Completo: ya no falta nada." in replies[0].text) is complete
     assert replies[0].text.endswith("Completo: ya no falta nada.") is complete
+
+
+async def test_a_refunded_sin_factura_expense_is_not_complete(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G12: "sin factura" with its payment refunded in full has nothing settled, so no GA-711."""
+    expense = await _receipt_paid_with(db_pool, None, None, invoice=False)
+    async with db_pool.connection() as conn:
+        await changes.mark_no_invoice(conn, expense.id, actor=OWNER, now=OPENED)
+        await changes.add_payment(conn, expense.id, replace(PAID, direction="in"), actor=OWNER, now=OPENED)
+    chat = _chat(db_pool, tmp_path, "telegram")
+
+    replies = await chat.press(f"gas_card_{expense.id}")
+
+    assert "Completo" not in replies[0].text
 
 
 async def test_a_part_paid_or_cancelled_card_has_no_complete_line(db_pool: Pool, tmp_path: Path) -> None:
