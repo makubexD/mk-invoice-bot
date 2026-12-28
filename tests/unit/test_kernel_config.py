@@ -272,3 +272,30 @@ def test_the_example_with_the_new_keys_uncommented_loads(tmp_path: Path) -> None
     assert cfg.mail is not None
     assert cfg.operations_folder_id is not None
     assert cfg.notices.whatsapp_template is not None
+
+
+def test_question_times_default(tmp_path: Path) -> None:
+    """R-K47: the reminder comes after 10 minutes and the close after 30."""
+    cfg = load_erp_config(tmp_path)
+    assert (cfg.question_remind_minutes, cfg.question_close_minutes) == (10, 30)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "question_remind_minutes: 30\n",
+        "question_close_minutes: 130\n",
+        "question_remind_minutes: 5\nquestion_close_minutes: 5\n",
+    ],
+)
+def test_question_times_out_of_order_are_invalid(tmp_path: Path, body: str) -> None:
+    """R-K47: remind equal to close, or a close past the focus timeout, fails validation."""
+    (tmp_path / "erp.yaml").write_text(body)
+    with pytest.raises(ValidationError):
+        load_erp_config(tmp_path)
+
+
+def test_question_times_small_are_valid(tmp_path: Path) -> None:
+    """R-K47: remind 1 and close 2 inside a focus timeout of 120 are accepted."""
+    (tmp_path / "erp.yaml").write_text("question_remind_minutes: 1\nquestion_close_minutes: 2\n")
+    assert load_erp_config(tmp_path).question_close_minutes == 2

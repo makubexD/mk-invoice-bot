@@ -151,3 +151,11 @@ def test_live_texts_reject_a_duplicate_id() -> None:
     """R-K5: ids stay unique across catalogs."""
     with pytest.raises(ValueError, match="X-1"):
         LiveTexts([_GREETINGS, Catalog("X-", {"X-1": "otra"})])
+
+
+def test_question_reminder_and_close_texts_format() -> None:
+    """R-K47: K-034 to K-037 exist and format with their placeholders."""
+    assert "la foto" in KERNEL.text("K-034", file="la foto")
+    assert KERNEL.text("K-035", outcome="Listo.").startswith("Cerré esta conversación")
+    assert KERNEL.text("K-036", file="la foto") == "Mandé la foto a revisión como una factura nueva."
+    assert KERNEL.text("K-037", file="la foto") == "No guardé la foto."
