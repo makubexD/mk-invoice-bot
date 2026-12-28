@@ -70,6 +70,7 @@ from invoicebot.pipeline.unreadable import unreadable_text
 from invoicebot.queue.jobs import Job
 from invoicebot.ruc import is_valid_ruc
 from invoicebot.rules.messages_es import BUTTON_CANCEL, BUTTON_EDIT
+from invoicebot.store.flow_b import SENT_PDF_DIGITAL, load_flow_data
 from invoicebot.store.invoices import FileRecord, add_file, create_invoice, load_reading
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -1565,6 +1566,7 @@ async def test_text_pdf_is_read_and_routes(
         state, rule_id = await _invoice_row(conn, invoice_id)
         reading = await load_reading(conn, invoice_id)
         route_jobs = await _job_count(conn, invoice_id, ROUTE_STEP)
+        flow_data = await load_flow_data(conn, invoice_id)
 
     assert (state, rule_id) == ("ROUTING", None)
     assert route_jobs == 1
@@ -1576,6 +1578,7 @@ async def test_text_pdf_is_read_and_routes(
     assert reading.value("fecha_emision") == PRINTED_DATE.isoformat()
     assert reading.value("total") == TOTAL
     assert reading.fields["ruc_emisor"].source == "pdf"
+    assert flow_data[SENT_PDF_DIGITAL] is True  # D261: read from the text layer, no OCR
 
 
 async def test_pdf_over_the_page_cap_cancels_with_br_e07(

@@ -124,12 +124,13 @@ from invoicebot.store.captchas import PendingCaptcha
 from invoicebot.store.clock import owner_today
 from invoicebot.store.db import Pool
 from invoicebot.store.fetch_attempts import list_attempts, record_attempt, technical_streak
-from invoicebot.store.flow_b import load_flow_data, merge_flow_data
+from invoicebot.store.flow_b import SENT_PDF_DIGITAL, load_flow_data, merge_flow_data
 from invoicebot.store.gaps import GapRow, get_gap
 from invoicebot.store.invoices import (
     FileRecord,
     InvoiceHead,
     add_file,
+    get_file_path,
     load_flow,
     load_invoice_head,
     load_reading,
@@ -259,6 +260,7 @@ def make_fetch_handler(
                 return
             reading = await load_reading(conn, job.invoice_id)
             flow_name = await load_flow(conn, job.invoice_id)
+            sent_pdf_digital = await _holds_digital_pdf(conn, job.invoice_id)
             rows = await list_attempts(conn, job.invoice_id)
             pending = await captchas.get(conn, job.invoice_id)
             broken = reading is not None and await _portal_is_broken(conn, reading, directory)
@@ -280,7 +282,7 @@ def make_fetch_handler(
         registry = {
             name: each for name, each in registries.get(flow_name, {}).items() if f"{name}_gated" not in gate
         }
-        if _needs_no_fetch(flow):
+        if _needs_no_fetch(flow) or _pdf_is_all_it_needs(flow, sent_pdf_digital):
             await _nothing_to_fetch(pool, cfg, job)
             logger.info(
                 "step done",
@@ -353,6 +355,18 @@ async def _sunat_gate(
 def _needs_no_fetch(flow: Flow) -> bool:
     """Return True when the flow lists no fetchers and requires no documents (D144)."""
     return not flow.fetchers and not flow.required_docs
+
+
+async def _holds_digital_pdf(conn: AsyncConnection[Any], invoice_id: int) -> bool:
+    """Return whether the invoice arrived as a PDF read from its text layer and that PDF is stored (D261)."""
+    if not (await load_flow_data(conn, invoice_id)).get(SENT_PDF_DIGITAL):
+        return False
+    return await get_file_path(conn, invoice_id, "pdf") is not None
+
+
+def _pdf_is_all_it_needs(flow: Flow, sent_pdf_digital: bool) -> bool:
+    """Return True when the flow needs only the PDF and the sender's digital PDF is it (R-5.1, D261)."""
+    return sent_pdf_digital and set(flow.required_docs) == {"pdf"}
 
 
 async def _nothing_to_fetch(pool: Pool, cfg: Config, job: Job) -> None:

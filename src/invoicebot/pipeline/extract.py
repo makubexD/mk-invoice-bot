@@ -66,6 +66,7 @@ from invoicebot.queue.worker import HEAVY, Handler
 from invoicebot.rules.messages_es import KIND_SUBJECT, MESSAGES, tipo_phrase
 from invoicebot.states import CANCELLED, EXTRACT_FAILED, EXTRACTING, RECEIVED, ROUTING, StateMoved
 from invoicebot.store.db import Pool
+from invoicebot.store.flow_b import SENT_PDF_DIGITAL, merge_flow_data
 from invoicebot.store.invoices import InvoiceHead, get_file_path, load_invoice_head, save_reading, set_state
 from invoicebot.store.padron import lookup, names
 
@@ -281,12 +282,21 @@ def make_extract_handler(
 
         async with pool.connection() as conn, conn.transaction():
             await save_reading(conn, job.invoice_id, reading)
+            await _mark_digital_pdf(conn, job.invoice_id, kind, ocr_ran=result.ocr)
             await _close_parser_gap(conn, reading, gaps)
             await set_state(conn, job.invoice_id, ROUTING, expected=EXTRACTING)
             await enqueue(conn, job.invoice_id, ROUTE_STEP)
         _log_outcome(job.invoice_id, result, None, started)
 
     return handle
+
+
+async def _mark_digital_pdf(
+    conn: AsyncConnection[Any], invoice_id: int, kind: AttachmentKind, *, ocr_ran: bool
+) -> None:
+    """Record that the invoice's PDF was read from its text layer, so it is the digital document (D261)."""
+    if kind == "pdf" and not ocr_ran:
+        await merge_flow_data(conn, invoice_id, {SENT_PDF_DIGITAL: True})
 
 
 async def _file_or_reject(
