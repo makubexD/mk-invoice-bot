@@ -1118,8 +1118,10 @@ async def _reload_with_switch(settings: Settings, pool: Pool, cfg: Config) -> bo
     Without the switch (no database) the file alone decides, so the check is never looser than startup.
     """
     try:
-        lookups = sunat_lookups(await _module_choices(pool, settings.config_path.parent))
-    except psycopg.Error:
+        async with asyncio.timeout(CHOICES_TIMEOUT_S):
+            lookups = sunat_lookups(await _module_choices(pool, settings.config_path.parent))
+    except Exception as err:  # the check below still runs inside reload_config's safety net
+        logger.warning("sunat switch unread on reload: %s at %s", type(err).__name__, error_where(err))
         lookups = None
     return await reload_config(
         partial(_check_reload_candidate, settings, lookups),
