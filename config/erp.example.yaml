@@ -16,7 +16,8 @@ enabled:
 focus_timeout_minutes: 120
 
 # An unanswered question is reminded once after question_remind_minutes, then closed after
-# question_close_minutes (R-K47). These are the defaults: 1 <= remind < close <= focus_timeout_minutes.
+# question_close_minutes (R-K47). These are the defaults: 1 <= remind < close <= 1440. A close time past
+# focus_timeout_minutes never fires (R-K8 ends the focus first).
 # question_remind_minutes: 10
 # question_close_minutes: 30
 
