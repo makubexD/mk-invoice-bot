@@ -9,11 +9,12 @@ from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.button_ids import number_in
-from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.registry import Focus, ModuleContext
 from invoicebot.kernel.report_format import date_format
 from invoicebot.kernel.screens import page_turns
 from invoicebot.modules.catalog import api as catalog
 from invoicebot.modules.expenses import changes, expenses, names, queries, rights
+from invoicebot.modules.expenses.expenses import Conn
 from invoicebot.modules.expenses.format import invoice_text, missing_text, payment_state, payments_text
 from invoicebot.modules.expenses.records import Document, Expense, Payment
 from invoicebot.modules.expenses.screens import PREFIX, SCREENS, Seams, button, screen, step
@@ -166,14 +167,25 @@ async def _tail(ctx: ModuleContext, expense: Expense, documents: Sequence[Docume
     lacking = changes.lacking(expense, documents)
     if lacking:
         return missing_text(lacking, ctx.texts)
-    if await _settled(ctx, expense):
-        return "\n" + ctx.texts[PIECES["complete"]]
-    return ""
+    return "\n" + ctx.texts[PIECES["complete"]] if await settled(ctx.conn, expense) else ""
 
 
-async def _settled(ctx: ModuleContext, expense: Expense) -> bool:
+async def is_complete(conn: Conn, focus: Focus) -> bool:
+    """Say whether the open card is of an expense with nothing lacking and settled (GA-711, R-G26)."""
+    number = focus.state.get("expense_id")
+    if focus.step != CARD_STEP or number is None:
+        return False
+    expense = await expenses.get(conn, int(number))
+    if expense is None or expense.state == "cancelled":
+        return False
+    if changes.lacking(expense, await expenses.documents(conn, expense.id)):
+        return False  # the same two tests as the card's last line (_tail)
+    return await settled(conn, expense)
+
+
+async def settled(conn: Conn, expense: Expense) -> bool:
     """Say whether payments settle the expense: the invoice total paid (R-G14), else net money out."""
-    sums = await changes.paid(ctx.conn, expense.id)
+    sums = await changes.paid(conn, expense.id)
     if expense.invoice_state == "not_applicable":
         amounts = [amount for amount in sums.values() if amount]
         return bool(amounts) and all(amount > 0 for amount in amounts)

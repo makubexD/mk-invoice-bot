@@ -596,9 +596,41 @@ class FrontDoor:
         if files is None:
             return
         if claim.reason == "file_question":
+            if await self._to_capture_unasked(ctx, msg, files):
+                return
             await file_question.ask(ctx, msg, files)
             return
         await self._answer_file_question(ctx, msg, files)
+
+    async def _to_capture_unasked(self, ctx: KernelContext, msg: InboundMessage, files: FileSteps) -> bool:
+        """Hand the file to capture unasked when the module takes none now; the focus ends (R-G26)."""
+        if files.takes_none is None or ctx.focus is None or ctx.services.capture is None:
+            return False
+        if self._is_db_person(ctx.person) or not await self._module_takes_none(ctx, files, ctx.focus):
+            return False
+        # shortcut: a file still pending from an earlier K-010 is dropped with the focus (rare).
+        await ctx.close_focus()
+        await ctx.services.capture(ctx.conn, capture_copy(msg))
+        return True
+
+    async def _module_takes_none(self, ctx: KernelContext, files: FileSteps, focus: Focus) -> bool:
+        """Ask the module whether it takes no file now; a failing check says no (R-K14)."""
+        if files.takes_none is None:
+            return False
+        try:
+            async with ctx.conn.transaction():
+                return await files.takes_none(ctx.conn, focus)
+        except Exception as exc:  # R-K14: a module failure is contained here
+            logger.error(
+                "ERP module %s failed to check its file steps",
+                ctx.module.name,
+                extra={
+                    "erp_module": ctx.module.name,
+                    "error_type": type(exc).__name__,
+                    "where": error_where(exc),
+                },
+            )
+            return False
 
     async def _answer_file_question(self, ctx: KernelContext, msg: InboundMessage, files: FileSteps) -> None:
         """Attach the pending file at the module's attach step, hand it to capture, or forget it (D3, D4)."""
