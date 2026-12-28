@@ -143,7 +143,8 @@ flows:
     accepted_tipos: ["01", "03"]
     # perunio needs `sunat.port: mk_sunat` and the perunio_api_key secret (R-S6), and runs only after SUNAT
     # code 1: with the SUNAT check off it never runs from the chain (D250)
-    # for a store with no portal and no taught link perunio goes right after portal_registry (D259)
+    # for a store with no portal and no taught link perunio goes right after portal_registry (D259);
+    # otherwise it goes after email_inbox's first look, before email_inbox's long wait (D260)
     # qr_link (D254): follows a QR link on an unknown host after SUNAT code 1; keep it after portal_registry
     fetchers: [qr_url, portal_registry, qr_link, email_inbox, perunio, manual]   # final failure passes to the next; sunat_sol waits for S0.4 (D153)
     email_inbox:
