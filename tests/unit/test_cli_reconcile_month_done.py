@@ -110,6 +110,7 @@ def _use(monkeypatch: pytest.MonkeyPatch, done: MonthDone) -> _Pool:
         *,
         open_answers: tuple[str, ...],
         account_firsts: Mapping[str, tuple[int, int]],
+        pending_mark: object,
     ) -> MonthDone:
         assert conn is pool.conn
         assert month == MONTH

@@ -25,6 +25,7 @@ from invoicebot.modules.expenses.reconcile_compare import (
     CsvExists,
     ReportTarget,
     SheetSpec,
+    Sources,
     run_compare,
 )
 from invoicebot.modules.expenses.reconcile_exceptions import run_exceptions
@@ -189,10 +190,8 @@ async def run_compare_command(
     try:
         async with opener(settings, cfg, account) as (folders, sheets), pool.connection() as conn:
             target = ReportTarget(run.csv_folder, escape_formula)
-            counts = await run_compare(conn, sheets, run.specs, run.month, folders, target)
-    except CsvExists as err:
-        show(str(err))
-        return 1
+            sources = Sources(run.specs, api.book_id_of_erp(erp))
+            counts = await run_compare(conn, sheets, sources, run.month, folders, target)
     except (AuthRequired, GoogleError, StorageUnavailable, httpx.HTTPError, psycopg.Error) as err:
         show(_COMPARE_FAILED.format(kind=type(err).__name__))
         return 1

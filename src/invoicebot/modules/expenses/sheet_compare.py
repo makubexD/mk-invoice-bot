@@ -69,12 +69,23 @@ class Orphans:
     rows_without_file: list[DocRow]
 
 
-def compare_files(files: Sequence[InventoryFile], rows: Sequence[DocRow]) -> Orphans:
-    """Match files to rows by ``serie_numero``; files without one are ignored."""
+def compare_files(
+    files: Sequence[InventoryFile],
+    rows: Sequence[DocRow],
+    *,
+    other_files: Sequence[InventoryFile] = (),
+    other_rows: Sequence[DocRow] = (),
+) -> Orphans:
+    """Match files to rows by ``serie_numero``; files without one are ignored.
+
+    ``files`` and ``rows`` are the month under check; ``other_files`` and ``other_rows`` are those of every
+    other month, used only to find a match: an order is often filed or paid in a later month (R-9.16).
+    """
     keyed_files = [(file, doc_key(file.serie_numero)) for file in files if file.serie_numero is not None]
     # shortcut: two suppliers sharing a number share a key
-    row_docs = {doc_key(row.parsed_doc) for row in rows if row.parsed_doc is not None}
+    row_docs = {doc_key(row.parsed_doc) for row in (*rows, *other_rows) if row.parsed_doc is not None}
     file_docs = {key for _, key in keyed_files}
+    file_docs.update(doc_key(file.serie_numero) for file in other_files if file.serie_numero is not None)
 
     files_without_row = [file for file, key in keyed_files if key not in row_docs]
     rows_without_file = [

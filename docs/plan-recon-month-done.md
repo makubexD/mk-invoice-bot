@@ -23,7 +23,7 @@ Month is `YYYY-MM`. Each line prints `<name>: pass|fail (<count>)`.
 1. `open_lines`: `bank_lines` of the month with `book_row_id IS NULL AND (answer IS NULL OR answer` in bank's `OPEN_ANSWERS`). Lines with `answer = 'skip'`
    count as parked. Pass at 0.
 2. `without_document`: lines of the month whose `book_row_id` points to a row with an `expense_id` whose
-   `expenses_expenses.invoice_state = 'missing'`; cancelled expenses are excluded. Pass at 0.
+   `expenses_expenses.invoice_state = 'missing'`; cancelled expenses are excluded; plus linked present hand rows (no expense) whose concept carries the pending mark. Pass at 0.
 3. `totals`: filed `bank_statements` of the month whose `total_in`/`total_out` is NULL, or differs from the sum of its
    `bank_lines` `amount` per `direction` ('in', 'out'), or that has no lines. Count of such statements, plus one for
    each expected active account with no filed statement. An expected account is an active account whose first month

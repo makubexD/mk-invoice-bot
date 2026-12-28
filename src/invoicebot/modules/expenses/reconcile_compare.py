@@ -6,7 +6,7 @@ import json
 import re
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
-from datetime import UTC, date, datetime
+from datetime import date
 from decimal import Decimal
 from typing import Any, Final, Protocol, cast
 
@@ -15,6 +15,7 @@ from psycopg.types.json import Jsonb
 
 from invoicebot.kernel.storage import Cell, SheetValues
 from invoicebot.modules.expenses import names
+from invoicebot.modules.expenses.drive import SUBFOLDERS
 from invoicebot.modules.expenses.sheet_compare import (
     Comparison,
     DbLine,
@@ -45,6 +46,9 @@ _IN_USD_INDEX: Final = 5
 _OUT_USD_INDEX: Final = 6
 _MONTH_FORM: Final = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
 _DOC_NUMBER: Final = re.compile(r"^[A-Za-z0-9]+-[0-9]+$")
+_INVOICE_PATH: Final = re.compile(r"^[^/]+/Facturas/(\d{4})/(0[1-9]|1[0-2])(?:/|$)")
+#: Drive subfolders under a month that hold guides, quotes and proofs, never invoices.
+_NOT_INVOICE_FOLDERS: Final = frozenset(SUBFOLDERS.values())
 
 
 class CompareFolder(Protocol):
@@ -78,6 +82,14 @@ class ReportTarget:
 
     csv_folder: str
     escape: CellEscape
+
+
+@dataclass(frozen=True)
+class Sources:
+    """What a month is compared with: the old sheet tabs and the book in use (its spreadsheet id)."""
+
+    specs: Sequence[SheetSpec]
+    book_id: str
 
 
 @dataclass(frozen=True)
@@ -153,16 +165,23 @@ def sheet_lines(cells: Sequence[Sequence[Cell]], tab: str, first_row: int) -> li
     return lines
 
 
-async def db_lines(conn: AsyncConnection[Any], month: str) -> list[DbLine]:
-    """Read the month's non-gone ``expenses_book_rows`` as lines to compare (R-9.16)."""
+# shortcut: the book in use is told by its spreadsheet only, not its tab; one tab is written today.
+_BOOK_ROWS_SQL = (
+    "SELECT id, row_date, concept, in_pen, out_pen, in_usd, out_usd FROM expenses_book_rows "
+    "WHERE state <> 'gone' AND (spreadsheet_id IS NULL OR spreadsheet_id = %s) "
+    "AND (%s::date IS NULL OR (row_date >= %s AND row_date < %s)) ORDER BY id"
+)
+
+
+def _window(month: str | None) -> tuple[date | None, date | None]:
+    """Return the first day of ``month`` and of the next one, or two Nones for every month."""
+    return (None, None) if month is None else _month_range(month)
+
+
+async def db_lines(conn: AsyncConnection[Any], month: str, book_id: str) -> list[DbLine]:
+    """Read the month's non-gone rows of the book in use as lines to compare (R-9.16)."""
     start, end = _month_range(month)
-    cur = await conn.execute(
-        "SELECT id, row_date, concept, in_pen, out_pen, in_usd, out_usd "
-        "FROM expenses_book_rows "
-        "WHERE row_date >= %s AND row_date < %s AND state <> 'gone' "
-        "ORDER BY id",
-        (start, end),
-    )
+    cur = await conn.execute(_BOOK_ROWS_SQL, (book_id, start, start, end))
     lines: list[DbLine] = []
     for row_id, row_date, concept, in_pen, out_pen, in_usd, out_usd in await cur.fetchall():
         amount, currency = _amount_and_currency(in_pen, out_pen, in_usd, out_usd)
@@ -170,41 +189,45 @@ async def db_lines(conn: AsyncConnection[Any], month: str) -> list[DbLine]:
     return lines
 
 
-async def inventory_files(conn: AsyncConnection[Any], month: str) -> list[InventoryFile]:
-    """Read the inventory files modified in the month that carry a document number (R-9.16)."""
-    start, end = _month_range(month)
-    start_at = datetime(start.year, start.month, start.day, tzinfo=UTC)
-    end_at = datetime(end.year, end.month, end.day, tzinfo=UTC)
-    # shortcut: the month bounds are UTC and the folder path carries no month; modified_at
-    # stands in until the owner says how the tree is laid out.
+async def inventory_files(conn: AsyncConnection[Any], month: str | None) -> list[InventoryFile]:
+    """Read the invoice files filed under ``Facturas/YYYY/MM`` of ``month``, or of every month (R-9.16).
+
+    A file's month is the one in its folder path. Guides, quotes, proofs and anything outside ``Facturas`` are
+    left out.
+    """
+    if month is not None:
+        _month_range(month)
     cur = await conn.execute(
-        "SELECT drive_id, serie_numero, modified_at FROM reconcile_inventory "
-        "WHERE modified_at >= %s AND modified_at < %s AND serie_numero IS NOT NULL "
-        "ORDER BY drive_id",
-        (start_at, end_at),
+        "SELECT drive_id, serie_numero, folder_path FROM reconcile_inventory "
+        "WHERE serie_numero IS NOT NULL ORDER BY drive_id"
     )
     files: list[InventoryFile] = []
-    for drive_id, serie_numero, modified_at in await cur.fetchall():
-        month_utc = modified_at.astimezone(UTC)
-        files.append(InventoryFile(drive_id, serie_numero, month_utc.year, month_utc.month))
+    for drive_id, serie_numero, folder_path in await cur.fetchall():
+        found = _INVOICE_PATH.match(folder_path)
+        if found is None or not _NOT_INVOICE_FOLDERS.isdisjoint(folder_path.split("/")):
+            continue
+        year, mon = int(found.group(1)), int(found.group(2))
+        if month is None or f"{year:04d}-{mon:02d}" == month:
+            files.append(InventoryFile(drive_id, serie_numero, year, mon))
     return files
 
 
-async def doc_rows(conn: AsyncConnection[Any], month: str) -> list[DocRow]:
-    """Read the month's non-gone book rows that cite a document number (R-9.16)."""
-    start, end = _month_range(month)
-    cur = await conn.execute(
-        "SELECT id, parsed_doc FROM expenses_book_rows "
-        "WHERE parsed_doc IS NOT NULL AND state <> 'gone' "
-        "AND row_date >= %s AND row_date < %s "
-        "ORDER BY id",
-        (start, end),
-    )
-    return [
-        DocRow(row_id, parsed_doc)
-        for row_id, parsed_doc in await cur.fetchall()
-        if _DOC_NUMBER.match(parsed_doc) is not None
-    ]
+async def doc_rows(conn: AsyncConnection[Any], book_id: str, month: str | None) -> list[DocRow]:
+    """Read the documents the concepts of non-gone rows cite, of ``month`` or of every month (R-9.16).
+
+    The documents come from the concept, one per number; ``parsed_doc`` is not filled on every row.
+    """
+    start, end = _window(month)
+    cur = await conn.execute(_BOOK_ROWS_SQL, (book_id, start, start, end))
+    rows: list[DocRow] = []
+    for row_id, _row_date, concept, *_amounts in await cur.fetchall():
+        parsed = names.parse_concept(concept)
+        if parsed is None or parsed.doc is None:
+            continue
+        rows.extend(
+            DocRow(row_id, doc) for doc in parsed.doc.split(",") if _DOC_NUMBER.match(doc) is not None
+        )
+    return rows
 
 
 def _json(value: SheetLine | DbLine | InventoryFile | DocRow) -> dict[str, Any]:
@@ -237,32 +260,38 @@ def _counts(findings: Sequence[tuple[str, dict[str, Any]]]) -> dict[str, int]:
 async def run_compare(
     conn: AsyncConnection[Any],
     sheets: SheetValues,
-    specs: Sequence[SheetSpec],
+    sources: Sources,
     month: str,
     folders: CompareFolders,
     target: ReportTarget,
 ) -> dict[str, int]:
     """Compare the month's sheets with the database, store the findings and put the CSV (R-9.16).
 
-    Re-running a month replaces that month's rows in ``reconcile_compare`` in one transaction.
-    The findings commit with the caller's transaction, so a failed ``put_file`` rolls them back.
+    Only the rows of the book ``sources.book_id`` count. Re-running a month replaces that month's rows in
+    ``reconcile_compare`` in one transaction and puts a new CSV named with the run's time, so no file has
+    to be removed first. The findings commit with the caller's transaction, so a failed ``put_file``
+    rolls them back.
     Raises:
         ValueError: ``month`` is not ``YYYY-MM``.
-        CsvExists: the CSV already exists in ``target.csv_folder``.
     """
     start, end = _month_range(month)
-    csv_name = f"reconcile_compare_{month}.csv"
-    if await folders.child(target.csv_folder, csv_name) is not None:
-        raise CsvExists(f"{csv_name} already exists in that folder; remove it first")
+    cur = await conn.execute("SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYYMMDD\"T\"HH24MISS\"Z\"')")
+    stamp = (await cur.fetchone() or ("",))[0]
+    csv_name = f"reconcile_compare_{month}_{stamp}.csv"
 
     sheet: list[SheetLine] = []
-    for spec in specs:
+    for spec in sources.specs:
         cells = await sheets.read(spec.spreadsheet_id, spec.tab, spec.first_row, None, "A", "G")
         sheet.extend(
             line for line in sheet_lines(cells, spec.tab, spec.first_row) if start <= line.row_date < end
         )
-    comparison = compare_lines(sheet, await db_lines(conn, month))
-    orphans = compare_files(await inventory_files(conn, month), await doc_rows(conn, month))
+    comparison = compare_lines(sheet, await db_lines(conn, month, sources.book_id))
+    orphans = compare_files(
+        await inventory_files(conn, month),
+        await doc_rows(conn, sources.book_id, month),
+        other_files=await inventory_files(conn, None),
+        other_rows=await doc_rows(conn, sources.book_id, None),
+    )
     findings = _findings(comparison, orphans)
 
     async with conn.transaction():

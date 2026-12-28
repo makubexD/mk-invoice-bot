@@ -9,6 +9,7 @@ from invoicebot.modules.expenses.sheet_compare import (
     DbLine,
     DocRow,
     InventoryFile,
+    Orphans,
     SheetLine,
     compare_files,
     compare_lines,
@@ -190,3 +191,15 @@ def test_compare_files_ignores_leading_zeros_in_the_number() -> None:
     )
     assert reversed_result.files_without_row == []
     assert reversed_result.rows_without_file == []
+
+
+def test_compare_files_matches_against_other_months_without_reporting_them() -> None:
+    """R-9.16: a file or row of another month is a match, never a finding of this month."""
+    mine = InventoryFile("a", "F001-1", 2026, 10)
+    elsewhere = InventoryFile("b", "F001-2", 2026, 12)
+    row_mine = DocRow(1, "F001-2")
+    row_elsewhere = DocRow(2, "F001-1")
+
+    result = compare_files([mine], [row_mine], other_files=[elsewhere], other_rows=[row_elsewhere])
+
+    assert result == Orphans([], [])
