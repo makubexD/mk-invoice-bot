@@ -40,6 +40,10 @@ _GUIA_TITLE: Final = re.compile(r"\b(?:guia de remision|guia remision)\b")
 _INVOICE_WORD: Final = re.compile(r"\b(?:factura|boleta)\b")
 #: The folded word ``serie``: a series apart from its number, so a title code may be another document.
 _SPELLED_NUMBER: Final = re.compile(r"\bserie\b")
+#: A folded line that is only a document's word: where a title starts when the issuer block comes first.
+_TITLE_WORD_LINE: Final = re.compile(r"(?:factura|boleta)(?: de venta)? electronica")
+#: A bare amount on a total line, as ``reading`` reads it once a symbol is put before it.
+_BARE_MONEY: Final = re.compile(r"\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2}")
 #: The folded word that names a factura, as a whole word.
 _FACTURA_WORD: Final = re.compile(r"\bfactura\b")
 #: The folded word that names a boleta, as a whole word.
@@ -164,8 +168,22 @@ def _join_split_number(text: str) -> str:
 
 
 def _title_lines(text: str) -> list[str]:
-    """Return a PDF's first ``_TITLE_LINES`` non-blank lines."""
-    return [line for line in text.splitlines() if line.strip()][:_TITLE_LINES]
+    """Return a PDF's title lines: its first ``_TITLE_LINES`` non-blank lines (R-9.16).
+
+    When none of them holds a document number, the title starts at the first line that is only a
+    document's word (``FACTURA ELECTRÓNICA``) when that line or the next holds a number, as in a
+    ticket whose issuer's block comes first.
+    """
+    lines = [line for line in text.splitlines() if line.strip()]
+    if any(reading.DOC.search(line.upper()) for line in lines[:_TITLE_LINES]):
+        return lines[:_TITLE_LINES]
+    for index, line in enumerate(lines):
+        if _TITLE_WORD_LINE.fullmatch(_collapse(line)) is None:
+            continue
+        pair = lines[index : index + 2]
+        if any(reading.DOC.search(item.upper()) for item in pair):
+            return lines[index : index + _TITLE_LINES]
+    return lines[:_TITLE_LINES]
 
 
 def _title_text(text: str) -> str:
@@ -183,12 +201,19 @@ def _label_at_start(collapsed: str, label: re.Match[str]) -> bool:
     return collapsed[: label.start()].strip() in ("", ":", "-")
 
 
-def _line_total(collapsed: str, label_end: int, today: date) -> tuple[Decimal, Literal["PEN", "USD"]] | None:
-    """Return the one symbol-bearing money when the label line is exactly the label and that money."""
+def _line_total(
+    collapsed: str, label_end: int, today: date, stated: Literal["PEN", "USD"] | None
+) -> tuple[Decimal, Literal["PEN", "USD"]] | None:
+    """Return the one money when the label line is exactly the label and that money.
+
+    A bare amount (no symbol) takes the currency ``stated`` by a ``moneda`` line or the words line.
+    """
     if _APOSTROPHE_THOUSANDS.search(collapsed):
         return None
     tail = collapsed[label_end:].strip()
     tail = tail.lstrip(":").strip()
+    if _BARE_MONEY.fullmatch(tail) is not None and stated is not None:
+        tail = f"{'S/' if stated == 'PEN' else 'US$'} {tail}"
     if _MONEY.fullmatch(tail) is None:
         return None
     proof = reading.read_proof(tail, today)
@@ -198,12 +223,16 @@ def _line_total(collapsed: str, label_end: int, today: date) -> tuple[Decimal, L
 
 
 def _label_candidate(
-    collapsed: str, label: re.Match[str], has_deduction: bool, today: date
+    collapsed: str,
+    label: re.Match[str],
+    has_deduction: bool,
+    today: date,
+    stated: Literal["PEN", "USD"] | None,
 ) -> tuple[bool, tuple[Decimal, Literal["PEN", "USD"]] | None]:
     """Return whether a label line is a candidate and its total, or None money when malformed."""
     if has_deduction and label.group(0) in _PAY_TOTAL_LABELS:
         return False, None
-    return True, _line_total(collapsed, label.end(), today)
+    return True, _line_total(collapsed, label.end(), today, stated)
 
 
 def _rival_money(money: str, today: date) -> tuple[Decimal, Literal["PEN", "USD"]]:
@@ -279,6 +308,8 @@ def _read_total(text: str, today: date) -> tuple[Decimal, Literal["PEN", "USD"]]
     raw_lines = text.splitlines()
     lines = [_collapse(line) for line in raw_lines]
     has_deduction = any(_DEDUCTION.search(line) for line in lines)
+    words = _currencies_in_words(text)
+    stated = next(iter(words)) if len(words) == 1 else None
     found: set[tuple[Decimal, Literal["PEN", "USD"]]] = set()
     candidates = 0
     for index, collapsed in enumerate(lines):
@@ -287,7 +318,7 @@ def _read_total(text: str, today: date) -> tuple[Decimal, Literal["PEN", "USD"]]
         if label is not None and not _label_at_start(collapsed, label):
             return None
         if label is not None and not not_total:
-            is_candidate, money = _label_candidate(collapsed, label, has_deduction, today)
+            is_candidate, money = _label_candidate(collapsed, label, has_deduction, today, stated)
             if not is_candidate:
                 continue
             candidates += 1

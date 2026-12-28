@@ -1322,3 +1322,53 @@ def test_stated_currency_of_a_text_made_to_be_slow_is_answered_at_once() -> None
 
     assert _stated(text) == "PEN"
     assert time.perf_counter() - started < 1
+
+
+TICKET_LAYOUT = "\n".join(
+    [
+        "S/ ",
+        "S/ ",
+        "S/ ",
+        "EMISOR EJEMPLO S.A.C.",
+        f"RUC: {ISSUER}",
+        "AV. EJEMPLO 123",
+        "URB. EJEMPLO",
+        "LIMA - LIMA",
+        "Teléfonos : 555 0100",
+        "Correo : ejemplo@example.com",
+        "FACTURA ELECTRÓNICA",
+        "F001-16099",
+        f"RUC/RAZON SOCIAL:  {BUYER}  CLIENTE EJEMPLO",
+        "S.A.C.",
+        "1 SERVICIO 30.7525830.00",
+        "OPERACION GRAVADA 40919.49",
+        "IGV 7365.51",
+        "IMPORTE TOTAL 48285.00",
+        "FEC. DE EMISION 2026-11-18",
+        "MONEDA SOLES",
+        "FORMA DE PAGO CONTADO",
+        "SON CUARENTA Y OCHO MIL DOSCIENTOS OCHENTA Y CINCO CON 00/100 SOLES",
+        "Autorizado mediante la Resolución de intendencia N° 034-005-0007633/SUNAT",
+    ]
+)
+
+
+def test_ticket_layout_with_issuer_block_first_reads_whole() -> None:
+    """R-9.16: a ticket whose title follows the issuer's block, with a bare total, reads whole."""
+    assert read_pdf(TICKET_LAYOUT, BUYER, TODAY) == PdfInvoice(
+        doc="F001-16099", kind="Factura", issuer=ISSUER, total=Decimal("48285.00"), currency="PEN"
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "field"),
+    [
+        (TICKET_LAYOUT + "\nREF. F001-16100", "number"),
+        (TICKET_LAYOUT.replace(f"RUC/RAZON SOCIAL:  {BUYER}", f"RUC/RAZON SOCIAL:  {OTHER}"), "buyer"),
+        (TICKET_LAYOUT.replace("MONEDA SOLES\n", "").replace(" SOLES", ""), "total"),
+        (TICKET_LAYOUT.replace("MONEDA SOLES", "MONEDA DOLARES"), "total"),
+    ],
+)
+def test_ticket_layout_variants_still_refuse(text: str, field: str) -> None:
+    """R-9.16: a second number, another buyer RUC, no currency word or a disagreeing one refuse by field."""
+    assert read_pdf(text, BUYER, TODAY) == PdfUnreadable(field)
