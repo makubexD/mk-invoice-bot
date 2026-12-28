@@ -40,6 +40,7 @@ PENDING_ROW_IDS = [f"GA-{n}" for n in range(667, 685)]
 PENDING_ROW_PLACEHOLDERS = {
     "GA-667": {"n"},
     "GA-669": {"folder_note"},
+    "GA-057": {"path", "complete"},
     "GA-670": {"folder"},
     "GA-671": {"doc", "total", "amount"},
     "GA-672": {"doc", "concept"},

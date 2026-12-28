@@ -353,6 +353,8 @@ async def test_the_card_says_when_nothing_is_left(
 
     assert ("Completo: ya no falta nada." in replies[0].text) is complete
     assert replies[0].text.endswith("Completo: ya no falta nada.") is complete
+    assert (_titles(replies) == ["Más opciones", "Volver"]) is complete
+    assert complete or "Registrar pago" in _titles(replies)
 
 
 async def test_a_refunded_sin_factura_expense_is_not_complete(db_pool: Pool, tmp_path: Path) -> None:
@@ -381,6 +383,58 @@ async def test_a_part_paid_or_cancelled_card_has_no_complete_line(db_pool: Pool,
     for expense in (part, cancelled):
         replies = await chat.press(f"gas_card_{expense.id}")
         assert "Completo" not in replies[0].text
+        assert "Más opciones" not in _titles(replies)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_complete_card_opens_every_action_from_more_options(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G12, E-D872: "Más opciones" shows the same card with the actions the person had before."""
+    expense = await _receipt_paid_with(db_pool, "3.00", None, invoice=True)
+    chat = _chat(db_pool, tmp_path, channel)
+
+    short = await chat.press(f"gas_card_{expense.id}")
+    full = await chat.press(f"gas_more_{expense.id}")
+
+    assert _titles(short) == ["Más opciones", "Volver"]
+    assert full[0].text == short[0].text
+    assert _titles(full) == [
+        "Registrar pago",
+        "Adjuntar",
+        "Cambiar categoría",
+        "Unir con otro gasto",
+        "Falta un documento",
+        "Volver",
+    ]
+    assert all(len(title) <= 20 for title in _titles(short) + _titles(full))
+
+
+async def test_a_cover_opens_only_their_actions_from_more_options(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G23, E-D872: "Más opciones" lists what the person may do, not the creator's actions."""
+    expense = await _receipt_paid_with(db_pool, "3.00", None, invoice=True)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE expenses_expenses SET created_by = %s WHERE id = %s", (OTHER, expense.id))
+    chat = _chat(db_pool, tmp_path, "telegram", DB_CHATTER)
+    await _cover(db_pool, await chat.ready(), "gastos")
+
+    short = await chat.press(f"gas_card_{expense.id}")
+    full = await chat.press(f"gas_more_{expense.id}")
+
+    assert _titles(short) == ["Más opciones", "Volver"]
+    assert _titles(full) == ["Registrar pago", "Adjuntar", "Falta un documento", "Volver"]
+
+
+async def test_a_stale_more_options_tap_still_shows_the_actions(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D872: the expense stopped being complete before the tap: the card with all its actions, no error."""
+    expense = await _receipt_paid_with(db_pool, "3.00", "1.00", invoice=True)  # paid over: not complete
+    chat = _chat(db_pool, tmp_path, "telegram")
+
+    replies = await chat.press(f"gas_more_{expense.id}")
+
+    assert replies[0].rule_id == "GA-009"
+    assert "Completo" not in replies[0].text
+    assert "Registrar pago" in _titles(replies)
 
 
 async def _cover(pool: Pool, holder: str, area: str) -> None:
