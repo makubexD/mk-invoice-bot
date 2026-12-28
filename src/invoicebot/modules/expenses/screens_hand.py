@@ -334,14 +334,12 @@ async def _cancelled(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, ar
     await _list(ctx, _seams, _msg, "0")
 
 
-_KIND_PREFIX = re.compile(r"[A-Za-z]+_(?=[A-Z0-9]+-[0-9])")
 _TITLE_ENDS: Final = 9
 
 
 def file_title(name: str) -> str:
     """Return a listed file's button title: no extension, no bot kind prefix, the end kept when it is long."""
-    stem = name.rsplit(".", 1)[0] if "." in name.strip(".") else name
-    stem = _KIND_PREFIX.sub("", stem, count=1).strip() or name
+    stem = names.bot_file_stem(name)
     if len(stem) <= BUTTONS_LABEL_MAX_CHARS:
         return stem
     return f"{stem[:_TITLE_ENDS]}…{stem[-(BUTTONS_LABEL_MAX_CHARS - _TITLE_ENDS - 1) :]}"

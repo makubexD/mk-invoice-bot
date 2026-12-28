@@ -247,6 +247,17 @@ def invoice_file_name(kind: str, doc: str) -> str:
     return f"{kind}_{doc}.pdf"
 
 
+_KIND_PREFIX = re.compile(r"[^\W\d_]+_(?=[A-Z][A-Z0-9]*-[0-9])")
+
+
+def bot_file_stem(name: str) -> str:
+    """Return a file name less its extension and the kind prefix ``invoice_file_name`` writes (R-G72)."""
+    stem = name.rsplit(".", 1)[0] if "." in name.strip(".") else name
+    found = _KIND_PREFIX.match(stem)
+    rest = stem[found.end() :] if found else stem
+    return rest.strip() or name
+
+
 #: How a proof's file name starts, by the direction of its money.
 PROOF_PREFIXES = {"out": "Pago_", "in": "Devolucion_"}
 
