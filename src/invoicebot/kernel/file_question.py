@@ -1,7 +1,8 @@
 """The file question (R-G26, D1-D3): what to do with a file a person sends at a step that takes none.
 
 The kernel keeps the pending file in the focus state under ``k_file`` and asks. A press of "Adjuntar" hands
-the stored message to the module at its attach step; "Descartar" forgets it. Capture is never touched.
+the stored message to the module at its attach step; "Descartar" forgets it. Capture is touched
+only when the focus ended as the front door chose to ask (R-K47).
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, InboundMessage
-from invoicebot.kernel.context import KernelContext, fit, fit_buttons, heading
+from invoicebot.kernel.context import KernelContext, capture_copy, fit, fit_buttons, heading
 from invoicebot.kernel.registry import (
     K_FILE,
     PRESS_ATTACH,
@@ -43,7 +44,7 @@ async def ask(ctx: KernelContext, msg: InboundMessage, files: FileSteps) -> None
     if ctx.focus is None:
         # R-K47: the sweep closed the focus after the front door chose to ask; the file is a fresh start.
         if ctx.services.capture is not None and not ctx.services.db_senders.is_db(ctx.person):
-            await ctx.services.capture(ctx.conn, msg)
+            await ctx.services.capture(ctx.conn, capture_copy(msg))  # D4: the stored message is a duplicate
         return
     record = files.record(ctx.focus)
     pending = {"channel": msg.channel, "external_id": msg.external_id, "record": record}

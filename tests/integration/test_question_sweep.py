@@ -21,6 +21,7 @@ from integration.expenses_fakes import FakeMedia
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.question_sweep import QuestionWindows, sweep
 from invoicebot.kernel.registry import FileSteps, Focus, Module, ModuleContext
 from invoicebot.kernel.store import db_now, get_focus, set_focus
@@ -270,3 +271,21 @@ async def test_a_missing_stored_message_closes_with_the_dropped_text(
     assert "No guardé el archivo." in sent[0].text
     assert await rig.focus() is None
     assert await rig.invoices() == before
+
+
+async def test_a_file_asked_about_as_the_focus_ends_goes_to_capture(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-K47: the focus ends between the front door's decision and the question; capture still gets the file."""
+
+    async def ended(self: FrontDoor, conn: AsyncConnection[Any], msg: Any) -> None:
+        return None
+
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER)
+    await rig.chat.front_door()
+    before = await rig.invoices()
+    monkeypatch.setattr(FrontDoor, "_live_focus", ended)
+
+    await rig.ask()
+
+    assert await rig.invoices() == before + 1
