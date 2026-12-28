@@ -1584,6 +1584,10 @@ def _with_before_date(*extra: str) -> str:
         ("CANT. UM TOTAL", "SOLES", "50000.00"),
         ("CANT. UM MONTO", "50000"),
         ("DESCRIPCION UM IMPORTE TOTAL", "50000"),
+        ("TOTAL S/", "20/10/2026 HORA 10:15", "50000.00"),
+        ("TOTAL S/", "123 AV. LIMA 456 INT 7", "50000.00"),
+        ("TOTAL S/", "987 654 321 CEL", "50000.00"),
+        ("DESCRIPCION CANT. TOTAL", "20/10/2026 HORA 10:15", "S/ 50000.00"),
     ],
 )
 def test_rival_total_split_over_two_lines_still_refuses(extra: tuple[str, ...]) -> None:
@@ -1611,5 +1615,14 @@ def test_words_prefix_agrees_on_currency_and_cents_only() -> None:
 def test_words_prefix_with_a_not_total_word_refuses() -> None:
     """R-9.16: a words prefix naming a deduction or a net is no plain amount in words."""
     text = WIDE_LAYOUT.replace("DOSCIENTOS VEINTICUATRO Y", "NETO CIEN CON")
+
+    assert read_pdf(text, BUYER, TODAY) == PdfUnreadable("total")
+
+
+def test_deduction_word_only_in_a_table_header_still_restricts_pay_total_labels() -> None:
+    """R-9.16: a deduction word in a blanked header still keeps ``total a pagar`` from being a candidate."""
+    text = TICKET_WITH_HEADER.replace("P. Unit. Total", "Anticipo Total").replace(
+        "IMPORTE TOTAL 48285.00", "TOTAL A PAGAR 48285.00"
+    )
 
     assert read_pdf(text, BUYER, TODAY) == PdfUnreadable("total")

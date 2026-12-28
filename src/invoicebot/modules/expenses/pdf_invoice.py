@@ -151,6 +151,10 @@ _HEADER_COLUMN_WORDS: Final = 2
 _ITEM_ROW_NUMBERS: Final = 3
 #: A whole number as written: digits with optional ``.`` or ``,`` groups.
 _NUMBER_TOKEN: Final = re.compile(r"\d+(?:[.,]\d+)*")
+#: A written amount with decimals, as an item row ends with.
+_DECIMAL_AMOUNT: Final = re.compile(r"\d+[.,]\d{2}(?!\d)")
+#: A date or a time: a line holding one is no item row.
+_DATE_OR_TIME: Final = re.compile(r"\d{1,2}/\d{1,2}/\d{2,4}|\d{1,2}:\d{2}")
 #: An item code line: zero-padded digits only.
 _ITEM_CODE: Final = re.compile(r"0\d{2,}")
 #: The cents of an amount in words, written as ``57/100``.
@@ -358,7 +362,8 @@ def _is_item_start(line: str) -> bool:
     if _ITEM_CODE.fullmatch(line.strip()) is not None:
         return True
     words = [word for word in _ITEM_WORD.findall(line) if word not in _CURRENCY_WORDS]
-    return bool(words) and len(_NUMBER_TOKEN.findall(line)) >= _ITEM_ROW_NUMBERS
+    has_amount = _DECIMAL_AMOUNT.search(line) is not None and _DATE_OR_TIME.search(line) is None
+    return bool(words) and has_amount and len(_NUMBER_TOKEN.findall(line)) >= _ITEM_ROW_NUMBERS
 
 
 def _is_column_header(collapsed: str, following: str) -> bool:
@@ -444,8 +449,9 @@ def _agreed_total(
 def _read_total(text: str, today: date) -> tuple[Decimal, Literal["PEN", "USD"]] | None:
     """Return the one total all candidate lines agree on, or None when missing or ambiguous."""
     raw_lines = text.splitlines()
-    lines = _without_header_cells([_collapse(line) for line in raw_lines])
-    has_deduction = any(_DEDUCTION.search(line) for line in lines)
+    folded = [_collapse(line) for line in raw_lines]
+    lines = _without_header_cells(folded)
+    has_deduction = any(_DEDUCTION.search(line) for line in folded)
     stated = _moneda_currency(text)
     found: set[tuple[Decimal, Literal["PEN", "USD"]]] = set()
     candidates = 0
