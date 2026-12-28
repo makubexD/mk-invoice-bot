@@ -111,6 +111,7 @@ def decide(
         successor = FIRST_LOOK_THEN.get(fetcher)
         if (
             isinstance(decision, Wait)
+            and _first_wait(fetcher, attempts)
             and successor is not None
             and successor in registered
             and not any(attempt.fetcher == successor for attempt in attempts)
@@ -119,6 +120,12 @@ def decide(
         if decision is not None:
             return decision
     return Exhausted()
+
+
+def _first_wait(fetcher: str, attempts: Sequence[Attempt]) -> bool:
+    """Return True when ``fetcher``'s only attempt so far is a first look that waits (D260)."""
+    reasons = [attempt.reason for attempt in attempts if attempt.fetcher == fetcher]
+    return len(reasons) == 1 and reasons[0] in WAIT_REASONS
 
 
 def _decide_one(

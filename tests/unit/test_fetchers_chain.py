@@ -308,3 +308,19 @@ def test_decide_mailbox_first_wait_gives_perunio_its_try_once() -> None:
     assert first == Run("perunio")
     assert second == Wait("email_inbox")
     assert gated == Wait("email_inbox")
+
+
+def test_decide_mailbox_second_wait_is_not_taken_by_perunio() -> None:
+    """D260: only the mailbox's first look gives Perunio its turn; later waits stay the mailbox's."""
+    look = [Attempt("email_inbox", FetchReason.NOT_FOUND_YET)] * 2
+
+    decision = decide(
+        ["email_inbox", "perunio"],
+        {"email_inbox", "perunio"},
+        look,
+        schedule_for,
+        no_retry=frozenset(),
+        captcha_tries=3,
+    )
+
+    assert decision == Wait("email_inbox")

@@ -3607,6 +3607,7 @@ async def test_mailbox_waits_after_one_look_and_perunio_tries_at_once_then_the_w
         job_id = await _latest_fetch_job_id(conn, invoice_id)
     await handler(_job(invoice_id, job_id))
     async with db_pool.connection() as conn:
+        held_back = "BR-F13" not in [rule_id for _text, rule_id in await _outbox(conn, profile_id)]
         job_id = await _latest_fetch_job_id(conn, invoice_id)
         soon = await (
             await conn.execute("SELECT run_after <= now() FROM jobs WHERE id = %s", (job_id,))
@@ -3618,9 +3619,12 @@ async def test_mailbox_waits_after_one_look_and_perunio_tries_at_once_then_the_w
             await conn.execute("SELECT run_after > now() FROM jobs WHERE id = %s", (job_id,))
         ).fetchone()
         attempts = await _attempts(conn, invoice_id)
+        outbox = await _outbox(conn, profile_id)
 
+    assert held_back
     assert soon == (True,)
     assert later == (True,)
+    assert "BR-F13" in [rule_id for _text, rule_id in outbox]
     assert [(attempt[0], attempt[3]) for attempt in attempts] == [
         ("portal_registry", "no_portal"),
         ("email_inbox", "not_found_yet"),
