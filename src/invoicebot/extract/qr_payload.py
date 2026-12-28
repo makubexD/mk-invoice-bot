@@ -4,9 +4,10 @@ The payload is pipe-separated and read by position; extra trailing parts are ign
 that starts with ``http`` carries a URL instead of data (R-2.8). Non-standard payloads seen in the
 owner's invoices are repaired rather than rejected (D79): a date may carry a time, a short label
 may precede the issuer RUC, a document-type part that is not a two-digit type comes from the
-serie's first letter, an empty buyer-type part comes from the buyer number, and a buyer type
-written as a word becomes its code. Inferred fields carry a lower confidence so the summary can
-mark them.
+serie's first letter, an empty buyer-type part comes from the buyer number, a buyer type
+written as a word becomes its code, and a payload with no document-type part at all (the serie
+follows the RUC) is read as if that part were empty. Inferred fields carry a lower confidence so
+the summary can mark them.
 """
 
 from __future__ import annotations
@@ -63,6 +64,15 @@ def parse_qr_payload(text: str) -> Reading | None:
         return Reading(fields=_url_query_fields(stripped), document_url=stripped)
 
     parts = [part.strip() for part in stripped.split(PIPE)]
+    reading = _parse_parts(parts)
+    if reading is None and len(parts) >= REQUIRED_PART_COUNT - 1:
+        # D79: a ticket that prints no document-type part; tried only when the standard read fails.
+        reading = _parse_parts([parts[0], "", *parts[1:]])
+    return reading
+
+
+def _parse_parts(parts: list[str]) -> Reading | None:
+    """Return the reading of the pipe-separated ``parts`` read by position, or ``None``."""
     if len(parts) < REQUIRED_PART_COUNT:
         return None
 

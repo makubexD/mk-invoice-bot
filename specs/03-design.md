@@ -213,7 +213,7 @@ Terminal states: `DONE`, `CANCELLED`, `FAILED` (reprocessable).
    3. **Rescue** of a bent code: straighten it from each position the failed code was located at, on any variant, mapped to the original image, and decode again; positions in groups of three, the typical versions (11 to 13) of a group first, where the code is large enough for them, then its other versions, smallest first; at most 2 s (D252). While a URL was kept, only a failure on the original variant is rescued. A rescued payload is judged like any other (D217 unchanged).
    - The helper reports only closed sets (R-9.16): decoder `zxing`, `opencv`, `rescue`; QR status `decoded`, `checksum_failed`, `not_found`.
 3. **QR parse:**
-   - Split on `|`, strip, and map by position. Real payloads have 9 to 11 parts; a payload whose document-type or buyer-type part is wrong or empty is repaired from the serie letter and the buyer number (D79).
+   - Split on `|`, strip, and map by position. Real payloads have 9 to 11 parts; a payload whose document-type part is wrong, empty or missing (the serie follows the RUC) or whose buyer-type part is wrong or empty is repaired from the serie letter and the buyer number (D79).
    - Validate the RUC check digit, `tipo` in `extraction.supported_tipos`, the serie regex, decimals, and the date (`yyyy-mm-dd` per RS 114-2019 Anexo VI; `dd/mm/yyyy` tolerated).
    - A payload starting with `http` becomes `document_url`.
 4. **OCR** (subprocess `tesseract - - -l spa --psm 4 --oem 1`, 30 s timeout):
