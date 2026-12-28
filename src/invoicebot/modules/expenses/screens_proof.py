@@ -7,6 +7,7 @@ the bytes are read again when the payment is written.
 
 from __future__ import annotations
 
+import re
 import secrets
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -42,6 +43,7 @@ _PROOF_EXTENSIONS: Final = {mime: ext for ext, mime in drive.EXTENSIONS.items() 
 _ACCOUNT_ROWS: Final = 9
 _TOKEN_MAX: Final = 10**9
 #: The fields a proof must give, in the order they are asked, with the word GA-004 uses.
+ID_ARG: Final = re.compile(r"[0-9]{1,18}")  # a button's record id: ASCII digits only, bigint-sized
 _FIELDS: Final = (("amount", "field_amount"), ("paid_on", "field_date"), ("payee", "field_payee"))
 
 type Draft = dict[str, Any]

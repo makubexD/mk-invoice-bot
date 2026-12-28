@@ -13,7 +13,15 @@ from invoicebot.modules.expenses.records import Expense
 from invoicebot.modules.expenses.screens import Seams, ask_at, button, choice, screen
 from invoicebot.modules.expenses.screens_actions import allowed_expense
 from invoicebot.modules.expenses.screens_card import show_card
-from invoicebot.modules.expenses.screens_proof import REASK, Draft, draft_of, new_token, pressed, stale
+from invoicebot.modules.expenses.screens_proof import (
+    ID_ARG,
+    REASK,
+    Draft,
+    draft_of,
+    new_token,
+    pressed,
+    stale,
+)
 from invoicebot.modules.expenses.texts_es import JOIN_REFUSALS, PIECES
 
 _LIST_STEP: Final = "unir"
@@ -96,7 +104,7 @@ async def _refused(ctx: ModuleContext, reason: str, expense_id: int) -> None:
 async def _confirm(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     """GA-692: say which expense stays and what moves, and ask (R-G74)."""
     picked = pressed(ctx, _LIST_STEP, arg)
-    if picked is None or not picked.isdigit():
+    if picked is None or ID_ARG.fullmatch(picked) is None:
         await stale(ctx, seams, msg)
         return
     expense_id = draft_of(ctx)["expense_id"]
@@ -143,10 +151,14 @@ REASK[_ASK_STEP] = _reask_confirm
 async def _join(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     """GA-696: join them in one transaction; the sheet and Drive follow after the commit (R-G74, R-G16)."""
     picked = pressed(ctx, _ASK_STEP, arg)
-    if picked is None or not picked.isdigit():
+    if picked is None or ID_ARG.fullmatch(picked) is None:
         await stale(ctx, seams, msg)
         return
-    expense_id = draft_of(ctx)["expense_id"]
+    draft = draft_of(ctx)
+    expense_id = draft["expense_id"]
+    if int(picked) != draft["other_id"]:
+        await stale(ctx, seams, msg)
+        return
     try:
         result = await api.join_expenses(
             ctx.conn, ctx.areas, person=ctx.person, expense_id=expense_id, other_id=int(picked), now=ctx.now

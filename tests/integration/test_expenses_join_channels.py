@@ -160,3 +160,23 @@ async def test_a_cover_is_denied_at_the_list(db_pool: Pool, tmp_path: Path, chan
     denied = await chat.press(f"gas_join_{first.id}")
 
     assert denied[-1].rule_id == "K-002"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize("forged", ["{first}", "²", "9" * 30])
+async def test_a_forged_confirmation_is_stale_and_joins_nothing(
+    db_pool: Pool, tmp_path: Path, channel: Channel, forged: str
+) -> None:
+    """R-G74, R-9.9: a hand-made ``joinok`` is a stale press, not a crash."""
+    chat, (first, second), listed = await _join_screen(db_pool, tmp_path, channel)
+    asked = await chat.press(listed[0].buttons[0].id)
+    real = next(b.id for b in asked[-1].buttons if b.title == "Unir")
+    token = real.rsplit("_", 1)[1]
+
+    await chat.press(f"gas_joinok_{forged.format(first=first.id)}_{token}")
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM expenses_joins")
+        assert (await cur.fetchone())[0] == 0
+        cur = await conn.execute("SELECT state FROM expenses_expenses WHERE id = %s", (second.id,))
+        assert (await cur.fetchone())[0] != "cancelled"
