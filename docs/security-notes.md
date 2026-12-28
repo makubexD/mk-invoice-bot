@@ -96,3 +96,14 @@ No Critical, High or Medium finding (receipt-reading phase 1 and the rest of the
 | Low      | `scripts/export_learning_set.py` refuses git checkouts only; an output folder inside a synced folder would upload real photos. Note it in the usage text.                                                                                                        |
 | Low      | `github/learned_link_file.py` `render_link_issue`: a value kept as read (or a parameter name) may hold backticks, so it can close the issue body's json fence and add markdown to the ops repo's issue. No code runs; the ops workflow validates the file again. | Fix: refuse a backtick in `_plain_learnable_link`, or use a longer fence. Own change and test. |
 | Fixed    | `keep_reading` raised `KeyError` on a malformed reading and could fail the extract job; it now only logs.                                                                                                                                                        |
+
+## Weekly audit 2026-12-28
+
+No Critical, High or Medium finding (everything since the 2026-12-23 audit was swept: QR link fetcher and learned links,
+the new Gastos button screens, Drive and Sheets writes, PDF reading, mailbox filing, ops-repo workflows, deploy
+scripts). `pip-audit` reports only the pillow advisory already ignored in CI. Open items:
+
+| Severity | Item                                                                                                       |
+| -------- | ---------------------------------------------------------------------------------------------------------- |
+| Low      | The 2026-12-23 backtick item in `github/learned_link_file.py` `render_link_issue` is unchanged and still open. |
+| Fixed    | `joinpick`, `joinok` and `ownpay` checked the pressed id with `isdigit()`: a forged `joinok` naming the draft's own expense, a non-ASCII digit or an oversized id raised an uncaught error (one failed message, nothing granted). They now match `ID_ARG` and `joinok` must name the expense the draft confirmed. |

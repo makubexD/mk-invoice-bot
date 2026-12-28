@@ -12,6 +12,7 @@ from invoicebot.modules.expenses.screens import Seams, ask_at, back_row, choice,
 from invoicebot.modules.expenses.screens_actions import allowed_expense
 from invoicebot.modules.expenses.screens_new import PAYEE_OFFERS
 from invoicebot.modules.expenses.screens_proof import (
+    ID_ARG,
     REASK,
     Draft,
     choose_account,
@@ -54,7 +55,7 @@ PAYEE_OFFERS.append(_offer)
 async def _pay_it(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     """ "Registrar pago" on the expense picked: the draft goes on as a payment of it (R-G14)."""
     picked = pressed(ctx, _STEP, arg)
-    if picked is None or not picked.isdigit():
+    if picked is None or ID_ARG.fullmatch(picked) is None:
         await stale(ctx, seams, msg)
         return
     expense = await allowed_expense(ctx, int(picked), "change")
