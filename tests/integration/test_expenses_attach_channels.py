@@ -53,6 +53,7 @@ VENDOR_RUC = "20123456786"
 WHOLE = b"%PDF-1.4 whole"
 OTHER_ISSUER = b"%PDF-1.4 other issuer"
 NO_TOTAL = b"%PDF-1.4 no total"
+OTHER_BUYER = b"%PDF-1.4 other buyer"
 PROOF = b"payment proof"
 PHOTO = b"\xff\xd8\xff voucher photo"
 PROOF_FOLDER = f"{PENDING_FOLDER}/Comprobantes"
@@ -68,6 +69,9 @@ TEXTS = {
     ),
     OTHER_ISSUER: FileText(
         f"FACTURA ELECTRÓNICA F001-32\nRUC 20111111118\nCliente RUC {COMPANY_RUC}\nImporte Total: S/ 1,200.00"
+    ),
+    OTHER_BUYER: FileText(
+        f"FACTURA ELECTRÓNICA F001-34\nRUC {VENDOR_RUC}\nCliente RUC 20111111118\nImporte Total: S/ 1,200.00"
     ),
     NO_TOTAL: FileText(f"FACTURA ELECTRÓNICA F001-33\nRUC {VENDOR_RUC}\nCliente RUC {COMPANY_RUC}"),
 }
@@ -218,6 +222,7 @@ async def test_a_pdf_that_reads_whole_is_filed_without_asking_the_total(
     ("data", "ruc"),
     [
         (OTHER_ISSUER, VENDOR_RUC),  # another issuer: reading is a help, not a gate (E-D045)
+        (OTHER_BUYER, VENDOR_RUC),  # not billed to the company
         (NO_TOTAL, VENDOR_RUC),  # no total read: it is asked as before
         (WHOLE, None),  # a vendor with no RUC cannot be compared
     ],
