@@ -1,7 +1,7 @@
-"""Remind an unanswered file question once, then close it and hand the file on (R-K47).
+"""Remind an unanswered question once, then close it (R-K47): a file question hands its file on.
 
-The question's clock is the focus's last activity, kept by ``file_question.ask``. ``sweep`` is the loop
-the wiring runs; it takes its dependencies (pool, services, texts, windows) as arguments.
+The clock is the focus's last activity, kept by ``file_question.ask`` and ``KernelContext.set_focus``.
+``sweep`` is the loop the wiring runs; it takes its dependencies (pool, services, texts, windows) as arguments.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel import file_question, store
 from invoicebot.kernel.context import KernelServices, capture_copy, fit, fit_buttons, heading
-from invoicebot.kernel.registry import K_FILE
+from invoicebot.kernel.registry import K_CHANNEL, K_FILE
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.kernel.texts_es import (
     FILE_OTHER,
@@ -58,7 +58,7 @@ class _Question:
 
 
 async def sweep(pool: Pool, services: KernelServices, texts: LiveTexts, windows: QuestionWindows) -> None:
-    """Remind or close every file question that is due, one transaction each (R-K47).
+    """Remind or close every file question and module step that is due, one transaction each (R-K47).
 
     One person's failure never stops the others; the first is raised after the loop so the periodic
     runner logs it and alerts when it keeps happening.
@@ -82,7 +82,7 @@ async def sweep(pool: Pool, services: KernelServices, texts: LiveTexts, windows:
                 await settle(conn, services, texts, windows)
         except Exception as exc:  # one person's failure never stops the others
             logger.error(
-                "file question sweep failed",
+                "question sweep failed",
                 extra={"error_type": type(exc).__name__, "where": error_where(exc)},
             )
             if first is None:
@@ -168,7 +168,8 @@ async def _settle_idle(
     focus = await store.get_focus(conn, profile_id)
     if focus is None:
         return
-    to = Addressee(services.recipient_channel(profile_id), profile_id)
+    channel = focus.state.get(K_CHANNEL) or services.recipient_channel(profile_id)  # where they last wrote
+    to = Addressee(channel, profile_id)
     area = heading(module.area)
     closing = (await store.db_now(conn) - focus.last_activity_at).total_seconds() >= windows.close * 60
     if closing:

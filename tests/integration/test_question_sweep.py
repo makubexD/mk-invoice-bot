@@ -370,3 +370,36 @@ async def test_asking_step_older_than_the_focus_timeout_is_left_alone(
     rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy_asks, ASK_STEP)
     await rig.age(130)
     assert await rig.sweep() == []
+
+
+async def test_asking_step_past_the_close_time_gets_no_reminder(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47: after a restart a step already 45 minutes idle is closed with K-035 only, no K-038."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy_asks, ASK_STEP)
+    await rig.age(45)
+    assert _ids(await rig.sweep()) == ["K-035"]
+
+
+async def test_file_question_at_an_asking_step_gets_only_its_own_reminder(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47: a pending file question is reminded by K-034 alone, never also by K-038."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy_asks, ASK_STEP)
+    await rig.ask()
+    await rig.age(11)
+    assert _ids(await rig.sweep()) == ["K-034"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_step_reminder_goes_to_the_channel_of_the_last_activity(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any, channel: Channel
+) -> None:
+    """R-K47: a message at the step records its channel; the reminder and the close go there."""
+    rig = await _rig(db_pool, tmp_path, channel, OWNER, _toy_asks, ASK_STEP)
+    await rig.chat.send("42")
+    await rig.age(11)
+    reminder = await rig.sweep()
+    await rig.age(31)
+    closing = await rig.sweep()
+    assert [m.channel for m in reminder + closing] == [channel, channel]

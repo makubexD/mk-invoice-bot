@@ -126,7 +126,7 @@ QUESTIONS_DUE_SQL = """
 IDLE_DUE_SQL = """
     SELECT profile_id, module, step, state ? 'k_reminded'
     FROM k_focus
-    WHERE NOT state ? 'k_file'
+    WHERE NOT coalesce((state -> 'k_file') ? 'record', false)
       AND last_activity_at > now() - make_interval(mins => %s)
       AND (last_activity_at <= now() - make_interval(mins => %s)
            OR (NOT state ? 'k_reminded' AND last_activity_at <= now() - make_interval(mins => %s)))
@@ -136,7 +136,7 @@ IDLE_DUE_SQL = """
 MARK_IDLE_REMINDED_SQL = """
     UPDATE k_focus
     SET state = jsonb_set(state, '{k_reminded}', 'true')
-    WHERE profile_id = %s AND NOT state ? 'k_file'
+    WHERE profile_id = %s AND NOT coalesce((state -> 'k_file') ? 'record', false)
 """
 
 MARK_REMINDED_SQL = """
