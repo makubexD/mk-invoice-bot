@@ -23,7 +23,7 @@ from invoicebot.extract.fields import REQUIRED
 from invoicebot.net.taught_url import TaughtUrlError
 from invoicebot.pipeline.actions import cancel_invoice
 from invoicebot.pipeline.deliver import DELIVER_STEP
-from invoicebot.pipeline.flow_docs import holds_digital_pdf
+from invoicebot.pipeline.flow_docs import perunio_offerable
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.payments import pagado
 from invoicebot.pipeline.questions import RULE_REPROCESS
@@ -104,7 +104,6 @@ from invoicebot.store.flow_b import (
     PREPARED_BATCH_STATE,
     REVIEW_BATCH_STATE,
     get_batch_state,
-    load_flow_data,
     merge_flow_data,
 )
 from invoicebot.store.gaps import GapRow, ignore_gap, open_gaps
@@ -119,10 +118,8 @@ from invoicebot.store.invoices import (
     load_invoice_head,
     load_reading,
     set_state,
-    sunat_answer,
 )
 from invoicebot.store.mail_jobs import has_mail_job
-from invoicebot.sunat.verdict import accepted
 
 #: Rule that answers an id the sender cannot see, whether it exists or not (BR-S07).
 RULE_NOT_FOUND = "BR-S07"
@@ -743,7 +740,7 @@ async def _perunio(
     if target is None:
         return
     invoice_id, head = target
-    if not await _perunio_offered(conn, invoice_id, head):
+    if head.state != MANUAL_REQUIRED or not await perunio_offerable(conn, invoice_id):
         text = MESSAGES[RULE_PERUNIO_NOT_ALLOWED].format(id=invoice_id)
         await _reply(conn, msg, RULE_PERUNIO_NOT_ALLOWED, text, invoice_id=invoice_id)
         return
@@ -756,19 +753,6 @@ async def _perunio(
         MESSAGES[RULE_PERUNIO_ASKED].format(id=invoice_id),
         invoice_id=invoice_id,
     )
-
-
-async def _perunio_offered(conn: AsyncConnection[Any], invoice_id: int, head: InvoiceHead) -> bool:
-    """Return whether BR-F07 offered Perunio for this invoice and the sender has not chosen it yet (D261).
-
-    The invoice waits in ``MANUAL_REQUIRED`` with its digital PDF stored, and SUNAT answered code 1.
-    """
-    if head.state != MANUAL_REQUIRED or not await holds_digital_pdf(conn, invoice_id):
-        return False
-    if (await load_flow_data(conn, invoice_id)).get(PERUNIO_CHOSEN):
-        return False
-    answer = await sunat_answer(conn, invoice_id)
-    return accepted(None if answer is None else answer[0])
 
 
 #: The commands a text may name; the help lists them in this order.

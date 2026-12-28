@@ -81,6 +81,9 @@ Perunio credits.
    "parado; ya avisé al administrador".
 6. **Trabajo stays as it is.** Leave `perunio` out of the `work_microsoft` flow until a one-invoice test with the work
    RUC passes (E-D018).
+   Without it, the sender can still choose Perunio for one invoice: when the XML is not found, BR-F07 shows
+   [🔎 Probar con Perunio] after SUNAT code 1 (D261, BR-F32). That press is the one-invoice test; it asks for the XML only
+   and may spend a credit for nothing if Perunio cannot return an invoice addressed to the work RUC.
 
 ### Fetch by key (R-S10 to R-S13)
 

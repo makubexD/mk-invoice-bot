@@ -68,6 +68,7 @@ from invoicebot.rules.messages_es import (
     GAP_LINE_PORTAL,
     LINK_OPEN_PORTAL,
     MESSAGES,
+    PERUNIO_OFFER_LINE,
     STORE_FALLBACK_OF,
     SUMMARY_MOVING_QUIET,
     fetcher_desc,
@@ -1422,6 +1423,81 @@ async def test_chosen_perunio_still_waits_for_sunat_code_1(
     _, perunio, _ = await _choose_perunio_round(db_pool, tmp_path, chosen=True, code=0)
 
     assert perunio.calls == 0
+
+
+@dataclasses.dataclass(frozen=True)
+class _OfferCase:
+    """What decides whether BR-F07 offers Perunio: the defaults are the case where it does (D261)."""
+
+    digital: bool = True
+    code: int | None = 1
+    chosen: bool = False
+    listed: bool = False
+    registered: bool = True
+
+
+async def _br_f07_after_flow_b_miss(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], data_dir: Path, case: _OfferCase | None = None
+) -> tuple[list[str], str]:
+    """Run flow B until BR-F07; return the buttons' ids and the text of that message."""
+    case = case or _OfferCase()
+    digital, code, chosen, listed, registered = (
+        case.digital,
+        case.code,
+        case.chosen,
+        case.listed,
+        case.registered,
+    )
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(pool, profile_id)
+    await _store_sent_pdf(pool, invoice_id, digital=digital)
+    await _sunat_says(pool, invoice_id, code)
+    if chosen:
+        async with pool.connection() as conn, conn.transaction():
+            await merge_flow_data(conn, invoice_id, {PERUNIO_CHOSEN: True})
+    registry: dict[str, Fetcher] = {"portal_registry": FakeFetcher(FetchReason.NOT_FOUND)}
+    if registered:
+        registry["perunio"] = FakeFetcher(FetchReason.NOT_FOUND, kinds=("xml",))
+    fetchers = ("portal_registry", "perunio") if listed else ("portal_registry",)
+    cfg = _config(fetchers, required_docs=("pdf", "xml"))
+    await _drain(pool, make_fetch_handler(pool, cfg, _directory(), {FLOW: registry}, data_dir), invoice_id)
+    async with pool.connection() as conn:
+        rows = [row for row in await _outbox(conn, profile_id) if row[1] == "BR-F07"]
+        buttons = await _outbox_buttons(conn, profile_id)
+    assert len(rows) == 1
+    return buttons[-1], rows[0][0]
+
+
+async def test_br_f07_offers_perunio_for_the_xml_to_a_sender_with_a_digital_pdf(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F32, D261: SUNAT code 1 and a digital PDF in hand add Perunio's line and its button."""
+    buttons, text = await _br_f07_after_flow_b_miss(db_pool, tmp_path)
+
+    assert [button.split(" ")[0] for button in buttons] == ["/reprocesar", "/perunio", "/cancelar"]
+    assert text.endswith(PERUNIO_OFFER_LINE)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        _OfferCase(code=0),
+        _OfferCase(code=None),
+        _OfferCase(digital=False),
+        _OfferCase(chosen=True),
+        _OfferCase(listed=True),
+        _OfferCase(registered=False),
+    ],
+    ids=["code-0", "never-asked", "scanned-pdf", "already-chosen", "flow-lists-perunio", "not-registered"],
+)
+async def test_br_f07_does_not_offer_perunio_when_the_choice_does_not_hold(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, case: _OfferCase
+) -> None:
+    """BR-F32, D261: no other case shows Perunio's line or button."""
+    buttons, text = await _br_f07_after_flow_b_miss(db_pool, tmp_path, case)
+
+    assert [button.split(" ")[0] for button in buttons] == ["/reprocesar", "/cancelar"]
+    assert PERUNIO_OFFER_LINE not in text
 
 
 async def test_scanned_sent_pdf_does_not_complete_a_flow_that_needs_the_xml(

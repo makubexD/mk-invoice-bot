@@ -11,7 +11,8 @@ from psycopg import AsyncConnection
 
 from invoicebot.config.models import PERUNIO_FETCHER, Flow
 from invoicebot.store.flow_b import PERUNIO_CHOSEN, SENT_PDF_DIGITAL, load_flow_data
-from invoicebot.store.invoices import get_file_path
+from invoicebot.store.invoices import get_file_path, sunat_answer
+from invoicebot.sunat.verdict import accepted
 
 #: Given a connection, the flow's name and the flow of ``config.yaml``: the flow to use now.
 type FlowResolver = Callable[[AsyncConnection[Any], str, Flow], Awaitable[Flow]]
@@ -47,3 +48,16 @@ async def with_chosen_perunio(conn: AsyncConnection[Any], invoice_id: int, flow:
     if not (await load_flow_data(conn, invoice_id)).get(PERUNIO_CHOSEN):
         return flow
     return flow.model_copy(update={"fetchers": [PERUNIO_FETCHER]})
+
+
+async def perunio_offerable(conn: AsyncConnection[Any], invoice_id: int) -> bool:
+    """Return whether the sender may still choose Perunio for the XML (BR-F32, D261).
+
+    Their digital PDF is in hand, SUNAT answered code 1 and the choice was not made yet.
+    """
+    if not await holds_digital_pdf(conn, invoice_id):
+        return False
+    if (await load_flow_data(conn, invoice_id)).get(PERUNIO_CHOSEN):
+        return False
+    answer = await sunat_answer(conn, invoice_id)
+    return accepted(None if answer is None else answer[0])
