@@ -27,6 +27,7 @@ FROM bank_lines l
 JOIN expenses_book_rows r ON r.id = l.book_row_id
 JOIN expenses_expenses e ON e.id = r.expense_id
 WHERE l.year = %s AND l.month = %s AND e.invoice_state = 'missing' AND e.state <> 'cancelled'
+  AND NOT EXISTS (SELECT 1 FROM expenses_documents d WHERE d.expense_id = e.id AND d.label = %s)
 """
 _HAND_ROWS_SQL = """
 SELECT r.concept
@@ -117,12 +118,15 @@ async def _pending_hand_rows_count(
 
 
 async def _without_document_count(
-    conn: AsyncConnection[Any], year: int, mon: int, pending_mark: re.Pattern[str]
+    conn: AsyncConnection[Any], year: int, mon: int, pending_mark: re.Pattern[str], photo_label: str
 ) -> int:
-    """Count linked lines whose invoice is missing: a bot expense says so, or a hand row's concept does."""
-    return await _count(conn, _WITHOUT_DOCUMENT_SQL, (year, mon)) + await _pending_hand_rows_count(
-        conn, year, mon, pending_mark
-    )
+    """Count linked lines whose invoice is missing: a bot expense says so, or a hand row's concept does.
+
+    An expense whose receipt's photo stands in for its PDF (``photo_label``) does not count (D260).
+    """
+    return await _count(
+        conn, _WITHOUT_DOCUMENT_SQL, (year, mon, photo_label)
+    ) + await _pending_hand_rows_count(conn, year, mon, pending_mark)
 
 
 async def _missing_statements_count(
@@ -154,6 +158,7 @@ async def month_done(
     open_answers: Sequence[str],
     account_firsts: Mapping[str, tuple[int, int]],
     pending_mark: re.Pattern[str],
+    photo_label: str,
 ) -> MonthDone:
     """Return the four done checks of ``month`` (``YYYY-MM``); only SELECTs run.
 
@@ -161,6 +166,8 @@ async def month_done(
     is expected from its first month on, unless ``month`` is closed without a statement (R-G46).
     ``pending_mark`` is the rule that says a book concept is still pending (the caller owns it, since ops
     never imports an ERP module); a linked hand row it matches counts as without a document.
+    ``photo_label`` is the label of the photo that stands in for a missing PDF: an expense with it is no
+    open point (D260).
     """
     year, mon = year_month(month)
     return MonthDone(
@@ -169,7 +176,7 @@ async def month_done(
             await _count(conn, _OPEN_LINES_SQL, (year, mon, list(open_answers))),
         ),
         without_document=Check(
-            "without_document", await _without_document_count(conn, year, mon, pending_mark)
+            "without_document", await _without_document_count(conn, year, mon, pending_mark, photo_label)
         ),
         totals=Check("totals", await _totals_count(conn, year, mon, account_firsts)),
         # shortcut: compare_findings passes when reconcile-compare never ran for the month; no run marker

@@ -16,6 +16,7 @@ from psycopg_pool import AsyncConnectionPool
 from integration.expenses_db import add_party, category_id
 from invoicebot.modules.bank.store import OPEN_ANSWERS
 from invoicebot.modules.expenses.names import HAND_PENDING_MARK as PENDING_MARK
+from invoicebot.modules.expenses.names import PHOTO_LABEL
 from invoicebot.ops.reconcile_month_done import month_done, render
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -175,7 +176,12 @@ async def _book_row(conn: Conn, expense_id: int | None, concept: str = "syntheti
 async def test_empty_month_fails_only_totals(conn: Conn) -> None:
     """R-9.16: a month with no statement for the expected account fails totals at 1 and passes the rest."""
     done = await month_done(
-        conn, MONTH, open_answers=OPEN_ANSWERS, pending_mark=PENDING_MARK, account_firsts=ACCOUNT_FIRSTS
+        conn,
+        MONTH,
+        open_answers=OPEN_ANSWERS,
+        pending_mark=PENDING_MARK,
+        photo_label=PHOTO_LABEL,
+        account_firsts=ACCOUNT_FIRSTS,
     )
 
     assert done.open_lines.name == "open_lines"
@@ -208,7 +214,12 @@ async def test_open_lines_counts_unanswered_unmatched_lines(
     await _bank_line(conn, 1, answer=answer)
 
     done = await month_done(
-        conn, MONTH, open_answers=OPEN_ANSWERS, pending_mark=PENDING_MARK, account_firsts=ACCOUNT_FIRSTS
+        conn,
+        MONTH,
+        open_answers=OPEN_ANSWERS,
+        pending_mark=PENDING_MARK,
+        photo_label=PHOTO_LABEL,
+        account_firsts=ACCOUNT_FIRSTS,
     )
 
     assert done.open_lines.name == "open_lines"
@@ -225,12 +236,43 @@ async def test_without_document_counts_lines_of_missing_invoices(
     await _bank_line(conn, 1, book_row_id=book_row)
 
     done = await month_done(
-        conn, MONTH, open_answers=OPEN_ANSWERS, pending_mark=PENDING_MARK, account_firsts=ACCOUNT_FIRSTS
+        conn,
+        MONTH,
+        open_answers=OPEN_ANSWERS,
+        pending_mark=PENDING_MARK,
+        photo_label=PHOTO_LABEL,
+        account_firsts=ACCOUNT_FIRSTS,
     )
 
     assert done.without_document.name == "without_document"
     assert done.without_document.count == expected
     assert done.open_lines.count == 0
+
+
+@pytest.mark.parametrize(("labelled", "expected"), [(True, 0), (False, 1)])
+async def test_without_document_ignores_an_expense_whose_photo_stands_in_for_its_pdf(
+    conn: Conn, labelled: bool, expected: int
+) -> None:
+    """R-G19, D260: a missing invoice with the receipt's photo filed is no open point; a plain one is."""
+    expense = await _expense(conn, "missing")
+    if labelled:
+        await conn.execute(
+            "INSERT INTO expenses_documents (expense_id, kind, expected, label, created_by, created_at) "
+            "VALUES (%s, 'other', false, %s, 'test', %s)",
+            (expense, PHOTO_LABEL, datetime(2099, 11, 2, tzinfo=UTC)),
+        )
+    await _bank_line(conn, 1, book_row_id=await _book_row(conn, expense))
+
+    done = await month_done(
+        conn,
+        MONTH,
+        open_answers=OPEN_ANSWERS,
+        pending_mark=PENDING_MARK,
+        photo_label=PHOTO_LABEL,
+        account_firsts=ACCOUNT_FIRSTS,
+    )
+
+    assert done.without_document.count == expected
 
 
 @pytest.mark.parametrize(
@@ -249,7 +291,12 @@ async def test_without_document_counts_a_hand_row_with_the_pending_mark(
     await _bank_line(conn, 1, book_row_id=book_row)
 
     done = await month_done(
-        conn, MONTH, open_answers=OPEN_ANSWERS, pending_mark=PENDING_MARK, account_firsts=ACCOUNT_FIRSTS
+        conn,
+        MONTH,
+        open_answers=OPEN_ANSWERS,
+        pending_mark=PENDING_MARK,
+        photo_label=PHOTO_LABEL,
+        account_firsts=ACCOUNT_FIRSTS,
     )
 
     assert done.without_document.count == expected
@@ -273,7 +320,12 @@ async def test_totals_compares_statement_totals_with_line_sums(
     await _statement(conn, total_in=total_in, total_out=total_out)
 
     done = await month_done(
-        conn, MONTH, open_answers=OPEN_ANSWERS, pending_mark=PENDING_MARK, account_firsts=ACCOUNT_FIRSTS
+        conn,
+        MONTH,
+        open_answers=OPEN_ANSWERS,
+        pending_mark=PENDING_MARK,
+        photo_label=PHOTO_LABEL,
+        account_firsts=ACCOUNT_FIRSTS,
     )
 
     assert done.totals.name == "totals"
@@ -285,7 +337,12 @@ async def test_totals_fails_a_statement_without_lines(conn: Conn) -> None:
     await _statement(conn, total_in=Decimal("0.00"), total_out=Decimal("0.00"))
 
     done = await month_done(
-        conn, MONTH, open_answers=OPEN_ANSWERS, pending_mark=PENDING_MARK, account_firsts=ACCOUNT_FIRSTS
+        conn,
+        MONTH,
+        open_answers=OPEN_ANSWERS,
+        pending_mark=PENDING_MARK,
+        photo_label=PHOTO_LABEL,
+        account_firsts=ACCOUNT_FIRSTS,
     )
 
     assert done.totals.count == 1
@@ -301,6 +358,7 @@ async def test_totals_fails_one_per_expected_account_without_statement(conn: Con
         MONTH,
         open_answers=OPEN_ANSWERS,
         pending_mark=PENDING_MARK,
+        photo_label=PHOTO_LABEL,
         account_firsts={**ACCOUNT_FIRSTS, **OTHER_FIRSTS},
     )
 
@@ -313,7 +371,12 @@ async def test_totals_passes_read_statement_with_no_lines(conn: Conn) -> None:
     await _statement(conn, total_in=Decimal("0.00"), total_out=Decimal("0.00"), lines_read_at=read_at)
 
     done = await month_done(
-        conn, MONTH, open_answers=OPEN_ANSWERS, pending_mark=PENDING_MARK, account_firsts=ACCOUNT_FIRSTS
+        conn,
+        MONTH,
+        open_answers=OPEN_ANSWERS,
+        pending_mark=PENDING_MARK,
+        photo_label=PHOTO_LABEL,
+        account_firsts=ACCOUNT_FIRSTS,
     )
 
     assert done.totals.count == 0
@@ -325,7 +388,12 @@ async def test_totals_fails_failed_statement_with_no_lines(conn: Conn) -> None:
     await _statement(conn, total_in=Decimal("0.00"), total_out=Decimal("0.00"), lines_failed_at=failed_at)
 
     done = await month_done(
-        conn, MONTH, open_answers=OPEN_ANSWERS, pending_mark=PENDING_MARK, account_firsts=ACCOUNT_FIRSTS
+        conn,
+        MONTH,
+        open_answers=OPEN_ANSWERS,
+        pending_mark=PENDING_MARK,
+        photo_label=PHOTO_LABEL,
+        account_firsts=ACCOUNT_FIRSTS,
     )
 
     assert done.totals.count == 1
@@ -334,7 +402,12 @@ async def test_totals_fails_failed_statement_with_no_lines(conn: Conn) -> None:
 async def test_totals_passes_with_no_expected_accounts_and_no_statements(conn: Conn) -> None:
     """R-9.16: with no expected accounts and no statements totals passes with count 0."""
     done = await month_done(
-        conn, MONTH, open_answers=OPEN_ANSWERS, pending_mark=PENDING_MARK, account_firsts={}
+        conn,
+        MONTH,
+        open_answers=OPEN_ANSWERS,
+        pending_mark=PENDING_MARK,
+        photo_label=PHOTO_LABEL,
+        account_firsts={},
     )
 
     assert done.totals.count == 0
@@ -346,7 +419,12 @@ async def test_totals_expects_statement_only_from_account_first_month(
 ) -> None:
     """R-9.16: an account whose first month is after the tested month is not expected to have a statement."""
     done = await month_done(
-        conn, MONTH, open_answers=OPEN_ANSWERS, pending_mark=PENDING_MARK, account_firsts={ACCOUNT: first}
+        conn,
+        MONTH,
+        open_answers=OPEN_ANSWERS,
+        pending_mark=PENDING_MARK,
+        photo_label=PHOTO_LABEL,
+        account_firsts={ACCOUNT: first},
     )
 
     assert done.totals.count == expected
@@ -360,7 +438,12 @@ async def test_totals_passes_closed_month_with_no_statement(conn: Conn) -> None:
     )
 
     done = await month_done(
-        conn, MONTH, open_answers=OPEN_ANSWERS, pending_mark=PENDING_MARK, account_firsts=ACCOUNT_FIRSTS
+        conn,
+        MONTH,
+        open_answers=OPEN_ANSWERS,
+        pending_mark=PENDING_MARK,
+        photo_label=PHOTO_LABEL,
+        account_firsts=ACCOUNT_FIRSTS,
     )
 
     assert done.totals.count == 0
@@ -378,6 +461,7 @@ async def test_totals_closed_month_satisfies_only_its_account(conn: Conn) -> Non
         MONTH,
         open_answers=OPEN_ANSWERS,
         pending_mark=PENDING_MARK,
+        photo_label=PHOTO_LABEL,
         account_firsts={**ACCOUNT_FIRSTS, **OTHER_FIRSTS},
     )
 
@@ -391,7 +475,12 @@ async def test_without_document_ignores_cancelled_expense(conn: Conn) -> None:
     await _bank_line(conn, 1, book_row_id=book_row)
 
     done = await month_done(
-        conn, MONTH, open_answers=OPEN_ANSWERS, pending_mark=PENDING_MARK, account_firsts=ACCOUNT_FIRSTS
+        conn,
+        MONTH,
+        open_answers=OPEN_ANSWERS,
+        pending_mark=PENDING_MARK,
+        photo_label=PHOTO_LABEL,
+        account_firsts=ACCOUNT_FIRSTS,
     )
 
     assert done.without_document.count == 0
@@ -407,7 +496,12 @@ async def test_open_lines_counts_asked_line_with_no_answer(conn: Conn) -> None:
     )
 
     done = await month_done(
-        conn, MONTH, open_answers=OPEN_ANSWERS, pending_mark=PENDING_MARK, account_firsts=ACCOUNT_FIRSTS
+        conn,
+        MONTH,
+        open_answers=OPEN_ANSWERS,
+        pending_mark=PENDING_MARK,
+        photo_label=PHOTO_LABEL,
+        account_firsts=ACCOUNT_FIRSTS,
     )
 
     assert done.open_lines.count == 1
@@ -422,7 +516,12 @@ async def test_other_month_and_other_account_lines_are_ignored(conn: Conn) -> No
     await _statement(conn, total_in=Decimal("10.00"), total_out=Decimal("20.00"))
 
     done = await month_done(
-        conn, MONTH, open_answers=OPEN_ANSWERS, pending_mark=PENDING_MARK, account_firsts=ACCOUNT_FIRSTS
+        conn,
+        MONTH,
+        open_answers=OPEN_ANSWERS,
+        pending_mark=PENDING_MARK,
+        photo_label=PHOTO_LABEL,
+        account_firsts=ACCOUNT_FIRSTS,
     )
 
     assert done.open_lines.count == 0
@@ -440,7 +539,12 @@ async def test_compare_findings_counts_rows_of_the_month(
     )
 
     done = await month_done(
-        conn, MONTH, open_answers=OPEN_ANSWERS, pending_mark=PENDING_MARK, account_firsts=ACCOUNT_FIRSTS
+        conn,
+        MONTH,
+        open_answers=OPEN_ANSWERS,
+        pending_mark=PENDING_MARK,
+        photo_label=PHOTO_LABEL,
+        account_firsts=ACCOUNT_FIRSTS,
     )
 
     assert done.compare_findings.name == "compare_findings"
@@ -455,6 +559,7 @@ async def test_month_done_rejects_invalid_month(conn: Conn) -> None:
             "2026-13",
             open_answers=OPEN_ANSWERS,
             pending_mark=PENDING_MARK,
+            photo_label=PHOTO_LABEL,
             account_firsts=ACCOUNT_FIRSTS,
         )
 
@@ -468,7 +573,12 @@ async def test_month_done_is_ok_when_all_four_checks_pass(conn: Conn) -> None:
     await _statement(conn, total_in=Decimal("10.00"), total_out=Decimal("20.00"))
 
     done = await month_done(
-        conn, MONTH, open_answers=OPEN_ANSWERS, pending_mark=PENDING_MARK, account_firsts=ACCOUNT_FIRSTS
+        conn,
+        MONTH,
+        open_answers=OPEN_ANSWERS,
+        pending_mark=PENDING_MARK,
+        photo_label=PHOTO_LABEL,
+        account_firsts=ACCOUNT_FIRSTS,
     )
 
     assert done.ok
