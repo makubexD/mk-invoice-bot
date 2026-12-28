@@ -7,7 +7,7 @@ import re
 from collections.abc import Sequence
 from typing import Final
 
-from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.channels.base import BUTTONS_LABEL_MAX_CHARS, Button, InboundMessage
 from invoicebot.kernel.registry import AREA_TITLES, ModuleContext
 from invoicebot.kernel.screens import page_turns
 from invoicebot.kernel.storage import DriveItem, StorageUnavailable
@@ -334,6 +334,17 @@ async def _cancelled(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, ar
     await _list(ctx, _seams, _msg, "0")
 
 
+_TITLE_ENDS: Final = 9
+
+
+def file_title(name: str) -> str:
+    """Return a listed file's button title: no extension, no bot kind prefix, the end kept when it is long."""
+    stem = names.bot_file_stem(name)
+    if len(stem) <= BUTTONS_LABEL_MAX_CHARS:
+        return stem
+    return f"{stem[:_TITLE_ENDS]}…{stem[-(BUTTONS_LABEL_MAX_CHARS - _TITLE_ENDS - 1) :]}"
+
+
 async def _folder_pdfs(seams: Seams, expense: Expense) -> list[DriveItem]:
     """Return the PDFs in the expense's hand-made folder; none when Drive cannot be read now."""
     if expense.folder_id is None:
@@ -361,7 +372,7 @@ async def _folder(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: s
         await ctx.reply("GA-011", buttons=(button(f"attach_{expense.id}", ctx.texts[PIECES["attach"]]),))
         return
     rows = [
-        Button(id=f"{PREFIX}handfile_{expense.id}_{_file_key(i, item)}", title=cut(item.name))
+        Button(id=f"{PREFIX}handfile_{expense.id}_{_file_key(i, item)}", title=file_title(item.name))
         for i, item in enumerate(pdfs)
     ]
     back = button("hand_0", ctx.texts[PIECES["back"]])
