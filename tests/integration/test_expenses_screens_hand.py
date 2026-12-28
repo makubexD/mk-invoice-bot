@@ -75,6 +75,18 @@ async def _row(pool: Pool, concept: str, day: int, amount: str = "118.00", *, co
     return int(row_id)
 
 
+async def _usd_row(pool: Pool, concept: str, day: int, *, code: str) -> int:
+    async with pool.connection() as conn:
+        cur = await conn.execute(
+            "INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, row_date, date_text, concept, "
+            "out_usd, state, kind, sheet_row) "
+            "VALUES ('owner', %s, %s, %s, 'x', %s, 50, 'present', 'expense', %s) RETURNING id",
+            (uuid4().hex, code, date(2026, 12, day), concept, day + 10),
+        )
+        [(row_id,)] = await cur.fetchall()
+    return int(row_id)
+
+
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_the_list_shows_pending_rows_newest_first(
     db_pool: Pool, tmp_path: Path, channel: Channel
@@ -578,3 +590,95 @@ async def test_other_row_odd_text_never_lists_an_unrelated_row_or_fails(
 
     assert answer[-1].rule_id in {"GA-685", "GA-686"}
     assert not [b for b in answer[-1].buttons if "handpick" in b.id]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_dollar_row_of_a_shared_sheet_code_is_adopted_on_the_dollar_account(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G71: with IBK-S and IBK-D on one sheet code, a dollar row reaches GA-669 on the dollar account."""
+    await _vendor(db_pool)
+    row = await _usd_row(db_pool, "(07_Acme) -- FACTURA PENDIENTE", 5, code="IBK")
+    chat = _chat(db_pool, tmp_path, channel)
+    chat.erp_modules = {"expenses": SETTINGS, "bank": _ibk("PEN", "USD")}
+
+    await chat.send("/gastos")
+    replies = await chat.press(f"gas_handpick_{row}")
+
+    assert replies[-1].rule_id == "GA-669"
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT account_code FROM expenses_payments")
+        assert await cur.fetchall() == [("IBK-USD",)]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_walk_asks_the_category_then_adopts_on_a_shared_sheet_code(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G71: IBK-S and IBK-D in the settings; a vendor with no history is asked the category (GA-007)."""
+    await _vendor(db_pool, with_history=False)
+    row = await _row(db_pool, "(07_Acme) -- FACTURA PENDIENTE", 5, code="IBK")
+    chat = _chat(db_pool, tmp_path, channel)
+    chat.erp_modules = {"expenses": SETTINGS, "bank": _ibk("PEN", "USD")}
+
+    await chat.send("/gastos")
+    asked = await chat.press(f"gas_handpick_{row}")
+    assert asked[-1].rule_id == "GA-007"
+    async with db_pool.connection() as conn:
+        category = await category_id(conn, "Combustible")
+    done = await chat.press(f"gas_handpick_{row}_{category}")
+
+    assert done[-1].rule_id == "GA-669"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_refusal_names_the_sheet_code_and_currency_before_any_question(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G71: GA-707 says which code and currency, and comes before the vendor question."""
+    row = await _row(db_pool, "(07_Nobody) -- FACTURA PENDIENTE", 5, code="IBK")
+    chat = _chat(db_pool, tmp_path, channel)
+    chat.erp_modules = {"expenses": SETTINGS, "bank": _ibk("USD")}
+
+    await chat.send("/gastos")
+    replies = await chat.press(f"gas_handpick_{row}")
+
+    assert replies[-1].rule_id == "GA-707"
+    assert "«IBK» en soles" in replies[-1].text
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_second_row_picker_offers_only_rows_of_the_same_account(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G70: a row of another sheet code is not offered as the second; with none left, GA-688."""
+    a = await _row(db_pool, "(01_Acme) -- FACTURA PENDIENTE", 3, code="A S/")
+    await _row(db_pool, "(01_Acme) -- FACTURA PENDIENTE", 4, code="IBK")
+    chat = _chat(db_pool, tmp_path, channel)
+
+    await chat.send("/gastos")
+    await chat.press("gas_hand")
+    replies = await chat.press(f"gas_handsec_{a}")
+
+    assert replies[-1].rule_id == "GA-688"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_forged_pair_on_two_accounts_gives_ga_708_and_writes_nothing(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G70: a stale or forged pair button over rows of two sheet codes is refused with GA-708."""
+    await _vendor(db_pool)
+    a = await _row(db_pool, "(07_Acme) -- FACTURA PENDIENTE", 5, code="A S/")
+    b = await _row(db_pool, "(07_Acme) -- FACTURA PENDIENTE", 6, code="IBK")
+    chat = _chat(db_pool, tmp_path, channel)
+    chat.erp_modules = {
+        "expenses": SETTINGS,
+        "bank": {"accounts": [*BANK["accounts"], *_ibk("PEN")["accounts"]]},
+    }
+
+    await chat.send("/gastos")
+    replies = await chat.press(f"gas_handpick_{a}-{b}")
+
+    assert replies[-1].rule_id == "GA-708"
+    assert await _expense_count(db_pool) == 0

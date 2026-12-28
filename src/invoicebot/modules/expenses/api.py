@@ -661,6 +661,15 @@ class NotAdoptable(ValueError):
 class NoAccount(NotAdoptable):
     """The row is fine but no single active account has its sheet code and currency (GA-707)."""
 
+    def __init__(self, sheet_code: str, currency: str) -> None:
+        super().__init__(sheet_code, currency)
+        self.sheet_code = sheet_code
+        self.currency = currency
+
+
+class MixedAccounts(NotAdoptable):
+    """The two rows are on different accounts, so one payment account cannot serve both (GA-708)."""
+
 
 class PayeeUnknown(ValueError):
     """No one catalog vendor is the row's: none or several match, or the named one is gone (GA-668)."""
@@ -695,6 +704,25 @@ def _one_payee(rows: Sequence[BookRow], labels: Collection[str]) -> tuple[int | 
     if len(payees) != 1 or len(currencies) != 1:
         raise NotAdoptable
     return payees.pop()
+
+
+def _account_of_rows(settings: ExpenseSettings, rows: Sequence[BookRow]) -> Account:
+    """Return the one account the rows' payments go on: cash, or the one active bank account (R-G71)."""
+    codes = {row.sheet_code.casefold() for row in rows}
+    if len(codes) != 1:
+        raise MixedAccounts
+    sheet_code = rows[0].sheet_code
+    currency: Literal["PEN", "USD"] = "PEN" if rows[0].out_pen is not None else "USD"
+    if sheet_code.casefold() == settings.cash_sheet_code.casefold():
+        return account_of(settings, CASH_CODE, currency)
+    accounts = [
+        a
+        for a in settings.accounts
+        if a.active and a.sheet_code.casefold() == sheet_code.casefold() and a.currency == currency
+    ]
+    if len(accounts) != 1:  # IBK-S and IBK-D share a sheet code: the currency tells them apart
+        raise NoAccount(sheet_code, currency)
+    return accounts[0]
 
 
 async def _vendor_of(conn: Conn, key: str | None, party_id: int | None) -> tuple[str, int]:
@@ -752,6 +780,7 @@ async def adopt_rows(  # noqa: PLR0913  # the plan fixes this signature (R-G71)
     rows = await _hand_rows(conn, row_ids)
     labels = list(env.settings.folder_labels.values())
     nn, key = _one_payee(rows, labels)
+    account = _account_of_rows(env.settings, rows)  # before any question, so a refusal costs none
     short_name, party_id = await _vendor_of(conn, key, party_id)
     category = category_id if category_id is not None else await queries.last_category(conn, party_id)
     if category is None:
@@ -759,15 +788,6 @@ async def adopt_rows(  # noqa: PLR0913  # the plan fixes this signature (R-G71)
     row_date = min(row.row_date for row in rows if row.row_date is not None)
     folder = None if key is None else await _hand_folder(env, row_date, nn, key)
     found = None if folder is None else names.folder_key(folder.name, labels)
-    currency = "PEN" if rows[0].out_pen is not None else "USD"
-    accounts = [
-        a
-        for a in env.settings.accounts
-        if a.active and a.sheet_code.casefold() == rows[0].sheet_code.casefold() and a.currency == currency
-    ]
-    if len(accounts) != 1:  # IBK-S and IBK-D share a sheet code: the currency tells them apart
-        raise NoAccount
-    account = accounts[0]
     new = AdoptedExpense(
         year=row_date.year,
         month=row_date.month,
