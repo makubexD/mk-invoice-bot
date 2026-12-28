@@ -95,6 +95,12 @@ check off it never runs from the chain; the fetch by typed key does not check (D
 When the last re-check still finds no receipt, the fields read only doubtfully from the print are flagged and the
 admins are told to review it (BR-V01, D246).
 
+**Decision flow.** Every yes and no of a company receipt, from the photo to the expense, is drawn in
+`docs/architecture.md` ("Decision flow of a company receipt"), with the owner's expected order (2026-12-28: read,
+SUNAT check, known store link or the invoice's link, the teach question, Perunio last) and where the code differs:
+Perunio is built but not in the live chain (an unknown store asks it right after the portal lookup and opens its gap
+at once, D259), and a receipt with no PDF anywhere never reaches Gastos.
+
 **Early filing (R-5.9, D251).** In a flow with `deliver_without_docs` on (ships `false`), a receipt SUNAT answers with
 code 1 is filed before its PDF: the job step `file_pending`, queued before `fetch`, uploads the photos to Drive and
 writes the Sheet row with `PDF pendiente`. The invoice keeps its state, and delivery later updates the same row by
