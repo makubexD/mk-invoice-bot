@@ -214,8 +214,8 @@ async def test_a_pdf_that_reads_whole_is_filed_without_asking_the_total(
 
     assert [r.rule_id for r in replies] == ["GA-014"]
     stored = await _stored(db_pool, expense)
-    assert stored.invoice_state == "filed"
-    assert "F001-31" in replies[0].text
+    assert (stored.invoice_state, stored.invoice_doc) == ("filed", "F001-31")
+    assert (stored.invoice_total, stored.invoice_currency) == (Decimal("1200.00"), "PEN")
 
 
 @pytest.mark.parametrize(

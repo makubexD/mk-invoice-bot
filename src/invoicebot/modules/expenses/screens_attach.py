@@ -11,9 +11,10 @@ from __future__ import annotations
 from decimal import Decimal
 from pathlib import PurePosixPath
 from typing import Any, Final
+from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import Attachment, InboundMessage
-from invoicebot.kernel.files import MediaFile, MediaRefused, agrees
+from invoicebot.kernel.files import FileReader, FileText, MediaFile, MediaRefused, agrees
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.modules.expenses import (
     after,
@@ -227,7 +228,8 @@ async def _document_fields(ctx: ModuleContext, seams: Seams, state: State, file:
     """
     if "doc" in state:
         return {}
-    whole = await _read_whole(ctx, seams, state, file)
+    once = None if seams.reader is None else _ReadOnce(seams.reader)
+    whole = await _read_whole(ctx, seams, state, file, once)
     if whole is not None:
         return {
             "doc_kind": whole.kind,
@@ -236,20 +238,34 @@ async def _document_fields(ctx: ModuleContext, seams: Seams, state: State, file:
             "currency": whole.currency,
         }
     found = reading.doc_from_name(file.name)
-    if found is None and seams.reader is not None:
-        found = reading.doc_from_text((await seams.reader.read(file)).text)
+    if found is None and once is not None:
+        found = reading.doc_from_text((await once.read(file)).text)
     return {} if found is None else {"doc_kind": found[0], "doc": found[1]}
 
 
+class _ReadOnce:
+    """A reader that starts its helper once per file: the strict reading and the number fallback share it."""
+
+    def __init__(self, reader: FileReader) -> None:
+        self._reader = reader
+        self._texts: dict[int, FileText] = {}
+
+    async def read(self, file: MediaFile) -> FileText:
+        """Return the file's text, reading it the first time only."""
+        if id(file) not in self._texts:
+            self._texts[id(file)] = await self._reader.read(file)
+        return self._texts[id(file)]
+
+
 async def _read_whole(
-    ctx: ModuleContext, seams: Seams, state: State, file: MediaFile
+    ctx: ModuleContext, seams: Seams, state: State, file: MediaFile, once: _ReadOnce | None
 ) -> candidates.Candidate | None:
     """Return the invoice the PDF's own text gives whole for this expense's vendor, or None."""
     expense = await expenses.get(ctx.conn, state["expense_id"])
     if expense is None:
         return None
-    company = candidates.company_on(seams.company_ruc, ctx.now, seams.env(ctx.timezone).tz)
-    return await mail_filing.invoice_in(ctx.conn, expense, [file], seams.reader, company)
+    company = candidates.company_on(seams.company_ruc, ctx.now, ZoneInfo(ctx.timezone))
+    return await mail_filing.invoice_in(ctx.conn, expense, [file], once, company)
 
 
 async def _invoice(ctx: ModuleContext, seams: Seams, state: State) -> None:
