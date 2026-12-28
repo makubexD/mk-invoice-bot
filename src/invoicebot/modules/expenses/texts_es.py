@@ -355,7 +355,7 @@ EXPENSES = Catalog(
         "GA-671": "La factura {doc} suma {total} y la fila dice {amount}. No la archivé.",
         "GA-672": "Factura {doc} archivada. La fila ahora dice: {concept}",
         "GA-673": "No hay filas pendientes en el libro.",
-        "GA-674": "Esa fila ya no está pendiente o cambió. Elige otra.",
+        "GA-674": "Esa fila no se puede tomar: cambió o su cuenta no sirve. Elige otra.",
         "GA-675": "La carpeta ya existía: {folder}. Conserva su nombre.",
         "GA-676": "No había carpeta: la crearé yo al guardar el primer archivo, {folder}.",
         "GA-677": "Ese número de carpeta ya es de otro gasto del mes. No cambié nada.",

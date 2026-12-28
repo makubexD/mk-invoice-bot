@@ -746,11 +746,15 @@ async def adopt_rows(  # noqa: PLR0913  # the plan fixes this signature (R-G71)
     row_date = min(row.row_date for row in rows if row.row_date is not None)
     folder = None if key is None else await _hand_folder(env, row_date, nn, key)
     found = None if folder is None else names.folder_key(folder.name, labels)
-    account = next(
-        (a for a in env.settings.accounts if a.active and a.sheet_code == rows[0].sheet_code), None
-    )
-    if account is None or account.currency != ("PEN" if rows[0].out_pen is not None else "USD"):
+    currency = "PEN" if rows[0].out_pen is not None else "USD"
+    accounts = [
+        a
+        for a in env.settings.accounts
+        if a.active and a.sheet_code == rows[0].sheet_code and a.currency == currency
+    ]
+    if len(accounts) != 1:  # IBK-S and IBK-D share a sheet code: the currency tells them apart
         raise NotAdoptable
+    account = accounts[0]
     new = AdoptedExpense(
         year=row_date.year,
         month=row_date.month,

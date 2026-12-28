@@ -51,9 +51,15 @@ async def conn(db_pool: Pool) -> AsyncIterator[Conn]:
         yield connection
 
 
-def _env(folders: FakeFolders, tmp_path: Path, labels: dict[int, str] | None = None) -> ExpensesEnv:
+def _env(
+    folders: FakeFolders,
+    tmp_path: Path,
+    labels: dict[int, str] | None = None,
+    *,
+    accounts: tuple[Account, ...] = (ACCOUNT,),
+) -> ExpensesEnv:
     settings = ExpenseSettings.model_validate(SECTION).model_copy(
-        update={"accounts": (ACCOUNT,), "folder_labels": labels or {}}
+        update={"accounts": accounts, "folder_labels": labels or {}}
     )
     return ExpensesEnv(
         folders, FakeSheet(), settings, tmp_path, ZoneInfo("America/Lima"), asyncio.Lock(), asyncio.Lock()
@@ -69,6 +75,51 @@ async def _row(conn: Conn, concept: str, amount: str = "118.00", *, code: str = 
     )
     [(row_id,)] = await cur.fetchall()
     return int(row_id)
+
+
+async def _usd_row(conn: Conn, concept: str, *, code: str) -> int:
+    cur = await conn.execute(
+        "INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, row_date, date_text, "
+        "concept, out_usd, state, kind, sheet_row) "
+        "VALUES ('owner', %s, %s, %s, 'x', %s, 50, 'present', 'expense', 9) RETURNING id",
+        (uuid4().hex, code, date(2026, 12, 5), concept),
+    )
+    [(row_id,)] = await cur.fetchall()
+    return int(row_id)
+
+
+IBK_S = Account(code="IBK-S", name="Interbank soles", currency="PEN", sheet_code="IBK")
+IBK_D = Account(code="IBK-D", name="Interbank dólares", currency="USD", sheet_code="IBK")
+
+
+@pytest.mark.parametrize("accounts", [(IBK_S, IBK_D), (IBK_D, IBK_S)])
+async def test_two_accounts_with_one_sheet_code_are_told_apart_by_currency(
+    conn: Conn, tmp_path: Path, accounts: tuple[Account, ...]
+) -> None:
+    """R-G71: a row's account is the active one with its sheet code and its currency, in any order."""
+    category = await _seed(conn)
+    env = _env(FakeFolders(), tmp_path, accounts=accounts)
+    soles = await _row(conn, "(07_Acme) -- FACTURA PENDIENTE", code="IBK")
+    dollars = await _usd_row(conn, "(08_Acme) -- FACTURA PENDIENTE", code="IBK")
+
+    first = await _adopt(conn, env, [soles], category=category)
+    second = await _adopt(conn, env, [dollars], category=category)
+
+    cur = await conn.execute(
+        "SELECT expense_id, account_code FROM expenses_payments WHERE expense_id = ANY(%s)",
+        ([first.expense.id, second.expense.id],),
+    )
+    assert dict(await cur.fetchall()) == {first.expense.id: "IBK-S", second.expense.id: "IBK-D"}
+
+
+async def test_a_row_with_no_account_in_its_currency_is_not_adoptable(conn: Conn, tmp_path: Path) -> None:
+    """R-G71: one sheet code with no account in the row's currency is still refused."""
+    category = await _seed(conn)
+    env = _env(FakeFolders(), tmp_path, accounts=(IBK_D,))
+    row = await _row(conn, "(07_Acme) -- FACTURA PENDIENTE", code="IBK")
+
+    with pytest.raises(api.NotAdoptable):
+        await _adopt(conn, env, [row], category=category)
 
 
 async def _adopt(
