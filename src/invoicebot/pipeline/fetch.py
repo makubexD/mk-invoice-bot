@@ -184,6 +184,8 @@ class _Inputs:
     #: link and the receipt has no QR link for the free ``qr_link`` (D259). It goes early only once
     #: the lookup found no portal (``_perunio_early``).
     perunio_may_go_early: bool = False
+    #: Perunio is registered and has not run: the mailbox's first wait lets it try at once (D260).
+    perunio_in_turn: bool = False
 
 
 @dataclass(frozen=True)
@@ -310,6 +312,8 @@ def make_fetch_handler(
             perunio_may_go_early=(
                 PERUNIO_FETCHER in registry and not has_taught_link and reading.document_url is None
             ),
+            perunio_in_turn=PERUNIO_FETCHER in registry
+            and not any(attempt.fetcher == PERUNIO_FETCHER for attempt in _attempts(rows)),
         )
         outcome = await _step(inputs, reading, registry, pending)
         logger.info(
@@ -656,6 +660,9 @@ async def _record_result(
         await _record_found(conn, inputs, reading, fetcher, result)
     elif result.reason in WAIT_REASONS:
         await _record_wait(conn, inputs, reading, fetcher, result, delay)
+    elif fetcher == PERUNIO_FETCHER and (mailbox_delay := _mailbox_delay(inputs)) is not None:
+        # D260: Perunio had no file, so the mailbox's wait goes on from where it paused.
+        await enqueue(conn, inputs.job.invoice_id, FETCH_STEP, await run_after_delay(conn, mailbox_delay))
     elif result.reason in TECHNICAL_REASONS and delay is not None:
         # D167: a technical retry sends no notice and no admin alert.
         await post_summary(conn, inputs.cfg, inputs.job.invoice_id)
@@ -777,7 +784,9 @@ async def _record_wait(
 ) -> None:
     """Schedule the retry of a wait and send its first notice; a wait with no delay moves on (D100, D206)."""
     run_after = None if delay is None else await run_after_delay(conn, delay)
-    await enqueue(conn, inputs.job.invoice_id, FETCH_STEP, run_after)
+    # D260: the mailbox's first look is followed at once by Perunio's try; its wait resumes after.
+    perunio_next = fetcher == EMAIL_INBOX_FETCHER and inputs.perunio_in_turn
+    await enqueue(conn, inputs.job.invoice_id, FETCH_STEP, None if perunio_next else run_after)
     if run_after is not None:
         await post_summary(conn, inputs.cfg, inputs.job.invoice_id)
         if _is_first_attempt(inputs.attempts, fetcher, WAIT_REASONS):
@@ -839,6 +848,19 @@ async def _found_lines(
         if cleared:
             text += "\n" + CONFIRMED_LINE.format(fields_desc=fields_desc(cleared))
     return text
+
+
+def _mailbox_delay(inputs: _Inputs) -> timedelta | None:
+    """Return the rest of the mailbox's wait when its latest try waits, else None (D260).
+
+    The same delay ``_record_wait`` would have queued, now that Perunio has had its turn.
+    """
+    history = [attempt for attempt in inputs.attempts if attempt.fetcher == EMAIL_INBOX_FETCHER]
+    if not history or history[-1].reason not in WAIT_REASONS:
+        return None
+    waits = sum(1 for attempt in history if attempt.reason in WAIT_REASONS)
+    schedule = _schedule_entries(EMAIL_INBOX_FETCHER, inputs.flow, inputs.invoice, inputs.schedules)
+    return schedule[waits - 1] if waits <= len(schedule) else None
 
 
 def _is_first_attempt(attempts: Sequence[Attempt], fetcher: str, reasons: Collection[FetchReason]) -> bool:

@@ -292,3 +292,19 @@ def test_after_no_portal_keeps_the_order_when_the_fetcher_is_not_listed() -> Non
     order = ["portal_registry", "manual"]
 
     assert after_no_portal(order, [Attempt("portal_registry", FetchReason.NO_PORTAL)], "perunio") == order
+
+
+def test_decide_mailbox_first_wait_gives_perunio_its_try_once() -> None:
+    """D260: the mailbox waits after its first look; Perunio runs, then the wait goes on."""
+    order = ["email_inbox", "perunio"]
+    registered = {"email_inbox", "perunio"}
+    look = [Attempt("email_inbox", FetchReason.NOT_FOUND_YET)]
+
+    first = decide(order, registered, look, schedule_for, no_retry=frozenset(), captcha_tries=3)
+    after = [*look, Attempt("perunio", FetchReason.NOT_FOUND)]
+    second = decide(order, registered, after, schedule_for, no_retry=frozenset(), captcha_tries=3)
+    gated = decide(order, {"email_inbox"}, look, schedule_for, no_retry=frozenset(), captcha_tries=3)
+
+    assert first == Run("perunio")
+    assert second == Wait("email_inbox")
+    assert gated == Wait("email_inbox")

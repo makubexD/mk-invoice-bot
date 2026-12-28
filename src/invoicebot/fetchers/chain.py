@@ -11,6 +11,7 @@ from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 
+from invoicebot.config.models import EMAIL_INBOX_FETCHER, PERUNIO_FETCHER
 from invoicebot.fetchers.base import TECHNICAL_REASONS, FetchReason
 
 #: Reasons after which a fetcher waits for its next scheduled retry instead of ending (D65, D100).
@@ -74,6 +75,8 @@ def after_no_portal(order: Sequence[str], attempts: Sequence[Attempt], fetcher: 
     return rest
 
 
+#: The mailbox gets one look, then Perunio tries before the mailbox's long wait begins (D260).
+FIRST_LOOK_THEN = {EMAIL_INBOX_FETCHER: PERUNIO_FETCHER}
 CAPTCHA_REASONS = frozenset({FetchReason.CAPTCHA_ASKED, FetchReason.CAPTCHA_WRONG})
 
 
@@ -97,12 +100,22 @@ def decide(
     caller loses D170's brake by omission. A ``captcha_asked`` latest attempt
     is the resume and runs the same fetcher; a ``captcha_wrong`` one runs it
     again while its asks number fewer than ``captcha_tries`` (D209), else the
-    fetcher is over; ``captcha_timeout`` is final.
+    fetcher is over; ``captcha_timeout`` is final. ``FIRST_LOOK_THEN`` names a fetcher
+    that gets its single try when another waits, before that wait begins (D260): the order
+    stays one walk over a list.
     """
     for fetcher in order:
         if fetcher not in registered:
             continue
         decision = _decide_one(fetcher, attempts, schedule_for, no_retry, captcha_tries)
+        successor = FIRST_LOOK_THEN.get(fetcher)
+        if (
+            isinstance(decision, Wait)
+            and successor is not None
+            and successor in registered
+            and not any(attempt.fetcher == successor for attempt in attempts)
+        ):
+            return Run(successor)
         if decision is not None:
             return decision
     return Exhausted()

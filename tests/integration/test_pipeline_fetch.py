@@ -3522,7 +3522,7 @@ async def test_unknown_store_asks_perunio_before_the_mailbox_and_keeps_its_gap_o
 async def test_unknown_store_with_a_taught_link_keeps_the_mailbox_before_perunio(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
-    """D259: a store with a taught link is not the unknown-store case; the configured order holds."""
+    """D259, D260: a taught link is not the unknown-store case; the mailbox looks first, then Perunio."""
     profile_id = f"fetch-{uuid4().hex}"
     invoice_id = await _fetching_invoice(db_pool, profile_id, reading=_reading_for(UNKNOWN_RUC))
     await _teach_link(db_pool, UNKNOWN_RUC, profile_id, "proposed")
@@ -3534,11 +3534,14 @@ async def test_unknown_store_with_a_taught_link_keeps_the_mailbox_before_perunio
     async with db_pool.connection() as conn:
         job_id = await _latest_fetch_job_id(conn, invoice_id)
     await _unknown_store_handler(db_pool, tmp_path, inbox, perunio)(_job(invoice_id, job_id))
+    async with db_pool.connection() as conn:
+        job_id = await _latest_fetch_job_id(conn, invoice_id)
+    await _unknown_store_handler(db_pool, tmp_path, inbox, perunio)(_job(invoice_id, job_id))
 
     async with db_pool.connection() as conn:
         attempts = await _attempts(conn, invoice_id)
-    assert [attempt[0] for attempt in attempts] == ["portal_registry", "email_inbox"]
-    assert perunio.calls == 0
+    assert [attempt[0] for attempt in attempts] == ["portal_registry", "email_inbox", "perunio"]
+    assert perunio.calls == 1
 
 
 async def test_known_store_is_not_asked_to_teach_after_perunio(
@@ -3585,3 +3588,41 @@ async def test_unknown_store_whose_perunio_fails_asks_once_and_counts_the_gap_on
     assert state == "MANUAL_REQUIRED"
     assert [rule_id for _text, rule_id in outbox].count("BR-F02") == 1
     assert gap_rows == [(1,)]
+
+
+async def test_mailbox_waits_after_one_look_and_perunio_tries_at_once_then_the_wait_goes_on(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D260: the mailbox's first wait queues Perunio at once; with no file, the wait resumes later."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id, reading=_reading_for(UNKNOWN_RUC))
+    await _teach_link(db_pool, UNKNOWN_RUC, profile_id, "proposed")
+    await _sunat_says(db_pool, invoice_id, 1)
+    inbox = FakeFetcher(FetchReason.NOT_FOUND_YET)
+    perunio = FakeFetcher(FetchReason.NOT_FOUND)
+    handler = _unknown_store_handler(db_pool, tmp_path, inbox, perunio)
+
+    await handler(_job(invoice_id))
+    async with db_pool.connection() as conn:
+        job_id = await _latest_fetch_job_id(conn, invoice_id)
+    await handler(_job(invoice_id, job_id))
+    async with db_pool.connection() as conn:
+        job_id = await _latest_fetch_job_id(conn, invoice_id)
+        soon = await (
+            await conn.execute("SELECT run_after <= now() FROM jobs WHERE id = %s", (job_id,))
+        ).fetchone()
+    await handler(_job(invoice_id, job_id))
+    async with db_pool.connection() as conn:
+        job_id = await _latest_fetch_job_id(conn, invoice_id)
+        later = await (
+            await conn.execute("SELECT run_after > now() FROM jobs WHERE id = %s", (job_id,))
+        ).fetchone()
+        attempts = await _attempts(conn, invoice_id)
+
+    assert soon == (True,)
+    assert later == (True,)
+    assert [(attempt[0], attempt[3]) for attempt in attempts] == [
+        ("portal_registry", "no_portal"),
+        ("email_inbox", "not_found_yet"),
+        ("perunio", "not_found"),
+    ]
