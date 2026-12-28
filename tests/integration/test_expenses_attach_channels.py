@@ -980,3 +980,45 @@ async def test_a_row_above_the_total_files_and_offers_the_tip(
 
     assert replies[0].rule_id == "GA-014"
     assert len(replies.texts_with("GA-643")) == 1
+
+
+async def _give_vendor_its_ruc(pool: Pool) -> None:
+    async with pool.connection() as conn:
+        await conn.execute("UPDATE catalog_parties SET ruc = %s WHERE short_name = 'Grifo Sur'", (VENDOR_RUC,))
+
+
+@pytest.mark.parametrize(("row", "state"), [("1200.00", "filed"), ("140.00", "missing")])
+async def test_a_total_read_from_the_pdf_is_checked_against_the_adopted_row(
+    db_pool: Pool, tmp_path: Path, row: str, state: str
+) -> None:
+    """R-G13, R-G73: a total the PDF gives meets the same row fit as a typed one; GA-671 files nothing."""
+    chat = _chat(db_pool, tmp_path, "telegram")
+    expense_id = await _adopt_row(chat, db_pool, row)
+    await _give_vendor_its_ruc(db_pool)
+
+    replies = await _pdf(chat, "factura.pdf", WHOLE)
+
+    async with db_pool.connection() as conn:
+        stored = await expenses.get(conn, expense_id)
+    assert stored is not None
+    assert stored.invoice_state == state
+    assert replies[0].rule_id == ("GA-014" if state == "filed" else "GA-671")
+
+
+async def test_a_pdf_whose_number_is_on_another_expense_asks_as_before(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G13, R-G40: a number already filed for the vendor is not taken from the PDF; GA-055 on the typed total."""
+    first = await _expense(db_pool, ruc=VENDOR_RUC)
+    chat = _chat(db_pool, tmp_path, "telegram")
+    await _choose_kind(chat, first, "invoice")
+    await _pdf(chat, "factura.pdf", WHOLE)
+    second = await _same_vendor_expense(db_pool, first)
+    await _choose_kind(chat, second, "invoice")
+
+    asked = await _pdf(chat, "factura.pdf", WHOLE)
+    refused = await chat.send("1200")
+
+    assert [r.rule_id for r in asked] == ["GA-013"]
+    assert "GA-055" in [r.rule_id for r in refused]
+    assert (await _stored(db_pool, second)).invoice_state == "missing"
