@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import httpx
+import psycopg
 import pyrage
 import pytest
 import yaml
@@ -56,6 +57,7 @@ from invoicebot.auth.google_oauth import GOOGLE_CLIENT_SECRET, GOOGLE_OAUTH_ADAP
 from invoicebot.channels.whatsapp.client import WHATSAPP_ADAPTER, WHATSAPP_SECRETS
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import (
+    PERUNIO_FETCHER,
     BackupTarget,
     Brand,
     Config,
@@ -87,6 +89,7 @@ from invoicebot.secrets import SecretNotDeclared, Secrets, SecretStore
 from invoicebot.settings import Settings
 from invoicebot.sunat import token as sunat
 from invoicebot.sunat.fake import FakeSunat
+from invoicebot.sunat.mk_adapter import PERUNIO_KEY
 from invoicebot.sunat_origins import SUNAT_SOL
 from invoicebot.wiring.channels import CHANNEL_ADAPTER, CHANNEL_SECRETS, SENDER_HASH_KEY, channel_secrets
 from invoicebot.wiring.whatsapp import WhatsAppBuilder
@@ -1138,3 +1141,86 @@ async def test_padron_refresh_skips_the_download_when_not_due(monkeypatch: pytes
     await app_module._run_padron_refresh(cast(Any, None), cast(Any, None), cast(Any, cfg), Path())
 
     assert not called
+
+
+def _perunio_candidate(*, perunio: bool) -> Config:
+    """Return the example config on the real SUNAT port, a flow listing ``perunio`` or none (R-9.6)."""
+    cfg = load_config(EXAMPLE)
+    flows = {}
+    for name, flow in cfg.flows.items():
+        kept = [f for f in flow.fetchers if f != PERUNIO_FETCHER]
+        flows[name] = flow.model_copy(update={"fetchers": [*kept, PERUNIO_FETCHER] if perunio else kept})
+    return cfg.model_copy(update={"flows": flows, "sunat": cfg.sunat.model_copy(update={"port": "mk_sunat"})})
+
+
+@pytest.mark.parametrize(
+    ("perunio", "key", "lookups", "expected"),
+    [
+        (True, False, None, "secrets:perunio"),
+        (True, True, None, None),
+        (False, False, None, None),
+        (True, False, True, None),
+        (True, False, False, None),
+    ],
+)
+def test_reload_refuses_perunio_without_its_key_as_startup_does(
+    tmp_path: Path, perunio: bool, key: bool, lookups: bool | None, expected: str | None
+) -> None:
+    """R-9.6, E-D660: a flow listing perunio on mk_sunat needs the key unless the owner's switch decides."""
+    cfg = _perunio_candidate(perunio=perunio)
+    store = SecretStore(
+        {
+            **_base_secrets(),
+            GOOGLE_CLIENT_SECRET: "synthetic-secret",
+            **({PERUNIO_KEY: "synthetic-key"} if key else {}),
+        }
+    )
+
+    problem = _secret_problem(cfg, _sol_directory("todo"), store, _channel_builders(tmp_path), lookups)
+
+    assert problem == expected
+
+
+@pytest.mark.parametrize("failure", [psycopg.OperationalError("down"), TimeoutError(), TypeError("row")])
+async def test_reload_without_the_switch_checks_as_the_file_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> None:
+    """R-9.6, R-A37: when the owner's switch cannot be read, the check gets None, as at startup."""
+    seen: list[Any] = []
+
+    async def unreadable(pool: Any, config_dir: Path) -> Any:
+        raise failure
+
+    async def capture(load: Any, on_rejected: Any, restart: Any) -> bool:
+        seen.append(load.args)
+        return False
+
+    monkeypatch.setattr(app_module, "_module_choices", unreadable)
+    monkeypatch.setattr(app_module, "reload_config", capture)
+    settings = _reload_settings(tmp_path, b"{}")
+
+    await app_module._reload_with_switch(settings, cast(Any, None), cast(Any, None))
+
+    assert seen == [(settings, None)]
+
+
+async def test_reload_passes_the_stored_switch_to_the_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-9.6, R-A37: the owner's stored SUNAT switch reaches the reload's check."""
+    seen: list[Any] = []
+
+    async def stored(pool: Any, config_dir: Path) -> Any:
+        return (SimpleNamespace(key="sunat/lookups", value=True),)
+
+    async def capture(load: Any, on_rejected: Any, restart: Any) -> bool:
+        seen.append(load.args)
+        return False
+
+    monkeypatch.setattr(app_module, "_module_choices", stored)
+    monkeypatch.setattr(app_module, "reload_config", capture)
+    settings = _reload_settings(tmp_path, b"{}")
+
+    await app_module._reload_with_switch(settings, cast(Any, None), cast(Any, None))
+
+    assert seen == [(settings, True)]
