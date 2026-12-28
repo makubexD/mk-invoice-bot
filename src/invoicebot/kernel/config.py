@@ -123,12 +123,9 @@ class ErpConfig(BaseModel):
 
     @model_validator(mode="after")
     def _question_times_fit(self) -> ErpConfig:
-        """The reminder comes before the close, and the close before the focus times out (R-K47)."""
-        if not self.question_remind_minutes < self.question_close_minutes <= self.focus_timeout_minutes:
-            raise ValueError(
-                "question_remind_minutes must be below question_close_minutes, "
-                "which must not exceed focus_timeout_minutes"
-            )
+        """The reminder comes before the close (R-K47); a focus that times out first is left to R-K8."""
+        if not self.question_remind_minutes < self.question_close_minutes:
+            raise ValueError("question_remind_minutes must be below question_close_minutes")
         return self
 
     @property

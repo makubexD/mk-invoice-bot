@@ -164,6 +164,7 @@ type ModuleFactory = Callable[[ErpConfig, Roles, ModuleDeps | None], Module]
 _MODULES_OFF = "every ERP module stays off"
 #: How often a held file past its release time is released (R-G54).
 _HELD_FILES_EVERY = timedelta(minutes=1)
+#: How often unanswered file questions are looked at (R-K47).
 _QUESTION_SWEEP_EVERY = timedelta(minutes=1)
 
 

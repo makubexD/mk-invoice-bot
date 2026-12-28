@@ -103,6 +103,15 @@ async def _rig(
     return _Rig(pool, chat, person)
 
 
+async def _copies(pool: AsyncConnectionPool[AsyncConnection[Any]]) -> int:
+    """How many ``#k`` copies capture has stored."""
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM messages WHERE external_id LIKE '%#k'")
+        row = await cur.fetchone()
+    assert row is not None
+    return int(row[0])
+
+
 def _ids(sent: list[OutboundMessage]) -> list[str | None]:
     """The kernel's rule ids among ``sent``: capture's own receipt note (BR-) is not under test."""
     return [m.rule_id for m in sent if m.rule_id is None or not m.rule_id.startswith("BR-")]
@@ -121,6 +130,7 @@ async def test_reminder_goes_once_with_the_questions_buttons(
     second = await rig.sweep()
 
     assert _ids(first) == ["K-034"]
+    assert first[0].channel == channel
     assert [b.title for b in first[0].buttons] == ["Adjuntar aquí", "Es una factura"]
     assert "la foto" in first[0].text
     assert second == []
@@ -156,6 +166,7 @@ async def test_close_hands_the_file_to_capture_and_ends_the_focus(
     rig = await _rig(db_pool, tmp_path, channel, OWNER)
     await rig.ask()
     before = await rig.invoices()
+    copies_before = await _copies(db_pool)
     await rig.age(31)
 
     all_sent = await rig.sweep()
@@ -164,6 +175,8 @@ async def test_close_hands_the_file_to_capture_and_ends_the_focus(
 
     assert _ids(sent) == ["K-035"]
     assert "Mandé la foto a revisión como una factura nueva." in sent[0].text
+    assert sent[0].channel == channel
+    assert await _copies(db_pool) == copies_before + 1
     assert await rig.focus() is None
     assert await rig.invoices() == before + 1
     assert again == []
@@ -238,3 +251,22 @@ async def test_the_next_file_after_a_close_goes_to_capture(
 
     assert "K-010" not in [r.rule_id for r in replies]
     assert await rig.invoices() == before + 1
+
+
+async def test_a_missing_stored_message_closes_with_the_dropped_text(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47: when the kept file's message is gone, the close says it was not kept; no error, no hand-over."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER)
+    await rig.ask()
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM messages WHERE external_id NOT LIKE '%#k'")
+    before = await rig.invoices()
+    await rig.age(31)
+
+    sent = await rig.sweep()
+
+    assert _ids(sent) == ["K-035"]
+    assert "No guardé el archivo." in sent[0].text
+    assert await rig.focus() is None
+    assert await rig.invoices() == before

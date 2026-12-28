@@ -99,7 +99,7 @@ async def _settle(
     message = await file_question.stored_message(conn, pending)
     photo = message is not None and bool(message.attachments) and message.attachments[0].kind == "photo"
     question = _Question(
-        to=Addressee(services.recipient_channel(profile_id), profile_id),
+        to=Addressee(pending["channel"], profile_id),  # the channel the question was asked on
         area=heading(services.registry.by_name(focus.module).area),
         message=message,
         word=texts[FILE_PHOTO if photo else FILE_OTHER],

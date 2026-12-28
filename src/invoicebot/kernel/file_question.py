@@ -41,6 +41,9 @@ _PENDING_SQL = "SELECT payload_json FROM messages WHERE channel = %s AND externa
 async def ask(ctx: KernelContext, msg: InboundMessage, files: FileSteps) -> None:
     """Remember ``msg`` as the pending file and ask what to do with it (R-G26)."""
     if ctx.focus is None:
+        # R-K47: the sweep closed the focus after the front door chose to ask; the file is a fresh start.
+        if ctx.services.capture is not None and not ctx.services.db_senders.is_db(ctx.person):
+            await ctx.services.capture(ctx.conn, msg)
         return
     record = files.record(ctx.focus)
     pending = {"channel": msg.channel, "external_id": msg.external_id, "record": record}

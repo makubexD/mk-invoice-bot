@@ -284,7 +284,6 @@ def test_question_times_default(tmp_path: Path) -> None:
     "body",
     [
         "question_remind_minutes: 30\n",
-        "question_close_minutes: 130\n",
         "question_remind_minutes: 5\nquestion_close_minutes: 5\n",
     ],
 )
