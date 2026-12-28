@@ -132,7 +132,13 @@ _SOL_SIGN: Final = re.compile(r"(?<![a-z])s/(?!\s*n\b)")
 #: The start of a folded line that writes the amount in words: ``son``, then an optional colon (R-G58).
 _WORDS_LINE: Final = re.compile(r"\s*son\b\s*:?")
 #: The folded words of an item table's column header: a total word beside them names a column.
-_COLUMN_WORDS: Final = re.compile(r"\b(?:cant\.?|um|unid\w*|p\.\s*unit\.?|descripcion|precio|valor)(?!\w)")
+_COLUMN_WORDS: Final = re.compile(r"\b(?:cant|um|unid\w*|p\.\s*unit|descripcion|precio|valor)(?!\w)")
+#: The column words found only in an item table's header, never in a summary label.
+_TABLE_ONLY_WORDS: Final = frozenset({"cant", "um", "unid", "p.unit", "descripcion"})
+#: A folded word of an item row that is a currency word, not an item's name.
+_CURRENCY_WORDS: Final = frozenset({"sol", "soles", "pen", "usd", "dolares", "dolar"})
+#: A run of letters long enough to be a word of an item's name.
+_ITEM_WORD: Final = re.compile(r"[a-z]{3,}")
 #: A header cell that is only ``importe`` or ``total`` and a currency sign with no amount.
 _SIGN_HEADER_CELL: Final = re.compile(r"(?:importe|total)\s*(?:s/\.?|us\$|\$)")
 #: What may come before a total label on its line: the amount in words, from ``son`` to its currency word.
@@ -141,6 +147,8 @@ _WORDS_PREFIX: Final = re.compile(
 )
 #: A real table header holds at least this many distinct column words; one is a label such as ``valor total``.
 _HEADER_COLUMN_WORDS: Final = 2
+#: An item row holds at least this many numbers (quantity, prices, amount).
+_ITEM_ROW_NUMBERS: Final = 2
 #: The cents of an amount in words, written as ``57/100``.
 _WORDS_CENTS: Final = re.compile(r"(?<!\d)(\d{2})/100\b")
 
@@ -317,11 +325,6 @@ def _competing(collapsed: str) -> bool:
         return False
     if _MONEY.search(collapsed) is not None:
         return _NOT_TOTAL.search(collapsed) is None or _IGV_WORD.search(collapsed) is not None
-    if (
-        len(set(_COLUMN_WORDS.findall(collapsed))) >= _HEADER_COLUMN_WORDS
-        and _BARE_AMOUNT.search(collapsed) is None
-    ):
-        return False
     return _NOT_TOTAL.search(collapsed) is None
 
 
@@ -333,22 +336,53 @@ def _next_non_blank(lines: list[str], index: int) -> str:
     return ""
 
 
+def _column_words(collapsed: str) -> set[str]:
+    """Return the distinct column words of a folded line, each in one spelling."""
+    return {
+        "unid" if word.startswith("unid") else "".join(word.split())
+        for word in _COLUMN_WORDS.findall(collapsed)
+    }
+
+
+def _is_column_header(collapsed: str, following: str) -> bool:
+    """Return True for a total-word line that names an item table's columns and has no amount after it."""
+    if _TOTAL_WORD.search(collapsed) is None or _MONEY.search(collapsed) or _BARE_AMOUNT.search(collapsed):
+        return False
+    words = _column_words(collapsed)
+    if len(words) < _HEADER_COLUMN_WORDS or not words & _TABLE_ONLY_WORDS:
+        return False
+    return _MONEY.search(following) is None and _BARE_MONEY.search(following) is None
+
+
+def _is_item_row(line: str) -> bool:
+    """Return True when a line is an item row: a word that is not a currency word and two or more numbers."""
+    words = [word for word in _ITEM_WORD.findall(line) if word not in _CURRENCY_WORDS]
+    return bool(words) and len(re.findall(r"\d+", line)) >= _ITEM_ROW_NUMBERS
+
+
+def _is_header_line(line: str, following: str) -> bool:
+    """Return True when a line names a table column (a header, or a lone sign cell over an item row)."""
+    if _SIGN_HEADER_CELL.fullmatch(line) is not None:
+        return _is_item_row(following)
+    return _is_column_header(line, following)
+
+
 def _without_header_cells(lines: list[str]) -> list[str]:
-    """Blank each ``importe``/``total`` plus bare sign line over a line that does not start with an amount."""
-    kept = list(lines)
-    for index, line in enumerate(lines):
-        if _SIGN_HEADER_CELL.fullmatch(line) is None:
-            continue
-        following = _next_non_blank(lines, index)
-        if _MONEY.search(following) is None and _BARE_MONEY.match(following) is None:
-            kept[index] = ""
-    return kept
+    """Blank each line that names a table column."""
+    return [
+        "" if _is_header_line(line, _next_non_blank(lines, index)) else line
+        for index, line in enumerate(lines)
+    ]
 
 
 def _words_prefix(prefix: str) -> bool:
     """Return True when what precedes a total label is the amount in words (``SON ... SOLES``)."""
     stripped = prefix.strip()
-    return _WORDS_PREFIX.fullmatch(stripped) is not None and _TOTAL_WORD.search(stripped) is None
+    return (
+        _WORDS_PREFIX.fullmatch(stripped) is not None
+        and _TOTAL_WORD.search(stripped) is None
+        and _NOT_TOTAL.search(stripped) is None
+    )
 
 
 def _label_misplaced(collapsed: str, label: re.Match[str]) -> bool:

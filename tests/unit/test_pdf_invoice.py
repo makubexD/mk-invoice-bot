@@ -1563,6 +1563,13 @@ def _with_before_date(*extra: str) -> str:
         ("PRECIO TOTAL", "S/ 50000.00"),
         ("VALOR TOTAL", "S/ 50000.00"),
         ("VALOR TOTAL", "50000.00"),
+        ("TOTAL S/", "S/", "50000.00"),
+        ("TOTAL S/", "50000"),
+        ("TOTAL S/", "50000,00"),
+        ("TOTAL S/", "PEN 50000.00"),
+        ("PRECIO TOTAL (VALOR DE VENTA)", "S/ 50000.00"),
+        ("CANT. 1 UNID. TOTAL", "S/ 50000.00"),
+        ("CANT. TOTAL CANT", "50000.00"),
     ],
 )
 def test_rival_total_split_over_two_lines_still_refuses(extra: tuple[str, ...]) -> None:
@@ -1585,3 +1592,10 @@ def test_words_prefix_agrees_on_currency_and_cents_only() -> None:
     text = WIDE_LAYOUT.replace("DOSCIENTOS VEINTICUATRO", "TRESCIENTOS")
 
     assert isinstance(read_pdf(text, BUYER, TODAY), PdfInvoice)
+
+
+def test_words_prefix_with_a_not_total_word_refuses() -> None:
+    """R-9.16: a words prefix naming a deduction or a net is no plain amount in words."""
+    text = WIDE_LAYOUT.replace("DOSCIENTOS VEINTICUATRO Y", "NETO CIEN CON")
+
+    assert read_pdf(text, BUYER, TODAY) == PdfUnreadable("total")
