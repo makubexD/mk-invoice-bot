@@ -154,7 +154,7 @@ _NUMBER_TOKEN: Final = re.compile(r"\d+(?:[.,]\d+)*")
 #: A written amount with decimals, as an item row ends with.
 _DECIMAL_AMOUNT: Final = re.compile(r"\d+[.,]\d{2}(?!\d)")
 #: A date or a time: a line holding one is no item row.
-_DATE_OR_TIME: Final = re.compile(r"\d{1,2}/\d{1,2}/\d{2,4}|\d{1,2}:\d{2}")
+_DATE_OR_TIME: Final = re.compile(r"\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}:\d{2}")
 #: An item code line: zero-padded digits only.
 _ITEM_CODE: Final = re.compile(r"0\d{2,}")
 #: The cents of an amount in words, written as ``57/100``.

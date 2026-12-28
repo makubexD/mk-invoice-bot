@@ -1587,6 +1587,7 @@ def _with_before_date(*extra: str) -> str:
         ("TOTAL S/", "20/10/2026 HORA 10:15", "50000.00"),
         ("TOTAL S/", "123 AV. LIMA 456 INT 7", "50000.00"),
         ("TOTAL S/", "987 654 321 CEL", "50000.00"),
+        ("TOTAL S/", "2026-10-20 CUOTA 1 500.00"),
         ("DESCRIPCION CANT. TOTAL", "20/10/2026 HORA 10:15", "S/ 50000.00"),
     ],
 )
