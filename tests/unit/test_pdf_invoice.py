@@ -1480,3 +1480,71 @@ def test_ticket_layout_with_address_shapes_in_the_issuer_block_reads() -> None:
     text = TICKET_LAYOUT.replace("LIMA - LIMA", "LIMA - 15\nLOTE-12 MZ A")
 
     assert isinstance(read_pdf(text, BUYER, TODAY), PdfInvoice)
+
+
+# --- Real layouts: a table header line and the words line beside the total (R-9.16) ---
+
+TICKET_WITH_HEADER = TICKET_LAYOUT.replace(
+    "S.A.C.\n1 SERVICIO", "S.A.C.\nDescripción Cant. UM P. Unit. Total\n0078 \n1 SERVICIO"
+)
+
+WIDE_LAYOUT = "\n".join(
+    [
+        "Página 1 de 1",
+        "EMISOR EJEMPLO S.A.C.",
+        "- / - -",
+        "Dom. Fiscal: AV. EJEMPLO 123",
+        f"RUC N° {ISSUER}",
+        "FACTURA ELECTRÓNICA",
+        "N° FL02-00016835",
+        "Nombre/Razón Social: CLIENTE EJEMPLO S.A.C. Tipo de documento de identidad: RUC "
+        f"Valor de documento de identidad: {BUYER}",
+        "Dirección: AV. OTRA 456 Moneda: PEN Fecha de emisión: 20/10/2026",
+        "ITEM COD. DESCRIPCIÓN DEL PRODUCTO TIPO AFEC.",
+        "UNID.",
+        "MED.",
+        "CANT.",
+        "VALOR",
+        "UNIT. S/",
+        "PRECIO",
+        "UNIT. S/",
+        "IMPORTE S/",
+        "1 0164 GASOHOL PREMIUM GRAV GLL 10.75012 17.703 20.890 190.31",
+        "Observación: OP. GRAVADA S/ 190.31",
+        "OP. EXONERADA S/ 0.00",
+        "IGV (18.00 %) S/ 34.26",
+        "OTROS CARGOS S/ 0.00",
+        "SON: DOSCIENTOS VEINTICUATRO Y 57/100 SOLES IMPORTE TOTAL S/ 224.57",
+        "Información adicional:",
+    ]
+)
+
+
+def test_ticket_layout_with_its_table_header_reads_whole() -> None:
+    """R-9.16: a column header with the word Total and no amount is no competing total."""
+    assert read_pdf(TICKET_WITH_HEADER, BUYER, TODAY) == PdfInvoice(
+        doc="F001-16099", kind="Factura", issuer=ISSUER, total=Decimal("48285.00"), currency="PEN"
+    )
+
+
+def test_wide_layout_with_words_beside_the_total_reads_whole() -> None:
+    """R-9.16: a words line and the labelled total on one line, with an IMPORTE S/ cell, reads."""
+    assert read_pdf(WIDE_LAYOUT, BUYER, TODAY) == PdfInvoice(
+        doc="FL02-16835", kind="Factura", issuer=ISSUER, total=Decimal("224.57"), currency="PEN"
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        WIDE_LAYOUT.replace("OTROS CARGOS S/ 0.00", "IMPORTE TOTAL S/ 300.00"),
+        WIDE_LAYOUT.replace("57/100 SOLES", "57/100 DOLARES"),
+        WIDE_LAYOUT.replace("57/100 SOLES", "58/100 SOLES"),
+        WIDE_LAYOUT.replace("Y 57/100 SOLES", "SOLES"),
+        TICKET_WITH_HEADER.replace("Descripción Cant. UM P. Unit. Total", "Total 100.00"),
+        TICKET_WITH_HEADER.replace("Descripción Cant. UM P. Unit. Total\n0078 ", "TOTAL\n100.00"),
+    ],
+)
+def test_real_layout_variants_still_refuse_total(text: str) -> None:
+    """R-9.16: a rival total, words naming another currency or cents, or a header with an amount refuse."""
+    assert read_pdf(text, BUYER, TODAY) == PdfUnreadable("total")

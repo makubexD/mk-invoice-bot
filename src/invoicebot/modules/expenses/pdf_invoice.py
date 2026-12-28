@@ -131,6 +131,14 @@ _DOLLAR_SIGN: Final = re.compile(r"(?<![a-z])(?:us?)?\$")
 _SOL_SIGN: Final = re.compile(r"(?<![a-z])s/(?!\s*n\b)")
 #: The start of a folded line that writes the amount in words: ``son``, then an optional colon (R-G58).
 _WORDS_LINE: Final = re.compile(r"\s*son\b\s*:?")
+#: The folded words of an item table's column header: a total word beside them names a column.
+_COLUMN_WORDS: Final = re.compile(r"\b(?:cant\.?|um|unid\w*|p\.\s*unit\.?|descripcion|precio|valor)(?!\w)")
+#: A header cell that is only ``importe`` or ``total`` and a currency sign with no amount.
+_SIGN_HEADER_CELL: Final = re.compile(r"(?:importe|total)\s*(?:s/\.?|us\$|\$)")
+#: What may come before a total label on its line: the amount in words, from ``son`` to its currency word.
+_WORDS_PREFIX: Final = re.compile(r"son\b\s*:?.*\b(?:soles|sol|dolares|dolar|dollars|dollar)")
+#: The cents of an amount in words, written as ``57/100``.
+_WORDS_CENTS: Final = re.compile(r"(?<!\d)(\d{2})/100\b")
 
 
 @dataclass(frozen=True)
@@ -259,7 +267,11 @@ def _label_candidate(
     """Return whether a label line is a candidate and its total, or None money when malformed."""
     if has_deduction and label.group(0) in _PAY_TOTAL_LABELS:
         return False, None
-    return True, _line_total(collapsed, label.end(), today, stated)
+    money = _line_total(collapsed, label.end(), today, stated)
+    prefix = collapsed[: label.start()]
+    if money is not None and not _label_at_start(collapsed, label) and not _words_agree(prefix, money):
+        return True, None
+    return True, money
 
 
 def _rival_money(money: str, today: date) -> tuple[Decimal, Literal["PEN", "USD"]]:
@@ -301,7 +313,39 @@ def _competing(collapsed: str) -> bool:
         return False
     if _MONEY.search(collapsed) is not None:
         return _NOT_TOTAL.search(collapsed) is None or _IGV_WORD.search(collapsed) is not None
+    if _COLUMN_WORDS.search(collapsed) is not None and _BARE_AMOUNT.search(collapsed) is None:
+        return False
     return _NOT_TOTAL.search(collapsed) is None
+
+
+def _without_header_cells(lines: list[str]) -> list[str]:
+    """Blank each ``importe``/``total`` plus bare sign line that sits over a line with no money."""
+    kept = list(lines)
+    for index, line in enumerate(lines):
+        if _SIGN_HEADER_CELL.fullmatch(line) is None:
+            continue
+        following = next((later for later in lines[index + 1 :] if later), "")
+        if _MONEY.search(following) is None:
+            kept[index] = ""
+    return kept
+
+
+def _words_prefix(prefix: str) -> bool:
+    """Return True when what precedes a total label is the amount in words (``SON ... SOLES``)."""
+    return _WORDS_PREFIX.fullmatch(prefix.strip()) is not None
+
+
+def _label_misplaced(collapsed: str, label: re.Match[str]) -> bool:
+    """Return True when a total label has text before it other than the words amount."""
+    return not _label_at_start(collapsed, label) and not _words_prefix(collapsed[: label.start()])
+
+
+def _words_agree(prefix: str, money: tuple[Decimal, Literal["PEN", "USD"]]) -> bool:
+    """Return True when the amount in words names the total's currency and its cents."""
+    cents = _WORDS_CENTS.findall(prefix)
+    if _named_in(prefix) != {money[1]} or len(cents) != 1:
+        return False
+    return bool(cents[0] == f"{money[0]:.2f}"[-2:])
 
 
 def _currency_disagrees(lines: list[str], currency: Literal["PEN", "USD"]) -> bool:
@@ -333,7 +377,7 @@ def _agreed_total(
 def _read_total(text: str, today: date) -> tuple[Decimal, Literal["PEN", "USD"]] | None:
     """Return the one total all candidate lines agree on, or None when missing or ambiguous."""
     raw_lines = text.splitlines()
-    lines = [_collapse(line) for line in raw_lines]
+    lines = _without_header_cells([_collapse(line) for line in raw_lines])
     has_deduction = any(_DEDUCTION.search(line) for line in lines)
     stated = _moneda_currency(text)
     found: set[tuple[Decimal, Literal["PEN", "USD"]]] = set()
@@ -341,7 +385,7 @@ def _read_total(text: str, today: date) -> tuple[Decimal, Literal["PEN", "USD"]]
     for index, collapsed in enumerate(lines):
         label = _TOTAL_LABEL.search(collapsed)
         not_total = _NOT_TOTAL.search(collapsed)
-        if label is not None and not _label_at_start(collapsed, label):
+        if label is not None and _label_misplaced(collapsed, label):
             return None
         if label is not None and not not_total:
             is_candidate, money = _label_candidate(collapsed, label, has_deduction, today, stated)
