@@ -229,7 +229,7 @@ _DATA_TITLES = frozenset(
         # A hand row's day and amount, its concept, and a Drive file's name, cut to the button limit (R-G70).
         "modules.expenses.screens_hand: _title(row)",
         "modules.expenses.screens_hand: cut(name)",
-        "modules.expenses.screens_hand: cut(item.name)",
+        "modules.expenses.screens_hand: file_title(item.name)",
         # The phone number itself, to choose among a card's numbers.
         "modules.admin.invite_number: f'+{c.number}'",
         "modules.admin.handler: names.get(c.covered, c.covered)[:TITLE_MAX_CHARS]",
