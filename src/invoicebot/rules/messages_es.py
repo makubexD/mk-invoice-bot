@@ -131,6 +131,7 @@ MESSAGES: dict[str, str] = {
     "BR-F02_dont_know_manual": (
         "Entendido. Ya avisé al administrador para agregar este portal. Si consigues el PDF, envíamelo aquí."
     ),
+    "BR-F02_dont_know_filed": "Entendido. Ya avisé al administrador para agregar este portal.",
     "BR-F03": "• Portal {portal}: con fallas, ya avisé para arreglarlo",
     "BR-F04": "• Portal {portal}: captcha que no puedo resolver",
     "BR-F05": "Se venció el tiempo del captcha; sigo con otras opciones.",

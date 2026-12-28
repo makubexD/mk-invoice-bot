@@ -90,7 +90,8 @@ sends the issuer's RUC, type, series, number, issue date and total, nothing else
 used-up quota or a refused token alerts the admins (BR-O12). Mailbox filing, purchases and ERP receipt users do not
 check yet.
 The paid `perunio` fetcher runs from the fetch chain only after SUNAT answers code 1 for the receipt, so with the
-check off it never runs from the chain; the fetch by typed key does not check (D250).
+check off it never runs from the chain; the fetch by typed key does not check (D250). For an issuer with no portal and no taught link it runs right after
+`portal_registry`, and the store's gap opens at once and stays open (D259).
 When the last re-check still finds no receipt, the fields read only doubtfully from the print are flagged and the
 admins are told to review it (BR-V01, D246).
 

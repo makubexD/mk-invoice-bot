@@ -55,6 +55,25 @@ class Exhausted:
 type Decision = Run | Wait | Done | Exhausted
 
 
+def after_no_portal(order: Sequence[str], attempts: Sequence[Attempt], fetcher: str) -> list[str]:
+    """Return ``order`` with ``fetcher`` moved right after the last fetcher that found no portal (D259).
+
+    Unchanged when no attempt ended in ``no_portal`` or ``fetcher`` is not listed, so the chain
+    stays one pure walk over a list: a known store keeps the configured order.
+    """
+    found_none = [
+        i
+        for i, name in enumerate(order)
+        if any(attempt.fetcher == name and attempt.reason is FetchReason.NO_PORTAL for attempt in attempts)
+    ]
+    if not found_none or fetcher not in order:
+        return list(order)
+    rest = [name for name in order if name != fetcher]
+    anchor = order[found_none[-1]]
+    rest.insert(rest.index(anchor) + 1, fetcher)
+    return rest
+
+
 CAPTCHA_REASONS = frozenset({FetchReason.CAPTCHA_ASKED, FetchReason.CAPTCHA_WRONG})
 
 
