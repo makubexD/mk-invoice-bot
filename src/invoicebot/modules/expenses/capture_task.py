@@ -27,6 +27,7 @@ from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog
 from invoicebot.modules.expenses import (
     capture_attach,
+    capture_late,
     capture_open,
     capture_pick,
     capture_store,
@@ -157,6 +158,11 @@ async def run(env: ExpensesEnv, task: TaskContext) -> None:
                 await capture_attach.attach(env, task, item.invoice_id, item.attach_to, person=None)
         except Exception as err:  # one receipt that fails, whatever the reason, must not starve the next
             left.append(f"{item.invoice_id} ({type(err).__name__} at {error_where(err)})")
+    for invoice_id in await capture_late.waiting(task):
+        try:
+            await capture_late.attach(env, task, invoice_id)
+        except Exception as err:  # as above: one failure leaves the PDF for the next run
+            left.append(f"{invoice_id} ({type(err).__name__} at {error_where(err)})")
     if left:
         logger.warning("captured receipts left for the next run: %s", ", ".join(left))
         raise TaskDegraded(f"{len(left)} captured receipt(s) left for the next run")

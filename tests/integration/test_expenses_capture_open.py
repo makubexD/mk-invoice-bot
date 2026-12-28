@@ -32,6 +32,7 @@ from invoicebot.modules.bank import store as bank_store
 from invoicebot.modules.bank.lines import Line, Read
 from invoicebot.modules.expenses import (
     book_owner,
+    capture_late,
     capture_open,
     capture_pick,
     capture_store,
@@ -43,6 +44,7 @@ from invoicebot.modules.expenses import (
 from invoicebot.modules.expenses.capture_store import Captured
 from invoicebot.modules.expenses.records import BookRow, Expense, ExpensesEnv, NewPayment, Payment
 from invoicebot.modules.expenses.settings import CASH_CODE, Account, ExpenseSettings
+from invoicebot.pipeline.chat_docs import keep_documents
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -89,6 +91,7 @@ async def _clean(db_pool: Pool) -> AsyncIterator[None]:
         await clear_expenses(conn)
         await clear_catalog(conn)
         await conn.execute("DELETE FROM k_grants")
+        await conn.execute("DELETE FROM invoices WHERE id = %s", (INVOICE_ID,))
         await conn.execute(
             "INSERT INTO k_people (profile_id, display_name, source, active, created_at) "
             "VALUES (%s, %s, 'config', true, %s) "
@@ -100,6 +103,7 @@ async def _clean(db_pool: Pool) -> AsyncIterator[None]:
     async with db_pool.connection() as conn:
         await clear_expenses(conn)
         await clear_catalog(conn)
+        await conn.execute("DELETE FROM invoices WHERE id = %s", (INVOICE_ID,))
 
 
 @dataclass
@@ -497,6 +501,64 @@ async def test_a_receipt_with_its_pdf_files_no_photo(world: _World) -> None:
 
     assert _rules(sent)[0] == "GA-617"
     assert await _photo_documents(world) == []
+
+
+async def _capture_invoice(world: _World, state: str, *, pdf: bool) -> None:
+    """The capture invoice of the receipt, in ``state``, with the PDF capture kept when ``pdf``."""
+    async with world.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO invoices (id, profile_id, origin_channel, state) VALUES (%s, %s, 'telegram', %s) "
+            "ON CONFLICT (id) DO UPDATE SET state = EXCLUDED.state",
+            (INVOICE_ID, OWNER, state),
+        )
+        await conn.commit()
+    if pdf:
+        keep_documents(world.env.data_dir, INVOICE_ID, [("factura.pdf", PDF)])
+
+
+async def _attach_late(world: _World) -> list[OutboundMessage]:
+    """Run the late PDF's filing for the receipt and return what it queued."""
+    before = await world._max_outbox()
+    for invoice_id in await capture_late.waiting(world.task):
+        await capture_late.attach(world.env, world.task, invoice_id)
+    return await world._sent(before)
+
+
+async def test_a_pdf_that_arrives_later_is_filed_on_the_same_expense(world: _World) -> None:
+    """R-G57, D260: the capture invoice finishing with its PDF files it on the photo's expense, once."""
+    await _ready_with_photo_only(world)
+    await world.open()
+    await _capture_invoice(world, "DONE", pdf=True)
+
+    sent = await _attach_late(world)
+
+    [expense] = await world.expenses()
+    assert (expense.invoice_state, sent) == ("filed", [])
+    [row] = await world.bot_rows()
+    assert row.concept == FILED
+    assert [label for _, label, _ in await _photo_documents(world)] == ["Foto del comprobante"]
+    writes = len(world.sheet.writes)
+    assert await _attach_late(world) == []
+    assert (len(await world.expenses()), len(await world.bot_rows()), len(world.sheet.writes)) == (
+        1,
+        1,
+        writes,
+    )
+
+
+@pytest.mark.parametrize(("state", "pdf"), [("MANUAL_REQUIRED", True), ("DONE", False)])
+async def test_a_pdf_not_yet_there_changes_nothing(world: _World, state: str, pdf: bool) -> None:
+    """R-G57, D260: a capture invoice still parked, or done with no PDF, leaves the expense as it was."""
+    await _ready_with_photo_only(world)
+    await world.open()
+    await _capture_invoice(world, state, pdf=pdf)
+
+    assert await _attach_late(world) == []
+
+    [expense] = await world.expenses()
+    assert expense.invoice_state == "missing"
+    [row] = await world.bot_rows()
+    assert row.concept == PENDING
 
 
 @pytest.mark.parametrize(("tapped", "told"), [(False, []), (True, ["GA-625"])])

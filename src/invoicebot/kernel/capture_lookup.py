@@ -133,7 +133,7 @@ def _doc(serie: str, numero: str) -> str:
     return f"{serie.upper()}-{canonical_numero(numero) if numero.isdecimal() else numero}"
 
 
-def _kept_pdf(data_dir: Path, invoice_id: int) -> Path | None:
+def kept_pdf(data_dir: Path, invoice_id: int) -> Path | None:
     """Return the first PDF among the documents capture kept for the invoice, or None."""
     try:
         kept = kept_documents(data_dir, invoice_id)
@@ -184,7 +184,7 @@ async def company_receipts(conn: AsyncConnection[Any], query: CompanyQuery) -> t
         (DONE, MANUAL_REQUIRED, RULE_EXHAUSTED, list(_KINDS), query.ruc, query.since, list(query.skip)),
     )
     rows = await cur.fetchall()
-    pdfs = await asyncio.to_thread(lambda: [_kept_pdf(query.data_dir, row[0]) for row in rows])
+    pdfs = await asyncio.to_thread(lambda: [kept_pdf(query.data_dir, row[0]) for row in rows])
     receipts = tuple(_company_receipt(row, pdf) for row, pdf in zip(rows, pdfs, strict=True))
     return await asyncio.to_thread(lambda: tuple(r for r in receipts if _has_its_file(r)))
 
@@ -221,7 +221,7 @@ async def state_of(conn: AsyncConnection[Any], invoice_id: int, data_dir: Path) 
         return None
     state, has_pdf, has_photo = row
     if state == DONE:
-        has_pdf = await asyncio.to_thread(lambda: _kept_pdf(data_dir, invoice_id) is not None)
+        has_pdf = await asyncio.to_thread(lambda: kept_pdf(data_dir, invoice_id) is not None)
     return CaptureState(state, bool(has_pdf), bool(has_photo))
 
 
