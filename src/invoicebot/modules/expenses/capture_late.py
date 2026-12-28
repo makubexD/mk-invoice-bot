@@ -36,8 +36,8 @@ async def attach(env: ExpensesEnv, task: TaskContext, invoice_id: int) -> None:
     async with env.lock:
         opened = await _file(env, task, invoice_id)
     if opened is not None:
-        # shortcut: a failure of this rewrite (other than unreachable storage) is not retried: the book row keeps
-        # its pending mark until another change to the expense rewrites it.
+        # shortcut: a failure of this rewrite (not unreachable storage) is not retried: the book row
+        # keeps its pending mark until another change to the expense rewrites it.
         expense_id, person = opened
         await after.after_message(env, expense_id, person=person, rewrite=True)(task)
 
