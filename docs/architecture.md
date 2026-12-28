@@ -475,7 +475,7 @@ there is nothing to offer.
 
 Every yes and no of a flow A receipt, from the photo to the expense, as the code and the live configuration do it
 (checked on 2026-12-28 with live capture #114). The goal is always the digital PDF: Gastos takes a receipt only when
-capture has delivered it (`DONE`, R-G57). Keep this picture and the table below in step with the code: any change to
+capture has delivered it (`DONE`, R-G57); the one exception is a receipt SUNAT confirmed that no source gave a PDF for: its photo stands in (D260). Keep this picture and the table below in step with the code: any change to
 the validation answers, the fetcher order or what follows a missing PDF updates them in the same change.
 
 ```mermaid
@@ -501,7 +501,9 @@ flowchart TD
     F4 -. "first miss, unknown store" .-> T["BR-F13: says what was tried and offers<br/>[🔗] to teach the store's link<br/>(after Perunio's miss when it is in the chain)"]
     F5 -. "unknown store: at once" .-> T2["BR-F02: asks to teach, and the<br/>store's gap opens (D259)"]
     F4 -- no PDF --> F5{"perunio: paid, code 1 only<br/>(not in the live chain)"}
-    F5 -- no PDF --> M["BR-F07: MANUAL_REQUIRED,<br/>asks the sender for the PDF"]
+    F5 -- no PDF --> M["BR-F07: MANUAL_REQUIRED,<br/>says the receipt has its photo registered<br/>when SUNAT said 1; the PDF can still be sent"]
+    M -- "code 1, photo kept (D260)" --> Z["Gastos: expense with the photo,<br/>invoice marked missing (R-G57, GA-713)"]
+    Z -- "the PDF arrives later" --> Q
     F1 -- PDF --> P["PDF checked against<br/>the receipt (R-5.6)"]
     F2 -- PDF --> P
     F3 -- PDF --> P
@@ -523,8 +525,8 @@ receipt is not valid and try again later. Where the code differs today:
 | The question to teach the store                           | BR-F13 with a [🔗] button to teach, at the mailbox fetcher's first miss, when the store is unknown and chat teaching is on (held until Perunio's miss when `perunio` is in the chain, D260); BR-F02 asks it outright for D259's early case | built, live               |
 | Perunio as the last layer, not held by the teach question | built (R-S5, D250), not in the live flow A chain. Where it runs: after the mailbox's first look, before its long wait (D260), or for an unknown store (no taught link, no QR link) right after `portal_registry` (D259)                    | built, off                |
 | The store's issue stays open until its link is known      | unknown store, with `perunio` in the flow's chain: gap and BR-F02 question at once, open after Perunio brings the file (D259); otherwise, and in live today, at BR-F07                                                                     | built, off                |
-| On no: say so and try again later                         | BR-V01 says so, nothing downloads and a re-check later starts the chain; after the third BR-V07 offers [Reintentar]                                                                                                     | built (D260)              |
-| Always end with the digital PDF                           | with no PDF anywhere the receipt waits in `MANUAL_REQUIRED` and Gastos never makes its expense                                                                                                                                             | decided, not built (D260) |
+| On no: say so and try again later                         | BR-V01 says so, nothing downloads and a re-check later starts the chain; after the third BR-V07 offers [Reintentar]                                                                                                                        | built (D260)              |
+| Always end with the digital PDF                           | with no PDF anywhere the receipt waits in `MANUAL_REQUIRED`; with SUNAT code 1 and a photo, Gastos makes its expense with the photo and the invoice marked missing, and a later PDF attaches to it (D260)                                  | decided, not built (D260) |
 
 ### A sent PDF
 

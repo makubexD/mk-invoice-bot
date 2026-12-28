@@ -229,7 +229,9 @@ receipts capture delivered that are made out to the company. The lookup (`kernel
 and goes by the buyer's RUC, never by a flow name; receipts from before the task's first run are never taken. Gastos
 keeps its own copy of the PDF, opens the expense, writes the book row and the order folder with the PDF, and links
 the bank line that paid it. A new vendor, its category and a tip are asked first; a receipt that several bank lines
-could pay gets a list, and one with no matching bank line waits and says why once. Capture's own Drive folder and
+could pay gets a list, and one with no matching bank line waits and says why once. A receipt SUNAT confirmed that no source gave a PDF for (`MANUAL_REQUIRED`, code 1, photo kept) is taken too:
+its expense opens with the photo as the document and the invoice marked missing (GA-713), and the PDF, when the
+same capture invoice later gets it, is filed on that expense (`capture_late.py`, D260). Capture's own Drive folder and
 Sheet row are unchanged.
 
 - **The currency (R-G58, `candidates.pdf_currency`).** It is capture's when capture read one. Else it is the kept
