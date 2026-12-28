@@ -26,7 +26,7 @@ from invoicebot.pipeline.edits import Edits, apply_fields
 from invoicebot.pipeline.resume import retry_documents
 from invoicebot.pipeline.steps import SUNAT_RECHECK_STEP
 from invoicebot.pipeline.sunat_recheck import _read, _record, make_sunat_recheck_handler
-from invoicebot.pipeline.validate import VALIDATE_STEP
+from invoicebot.pipeline.validate import VALIDATE_STEP, ask_sunat_again, give_up_waiting
 from invoicebot.queue.jobs import Job
 from invoicebot.queue.retry import backoff_minutes
 from invoicebot.secrets import Secrets, SecretStore
@@ -875,6 +875,87 @@ async def test_reintentar_asks_sunat_again_and_a_code_1_starts_the_chain(
     state, _, steps, _ = await _facts(received)
     assert state == "FETCHING_DOCS"
     assert "fetch" in steps
+
+
+async def test_recheck_with_no_answer_while_waiting_tries_again_tomorrow(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-V01, BR-V04, D260: a silent SUNAT does not shorten the wait of a receipt it reported missing."""
+    received = await _received(db_pool, 0)
+    (first,) = await received.queued()
+    async with db_pool.connection() as conn, conn.transaction():
+        await conn.execute("DELETE FROM jobs WHERE id = %s", (first,))
+        recheck = await _read(conn, received.invoice_id)
+        assert recheck is not None
+        await _record(conn, recheck, received.cfg, None, decide(None, None))
+
+    async with db_pool.connection() as conn:
+        minutes = await _run_after_minutes(conn, received.invoice_id)
+    assert 1439 <= minutes <= 1441
+
+
+async def test_recheck_with_code_3_starts_the_chain_and_tells_the_sender(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-V05, D260: an authorized receipt found by a re-check starts the chain like code 1."""
+    received = await _received(db_pool, 0, 3)
+    (first,) = await received.queued()
+
+    await received.run(first)
+
+    state, _, steps, notices = await _facts(received)
+    assert state == "FETCHING_DOCS"
+    assert "fetch" in steps
+    assert "BR-V01_found" in notices
+
+
+async def test_reintentar_is_refused_for_a_manual_invoice_with_another_rule(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-V07, D260: only a receipt SUNAT never registered goes back to validation."""
+    received = await _received(db_pool, 0)
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_state(conn, received.invoice_id, "MANUAL_REQUIRED", rule_id="BR-F07")
+        assert not await ask_sunat_again(conn, received.invoice_id)
+
+
+async def test_give_up_waiting_leaves_an_invoice_that_moved_on(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-V07, D260: an invoice no longer in VALIDATING is not moved to MANUAL_REQUIRED."""
+    received = await _received(db_pool, 0)
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_state(conn, received.invoice_id, "CANCELLED", rule_id="BR-D06")
+        assert not await give_up_waiting(conn, received.invoice_id)
+
+
+async def test_cancel_during_the_sunat_call_wins_over_code_0(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-V01, D95, D260: a sender who cancels during the call gets no wait notice and no re-check."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id)
+    cfg = cfg.model_copy(update={"work": cfg.work.model_copy(update={"ruc": WORK_RUC})})
+    reading = _reading(await _today(db_pool))
+    reading = Reading(fields={**reading.fields, "num_doc_adq": _field(WORK_RUC)}, document_url=None)
+    async with db_pool.connection() as conn, conn.transaction():
+        invoice_id = await create_invoice(conn, profile_id, "whatsapp")
+        await save_reading(conn, invoice_id, reading)
+        await set_flow(conn, invoice_id, WORK_FLOW)
+        await set_state(conn, invoice_id, "VALIDATING", rule_id="BR-R02")
+    validator = _Apiperu(0)
+
+    async def cancel() -> None:
+        async with db_pool.connection() as conn, conn.transaction():
+            await set_state(conn, invoice_id, "CANCELLED", rule_id="BR-D06")
+
+    validator.meanwhile = cancel
+    unused = cast(Any, None)
+    await _validation_handlers(cfg, db_pool, unused, None, validator)[VALIDATE_STEP](_job(1, invoice_id))
+
+    received = _Received(db_pool, profile_id, cfg, invoice_id, reading, validator)
+    state, _, steps, notices = await _facts(received)
+    assert (state, steps, notices) == ("CANCELLED", [], [])
 
 
 def _with_total(reading: Reading, source: str, confidence: float) -> Reading:

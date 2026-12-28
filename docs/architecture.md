@@ -488,7 +488,8 @@ flowchart TD
     D -- "2 annulled, 4 not authorized" --> D2["BR-V02, BR-V06: asks<br/>whether to continue"]
     D -- "3 authorized, or no answer" --> D3["Continues with a note<br/>(BR-V05) or not validated"]
     D -- "1: accepted" --> E["Early filing: photos in Drive,<br/>row says PDF pendiente (R-5.9)"]
-    D0 -- "a re-check answers 1" --> E
+    D0 -- "a re-check answers 1 or 3" --> E
+    D0 -- "a re-check answers 2 or 4" --> D2
     D0 -- "3 re-checks still 0" --> D0M["BR-V07: MANUAL_REQUIRED,<br/>Reintentar asks SUNAT again"]
     D3 -- "free fetchers only" --> F1
     E --> F1{"qr_url: link printed in the QR"}

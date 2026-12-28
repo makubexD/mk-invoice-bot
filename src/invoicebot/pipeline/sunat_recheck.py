@@ -44,7 +44,7 @@ from invoicebot.queue.jobs import Job, enqueue, is_superseded
 from invoicebot.queue.worker import Handler
 from invoicebot.rules.messages_es import MESSAGES, fields_desc
 from invoicebot.secrets import Secrets
-from invoicebot.states import CANCELLED
+from invoicebot.states import CANCELLED, VALIDATING
 from invoicebot.store.db import Pool
 from invoicebot.store.invoices import (
     CpStatus,
@@ -58,7 +58,7 @@ from invoicebot.store.invoices import (
     sunat_rechecks,
 )
 from invoicebot.sunat.validator import Validator
-from invoicebot.sunat.verdict import RULE_ANNULLED, RULE_NOT_AUTHORIZED, Verdict, decide
+from invoicebot.sunat.verdict import RULE_ANNULLED, RULE_MISSING, RULE_NOT_AUTHORIZED, Verdict, decide
 
 logger = logging.getLogger(__name__)
 
@@ -96,8 +96,9 @@ def make_sunat_recheck_handler(pool: Pool, http: httpx.AsyncClient, secrets: Sec
 
     It reads the invoice and its count, asks SUNAT with no transaction held, then in one
     transaction stores the answer with the count incremented and, depending on the
-    verdict, schedules the next recheck or alerts the admins. It never changes the
-    invoice's state, so a state change another handler committed meanwhile is harmless.
+    verdict, schedules the next recheck or alerts the admins. It changes the state
+    only of an invoice waiting in ``VALIDATING`` (D260); any other state is left alone, so a state
+    change another handler committed meanwhile is harmless.
     A cancelled invoice, one with no reading, or an incomplete reading ends the job
     quietly; so does another check that committed a new count first.
     """
@@ -224,6 +225,9 @@ async def _record(
         await bump_rechecks(conn, recheck.invoice_id, count)
     else:
         await set_sunat_status(conn, recheck.invoice_id, status, rechecks=count)
+    if status is None and state == VALIDATING and await sunat_answer(conn, recheck.invoice_id) == (0,):
+        # A silent SUNAT must not shorten the wait of a receipt it reported missing: tomorrow, not minutes.
+        verdict = replace(verdict, rule_id=RULE_MISSING)
     # D260: an invoice waiting in VALIDATING resumes on an answer; the chain starts once, under the lock.
     if await resume_validation(conn, cfg, recheck.invoice_id, recheck.reading, verdict):
         return

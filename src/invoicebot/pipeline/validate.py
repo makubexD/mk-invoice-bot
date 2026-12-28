@@ -292,6 +292,8 @@ async def _wait_for_sunat(conn: AsyncConnection[Any], inputs: _Inputs, verdict: 
     not know. The summary's inputs are saved now and posted by the fetch step once a re-check
     answers; the BR-V01 line is not among them, as it will no longer be true.
     """
+    # D95: a cancel during the SUNAT call wins; the guard rolls the answer and this notice back.
+    await set_state(conn, inputs.invoice_id, VALIDATING, rule_id=inputs.rule_id, expected=VALIDATING)
     await save_summary_inputs(
         conn, inputs.invoice_id, rule_id=inputs.rule_id, extra_lines=_issuer_lines(verdict)
     )
@@ -309,7 +311,8 @@ async def resume_validation(
     Only an accepted or authorized answer (codes 1 and 3) starts the fetch chain, exactly as
     the first answer does, and tells the sender; codes 2 and 4 ask the sender as the first
     answer does. The caller holds the invoice's row lock, so two re-checks never both resume it.
-    A verdict that still waits (code 0, no answer) moves nothing.
+    A verdict that still waits (code 0, no answer) moves nothing. The reading is not marked
+    confirmed by a found receipt here: only the first apiperu answer does that (D244).
     """
     invoice = await load_invoice_head(conn, invoice_id)
     state_rule = await get_state_rule(conn, invoice_id)
@@ -317,8 +320,9 @@ async def resume_validation(
         return False
     if verdict.rule_id in (RULE_MISSING, RULE_UNAVAILABLE):
         return False
+    padron = await lookup(conn, reading.value("ruc_emisor") or "")
     inputs = _Inputs(
-        invoice=invoice, invoice_id=invoice_id, reading=reading, rule_id=state_rule[1], padron=None
+        invoice=invoice, invoice_id=invoice_id, reading=reading, rule_id=state_rule[1], padron=padron
     )
     await _apply(conn, inputs, cfg, verdict)
     if not verdict.ask:
