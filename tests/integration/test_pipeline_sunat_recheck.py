@@ -734,7 +734,8 @@ async def test_apiperu_recheck_that_finds_it_annulled_asks_the_sender(
 
     async with db_pool.connection() as conn:
         cur = await conn.execute(
-            """SELECT payload_json->>'rule_id' FROM outbox WHERE "to" = %s""", (received.profile_id,)
+            """SELECT payload_json->>'rule_id' FROM outbox WHERE "to" = %s ORDER BY id""",
+            (received.profile_id,),
         )
         rules = [rule for (rule,) in await cur.fetchall()]
     assert rules == ["BR-V01", rule]
