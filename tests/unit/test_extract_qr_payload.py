@@ -224,6 +224,33 @@ def test_inferred_tipo_carries_the_inferred_flag() -> None:
     assert reading.fields["tipo"].flag == "inferred"
 
 
+def test_parse_qr_payload_reads_a_payload_with_no_document_type_part() -> None:
+    """D79: ``ruc|serie|numero|igv|total|fecha|RUC|doc`` (seen on a restaurant ticket) reads whole."""
+    reading = parse_qr_payload(
+        f"{SYNTHETIC_RUC}|F001|00001464|3.69|38.80|2026-11-20|RUC|{SYNTHETIC_RUC_OTHER}"
+    )
+
+    assert reading is not None
+    values = {name: field.value for name, field in reading.fields.items()}
+    assert values == {
+        "ruc_emisor": SYNTHETIC_RUC,
+        "tipo": "01",
+        "serie": "F001",
+        "numero": "1464",
+        "igv": "3.69",
+        "total": "38.80",
+        "fecha_emision": "2026-11-20",
+        "tipo_doc_adq": "6",
+        "num_doc_adq": SYNTHETIC_RUC_OTHER,
+    }
+    assert reading.fields["tipo"].flag == "inferred"
+
+
+def test_parse_qr_payload_still_refuses_a_payload_with_a_bad_amount_and_no_document_type() -> None:
+    """D79: the missing-tipo repair keeps the other shape checks."""
+    assert parse_qr_payload(f"{SYNTHETIC_RUC}|F001|00001464|abc|38.80|2026-11-20") is None
+
+
 def test_parse_qr_payload_drops_the_time_from_the_date() -> None:
     """D79: a date part followed by a time keeps only the date."""
     reading = parse_qr_payload(

@@ -4,9 +4,10 @@ The payload is pipe-separated and read by position; extra trailing parts are ign
 that starts with ``http`` carries a URL instead of data (R-2.8). Non-standard payloads seen in the
 owner's invoices are repaired rather than rejected (D79): a date may carry a time, a short label
 may precede the issuer RUC, a document-type part that is not a two-digit type comes from the
-serie's first letter, an empty buyer-type part comes from the buyer number, and a buyer type
-written as a word becomes its code. Inferred fields carry a lower confidence so the summary can
-mark them.
+serie's first letter, an empty buyer-type part comes from the buyer number, a buyer type
+written as a word becomes its code, and a payload with no document-type part at all (the serie
+follows the RUC) is read as if that part were empty. Inferred fields carry a lower confidence so
+the summary can mark them.
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ QR_SERIE_SHAPE = re.compile(r"[A-Z0-9]{1,4}")
 NUMERO_PATTERN = re.compile(r"[0-9]{1,8}")
 TIPO_DOC_ADQ_PATTERN = re.compile(r"[0-9A-Z]")
 NUM_DOC_ADQ_PATTERN = re.compile(r"[0-9A-Z]{1,15}")
+SERIE_WITH_LETTER = re.compile(r"[A-Z][A-Z0-9]{0,3}")
 PREFIXED_RUC_PATTERN = re.compile(r"[^0-9|]{1,10} - ([0-9]{11})")
 
 
@@ -62,7 +64,7 @@ def parse_qr_payload(text: str) -> Reading | None:
     if stripped.startswith(URL_PREFIXES):
         return Reading(fields=_url_query_fields(stripped), document_url=stripped)
 
-    parts = [part.strip() for part in stripped.split(PIPE)]
+    parts = _with_tipo_slot([part.strip() for part in stripped.split(PIPE)])
     if len(parts) < REQUIRED_PART_COUNT:
         return None
 
@@ -93,6 +95,22 @@ def parse_qr_payload(text: str) -> Reading | None:
         fields["tipo"] = tipo
     fields.update(_buyer_fields(parts))
     return Reading(fields=fields, document_url=None)
+
+
+def _with_tipo_slot(parts: list[str]) -> list[str]:
+    """Return ``parts``, with an empty document-type part put in when the payload has none (D79).
+
+    Some tickets print ``ruc|serie|numero|igv|total|fecha|...``: the second part is a serie with a
+    letter and the third a number. A standard payload never has a number there, its third part
+    being the serie.
+    """
+    if (
+        len(parts) >= REQUIRED_PART_COUNT - 1
+        and SERIE_WITH_LETTER.fullmatch(parts[1]) is not None
+        and NUMERO_PATTERN.fullmatch(parts[2]) is not None
+    ):
+        return [parts[0], "", *parts[1:]]
+    return parts
 
 
 def with_url_trust(reading: Reading, hosts: Collection[str]) -> Reading:
