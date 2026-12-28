@@ -36,7 +36,7 @@ from invoicebot.config.models import Config, Flow, MediaLimits
 from invoicebot.extract.fields import Reading
 from invoicebot.extract.ubl import XmlRejected, matches_invoice, parse_invoice_xml
 from invoicebot.fetchers.base import is_pdf
-from invoicebot.pipeline.flow_docs import FlowResolver, as_configured
+from invoicebot.pipeline.flow_docs import FlowResolver, as_configured, without_held_pdf
 from invoicebot.pipeline.handlers import (
     RULE_MEDIA_REJECTED,
     TMP_DIRECTORY,
@@ -144,7 +144,9 @@ def make_attach_handler(
             flow = (
                 None
                 if configured is None or flow_name is None
-                else await flow_resolver(conn, flow_name, configured)
+                else await without_held_pdf(
+                    conn, job.invoice_id, await flow_resolver(conn, flow_name, configured)
+                )
             )
         if reading is None:
             raise RuntimeError(f"invoice {job.invoice_id} has no reading")

@@ -74,7 +74,7 @@ from invoicebot.github.issue_text import IssueFields
 from invoicebot.pipeline.captcha import AskContext, AskedInvoice, CaptchaResumer, ask, drop_image
 from invoicebot.pipeline.deliver import AUTH_PROVIDER_SLUGS, RULE_AUTH_ADMIN
 from invoicebot.pipeline.docs_help import asked_portal
-from invoicebot.pipeline.flow_docs import FlowResolver, as_configured
+from invoicebot.pipeline.flow_docs import FlowResolver, as_configured, without_held_pdf
 from invoicebot.pipeline.gaps import GapContext, GapSighting, close_if_fixed, close_served, raise_gap
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
 from invoicebot.pipeline.link_learning import FoundByLink, mirror_repo, record_found
@@ -124,13 +124,12 @@ from invoicebot.store.captchas import PendingCaptcha
 from invoicebot.store.clock import owner_today
 from invoicebot.store.db import Pool
 from invoicebot.store.fetch_attempts import list_attempts, record_attempt, technical_streak
-from invoicebot.store.flow_b import SENT_PDF_DIGITAL, load_flow_data, merge_flow_data
+from invoicebot.store.flow_b import load_flow_data, merge_flow_data
 from invoicebot.store.gaps import GapRow, get_gap
 from invoicebot.store.invoices import (
     FileRecord,
     InvoiceHead,
     add_file,
-    get_file_path,
     load_flow,
     load_invoice_head,
     load_reading,
@@ -260,16 +259,16 @@ def make_fetch_handler(
                 return
             reading = await load_reading(conn, job.invoice_id)
             flow_name = await load_flow(conn, job.invoice_id)
-            sent_pdf_digital = await _holds_digital_pdf(conn, job.invoice_id)
             rows = await list_attempts(conn, job.invoice_id)
             pending = await captchas.get(conn, job.invoice_id)
             broken = reading is not None and await _portal_is_broken(conn, reading, directory)
             configured = None if flow_name is None else cfg.flows.get(flow_name)
-            flow = (
+            resolved = (
                 None
                 if configured is None or flow_name is None
                 else await flow_resolver(conn, flow_name, configured)
             )
+            flow = None if resolved is None else await without_held_pdf(conn, job.invoice_id, resolved)
             gate = {} if flow is None else await _sunat_gate(conn, job.invoice_id, flow.fetchers)
             ruc_emisor = None if reading is None else reading.value("ruc_emisor")
             has_taught_link = ruc_emisor is not None and await taught_links.exists(conn, int(ruc_emisor))
@@ -282,7 +281,7 @@ def make_fetch_handler(
         registry = {
             name: each for name, each in registries.get(flow_name, {}).items() if f"{name}_gated" not in gate
         }
-        if _needs_no_fetch(flow) or _pdf_is_all_it_needs(flow, sent_pdf_digital):
+        if _needs_no_fetch(flow) or _pdf_is_all_it_needs(flow, cast(Flow, resolved)):
             await _nothing_to_fetch(pool, cfg, job)
             logger.info(
                 "step done",
@@ -357,16 +356,9 @@ def _needs_no_fetch(flow: Flow) -> bool:
     return not flow.fetchers and not flow.required_docs
 
 
-async def _holds_digital_pdf(conn: AsyncConnection[Any], invoice_id: int) -> bool:
-    """Return whether the invoice arrived as a PDF read from its text layer and that PDF is stored (D261)."""
-    if not (await load_flow_data(conn, invoice_id)).get(SENT_PDF_DIGITAL):
-        return False
-    return await get_file_path(conn, invoice_id, "pdf") is not None
-
-
-def _pdf_is_all_it_needs(flow: Flow, sent_pdf_digital: bool) -> bool:
-    """Return True when the flow needs only the PDF and the sender's digital PDF is it (R-5.1, D261)."""
-    return sent_pdf_digital and set(flow.required_docs) == {"pdf"}
+def _pdf_is_all_it_needs(flow: Flow, original: Flow) -> bool:
+    """Return True when the sender's digital PDF was the only document the flow needed (R-5.1, D261)."""
+    return bool(original.required_docs) and not flow.required_docs
 
 
 async def _nothing_to_fetch(pool: Pool, cfg: Config, job: Job) -> None:
