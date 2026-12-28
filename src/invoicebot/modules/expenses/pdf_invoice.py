@@ -131,6 +131,34 @@ _DOLLAR_SIGN: Final = re.compile(r"(?<![a-z])(?:us?)?\$")
 _SOL_SIGN: Final = re.compile(r"(?<![a-z])s/(?!\s*n\b)")
 #: The start of a folded line that writes the amount in words: ``son``, then an optional colon (R-G58).
 _WORDS_LINE: Final = re.compile(r"\s*son\b\s*:?")
+#: The folded words of an item table's column header: a total word beside them names a column.
+_COLUMN_WORDS: Final = re.compile(r"\b(?:cant|um|unid\w*|p\.\s*unit|descripcion|precio|valor)(?!\w)")
+#: The column words found only in an item table's header, never in a summary label.
+_TABLE_ONLY_WORDS: Final = frozenset({"cant", "um", "unid", "p.unit", "descripcion"})
+#: A folded word of an item row that is a currency word, not an item's name.
+_CURRENCY_WORDS: Final = frozenset({"sol", "soles", "pen", "usd", "dolares", "dolar"})
+#: A run of letters long enough to be a word of an item's name.
+_ITEM_WORD: Final = re.compile(r"[a-z]{3,}")
+#: A header cell that is only ``importe`` or ``total`` and a currency sign with no amount.
+_SIGN_HEADER_CELL: Final = re.compile(r"(?:importe|total)\s*(?:s/\.?|us\$|\$)")
+#: What may come before a total label on its line: the amount in words, from ``son`` to its currency word.
+_WORDS_PREFIX: Final = re.compile(
+    r"son\b\s*:?\s*[a-z ,.\-]*?\s*\d{2}/100\s+(?:soles|sol|dolares|dolar|dollars|dollar)"
+)
+#: A real table header holds at least this many distinct column words; one is a label such as ``valor total``.
+_HEADER_COLUMN_WORDS: Final = 2
+#: An item row holds at least this many numbers (quantity, prices, amount).
+_ITEM_ROW_NUMBERS: Final = 3
+#: A whole number as written: digits with optional ``.`` or ``,`` groups.
+_NUMBER_TOKEN: Final = re.compile(r"\d+(?:[.,]\d+)*")
+#: A written amount with decimals, as an item row ends with.
+_DECIMAL_AMOUNT: Final = re.compile(r"\d+[.,]\d{2}(?!\d)")
+#: A date or a time: a line holding one is no item row.
+_DATE_OR_TIME: Final = re.compile(r"\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}:\d{2}")
+#: An item code line: zero-padded digits only.
+_ITEM_CODE: Final = re.compile(r"0\d{2,}")
+#: The cents of an amount in words, written as ``57/100``.
+_WORDS_CENTS: Final = re.compile(r"(?<!\d)(\d{2})/100\b")
 
 
 @dataclass(frozen=True)
@@ -259,7 +287,11 @@ def _label_candidate(
     """Return whether a label line is a candidate and its total, or None money when malformed."""
     if has_deduction and label.group(0) in _PAY_TOTAL_LABELS:
         return False, None
-    return True, _line_total(collapsed, label.end(), today, stated)
+    money = _line_total(collapsed, label.end(), today, stated)
+    prefix = collapsed[: label.start()]
+    if money is not None and not _label_at_start(collapsed, label) and not _words_agree(prefix, money):
+        return True, None
+    return True, money
 
 
 def _rival_money(money: str, today: date) -> tuple[Decimal, Literal["PEN", "USD"]]:
@@ -304,6 +336,90 @@ def _competing(collapsed: str) -> bool:
     return _NOT_TOTAL.search(collapsed) is None
 
 
+def _next_non_blank(lines: list[str], index: int) -> str:
+    """Return the first non-blank line after ``index``, or an empty string."""
+    for later in range(index + 1, len(lines)):
+        if lines[later]:
+            return lines[later]
+    return ""
+
+
+def _column_words(collapsed: str) -> set[str]:
+    """Return the distinct column words of a folded line, each in one spelling."""
+    return {
+        "unid" if word.startswith("unid") else "".join(word.split())
+        for word in _COLUMN_WORDS.findall(collapsed)
+    }
+
+
+def _is_item_start(line: str) -> bool:
+    """Return True when a line starts an item of the table: a zero-padded code or a row of numbers and a word.
+
+    A line with a money, or one that does not start with a digit, is never an item (R-9.16).
+    """
+    if _MONEY.search(line) is not None or _TOTAL_WORD.search(line) is not None or not line[:1].isdigit():
+        return False
+    if _ITEM_CODE.fullmatch(line.strip()) is not None:
+        return True
+    words = [word for word in _ITEM_WORD.findall(line) if word not in _CURRENCY_WORDS]
+    has_amount = _DECIMAL_AMOUNT.search(line) is not None and _DATE_OR_TIME.search(line) is None
+    return bool(words) and has_amount and len(_NUMBER_TOKEN.findall(line)) >= _ITEM_ROW_NUMBERS
+
+
+def _is_column_header(collapsed: str, following: str) -> bool:
+    """Return True for a total-word line that names an item table's columns, over an item's start."""
+    if _TOTAL_LABEL.search(collapsed) or _MONEY.search(collapsed) or _BARE_AMOUNT.search(collapsed):
+        return False
+    if _TOTAL_WORD.search(collapsed) is None:
+        return False
+    words = _column_words(collapsed)
+    if len(words) < _HEADER_COLUMN_WORDS or not words & _TABLE_ONLY_WORDS:
+        return False
+    return _is_item_start(following)
+
+
+def _is_header_line(line: str, following: str) -> bool:
+    """Return True when a line names a table column (a header, or a lone sign cell over an item row)."""
+    if _SIGN_HEADER_CELL.fullmatch(line) is not None:
+        return _is_item_start(following) and _NUMBER_TOKEN.search(following) is not None
+    return _is_column_header(line, following)
+
+
+def _without_header_cells(lines: list[str]) -> list[str]:
+    """Blank each line that names a table column."""
+    return [
+        "" if _is_header_line(line, _next_non_blank(lines, index)) else line
+        for index, line in enumerate(lines)
+    ]
+
+
+def _words_prefix(prefix: str) -> bool:
+    """Return True when what precedes a total label is the amount in words (``SON ... SOLES``)."""
+    stripped = prefix.strip()
+    return (
+        _WORDS_PREFIX.fullmatch(stripped) is not None
+        and _TOTAL_WORD.search(stripped) is None
+        and _NOT_TOTAL.search(stripped) is None
+    )
+
+
+def _label_misplaced(collapsed: str, label: re.Match[str]) -> bool:
+    """Return True when a total label has text before it other than the words amount."""
+    return not _label_at_start(collapsed, label) and not _words_prefix(collapsed[: label.start()])
+
+
+def _words_agree(prefix: str, money: tuple[Decimal, Literal["PEN", "USD"]]) -> bool:
+    """Return True when the amount in words names the total's currency and its cents.
+
+    shortcut: the whole-soles part in words is not parsed, so only the currency and the cents are
+    compared; the labelled total stays the one rival-checked total of the line.
+    """
+    cents = _WORDS_CENTS.findall(prefix)
+    if _named_in(prefix) != {money[1]} or len(cents) != 1:
+        return False
+    return bool(cents[0] == f"{money[0]:.2f}"[-2:])
+
+
 def _currency_disagrees(lines: list[str], currency: Literal["PEN", "USD"]) -> bool:
     """Return True when a ``moneda`` line names right after it a currency other than ``currency`` (R-9.16)."""
     for line in lines:
@@ -333,15 +449,16 @@ def _agreed_total(
 def _read_total(text: str, today: date) -> tuple[Decimal, Literal["PEN", "USD"]] | None:
     """Return the one total all candidate lines agree on, or None when missing or ambiguous."""
     raw_lines = text.splitlines()
-    lines = [_collapse(line) for line in raw_lines]
-    has_deduction = any(_DEDUCTION.search(line) for line in lines)
+    folded = [_collapse(line) for line in raw_lines]
+    lines = _without_header_cells(folded)
+    has_deduction = any(_DEDUCTION.search(line) for line in folded)
     stated = _moneda_currency(text)
     found: set[tuple[Decimal, Literal["PEN", "USD"]]] = set()
     candidates = 0
     for index, collapsed in enumerate(lines):
         label = _TOTAL_LABEL.search(collapsed)
         not_total = _NOT_TOTAL.search(collapsed)
-        if label is not None and not _label_at_start(collapsed, label):
+        if label is not None and _label_misplaced(collapsed, label):
             return None
         if label is not None and not not_total:
             is_candidate, money = _label_candidate(collapsed, label, has_deduction, today, stated)
