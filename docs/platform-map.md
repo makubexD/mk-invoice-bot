@@ -268,6 +268,20 @@ Sheet row are unchanged.
   imply, with no limit on that rate. The expense opens in the month of the line's day with the line's amount in the
   line's currency, its invoice is filed in the receipt's currency, and GA-652 closes it with both amounts. No tip is
   assumed or offered.
+- **Joining two expenses of one order (R-G74, R-G75, `screens_join.py`, `screens_other_payment.py`).** One order
+  paid in two transfers and entered twice is joined from the card. "Unir con otro gasto" (`join`, rights of "Anular")
+  lists the payee's other open expenses (`queries.joinable`, GA-690); a pick (`joinpick`) shows the confirmation
+  (GA-692) naming the one that stays: the one with the invoice, else by invoice state, else the pressed one
+  (`changes.join_plan`, which also refuses: other vendor, other currency, both invoiced, cancelled, adopted, a tip,
+  a link, with GA-697 to GA-703). "Unir" (`joinok`) calls `api.join_expenses` → `changes.join`: in one transaction
+  the payments, the documents (not the invoice) and the book rows pass to the survivor, the other is cancelled as
+  "Anular" does and recorded in `expenses_joins`; a second press raises `ExpenseMoved` and changes nothing. After the
+  commit `after.after_message(rewrite=True)` renames the moved rows to the survivor's folder by the usual rewrite
+  (row id and bank link kept, E-D865; a failed write is retried by the sync). Drive files stay where they are
+  (R-G10). The closed card is GA-706: "Anulado" and "Unido con {kept}" (GA-704), with no invoice line.
+  Prevention: in "Nuevo gasto", once the proof is read and the payee taken, `queries.awaiting_payment` finds the
+  payee's expenses waiting for an invoice or paid short (at most 3); GA-705 asks if it is another payment of one
+  (`ownpay` continues as "Registrar pago" on it) or "No, es otro gasto" (`ownno`, as before), once per draft.
 - **Documents for a hand-typed row (R-G70 to R-G73, `hand_rows.py`, `screens_hand.py`, `hand_rewrite.py`).** `/gastos`
   → "Fila pendiente" lists the owner's pending rows (`expenses.hand_candidates`, `hand_rows.adoptable`), six to a
   page, with "Dos filas" (two rows, one invoice) and "Otra fila" (a typed word, also a row that cites a wrong

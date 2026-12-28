@@ -536,6 +536,28 @@ before. Switching over is not built yet (R-G39, E-D041). Gastos must already be 
 From then on each monthly check ends with "Libro antiguo y libro nuevo". The bot keeps reading only the configured
 tab: after a change typed in an older one, load that tab again.
 
+#### Joining two expenses of one order (R-G74, R-G75)
+
+An order paid in two transfers and entered twice with "Nuevo gasto" is joined from the card.
+
+1. In `/gastos`, open the expense (for example from "Pendientes") and tap "Unir con otro gasto". It is offered to
+   whoever may "Anular" that expense.
+2. The bot lists the same vendor's other open expenses. Tap the one that belongs to the same order. If there is none
+   it says so.
+3. It names both numbers and which one stays (the one that has the invoice; if neither has one, the one you opened),
+   and asks "¿Los uno?". Tap "Unir".
+4. The payments, documents and book rows of the other expense pass to the one that stays, and the other is closed as
+   "anulado". Its card now says "Unido con G-…". Its bank-book rows are renamed to the kept folder's name a moment
+   later; files already in Drive stay where they are.
+
+The bot refuses, saying why, when the two are of different vendors or currencies, both already have an invoice, one is
+cancelled, one came from a row you typed by hand, one has a confirmed tip, or one is tied to a shipment, a purchase
+request or an unfinished receipt. Pressing "Unir" twice changes nothing.
+
+To avoid the mistake: when you send a payment proof in "Nuevo gasto" and that vendor already has an expense waiting
+for its invoice (or paid short of it), the bot first asks "¿Es otro pago de un gasto que ya existe?". Tap that
+expense's number to add the payment to it, or "No, es otro gasto" to open a new one. Never a block, asked once.
+
 #### Fila pendiente (R-G70 to R-G73)
 
 For a row you typed in the book that says "FACTURA PENDIENTE". In `/gastos` tap "Fila pendiente" and pick the row

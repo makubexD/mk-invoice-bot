@@ -369,6 +369,34 @@ EXPENSES = Catalog(
         "GA-685": "Escribe el nombre del proveedor o el número de la factura de la fila que buscas.",
         "GA-686": "No encontré filas con «{text}» que pueda usar. Prueba con otra palabra.",
         "GA-688": "No hay otra fila pendiente de este proveedor en la misma moneda.",
+        # R-G74, R-G75 (E-D870): joining two expenses of one order, and the question at "Nuevo gasto".
+        "GA-689": "Unir con otro gasto",
+        "GA-690": "Elige el gasto de {vendor} que se une con {number}:",
+        "GA-691": "No hay otro gasto abierto de este proveedor.",
+        "GA-692": (
+            "Se unirán {kept} y {closed}: los pagos, los documentos y las filas del libro de {closed} "
+            "pasan a {kept}, y {closed} queda anulado. {note} Las filas del libro se renombran con la "
+            "carpeta de {kept}. ¿Los uno?"
+        ),
+        "GA-693": "La factura de {kept} se queda donde está.",
+        "GA-694": "Ninguno tiene factura todavía; la que llegue se guarda en {kept}.",
+        "GA-695": "Unir",
+        "GA-696": "Listo. {closed} se unió con {kept}.",
+        "GA-697": "No los puedo unir: son de proveedores distintos.",
+        "GA-698": "No los puedo unir: están pagados en monedas distintas.",
+        "GA-699": "No los puedo unir: los dos ya tienen factura, y una factura va con un solo gasto.",
+        "GA-700": "No los puedo unir: uno de los dos está anulado.",
+        "GA-701": (
+            "No los puedo unir: uno de los dos nació de una fila que escribiste a mano. Déjalos como están."
+        ),
+        "GA-702": "No los puedo unir: uno de los dos tiene una propina confirmada y esa no se puede pasar.",
+        "GA-703": (
+            "No los puedo unir: uno de los dos está ligado a un embarque, a un pedido de compra "
+            "o a un recibo que aún no termina."
+        ),
+        "GA-704": "Unido con {kept}.",
+        "GA-705": "¿Es otro pago de un gasto que ya existe?",
+        "GA-706": "{vendor} · {category}\nPagos: {payments}{missing}",
         "GA-687": "Filas que dicen «{text}» ({n}):",
         "GA-128": "Está bien",
         "GA-129": "Corregir",
@@ -476,9 +504,13 @@ EXPENSES = Catalog(
         "GA-533": VALUE_WORD,
         "GA-534": VALUE_WORD,
         "GA-535": VALUE_WORD,
+        **dict.fromkeys(("GA-689", "GA-695"), LABEL),
     },
     samples={
         "length": ("cuántos dígitos tiene", "10"),
+        "kept": ("el gasto que se queda", "G-2026-12-05"),
+        "closed": ("el gasto que se anula", "G-2026-12-06"),
+        "note": ("lo que pasa con la factura", "La factura de G-2026-12-05 se queda donde está."),
         "needed": ("cuántos debe tener", "11"),
         "reason": ("por qué no vale", "el dígito verificador no cuadra"),
         "ruc": ("el RUC", "20000000001"),
@@ -591,6 +623,8 @@ TITLES = {
     "see_all": "GA-122",
     "keep_book": "GA-128",
     "fix_book": "GA-129",
+    "join": "GA-689",
+    "join_ok": "GA-695",
 }
 
 #: The ids of the parts the texts above are filled with (R-K10).
@@ -648,6 +682,9 @@ PIECES = {
     "ruc_length": "GA-557",
     "ruc_check_digit": "GA-558",
     "no_container": "GA-123",
+    "join_note_invoice": "GA-693",
+    "join_note_none": "GA-694",
+    "joined_line": "GA-704",
     "register": "GA-124",
     "register_no": "GA-125",
     "missing_document": "GA-126",
@@ -699,4 +736,15 @@ PIECES = {
     "folder_invoices": "GA-682",
     "other_row": "GA-683",
     "cancel_adoption": "GA-684",
+}
+
+#: Why a join was refused, by ``JoinRefused.reason`` (R-G74).
+JOIN_REFUSALS = {
+    "different_vendor": "GA-697",
+    "different_currency": "GA-698",
+    "both_invoiced": "GA-699",
+    "cancelled": "GA-700",
+    "adopted": "GA-701",
+    "tip": "GA-702",
+    "linked": "GA-703",
 }

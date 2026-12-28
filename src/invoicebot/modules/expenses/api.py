@@ -41,7 +41,7 @@ from invoicebot.modules.expenses.audit import audit_change
 from invoicebot.modules.expenses.book import Correction, NewIncome
 from invoicebot.modules.expenses.book_load import BookLoad, Difference
 from invoicebot.modules.expenses.book_load import load as load_book
-from invoicebot.modules.expenses.changes import ExpenseMoved
+from invoicebot.modules.expenses.changes import ExpenseMoved, JoinRefused
 from invoicebot.modules.expenses.copy import tab_refusal as refuse_copy_tab
 from invoicebot.modules.expenses.door import (
     PaymentShown,
@@ -90,6 +90,8 @@ __all__ = [
     "ExpenseMoved",
     "ExpensesDenied",
     "ExpensesEnv",
+    "JoinRefused",
+    "JoinResult",
     "MailFiled",
     "NewIncome",
     "NewPayment",
@@ -324,6 +326,40 @@ async def add_refund(  # noqa: PLR0913  # the same signature as add_payment (R-Q
     return await add_payment(
         conn, areas, env, person=person, expense_id=expense_id, payment=refund, proof=proof, now=now
     )
+
+
+@dataclass(frozen=True)
+class JoinResult:
+    """The two expenses of a join as they stand after it: the one that stays and the one closed (R-G74)."""
+
+    kept: Expense
+    closed: Expense
+
+
+async def join_expenses(
+    conn: Conn, areas: Collection[str], *, person: str, expense_id: int, other_id: int, now: datetime
+) -> JoinResult:
+    """Join two expenses of one order; the person needs the right to cancel both (R-G74, R-G23).
+
+    Raises:
+        ValueError: both ids are the same expense.
+        ExpensesDenied: the person may not cancel one of them, or cannot see it.
+        ExpenseMoved: one was already joined into another.
+        JoinRefused: a rule of R-G74 forbids this join.
+    """
+    if expense_id == other_id:
+        raise ValueError("an expense cannot be joined with itself")
+    scope = await queries.scope(conn, person, areas)
+    for expense_id_ in (expense_id, other_id):
+        expense = await queries.visible(conn, scope, expense_id_)
+        if expense is None:
+            raise ExpensesDenied("cancel")
+        rights.require(areas, "cancel", person=person, created_by=expense.created_by, covered=scope.creators)
+    kept = await changes.join(conn, expense_id, other_id, actor=person, now=now)
+    closed_id = other_id if kept.id == expense_id else expense_id
+    closed = await expenses.get(conn, closed_id)
+    assert closed is not None  # noqa: S101  # nosec B101  # join just closed it
+    return JoinResult(kept, closed)
 
 
 def open_expense(expense_id: int, title: str) -> Button:

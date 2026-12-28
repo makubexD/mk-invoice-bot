@@ -21,6 +21,7 @@ _EXPENSES_TABLES = (
     "expenses_checks",
     "expenses_tips",
     "expenses_captured",
+    "expenses_joins",
     "expenses_expenses",
     "expenses_months",
     "bank_lines",
