@@ -727,6 +727,7 @@ def _job_handlers(started: _Started) -> dict[str, Handler]:
                     started.sunat_port,
                     started.steps.pool,
                     started.probe_http,
+                    perunio_on_choice=_perunio_runs(started.cfg, started.store, started.lookups),
                 ),
             ),
             started.steps.settings.data_dir,
@@ -2232,6 +2233,8 @@ class _FetcherDeps:
     #: The guarded client that keeps no cookies, for a host nobody approved: one must not
     #: plant a cookie that ``qr_url`` then sends to a known portal (D192, D254).
     cookieless_http: httpx.AsyncClient
+    #: A flow that does not list perunio may run it on the sender's choice: a real port and key (BR-F32).
+    perunio_on_choice: bool = False
 
 
 def _sol_fetcher(
@@ -2273,7 +2276,17 @@ def _fetch_registries(
 ) -> dict[str, dict[str, Fetcher]]:
     """Return each flow's fetcher registry, sharing one instance where it can (S7.1, D98)."""
     builders = _fetcher_builders(settings, cfg, directory, guarded_http, inbox, shared)
-    return {name: _flow_registry(name, flow, builders) for name, flow in cfg.flows.items()}
+    registries = {name: _flow_registry(name, flow, builders) for name, flow in cfg.flows.items()}
+    if shared.perunio_on_choice:
+        for name, flow in cfg.flows.items():
+            if "xml" in flow.required_docs and PERUNIO_FETCHER not in flow.fetchers:
+                registries[name][PERUNIO_FETCHER] = _perunio_for_choice(shared.port, cfg)
+    return registries
+
+
+def _perunio_for_choice(port: SunatPort, cfg: Config) -> PerunioFetcher:
+    """Return the Perunio fetcher of a sender's choice: the XML only, the sent PDF stays (D261)."""
+    return PerunioFetcher(port, frozenset({"xml"}), cfg.limits.media.max_bytes)
 
 
 def _fetcher_builders(
@@ -2342,6 +2355,12 @@ def _kinds(flow: Flow) -> frozenset[str]:
     """Return the file kinds the perunio fetcher asks for: the flow's pdf/xml, else pdf (R-S6)."""
     wanted = frozenset(flow.required_docs) & {"pdf", "xml"}
     return wanted or frozenset({"pdf"})
+
+
+def _perunio_runs(cfg: Config, store: SecretStore, lookups: bool | None) -> bool:
+    """Return whether Perunio can run for a flow that does not list it: a real port and its key (E-D660)."""
+    real_port = cfg.env != "production" or cfg.sunat.port != "fake"
+    return real_port and key_downloads(cfg, store, lookups)
 
 
 def _fetch_schedules(directory: StoreDirectory) -> Mapping[str, Schedule]:

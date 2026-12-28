@@ -74,7 +74,13 @@ from invoicebot.github.issue_text import IssueFields
 from invoicebot.pipeline.captcha import AskContext, AskedInvoice, CaptchaResumer, ask, drop_image
 from invoicebot.pipeline.deliver import AUTH_PROVIDER_SLUGS, RULE_AUTH_ADMIN
 from invoicebot.pipeline.docs_help import asked_portal
-from invoicebot.pipeline.flow_docs import FlowResolver, as_configured, without_held_pdf
+from invoicebot.pipeline.flow_docs import (
+    FlowResolver,
+    as_configured,
+    perunio_offerable,
+    with_chosen_perunio,
+    without_held_pdf,
+)
 from invoicebot.pipeline.gaps import GapContext, GapSighting, close_if_fixed, close_served, raise_gap
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
 from invoicebot.pipeline.link_learning import FoundByLink, mirror_repo, record_found
@@ -107,6 +113,7 @@ from invoicebot.queue.jobs import Job, enqueue, is_superseded
 from invoicebot.queue.outbox import newest_rule
 from invoicebot.queue.worker import Handler
 from invoicebot.rules.messages_es import (
+    BUTTON_PERUNIO,
     BUTTON_VOID,
     CONFIRMED_LINE,
     FETCH_WAITING,
@@ -114,6 +121,7 @@ from invoicebot.rules.messages_es import (
     GAP_LINE_PORTAL,
     KIND_SUBJECT,
     MESSAGES,
+    PERUNIO_OFFER_LINE,
     UNKNOWN_ISSUER,
     docs_desc,
     fields_desc,
@@ -124,7 +132,7 @@ from invoicebot.store.captchas import PendingCaptcha
 from invoicebot.store.clock import owner_today
 from invoicebot.store.db import Pool
 from invoicebot.store.fetch_attempts import list_attempts, record_attempt, technical_streak
-from invoicebot.store.flow_b import load_flow_data, merge_flow_data
+from invoicebot.store.flow_b import PERUNIO_CHOSEN, PERUNIO_TRIED, load_flow_data, merge_flow_data
 from invoicebot.store.gaps import GapRow, get_gap
 from invoicebot.store.invoices import (
     FileRecord,
@@ -187,6 +195,11 @@ class _Inputs:
     perunio_may_go_early: bool = False
     #: Perunio is registered and has not run: the mailbox's first wait lets it try at once (D260).
     perunio_in_turn: bool = False
+    #: BR-F07 offers the sender [Probar con Perunio]: a digital PDF is in hand, Perunio can run for this
+    #: flow without listing it, SUNAT accepted the receipt and the sender has not chosen it yet (D261).
+    perunio_offer: bool = False
+    #: The sender chose Perunio and this round runs it alone; when it ends the choice is spent (BR-F33).
+    perunio_chosen: bool = False
 
 
 @dataclass(frozen=True)
@@ -268,10 +281,23 @@ def make_fetch_handler(
                 if configured is None or flow_name is None
                 else await flow_resolver(conn, flow_name, configured)
             )
-            flow = None if resolved is None else await without_held_pdf(conn, job.invoice_id, resolved)
+            flow = (
+                None
+                if resolved is None
+                else await with_chosen_perunio(
+                    conn, job.invoice_id, await without_held_pdf(conn, job.invoice_id, resolved)
+                )
+            )
             gate = {} if flow is None else await _sunat_gate(conn, job.invoice_id, flow.fetchers)
             ruc_emisor = None if reading is None else reading.value("ruc_emisor")
             has_taught_link = ruc_emisor is not None and await taught_links.exists(conn, int(ruc_emisor))
+            perunio_chosen = bool((await load_flow_data(conn, job.invoice_id)).get(PERUNIO_CHOSEN))
+            offer_perunio = (
+                PERUNIO_FETCHER in registries.get(flow_name or "", {})
+                and resolved is not None
+                and PERUNIO_FETCHER not in resolved.fetchers
+                and await perunio_offerable(conn, job.invoice_id)
+            )
         if reading is None:
             raise RuntimeError(f"invoice {job.invoice_id} has no reading")
         if flow_name is None:
@@ -279,7 +305,9 @@ def make_fetch_handler(
         if flow is None:
             raise RuntimeError(f"invoice {job.invoice_id} has unknown flow {flow_name!r}")
         registry = {
-            name: each for name, each in registries.get(flow_name, {}).items() if f"{name}_gated" not in gate
+            name: each
+            for name, each in registries.get(flow_name, {}).items()
+            if f"{name}_gated" not in gate and (name != PERUNIO_FETCHER or name in flow.fetchers)
         }
         if _needs_no_fetch(flow) or _pdf_is_all_it_needs(flow, cast(Flow, resolved)):
             await _nothing_to_fetch(pool, cfg, job)
@@ -317,6 +345,8 @@ def make_fetch_handler(
             ),
             perunio_in_turn=PERUNIO_FETCHER in registry
             and not any(attempt.fetcher == PERUNIO_FETCHER for attempt in attempts),
+            perunio_offer=offer_perunio,
+            perunio_chosen=perunio_chosen,
         )
         outcome = await _step(inputs, reading, registry, pending)
         logger.info(
@@ -988,20 +1018,30 @@ async def _exhausted(inputs: _Inputs, reading: Reading) -> _Outcome:
         await set_state(
             conn, inputs.job.invoice_id, MANUAL_REQUIRED, rule_id=RULE_EXHAUSTED, expected=FETCHING_DOCS
         )
+        if inputs.perunio_chosen:
+            # BR-F33: the chosen round is over; later rounds use the flow as configured, with no Perunio.
+            await merge_flow_data(conn, inputs.job.invoice_id, {PERUNIO_CHOSEN: False, PERUNIO_TRIED: True})
+        if inputs.perunio_offer:
+            text = f"{text}\n{PERUNIO_OFFER_LINE}"
         text, links = _portal_links(text, inputs, reading, taught_url)
-        await _notify(
-            conn,
-            inputs,
-            RULE_EXHAUSTED,
-            text,
-            [
-                retry_button(inputs.job.invoice_id),
-                Button(id=command_button_id("cancelar", str(inputs.job.invoice_id)), title=BUTTON_VOID),
-            ],
-            links,
-        )
+        await _notify(conn, inputs, RULE_EXHAUSTED, text, _exhausted_buttons(inputs), links)
         await _ask_for_portal(conn, inputs, gap, reading)
     return _Outcome(fetcher=None, portal_key=None, reason=RULE_EXHAUSTED)
+
+
+def _exhausted_buttons(inputs: _Inputs) -> list[Button]:
+    """Return BR-F07's buttons: retry, Perunio when the sender may choose it (BR-F32), then cancel."""
+    invoice_id = str(inputs.job.invoice_id)
+    perunio = (
+        [Button(id=command_button_id("perunio", invoice_id), title=BUTTON_PERUNIO)]
+        if inputs.perunio_offer
+        else []
+    )
+    return [
+        retry_button(inputs.job.invoice_id),
+        *perunio,
+        Button(id=command_button_id("cancelar", invoice_id), title=BUTTON_VOID),
+    ]
 
 
 async def _portal_is_broken(conn: AsyncConnection[Any], reading: Reading, directory: StoreDirectory) -> bool:

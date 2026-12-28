@@ -9,9 +9,10 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from invoicebot.config.models import Flow
-from invoicebot.store.flow_b import SENT_PDF_DIGITAL, load_flow_data
-from invoicebot.store.invoices import get_file_path
+from invoicebot.config.models import PERUNIO_FETCHER, Flow
+from invoicebot.store.flow_b import PERUNIO_CHOSEN, PERUNIO_TRIED, SENT_PDF_DIGITAL, load_flow_data
+from invoicebot.store.invoices import get_file_path, sunat_answer
+from invoicebot.sunat.verdict import accepted
 
 #: Given a connection, the flow's name and the flow of ``config.yaml``: the flow to use now.
 type FlowResolver = Callable[[AsyncConnection[Any], str, Flow], Awaitable[Flow]]
@@ -37,3 +38,27 @@ async def without_held_pdf(conn: AsyncConnection[Any], invoice_id: int, flow: Fl
     if "pdf" not in flow.required_docs or not await holds_digital_pdf(conn, invoice_id):
         return flow
     return flow.model_copy(update={"required_docs": [kind for kind in flow.required_docs if kind != "pdf"]})
+
+
+async def with_chosen_perunio(conn: AsyncConnection[Any], invoice_id: int, flow: Flow) -> Flow:
+    """Return ``flow`` running Perunio alone when the sender chose it for this invoice (BR-F32, D261).
+
+    The round then asks nothing else again: the mailbox and the portals were already tried.
+    """
+    if not (await load_flow_data(conn, invoice_id)).get(PERUNIO_CHOSEN):
+        return flow
+    return flow.model_copy(update={"fetchers": [PERUNIO_FETCHER]})
+
+
+async def perunio_offerable(conn: AsyncConnection[Any], invoice_id: int) -> bool:
+    """Return whether the sender may still choose Perunio for the XML (BR-F32, D261).
+
+    Their digital PDF is in hand, SUNAT answered code 1 and the choice was not made yet or spent.
+    """
+    if not await holds_digital_pdf(conn, invoice_id):
+        return False
+    data = await load_flow_data(conn, invoice_id)
+    if data.get(PERUNIO_CHOSEN) or data.get(PERUNIO_TRIED):
+        return False
+    answer = await sunat_answer(conn, invoice_id)
+    return accepted(None if answer is None else answer[0])
