@@ -387,3 +387,37 @@ async def test_the_owner_sees_every_card_and_may_cancel_an_unpaid_one(
     assert titles[-3:] == ["Anular", "Falta un documento", "Volver"]
     assert len(titles) <= 10
     assert all(len(title) <= 20 for title in titles)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_joined_closed_card_says_where_it_went(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G74: GA-706, "Unido con" the kept expense and no "Factura: falta"."""
+    first, second = await _expenses(db_pool, 2, paid=True)
+    async with db_pool.connection() as conn:
+        kept = await changes.join(conn, first.id, second.id, actor=OWNER, now=SENT)
+    closed = second if kept.id == first.id else first
+    chat = _chat(db_pool, tmp_path, channel)
+
+    replies = await chat.press(f"gas_card_{closed.id}")
+
+    assert replies[0].rule_id == "GA-706"
+    assert replies[0].text.endswith(f"Anulado\nUnido con {kept.number}.")
+    assert "Factura" not in replies[0].text
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_ordinarily_cancelled_card_has_no_joined_line(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G74: a plainly cancelled expense keeps GA-009 without the joined line."""
+    expense = (await _expenses(db_pool, 1))[0]
+    async with db_pool.connection() as conn:
+        await changes.cancel(conn, expense.id, actor=OWNER, now=SENT)
+    chat = _chat(db_pool, tmp_path, channel)
+
+    replies = await chat.press(f"gas_card_{expense.id}")
+
+    assert replies[0].rule_id == "GA-009"
+    assert "Unido" not in replies[0].text

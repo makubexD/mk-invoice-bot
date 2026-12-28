@@ -131,18 +131,42 @@ async def show_card(ctx: ModuleContext, expense_id: int | None, asked: str) -> N
     vendor, category = await queries.labels(ctx.conn, expense)
     documents = await expenses.documents(ctx.conn, expense.id)
     await ctx.set_focus(CARD_STEP, {"expense_id": expense.id, "number": expense.number})
+    buttons = _actions(ctx, expense, scope, paid, expected=bool(changes.waiting(documents)))
+    payments = payments_text(paid, await _state(ctx, expense), ctx.texts, date_format(ctx.settings))
+    kept = await _joined_into(ctx, expense)
+    if kept is not None:
+        closed = ctx.texts[PIECES["cancelled"]]
+        line = ctx.texts[PIECES["joined_line"]].format(kept=kept.number)
+        await ctx.reply(
+            "GA-706",
+            buttons=buttons,
+            record=expense.number,
+            vendor=vendor,
+            category=category,
+            payments=payments,
+            missing=f"\n{closed}\n{line}",
+        )
+        return
     await ctx.reply(
         "GA-009",
-        buttons=_actions(ctx, expense, scope, paid, expected=bool(changes.waiting(documents))),
+        buttons=buttons,
         record=expense.number,
         vendor=vendor,
         category=category,
-        payments=payments_text(paid, await _state(ctx, expense), ctx.texts, date_format(ctx.settings)),
+        payments=payments,
         invoice=invoice_text(expense, ctx.texts),
         missing="\n" + ctx.texts[PIECES["cancelled"]]
         if expense.state == "cancelled"
         else missing_text(changes.lacking(expense, documents), ctx.texts),
     )
+
+
+async def _joined_into(ctx: ModuleContext, expense: Expense) -> Expense | None:
+    """The expense a closed one was joined into (R-G74), or None."""
+    if expense.state != "cancelled":
+        return None
+    kept_id = await expenses.joined_into(ctx.conn, expense.id)
+    return None if kept_id is None else await expenses.get(ctx.conn, kept_id)
 
 
 async def _state(ctx: ModuleContext, expense: Expense) -> str:

@@ -396,6 +396,7 @@ EXPENSES = Catalog(
         ),
         "GA-704": "Unido con {kept}.",
         "GA-705": "¿Es otro pago de un gasto que ya existe?",
+        "GA-706": "{vendor} · {category}\nPagos: {payments}{missing}",
         "GA-687": "Filas que dicen «{text}» ({n}):",
         "GA-128": "Está bien",
         "GA-129": "Corregir",
