@@ -49,6 +49,10 @@ PENDING_FOLDER = f"{FOLDER} -- FACTURA PENDIENTE"
 PDF = b"%PDF-1.4 invoice"
 SCAN = b"%PDF-1.4 scanned"
 XML = b"<invoice/>"
+VENDOR_RUC = "20123456786"
+WHOLE = b"%PDF-1.4 whole"
+OTHER_ISSUER = b"%PDF-1.4 other issuer"
+NO_TOTAL = b"%PDF-1.4 no total"
 PROOF = b"payment proof"
 PHOTO = b"\xff\xd8\xff voucher photo"
 PROOF_FOLDER = f"{PENDING_FOLDER}/Comprobantes"
@@ -58,6 +62,14 @@ TEXTS = {
     PROOF: FileText("Monto: S/ 1,200.00\nFecha: 14/11/2026\nPara: GRIFO SUR"),
     SCAN: FileText("Factura electrónica F001-77"),
     XML: FileText("", doc="F001-9", total=Decimal("1180.00"), currency="PEN"),
+    WHOLE: FileText(
+        f"FACTURA ELECTRÓNICA F001-31\nRUC {VENDOR_RUC}\nCliente RUC {COMPANY_RUC}\n"
+        "Importe Total: S/ 1,200.00"
+    ),
+    OTHER_ISSUER: FileText(
+        f"FACTURA ELECTRÓNICA F001-32\nRUC 20111111118\nCliente RUC {COMPANY_RUC}\nImporte Total: S/ 1,200.00"
+    ),
+    NO_TOTAL: FileText(f"FACTURA ELECTRÓNICA F001-33\nRUC {VENDOR_RUC}\nCliente RUC {COMPANY_RUC}"),
 }
 PAID = NewPayment(
     Decimal("1200.00"),
@@ -103,12 +115,17 @@ def _chat(
 
 
 async def _expense(
-    pool: Pool, *, creator: str = OWNER, paid: bool = False, tip: Decimal | None = None
+    pool: Pool,
+    *,
+    creator: str = OWNER,
+    paid: bool = False,
+    tip: Decimal | None = None,
+    ruc: str | None = None,
 ) -> Expense:
     """Open an expense; with a ``tip`` it is paid, and the tip is part of that payment."""
     payment = replace(PAID, tip=tip) if paid or tip is not None else None
     async with pool.connection() as conn:
-        party = await add_party(conn, "Grifo Sur")
+        party = await add_party(conn, "Grifo Sur", ruc=ruc)
         category = await category_id(conn, "Combustible")
         new = NewExpense(2026, 11, (), party, "Grifo Sur", category, True, payment)
         return await expenses.open_expense(conn, new, actor=creator, now=OPENED)
@@ -179,6 +196,44 @@ async def test_an_invoice_named_by_its_file_asks_only_the_total(
     rewrites = [str(write) for write in fakes.sheet.writes[appended:]]
     assert len(rewrites) == 1
     assert "(01_Grifo Sur) -- F001-123" in rewrites[0]
+
+
+async def test_a_pdf_that_reads_whole_is_filed_without_asking_the_total(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G13: number, total and currency from the PDF's own text, vendor and company matched (D242)."""
+    expense = await _expense(db_pool, ruc=VENDOR_RUC)
+    chat = _chat(db_pool, tmp_path, "telegram")
+    await _choose_kind(chat, expense, "invoice")
+
+    replies = await _pdf(chat, "factura.pdf", WHOLE)
+
+    assert [r.rule_id for r in replies] == ["GA-014"]
+    stored = await _stored(db_pool, expense)
+    assert stored.invoice_state == "filed"
+    assert "F001-31" in replies[0].text
+
+
+@pytest.mark.parametrize(
+    ("data", "ruc"),
+    [
+        (OTHER_ISSUER, VENDOR_RUC),  # another issuer: reading is a help, not a gate (E-D045)
+        (NO_TOTAL, VENDOR_RUC),  # no total read: it is asked as before
+        (WHOLE, None),  # a vendor with no RUC cannot be compared
+    ],
+)
+async def test_a_pdf_that_does_not_read_whole_still_asks_the_total(
+    db_pool: Pool, tmp_path: Path, data: bytes, ruc: str | None
+) -> None:
+    """R-G13, GA-013: anything less than the whole reading keeps the number and asks the total."""
+    expense = await _expense(db_pool, ruc=ruc)
+    chat = _chat(db_pool, tmp_path, "telegram")
+    await _choose_kind(chat, expense, "invoice")
+
+    replies = await _pdf(chat, "factura.pdf", data)
+
+    assert [r.rule_id for r in replies] == ["GA-013"]
+    assert (await _stored(db_pool, expense)).invoice_state == "missing"
 
 
 @pytest.mark.parametrize(

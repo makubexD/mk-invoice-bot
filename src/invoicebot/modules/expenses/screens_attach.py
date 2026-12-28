@@ -15,7 +15,18 @@ from typing import Any, Final
 from invoicebot.channels.base import Attachment, InboundMessage
 from invoicebot.kernel.files import MediaFile, MediaRefused, agrees
 from invoicebot.kernel.registry import ModuleContext, TaskContext
-from invoicebot.modules.expenses import after, api, capture_tip, changes, drive, expenses, names, reading
+from invoicebot.modules.expenses import (
+    after,
+    api,
+    candidates,
+    capture_tip,
+    changes,
+    drive,
+    expenses,
+    mail_filing,
+    names,
+    reading,
+)
 from invoicebot.modules.expenses.after import Job
 from invoicebot.modules.expenses.records import Document, Expense
 from invoicebot.modules.expenses.screens import Seams, button, choice, screen, step
@@ -173,7 +184,7 @@ async def take(ctx: ModuleContext, seams: Seams, state: State) -> None:
     """File the kept file as its kind; one that cannot be that kind asks for another (GA-011)."""
     async with seams.slots.hold():
         file = await _read(seams, state)
-        fields = {} if file is None or state["kind"] != "invoice" else await _fields(seams, state, file)
+        fields = {} if file is None or state["kind"] != "invoice" else await _fields(ctx, seams, state, file)
     if file is None:
         await _ask_file(ctx, _without_file(state))
     elif state["kind"] != "invoice":
@@ -184,12 +195,12 @@ async def take(ctx: ModuleContext, seams: Seams, state: State) -> None:
         await _ask_file(ctx, {**_without_file(state), **fields})
 
 
-async def _fields(seams: Seams, state: State, file: MediaFile) -> State:
+async def _fields(ctx: ModuleContext, seams: Seams, state: State, file: MediaFile) -> State:
     """Return what an invoice file says of its document; nothing for a type that is no invoice."""
     if _EXTENSION_OF[file.mime] == "xml":
         return await _xml_fields(seams, file)
     if _EXTENSION_OF[file.mime] == "pdf":
-        return await _document_fields(seams, state, file)
+        return await _document_fields(ctx, seams, state, file)
     return {}
 
 
@@ -208,14 +219,37 @@ async def _xml_fields(seams: Seams, file: MediaFile) -> State:
     return values
 
 
-async def _document_fields(seams: Seams, state: State, file: MediaFile) -> State:
-    """Return the number from the file's name or its text layer; nothing when the XML already gave one."""
+async def _document_fields(ctx: ModuleContext, seams: Seams, state: State, file: MediaFile) -> State:
+    """Return what a PDF invoice with no XML says: all of it when it reads whole, else its number (R-G13).
+
+    Reading whole is the mail path's strict reading (D242): number, total and currency, the issuer the
+    expense's vendor and the buyer the company. Anything less keeps the number alone and the total is asked.
+    """
     if "doc" in state:
         return {}
+    whole = await _read_whole(ctx, seams, state, file)
+    if whole is not None:
+        return {
+            "doc_kind": whole.kind,
+            "doc": whole.doc,
+            "total": str(whole.total),
+            "currency": whole.currency,
+        }
     found = reading.doc_from_name(file.name)
     if found is None and seams.reader is not None:
         found = reading.doc_from_text((await seams.reader.read(file)).text)
     return {} if found is None else {"doc_kind": found[0], "doc": found[1]}
+
+
+async def _read_whole(
+    ctx: ModuleContext, seams: Seams, state: State, file: MediaFile
+) -> candidates.Candidate | None:
+    """Return the invoice the PDF's own text gives whole for this expense's vendor, or None."""
+    expense = await expenses.get(ctx.conn, state["expense_id"])
+    if expense is None:
+        return None
+    company = candidates.company_on(seams.company_ruc, ctx.now, seams.env(ctx.timezone).tz)
+    return await mail_filing.invoice_in(ctx.conn, expense, [file], seams.reader, company)
 
 
 async def _invoice(ctx: ModuleContext, seams: Seams, state: State) -> None:
