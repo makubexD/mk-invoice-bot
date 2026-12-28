@@ -162,21 +162,54 @@ async def test_a_cover_is_denied_at_the_list(db_pool: Pool, tmp_path: Path, chan
     assert denied[-1].rule_id == "K-002"
 
 
-@pytest.mark.parametrize("channel", CHANNELS)
-@pytest.mark.parametrize("forged", ["{first}", "²", "9" * 30])
-async def test_a_forged_confirmation_is_stale_and_joins_nothing(
-    db_pool: Pool, tmp_path: Path, channel: Channel, forged: str
-) -> None:
-    """R-G74, R-9.9: a hand-made ``joinok`` is a stale press, not a crash."""
-    chat, (first, second), listed = await _join_screen(db_pool, tmp_path, channel)
-    asked = await chat.press(listed[0].buttons[0].id)
-    real = next(b.id for b in asked[-1].buttons if b.title == "Unir")
-    token = real.rsplit("_", 1)[1]
+async def _three_open(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> tuple[CatalogChat, list[Expense], Replies]:
+    expenses = await _expenses(db_pool, 3, paid=True)
+    chat = _chat(db_pool, tmp_path, channel)
+    await _say(chat, "/gastos")
+    return chat, expenses, await chat.press(f"gas_join_{expenses[0].id}")
 
-    await chat.press(f"gas_joinok_{forged.format(first=first.id)}_{token}")
 
+async def _nothing_joined(db_pool: Pool, expenses: list[Expense]) -> None:
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT count(*) FROM expenses_joins")
         assert (await cur.fetchone())[0] == 0
-        cur = await conn.execute("SELECT state FROM expenses_expenses WHERE id = %s", (second.id,))
-        assert (await cur.fetchone())[0] != "cancelled"
+        cur = await conn.execute(
+            "SELECT count(*) FROM expenses_expenses WHERE id = ANY(%s) AND state = 'cancelled'",
+            ([e.id for e in expenses],),
+        )
+        assert (await cur.fetchone())[0] == 0
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize("forged", ["first", "²", "9" * 30, "third"])
+async def test_a_forged_confirmation_is_stale_and_joins_nothing(
+    db_pool: Pool, tmp_path: Path, channel: Channel, forged: str
+) -> None:
+    """R-G74, R-9.9: a hand-made ``joinok`` is a stale press: no crash reply, nothing joined."""
+    chat, expenses, listed = await _three_open(db_pool, tmp_path, channel)
+    asked = await chat.press(listed[0].buttons[0].id)
+    real = next(b.id for b in asked[-1].buttons if b.title == "Unir")
+    token = real.rsplit("_", 1)[1]
+    confirmed = int(real.rsplit("_", 2)[1])
+    unasked = next(e.id for e in expenses[1:] if e.id != confirmed)
+    value = {"first": str(expenses[0].id), "third": str(unasked)}.get(forged, forged)
+
+    replies = await chat.press(f"gas_joinok_{value}_{token}")
+
+    assert "K-001" not in [r.rule_id for r in replies]
+    await _nothing_joined(db_pool, expenses)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize("forged", ["²", "9" * 30])
+async def test_a_forged_pick_is_stale(db_pool: Pool, tmp_path: Path, channel: Channel, forged: str) -> None:
+    """R-G74, R-9.9: a hand-made ``joinpick`` with a non-ASCII or oversized id is a stale press."""
+    chat, expenses, listed = await _three_open(db_pool, tmp_path, channel)
+    token = listed[0].buttons[0].id.rsplit("_", 1)[1]
+
+    replies = await chat.press(f"gas_joinpick_{forged}_{token}")
+
+    assert "K-001" not in [r.rule_id for r in replies]
+    await _nothing_joined(db_pool, expenses)
