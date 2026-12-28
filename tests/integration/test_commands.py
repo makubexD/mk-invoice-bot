@@ -4,6 +4,7 @@ Commands are reached through :func:`handle_inbound` and :func:`resolve_target`, 
 real Postgres; every test uses its own profile, so no outbox row leaks between them.
 """
 
+import dataclasses
 from collections.abc import AsyncIterator, Callable, Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -38,7 +39,7 @@ from invoicebot.pipeline.commands import (
     resolve_target,
 )
 from invoicebot.pipeline.handlers import MEGABYTE
-from invoicebot.pipeline.intake import IntakeRoles, handle_inbound
+from invoicebot.pipeline.intake import NO_ROLES, IntakeRoles, handle_inbound
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.questions import RULE_REPROCESS
 from invoicebot.pipeline.resume import resume_delivery
@@ -1174,6 +1175,53 @@ async def test_perunio_press_changes_nothing_when_the_offer_does_not_hold(
     assert after == before
     assert jobs == []
     assert replies == [(MESSAGES["BR-F33"].format(id=invoice_id), "BR-F33")]
+
+
+async def test_perunio_press_is_refused_when_the_invoice_waits_for_another_reason(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-F33: an invoice held by another rule than BR-F07 (a delivery stop) never pays Perunio."""
+    profile_id = _profile()
+    invoice_id = await _perunio_invoice(db_pool, profile_id)
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_state(conn, invoice_id, "MANUAL_REQUIRED", rule_id="BR-D02", expected="MANUAL_REQUIRED")
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            _message(profile_id, f"/perunio {invoice_id}"),
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+        )
+        replies = await _replies(conn, profile_id)
+        data = await load_flow_data(conn, invoice_id)
+
+    assert replies == [(MESSAGES["BR-F33"].format(id=invoice_id), "BR-F33")]
+    assert data[PERUNIO_CHOSEN] is False
+
+
+async def test_perunio_press_is_refused_when_perunio_cannot_run(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-F33, E-D660: with no key, a fake port or the owner's SUNAT switch, nothing is asked or promised."""
+    profile_id = _profile()
+    invoice_id = await _perunio_invoice(db_pool, profile_id)
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            _message(profile_id, f"/perunio {invoice_id}"),
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+            roles=dataclasses.replace(NO_ROLES, key_downloads=False),
+        )
+        replies = await _replies(conn, profile_id)
+        jobs = await _jobs(conn, invoice_id)
+
+    assert replies == [(MESSAGES["BR-F33"].format(id=invoice_id), "BR-F33")]
+    assert jobs == []
 
 
 async def test_perunio_press_of_another_senders_invoice_is_not_found(

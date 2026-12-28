@@ -12,7 +12,7 @@ flow B only on the sender's choice, never from the chain.
   round (`retry_documents`), so no earlier attempt counts, and nothing else (mailbox, portal) runs again. That also
   keeps the D259 early order and the D260 mailbox first-look out of this run.
 - Perunio asks for the invoice's own missing kinds (`required_docs` after `without_held_pdf`: `xml`), not the saved
-  flow's: the held PDF is neither paid for nor replaced. `_kinds_now` therefore reads the invoice's effective flow.
+  flow's: the held PDF is neither paid for nor replaced. The app registers a separate Perunio fetcher fixed to `{xml}` for this case, and the job's registry keeps `perunio` only when the round's flow lists it, so D260's mailbox-then-Perunio turn never reaches an unchosen Perunio. A spent choice (`perunio_tried`) is not offered again and later rounds run the configured chain.
 - The app builds a Perunio fetcher for a flow that requires an XML and does not list it only when a flow that listed it
   would be built: a real SUNAT port and the Perunio key (R-9.6, E-D660). The offer depends on the same test, so
   "in the registry" means "can run".

@@ -24,6 +24,7 @@ from invoicebot.net.taught_url import TaughtUrlError
 from invoicebot.pipeline.actions import cancel_invoice
 from invoicebot.pipeline.deliver import DELIVER_STEP
 from invoicebot.pipeline.flow_docs import perunio_offerable
+from invoicebot.pipeline.manual_message import RULE_EXHAUSTED
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.payments import pagado
 from invoicebot.pipeline.questions import RULE_REPROCESS
@@ -111,6 +112,8 @@ from invoicebot.store.invoices import (
     InvoiceHead,
     PendingRow,
     fetch_round_started_within,
+    get_file_path,
+    get_state_rule,
     list_pending,
     list_recent,
     list_recent_in,
@@ -198,6 +201,8 @@ class CommandContext:
     reset: Resetter | None = None
     looping: Callable[[], list[str]] | None = None
     failing: Callable[[], list[str]] | None = None
+    #: Perunio can run: a real port and its key, the owner's SUNAT switch off (BR-F32, E-D660).
+    perunio_runs: bool = False
 
 
 #: A command applied in the caller's transaction: its connection, sender, argument and context.
@@ -740,7 +745,7 @@ async def _perunio(
     if target is None:
         return
     invoice_id, head = target
-    if head.state != MANUAL_REQUIRED or not await perunio_offerable(conn, invoice_id):
+    if not context.perunio_runs or not await _stopped_for_the_xml(conn, invoice_id, head):
         text = MESSAGES[RULE_PERUNIO_NOT_ALLOWED].format(id=invoice_id)
         await _reply(conn, msg, RULE_PERUNIO_NOT_ALLOWED, text, invoice_id=invoice_id)
         return
@@ -752,6 +757,17 @@ async def _perunio(
         RULE_PERUNIO_ASKED,
         MESSAGES[RULE_PERUNIO_ASKED].format(id=invoice_id),
         invoice_id=invoice_id,
+    )
+
+
+async def _stopped_for_the_xml(conn: AsyncConnection[Any], invoice_id: int, head: InvoiceHead) -> bool:
+    """Return whether BR-F07 stopped the invoice for the XML and still offers Perunio (BR-F32, D261)."""
+    waiting = await get_state_rule(conn, invoice_id)
+    return (
+        head.state == MANUAL_REQUIRED
+        and waiting == (MANUAL_REQUIRED, RULE_EXHAUSTED)
+        and await get_file_path(conn, invoice_id, "xml") is None
+        and await perunio_offerable(conn, invoice_id)
     )
 
 
