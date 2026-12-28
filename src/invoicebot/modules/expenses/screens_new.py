@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Awaitable, Callable
 from decimal import Decimal
 from typing import Final
 
@@ -58,6 +59,8 @@ from invoicebot.modules.expenses.texts_es import PIECES
 
 #: What another flow's draft does once its payee is taken, by its ``flow``; "Nuevo gasto" asks a category.
 PARTY_TAKEN: dict[str, DraftFn] = {}
+#: Asks whether a read proof is another payment of an open expense of the payee; True once it asked (R-G75).
+PAYEE_OFFERS: list[Callable[[ModuleContext, Seams, Draft], Awaitable[bool]]] = []
 PROOF_STEP: Final = "nuevo_comprobante"
 PAYEE_STEP: Final = "nuevo_destinatario"
 _RUC_STEP: Final = "nuevo_ruc"
@@ -285,6 +288,9 @@ async def _take_party(ctx: ModuleContext, seams: Seams, draft: Draft, party_id: 
     if draft["proof"] is None:
         await _ask_category(ctx, seams, draft)
         return
+    for offer in PAYEE_OFFERS:
+        if await offer(ctx, seams, draft):
+            return
     await choose_account(ctx, seams, draft)
 
 

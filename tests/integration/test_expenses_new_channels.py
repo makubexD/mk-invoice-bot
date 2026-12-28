@@ -297,13 +297,19 @@ RUC = "20000000001"
 CONCEPT = "(01_Grifo Sur) -- FACTURA PENDIENTE"
 
 
-async def _known_payee(pool: Pool) -> None:
-    """Grifo Sur, whose last expense (in an earlier month) was fuel."""
+async def _known_payee(pool: Pool, *, waiting: bool = False) -> None:
+    """Grifo Sur, whose last expense (earlier month) was fuel; ``waiting``: awaiting its invoice (R-G75)."""
     async with pool.connection() as conn:
-        party = await add_party(conn, "Grifo Sur")
+        cur = await conn.execute("SELECT id FROM catalog_parties WHERE short_name = 'Grifo Sur'")
+        found = await cur.fetchone()
+        party = int(found[0]) if found else await add_party(conn, "Grifo Sur")
         category = await category_id(conn, "Combustible")
         new = NewExpense(2026, 1, frozenset(), party, "Grifo Sur", category, True, None)
-        await expenses.open_expense(conn, new, actor=OWNER, now=await store.db_now(conn))
+        opened = await expenses.open_expense(conn, new, actor=OWNER, now=await store.db_now(conn))
+        if not waiting:
+            await conn.execute(
+                "UPDATE expenses_expenses SET invoice_state = 'not_applicable' WHERE id = %s", (opened.id,)
+            )
 
 
 def _button(replies: Replies, title: str) -> str:
@@ -876,7 +882,7 @@ async def test_a_later_change_category_page_has_volver_to_the_first_page(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
     """R-K45: "Cambiar categoría" page 2 has "Volver" to page 1, and no page has over 10 rows."""
-    await _known_payee(db_pool)
+    await _known_payee(db_pool, waiting=True)
     chat = _chat(db_pool, tmp_path, channel)
     first = await _change_category_list(chat)
 
@@ -1050,3 +1056,85 @@ async def test_volver_from_the_category_question_of_an_unpaid_expense_returns_to
 
     assert [r.rule_id for r in asked] == ["GA-007"]
     assert [r.rule_id for r in back] == ["GA-002"]
+
+
+# --- R-G75: "¿Es otro pago de un gasto que ya existe?" ---
+
+
+async def _own_question(
+    pool: Pool, tmp_path: Path, channel: Channel, *, open_before: int = 1
+) -> tuple[CatalogChat, Replies]:
+    """Send a proof of a payee that already has ``open_before`` open expenses waiting for their invoice."""
+    for _ in range(open_before):
+        await _known_payee(pool, waiting=True)
+    chat = _chat(pool, tmp_path, channel)
+    return chat, await _send_proof(chat)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_payee_with_an_open_expense_is_asked_if_it_is_another_payment(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G75: one choice per open expense and "No, es otro gasto"; nothing is saved yet."""
+    _, asked = await _own_question(db_pool, tmp_path, channel, open_before=2)
+
+    assert asked[-1].rule_id == "GA-705"
+    assert [b.title for b in asked[-1].buttons[:2]] == ["G-2026-01-02", "G-2026-01-01"]
+    assert [b.title for b in asked[-1].buttons[2:]] == ["No, es otro gasto", "Volver"]
+    assert await _count(db_pool, "expenses_expenses") == 2
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_si_adds_the_payment_to_that_expense_and_opens_none(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G75, R-G14: "Registrar pago" on the expense picked; its card follows."""
+    chat, asked = await _own_question(db_pool, tmp_path, channel)
+
+    done = await chat.press(asked[-1].buttons[0].id)
+
+    assert done.texts_with("GA-015")
+    assert done[-1].rule_id == "GA-009"
+    assert await _count(db_pool, "expenses_expenses") == 1
+    assert await _count(db_pool, "expenses_payments") == 1
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_no_continues_as_a_new_expense_and_is_not_asked_again(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G75: "No, es otro gasto" goes on to the category; the draft remembers it asked."""
+    chat, asked = await _own_question(db_pool, tmp_path, channel)
+
+    after_no = await chat.press(_button(asked, "No, es otro gasto"))
+
+    assert after_no[-1].rule_id == "GA-003"
+    _, draft = await _focus(db_pool, chat)
+    assert draft["own_asked"] is True
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_old_button_of_the_question_shows_the_question_again(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-C22: a press of an older question's button changes nothing."""
+    chat, asked = await _own_question(db_pool, tmp_path, channel)
+    pick = asked[-1].buttons[0].id
+    await chat.press(_button(asked, "No, es otro gasto"))
+
+    again = await chat.press(pick)
+
+    assert await _count(db_pool, "expenses_payments") == 0
+    assert again[-1].rule_id != "GA-015"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_payee_with_no_expense_waiting_is_not_asked(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G75: nothing to join, the flow is as before."""
+    chat = _chat(db_pool, tmp_path, channel)
+
+    asked = await _send_proof(chat)
+
+    assert all(r.rule_id != "GA-705" for r in asked)

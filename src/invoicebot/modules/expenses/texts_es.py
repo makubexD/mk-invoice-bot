@@ -625,8 +625,6 @@ TITLES = {
     "fix_book": "GA-129",
     "join": "GA-689",
     "join_ok": "GA-695",
-    # R-G75: "No" is the words of the captured receipt's own question (GA-633).
-    "own_no": "GA-633",
 }
 
 #: The ids of the parts the texts above are filled with (R-K10).

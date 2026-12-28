@@ -112,7 +112,11 @@ async def _register(pool: Pool, chat: CatalogChat, category: str) -> Replies:
         party = await add_party(conn, "Transportes Ejemplo")
         found = await category_id(conn, category)
         new = NewExpense(2026, 1, frozenset(), party, "Transportes Ejemplo", found, True, None)
-        await expenses.open_expense(conn, new, actor="yo", now=await store.db_now(conn))
+        opened = await expenses.open_expense(conn, new, actor="yo", now=await store.db_now(conn))
+        # Not waiting for an invoice, so "Nuevo gasto" does not ask whether this is another payment (R-G75).
+        await conn.execute(
+            "UPDATE expenses_expenses SET invoice_state = 'not_applicable' WHERE id = %s", (opened.id,)
+        )
     await chat.send("/gastos")
     await chat.press("gas_new")
     asked = await chat.send_file("proof.jpg", "image/jpeg", PROOF)

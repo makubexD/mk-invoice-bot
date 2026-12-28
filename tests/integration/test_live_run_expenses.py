@@ -167,7 +167,10 @@ async def _pick_category(chat: CatalogChat, asked: Replies) -> Replies:
 async def _new_expense(chat: CatalogChat, proof: bytes) -> Replies:
     """Send a proof through "Nuevo gasto" and pick a category."""
     await _menu(chat, "Nuevo gasto")
-    return await _pick_category(chat, await chat.send_file("proof.jpg", "image/jpeg", proof))
+    asked = await chat.send_file("proof.jpg", "image/jpeg", proof)
+    if "GA-705" in _rules(asked):  # the payee has an expense waiting for its invoice (R-G75)
+        asked = await chat.press(_button(asked, "No, es otro gasto"))
+    return await _pick_category(chat, asked)
 
 
 async def _first_payment(company: _Company, chat: CatalogChat) -> None:
@@ -211,6 +214,7 @@ async def _card_and_invoice(company: _Company, chat: CatalogChat) -> None:
         "Adjuntar",
         "Cambiar categoría",
         "Marcar sin factura",
+        "Unir con otro gasto",
         "Falta un documento",
         "Volver",
     ]
