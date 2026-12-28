@@ -121,8 +121,13 @@ async def _picked(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: 
     await show_card(ctx, row_id(arg), arg[:_QUERY_MAX])
 
 
-async def show_card(ctx: ModuleContext, expense_id: int | None, asked: str) -> None:
-    """Show the card; an expense the person may not see answers like one that does not exist."""
+async def show_card(
+    ctx: ModuleContext, expense_id: int | None, asked: str, *, every_action: bool = False
+) -> None:
+    """Show the card; an expense the person may not see answers like one that does not exist.
+
+    A complete card offers "Más opciones" and "Volver" only, unless ``every_action`` (R-G12).
+    """
     scope = await queries.scope(ctx.conn, ctx.person, ctx.areas)
     expense = None if expense_id is None else await queries.visible(ctx.conn, scope, expense_id)
     if expense is None:
@@ -133,6 +138,8 @@ async def show_card(ctx: ModuleContext, expense_id: int | None, asked: str) -> N
     documents = await expenses.documents(ctx.conn, expense.id)
     await ctx.set_focus(CARD_STEP, {"expense_id": expense.id, "number": expense.number})
     buttons = _actions(ctx, expense, scope, paid, expected=bool(changes.waiting(documents)))
+    if not every_action and await card_is_complete(ctx, expense, documents):
+        buttons = _short(ctx, expense, buttons)
     payments = payments_text(paid, await _state(ctx, expense), ctx.texts, date_format(ctx.settings))
     kept = await _joined_into(ctx, expense)
     if kept is not None:
@@ -167,7 +174,16 @@ async def _tail(ctx: ModuleContext, expense: Expense, documents: Sequence[Docume
     lacking = changes.lacking(expense, documents)
     if lacking:
         return missing_text(lacking, ctx.texts)
-    return "\n" + ctx.texts[PIECES["complete"]] if await settled(ctx.conn, expense) else ""
+    if await card_is_complete(ctx, expense, documents):
+        return "\n" + ctx.texts[PIECES["complete"]]
+    return ""
+
+
+async def card_is_complete(ctx: ModuleContext, expense: Expense, documents: Sequence[Document]) -> bool:
+    """Say whether the card ends with GA-711: open, nothing lacking and the payments settle it (R-G12)."""
+    if expense.state == "cancelled" or changes.lacking(expense, documents):
+        return False
+    return await settled(ctx.conn, expense)
 
 
 async def is_complete(conn: Conn, focus: Focus) -> bool:
@@ -213,6 +229,19 @@ async def _state(ctx: ModuleContext, expense: Expense) -> str:
     if total is not None and currency is not None and set(sums) == {currency}:
         return payment_state(sums[currency] - (expense.tip or Decimal(0)), currency, total, ctx.texts)
     return ", ".join(payment_state(amount, code, None, ctx.texts) for code, amount in sorted(sums.items()))
+
+
+def _short(ctx: ModuleContext, expense: Expense, actions: tuple[Button, ...]) -> tuple[Button, ...]:
+    """Return a complete card's rows: "Más opciones" when the person has any action, and "Volver"."""
+    if len(actions) == 1:
+        return actions
+    return (button(f"more_{expense.id}", ctx.texts[PIECES["more_options"]]), _back(ctx.texts))
+
+
+@screen("more")
+async def _more_options(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """The card of a complete expense with every action the person may take (R-G12)."""
+    await show_card(ctx, row_id(arg), arg[:_QUERY_MAX], every_action=True)
 
 
 def may(ctx: ModuleContext, action: rights.Action, expense: Expense, scope: queries.Scope) -> bool:

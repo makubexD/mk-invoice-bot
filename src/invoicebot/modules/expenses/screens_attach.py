@@ -32,7 +32,7 @@ from invoicebot.modules.expenses.after import Job
 from invoicebot.modules.expenses.records import Document, Expense
 from invoicebot.modules.expenses.screens import Seams, button, choice, screen, step
 from invoicebot.modules.expenses.screens_actions import allowed_expense
-from invoicebot.modules.expenses.screens_card import CARD_STEP, row_id, show_card
+from invoicebot.modules.expenses.screens_card import CARD_STEP, card_is_complete, row_id, show_card
 from invoicebot.modules.expenses.screens_proof import REASK, draft_of, new_token, pressed, stale
 from invoicebot.modules.expenses.texts_es import PIECES
 
@@ -336,7 +336,7 @@ async def _save(
 
 
 async def _file_other(ctx: ModuleContext, seams: Seams, state: State, file: MediaFile) -> None:
-    """File any document but the invoice, say where it was saved (GA-057) and show the card (R-G13)."""
+    """File any document but the invoice and say where it went (GA-057), like the invoice path (R-G13)."""
     expense = await allowed_expense(ctx, state["expense_id"], "change")
     if expense is None:
         return
@@ -346,8 +346,11 @@ async def _file_other(ctx: ModuleContext, seams: Seams, state: State, file: Medi
         label = state.get("label") or names.clean_label(PurePosixPath(file.name).stem) or None
     saved = await _save(ctx, seams, state, file, label=label)
     path = drive.place_of(saved.kind, saved.file_name or "")  # a filed document always has its name
-    await ctx.reply("GA-057", record=expense.number, path=path)
-    await show_card(ctx, expense.id, expense.number)
+    kept = await expenses.get(ctx.conn, expense.id) or expense
+    done = await card_is_complete(ctx, kept, await expenses.documents(ctx.conn, expense.id))
+    await _confirm(
+        ctx, expense, "GA-057", path=path, complete="\n" + ctx.texts[PIECES["complete"]] if done else ""
+    )
 
 
 async def _file_invoice(ctx: ModuleContext, seams: Seams, state: State) -> None:
