@@ -87,6 +87,7 @@ from invoicebot.store.invoices import (
     load_reading,
     save_reading,
     set_flow,
+    set_pending_row,
     set_state,
     set_sunat_status,
 )
@@ -1107,6 +1108,37 @@ async def test_not_found_yet_past_the_last_retry_ends_manual_required(
     assert text.startswith(f"❗ No pude obtener el PDF y el XML de {SERIE}-{NUMERO}.")
     assert "• Portal del comercio: no encontré el comprobante" in text
     assert "Puedes enviarme el PDF y el XML aquí" in text
+
+
+@pytest.mark.parametrize(
+    ("code", "pending", "registered"),
+    [(1, True, True), (1, False, False), (0, True, False), (None, True, False)],
+)
+async def test_chain_end_text_says_registered_only_for_a_confirmed_receipt_filed_early(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    code: int | None,
+    pending: bool,
+    registered: bool,
+) -> None:
+    """BR-F07, D260: SUNAT code 1 and an early row give the photo text; anything else the plain BR-F07."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id)
+    await _seed_attempts(db_pool, invoice_id, "not_found_yet", 3)
+    if code is not None:
+        await _sunat_says(db_pool, invoice_id, code)
+    if pending:
+        async with db_pool.connection() as conn, conn.transaction():
+            await set_pending_row(conn, invoice_id, ("key", FLOW))
+
+    await _run(db_pool, FakeFetcher(FetchReason.NOT_FOUND_YET), invoice_id, tmp_path)
+
+    async with db_pool.connection() as conn:
+        outbox = await _outbox(conn, profile_id)
+        invoice = await _invoice(conn, invoice_id)
+    assert invoice == ("MANUAL_REQUIRED", "BR-F07", FLOW)
+    assert [rule_id for _text, rule_id in outbox] == ["BR-F07"]
+    assert ("lo registré con su foto" in outbox[0][0]) is registered
 
 
 async def test_chain_end_manual_required_carries_retry_and_cancel_buttons(

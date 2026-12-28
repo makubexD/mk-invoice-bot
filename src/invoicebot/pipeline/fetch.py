@@ -133,6 +133,7 @@ from invoicebot.store.invoices import (
     load_flow,
     load_invoice_head,
     load_reading,
+    pending_row,
     save_reading,
     set_state,
     sunat_answer,
@@ -984,6 +985,7 @@ async def _exhausted(inputs: _Inputs, reading: Reading) -> _Outcome:
                 reading.value("num_doc_adq") == inputs.cfg.owner.ruc,
             ),
             gap_line=_gap_line(gap),
+            registered=await _registered_with_photo(conn, inputs.job.invoice_id),
         )
         await set_state(
             conn, inputs.job.invoice_id, MANUAL_REQUIRED, rule_id=RULE_EXHAUSTED, expected=FETCHING_DOCS
@@ -1002,6 +1004,12 @@ async def _exhausted(inputs: _Inputs, reading: Reading) -> _Outcome:
         )
         await _ask_for_portal(conn, inputs, gap, reading)
     return _Outcome(fetcher=None, portal_key=None, reason=RULE_EXHAUSTED)
+
+
+async def _registered_with_photo(conn: AsyncConnection[Any], invoice_id: int) -> bool:
+    """Return True when SUNAT confirmed the receipt and its row was filed before its PDF (R-5.9, D260)."""
+    answer = await sunat_answer(conn, invoice_id)
+    return answer is not None and accepted(answer[0]) and await pending_row(conn, invoice_id) is not None
 
 
 async def _portal_is_broken(conn: AsyncConnection[Any], reading: Reading, directory: StoreDirectory) -> bool:
