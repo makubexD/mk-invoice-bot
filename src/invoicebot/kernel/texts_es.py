@@ -84,7 +84,8 @@ KERNEL = Catalog(
         "K-009": "Aún no hay comandos para {areas}.",
         "K-010": "Estás en {area}. ¿Qué hago con {file}?",
         "K-011": "¿Adjunto {file} a {record}?",
-        QUESTION_REMINDER: "⏰ Sigo esperando tu respuesta sobre {file}. Si no me dices nada, cierro esta conversación.",
+        QUESTION_REMINDER: "⏰ Sigo esperando tu respuesta sobre {file}. "
+        "Si no me dices nada, cierro esta conversación.",
         QUESTION_CLOSED: "Cerré esta conversación porque no me respondiste. {outcome} "
         "Escribe o manda lo que necesites y empezamos de nuevo.",
         QUESTION_SENT_ON: "Mandé {file} a revisión como una factura nueva.",
