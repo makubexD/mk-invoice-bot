@@ -136,7 +136,11 @@ _COLUMN_WORDS: Final = re.compile(r"\b(?:cant\.?|um|unid\w*|p\.\s*unit\.?|descri
 #: A header cell that is only ``importe`` or ``total`` and a currency sign with no amount.
 _SIGN_HEADER_CELL: Final = re.compile(r"(?:importe|total)\s*(?:s/\.?|us\$|\$)")
 #: What may come before a total label on its line: the amount in words, from ``son`` to its currency word.
-_WORDS_PREFIX: Final = re.compile(r"son\b\s*:?.*\b(?:soles|sol|dolares|dolar|dollars|dollar)")
+_WORDS_PREFIX: Final = re.compile(
+    r"son\b\s*:?\s*[a-z ,.\-]*?\s*\d{2}/100\s+(?:soles|sol|dolares|dolar|dollars|dollar)"
+)
+#: A real table header holds at least this many distinct column words; one is a label such as ``valor total``.
+_HEADER_COLUMN_WORDS: Final = 2
 #: The cents of an amount in words, written as ``57/100``.
 _WORDS_CENTS: Final = re.compile(r"(?<!\d)(\d{2})/100\b")
 
@@ -313,26 +317,38 @@ def _competing(collapsed: str) -> bool:
         return False
     if _MONEY.search(collapsed) is not None:
         return _NOT_TOTAL.search(collapsed) is None or _IGV_WORD.search(collapsed) is not None
-    if _COLUMN_WORDS.search(collapsed) is not None and _BARE_AMOUNT.search(collapsed) is None:
+    if (
+        len(set(_COLUMN_WORDS.findall(collapsed))) >= _HEADER_COLUMN_WORDS
+        and _BARE_AMOUNT.search(collapsed) is None
+    ):
         return False
     return _NOT_TOTAL.search(collapsed) is None
 
 
+def _next_non_blank(lines: list[str], index: int) -> str:
+    """Return the first non-blank line after ``index``, or an empty string."""
+    for later in range(index + 1, len(lines)):
+        if lines[later]:
+            return lines[later]
+    return ""
+
+
 def _without_header_cells(lines: list[str]) -> list[str]:
-    """Blank each ``importe``/``total`` plus bare sign line that sits over a line with no money."""
+    """Blank each ``importe``/``total`` plus bare sign line over a line that does not start with an amount."""
     kept = list(lines)
     for index, line in enumerate(lines):
         if _SIGN_HEADER_CELL.fullmatch(line) is None:
             continue
-        following = next((later for later in lines[index + 1 :] if later), "")
-        if _MONEY.search(following) is None:
+        following = _next_non_blank(lines, index)
+        if _MONEY.search(following) is None and _BARE_MONEY.match(following) is None:
             kept[index] = ""
     return kept
 
 
 def _words_prefix(prefix: str) -> bool:
     """Return True when what precedes a total label is the amount in words (``SON ... SOLES``)."""
-    return _WORDS_PREFIX.fullmatch(prefix.strip()) is not None
+    stripped = prefix.strip()
+    return _WORDS_PREFIX.fullmatch(stripped) is not None and _TOTAL_WORD.search(stripped) is None
 
 
 def _label_misplaced(collapsed: str, label: re.Match[str]) -> bool:
@@ -341,7 +357,11 @@ def _label_misplaced(collapsed: str, label: re.Match[str]) -> bool:
 
 
 def _words_agree(prefix: str, money: tuple[Decimal, Literal["PEN", "USD"]]) -> bool:
-    """Return True when the amount in words names the total's currency and its cents."""
+    """Return True when the amount in words names the total's currency and its cents.
+
+    shortcut: the whole-soles part in words is not parsed, so only the currency and the cents are
+    compared; the labelled total stays the one rival-checked total of the line.
+    """
     cents = _WORDS_CENTS.findall(prefix)
     if _named_in(prefix) != {money[1]} or len(cents) != 1:
         return False

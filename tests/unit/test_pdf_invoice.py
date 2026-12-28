@@ -1548,3 +1548,40 @@ def test_wide_layout_with_words_beside_the_total_reads_whole() -> None:
 def test_real_layout_variants_still_refuse_total(text: str) -> None:
     """R-9.16: a rival total, words naming another currency or cents, or a header with an amount refuse."""
     assert read_pdf(text, BUYER, TODAY) == PdfUnreadable("total")
+
+
+def _with_before_date(*extra: str) -> str:
+    return TICKET_LAYOUT.replace("FEC. DE EMISION", "\n".join([*extra, "FEC. DE EMISION"]), 1)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ("TOTAL S/", "50000.00"),
+        ("IMPORTE S/", "50000.00"),
+        ("TOTAL S/", "50000.00 SOLES"),
+        ("PRECIO TOTAL", "S/ 50000.00"),
+        ("VALOR TOTAL", "S/ 50000.00"),
+        ("VALOR TOTAL", "50000.00"),
+    ],
+)
+def test_rival_total_split_over_two_lines_still_refuses(extra: tuple[str, ...]) -> None:
+    """R-9.16: a total label with its amount on the next line, or with one column word, is a rival total."""
+    assert read_pdf(_with_before_date(*extra), BUYER, TODAY) == PdfUnreadable("total")
+
+
+def test_words_prefix_holding_a_money_or_total_word_refuses() -> None:
+    """R-9.16: only the amount in words may precede the total label, never another money."""
+    text = WIDE_LAYOUT.replace(
+        "SON: DOSCIENTOS VEINTICUATRO Y 57/100 SOLES IMPORTE TOTAL S/ 224.57",
+        "SON TOTAL S/ 50000.00 Y 57/100 SOLES IMPORTE TOTAL S/ 224.57",
+    )
+
+    assert read_pdf(text, BUYER, TODAY) == PdfUnreadable("total")
+
+
+def test_words_prefix_agrees_on_currency_and_cents_only() -> None:
+    """R-9.16: the whole-soles words are not parsed (a shortcut); currency and cents must agree."""
+    text = WIDE_LAYOUT.replace("DOSCIENTOS VEINTICUATRO", "TRESCIENTOS")
+
+    assert isinstance(read_pdf(text, BUYER, TODAY), PdfInvoice)
