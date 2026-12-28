@@ -23,6 +23,7 @@ from invoicebot.extract.fields import REQUIRED
 from invoicebot.net.taught_url import TaughtUrlError
 from invoicebot.pipeline.actions import cancel_invoice
 from invoicebot.pipeline.deliver import DELIVER_STEP
+from invoicebot.pipeline.flow_docs import holds_digital_pdf
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.payments import pagado
 from invoicebot.pipeline.questions import RULE_REPROCESS
@@ -57,6 +58,7 @@ from invoicebot.rules.messages_es import (
     HELP_HEADER,
     HELP_PAGADO,
     HELP_PENDIENTES,
+    HELP_PERUNIO,
     HELP_PORTAL,
     HELP_REPROCESAR,
     HELP_RESET,
@@ -98,9 +100,11 @@ from invoicebot.states import (
 )
 from invoicebot.store.flow_b import (
     FAILED_BATCH_STATE,
+    PERUNIO_CHOSEN,
     PREPARED_BATCH_STATE,
     REVIEW_BATCH_STATE,
     get_batch_state,
+    load_flow_data,
     merge_flow_data,
 )
 from invoicebot.store.gaps import GapRow, ignore_gap, open_gaps
@@ -115,11 +119,17 @@ from invoicebot.store.invoices import (
     load_invoice_head,
     load_reading,
     set_state,
+    sunat_answer,
 )
 from invoicebot.store.mail_jobs import has_mail_job
+from invoicebot.sunat.verdict import accepted
 
 #: Rule that answers an id the sender cannot see, whether it exists or not (BR-S07).
 RULE_NOT_FOUND = "BR-S07"
+
+#: Rules that answer /perunio: the XML was asked of Perunio, or it cannot be (BR-F32, BR-F33).
+RULE_PERUNIO_ASKED = "BR-F32"
+RULE_PERUNIO_NOT_ALLOWED = "BR-F33"
 
 #: Rule that answers /revisar for an invoice with no prepared mail to review (D194).
 RULE_NO_REVIEW = "BR-D22"
@@ -715,6 +725,52 @@ async def _reviewable(conn: AsyncConnection[Any], invoice_id: int, review_flows:
     )
 
 
+async def _perunio(
+    conn: AsyncConnection[Any],
+    msg: InboundMessage,
+    arg: str,
+    context: CommandContext,
+) -> None:
+    """Ask Perunio for the XML of a waiting invoice whose digital PDF is in hand (BR-F32, BR-F33, D261).
+
+    The choice is stored and a new fetch round runs Perunio alone. Without an id the command
+    shows its help line: a Perunio call costs a credit, so there is no list of invoices to press.
+    """
+    if not arg:
+        await _reply(conn, msg, None, HELP_PERUNIO)
+        return
+    target = await resolve_target(conn, msg, "perunio", arg, context.admins)
+    if target is None:
+        return
+    invoice_id, head = target
+    if not await _perunio_offered(conn, invoice_id, head):
+        text = MESSAGES[RULE_PERUNIO_NOT_ALLOWED].format(id=invoice_id)
+        await _reply(conn, msg, RULE_PERUNIO_NOT_ALLOWED, text, invoice_id=invoice_id)
+        return
+    await merge_flow_data(conn, invoice_id, {PERUNIO_CHOSEN: True})
+    await retry_documents(conn, invoice_id, head.state)
+    await _reply(
+        conn,
+        msg,
+        RULE_PERUNIO_ASKED,
+        MESSAGES[RULE_PERUNIO_ASKED].format(id=invoice_id),
+        invoice_id=invoice_id,
+    )
+
+
+async def _perunio_offered(conn: AsyncConnection[Any], invoice_id: int, head: InvoiceHead) -> bool:
+    """Return whether BR-F07 offered Perunio for this invoice and the sender has not chosen it yet (D261).
+
+    The invoice waits in ``MANUAL_REQUIRED`` with its digital PDF stored, and SUNAT answered code 1.
+    """
+    if head.state != MANUAL_REQUIRED or not await holds_digital_pdf(conn, invoice_id):
+        return False
+    if (await load_flow_data(conn, invoice_id)).get(PERUNIO_CHOSEN):
+        return False
+    answer = await sunat_answer(conn, invoice_id)
+    return accepted(None if answer is None else answer[0])
+
+
 #: The commands a text may name; the help lists them in this order.
 COMMANDS: Mapping[str, Command] = {
     "ayuda": Command(_ayuda, HELP_AYUDA),
@@ -722,6 +778,7 @@ COMMANDS: Mapping[str, Command] = {
     "cancelar": Command(_cancelar, HELP_CANCELAR),
     "reprocesar": Command(_reprocesar, HELP_REPROCESAR),
     "pendientes": Command(_pendientes, HELP_PENDIENTES),
+    "perunio": Command(_perunio, HELP_PERUNIO),
     "pagado": Command(pagado, HELP_PAGADO),
     "portal": Command(_portal, HELP_PORTAL),
     "revisar": Command(_revisar, HELP_REVISAR, admin_only=True),

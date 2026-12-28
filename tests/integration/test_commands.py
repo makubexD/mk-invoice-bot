@@ -94,9 +94,18 @@ from invoicebot.rules.messages_es import (
 from invoicebot.states import EXTRACT_FAILED, StateMoved
 from invoicebot.store import taught_links
 from invoicebot.store.fetch_attempts import list_attempts, record_attempt
-from invoicebot.store.flow_b import get_batch_state, open_batch, set_batch_state
+from invoicebot.store.flow_b import (
+    PERUNIO_CHOSEN,
+    SENT_PDF_DIGITAL,
+    get_batch_state,
+    load_flow_data,
+    merge_flow_data,
+    open_batch,
+    set_batch_state,
+)
 from invoicebot.store.gaps import get_gap, mark_reported, upsert_gap
 from invoicebot.store.invoices import (
+    CpStatus,
     FileRecord,
     InvoiceHead,
     add_file,
@@ -105,6 +114,7 @@ from invoicebot.store.invoices import (
     save_reading,
     set_flow,
     set_state,
+    set_sunat_status,
 )
 from invoicebot.store.mail_jobs import add_mail_job
 from invoicebot.store.taught_links import TaughtLink
@@ -1088,6 +1098,104 @@ async def test_reprocesar_on_failed_with_a_flow_refetches(
     assert head.state == "FETCHING_DOCS"
     assert jobs == ["fetch"]
     assert replies == [(REPROCESS_STARTED.format(id=invoice_id), RULE_REPROCESS)]
+
+
+async def _perunio_invoice(
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    profile_id: str,
+    *,
+    digital: bool = True,
+    code: int | None = 1,
+    chosen: bool = False,
+    state: str = "MANUAL_REQUIRED",
+) -> int:
+    """Create a waiting flow B invoice with a sent PDF, SUNAT's answer and the sender's choice as given."""
+    invoice_id = await _invoice_in(pool, profile_id, state, rule_id="BR-F07", flow=True)
+    async with pool.connection() as conn, conn.transaction():
+        await add_file(conn, invoice_id, FileRecord("pdf", "/sent.pdf", None, "0" * 64, 10))
+        await merge_flow_data(conn, invoice_id, {SENT_PDF_DIGITAL: digital, PERUNIO_CHOSEN: chosen})
+        if code is not None:
+            await set_sunat_status(conn, invoice_id, CpStatus(code, None, None), 0)
+    return invoice_id
+
+
+async def test_perunio_press_stores_the_choice_and_starts_a_round(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-F32, D261: /perunio on an offered invoice stores the choice and queues a fetch."""
+    profile_id = _profile()
+    invoice_id = await _perunio_invoice(db_pool, profile_id)
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            _message(profile_id, f"/perunio {invoice_id}"),
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+        )
+        head = await load_invoice_head(conn, invoice_id)
+        jobs = await _jobs(conn, invoice_id)
+        replies = await _replies(conn, profile_id)
+        data = await load_flow_data(conn, invoice_id)
+
+    assert head is not None
+    assert head.state == "FETCHING_DOCS"
+    assert jobs == ["fetch"]
+    assert data[PERUNIO_CHOSEN] is True
+    assert replies == [(MESSAGES["BR-F32"].format(id=invoice_id), "BR-F32")]
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [{"chosen": True}, {"code": 0}, {"code": None}, {"digital": False}, {"state": "FAILED"}],
+    ids=["already-chosen", "code-0", "never-asked", "scanned-pdf", "other-state"],
+)
+async def test_perunio_press_changes_nothing_when_the_offer_does_not_hold(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], kwargs: dict[str, Any]
+) -> None:
+    """BR-F33, D261: any other case is refused, the invoice and its jobs untouched."""
+    profile_id = _profile()
+    invoice_id = await _perunio_invoice(db_pool, profile_id, **kwargs)
+
+    async with db_pool.connection() as conn:
+        before = await load_invoice_head(conn, invoice_id)
+        await handle_inbound(
+            conn,
+            _message(profile_id, f"/perunio {invoice_id}"),
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+        )
+        after = await load_invoice_head(conn, invoice_id)
+        jobs = await _jobs(conn, invoice_id)
+        replies = await _replies(conn, profile_id)
+
+    assert after == before
+    assert jobs == []
+    assert replies == [(MESSAGES["BR-F33"].format(id=invoice_id), "BR-F33")]
+
+
+async def test_perunio_press_of_another_senders_invoice_is_not_found(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-S07: an invoice of another sender is answered as not found; nothing is stored."""
+    invoice_id = await _perunio_invoice(db_pool, _profile())
+    other = _profile()
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            _message(other, f"/perunio {invoice_id}"),
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+        )
+        data = await load_flow_data(conn, invoice_id)
+        jobs = await _jobs(conn, invoice_id)
+
+    assert data[PERUNIO_CHOSEN] is False
+    assert jobs == []
 
 
 async def test_reprocesar_on_manual_required_refetches(

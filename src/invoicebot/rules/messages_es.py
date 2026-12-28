@@ -221,6 +221,8 @@ MESSAGES: dict[str, str] = {
         "⚠️ El XML está a nombre {buyer_desc}, no del cliente registrado. No archivo nada. ¿Lo registro igual?"
     ),
     "BR-F31": "🔗 No se pudo seguir el enlace del comprobante #{id}: {link}",
+    "BR-F32": "🔎 Pido el XML de #{id} a Perunio.",
+    "BR-F33": "No puedo pedir Perunio para #{id}: ya lo probé o no corresponde.",
     "BR-F07": (
         "❗ No pude obtener {manual_docs_desc} de {serie}-{numero}. Intenté:\n"
         "{fetcher_lines}\n"
@@ -820,6 +822,10 @@ BUTTON_ASK = "✏️ {field}"
 #: ``{field}`` is one of these instead where its FIELD_DESC would be cut in a button.
 BUTTON_ASK_NAME = {"tipo": "tipo", "num_doc_adq": "cliente"}
 BUTTON_VOID = "✖️ Anular"
+#: BR-F07's button that asks Perunio for the missing XML (BR-F32, D261).
+BUTTON_PERUNIO = "🔎 Probar con Perunio"
+#: BR-F07's extra line when the sender may choose Perunio (D261).
+PERUNIO_OFFER_LINE = "También puedo pedir el XML a Perunio (usa un crédito)."
 #: The [Ver #{id}] button that answers like ``/estado {id}`` (D188).
 BUTTON_STATUS = "Ver #{id}"
 #: BR-D24's button on a final message: the kept documents, sent to the chat (D206).
@@ -880,6 +886,8 @@ HELP_CANCELAR = "/cancelar 12: cancela el comprobante #12"
 #: ``/reprocesar``'s own line in the command list (S4.9).
 #: Not a spec 06 row, so it stays outside MESSAGES; the copy is pending the owner's review.
 HELP_REPROCESAR = "/reprocesar 12: reintenta el comprobante #12 si falló"
+#: ``/perunio``'s own line in the command list (BR-F32).
+HELP_PERUNIO = "/perunio 12: pide a Perunio el XML del comprobante #12 que no encontré"
 #: ``/revisar``'s own line in the command list (D194).
 HELP_REVISAR = "/revisar 12: muestra el correo preparado del comprobante #12 para enviarlo"
 #: ``/pendientes``'s own line in the command list (S4.9).
