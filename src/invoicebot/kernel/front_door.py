@@ -596,9 +596,21 @@ class FrontDoor:
         if files is None:
             return
         if claim.reason == "file_question":
+            if await self._to_capture_unasked(ctx, msg, files):
+                return
             await file_question.ask(ctx, msg, files)
             return
         await self._answer_file_question(ctx, msg, files)
+
+    async def _to_capture_unasked(self, ctx: KernelContext, msg: InboundMessage, files: FileSteps) -> bool:
+        """Hand the file to capture unasked when the module takes none now; the focus ends (R-G26)."""
+        if files.takes_none is None or ctx.focus is None or ctx.services.capture is None:
+            return False
+        if ctx.services.db_senders.is_db(ctx.person) or not await files.takes_none(ctx.conn, ctx.focus):
+            return False
+        await ctx.close_focus()
+        await ctx.services.capture(ctx.conn, capture_copy(msg))
+        return True
 
     async def _answer_file_question(self, ctx: KernelContext, msg: InboundMessage, files: FileSteps) -> None:
         """Attach the pending file at the module's attach step, hand it to capture, or forget it (D3, D4)."""
