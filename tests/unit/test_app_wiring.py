@@ -1138,3 +1138,43 @@ async def test_padron_refresh_skips_the_download_when_not_due(monkeypatch: pytes
     await app_module._run_padron_refresh(cast(Any, None), cast(Any, None), cast(Any, cfg), Path())
 
     assert not called
+
+
+def _perunio_candidate(tmp_path: Path, *, perunio: bool) -> Config:
+    """Return the example config on the real SUNAT port, a flow listing ``perunio`` or none (R-9.6)."""
+    cfg = load_config(EXAMPLE)
+    flows = {
+        name: flow.model_copy(
+            update={"fetchers": [f for f in flow.fetchers if f != "perunio"] + ["perunio"] * perunio}
+        )
+        for name, flow in cfg.flows.items()
+    }
+    return cfg.model_copy(update={"flows": flows, "sunat": cfg.sunat.model_copy(update={"port": "mk_sunat"})})
+
+
+@pytest.mark.parametrize(
+    ("perunio", "key", "lookups", "expected"),
+    [
+        (True, False, None, "secrets:perunio"),
+        (True, True, None, None),
+        (False, False, None, None),
+        (True, False, True, None),
+        (True, False, False, None),
+    ],
+)
+def test_reload_refuses_perunio_without_its_key_as_startup_does(
+    tmp_path: Path, perunio: bool, key: bool, lookups: bool | None, expected: str | None
+) -> None:
+    """R-9.6, E-D660: a flow listing perunio on mk_sunat needs the key unless the owner's switch decides."""
+    cfg = _perunio_candidate(tmp_path, perunio=perunio)
+    store = SecretStore(
+        {
+            **_base_secrets(),
+            GOOGLE_CLIENT_SECRET: "synthetic-secret",
+            **({"perunio_api_key": "synthetic-key"} if key else {}),
+        }
+    )
+
+    problem = _secret_problem(cfg, _sol_directory("todo"), store, _channel_builders(tmp_path), lookups)
+
+    assert problem == expected
