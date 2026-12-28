@@ -101,8 +101,15 @@ flagged, the admins are told to review it (BR-V01, D246) and the invoice goes to
 **Decision flow.** Every yes and no of a company receipt, from the photo to the expense, is drawn in
 `docs/architecture.md` ("Decision flow of a company receipt"), with the owner's expected order (2026-12-28: read,
 SUNAT check, known store link or the invoice's link, the teach question, Perunio last) and where the code differs:
-Perunio is built but not in the live chain (an unknown store asks it right after the portal lookup and opens its gap
-at once, D259), and a receipt with no PDF anywhere never reaches Gastos.
+Perunio is built but not in the live chain (with `perunio` in the flow's chain, an unknown store asks it right after
+the portal lookup and opens its gap at once, D259), and a receipt with no PDF anywhere never reaches Gastos.
+
+**A sent PDF (D261).** A PDF that has a text layer (page 1, `extraction.pdf_min_text_chars` characters or more,
+R-2.15) is read from its text with no OCR and marked as the digital document; a scan is OCR'd and still searched for.
+The SUNAT check runs as for a photo (D243). In flow A a digital PDF is the whole document, so the chain is skipped
+(`pipeline/fetch.py`, `pipeline/flow_docs.py`); in flow B it counts as the PDF, so the chain looks only for the XML
+and BR-F07 names only what is missing. Flow B has no "Perunio or send it" choice yet. The pictures are in
+`docs/architecture.md` ("A sent PDF").
 
 **Early filing (R-5.9, D251).** In a flow with `deliver_without_docs` on (ships `false`), a receipt SUNAT answers with
 code 1 is filed before its PDF: the job step `file_pending`, queued before `fetch`, uploads the photos to Drive and

@@ -1106,19 +1106,31 @@ def _start_config_reload(
     if reloads:
         logger.info("config reload already running")
         return
-    task = asyncio.create_task(
-        reload_config(
-            partial(_check_reload_candidate, settings),
-            partial(_alert_config_rejected, pool, cfg),
-            partial(os.kill, os.getpid(), signal.SIGTERM),
-        )
-    )
+    task = asyncio.create_task(_reload_with_switch(settings, pool, cfg))
     reloads.add(task)
     task.add_done_callback(reloads.discard)
     task.add_done_callback(_log_reload_failure)
 
 
-def _check_reload_candidate(settings: Settings) -> RuntimeConfig:
+async def _reload_with_switch(settings: Settings, pool: Pool, cfg: Config) -> bool:
+    """Reload with the owner's SUNAT switch in hand: it decides if a Perunio key is needed (R-9.6, R-A37).
+
+    Without the switch (no database) the file alone decides, so the check is never looser than startup.
+    """
+    try:
+        async with asyncio.timeout(CHOICES_TIMEOUT_S):
+            lookups = sunat_lookups(await _module_choices(pool, settings.config_path.parent))
+    except Exception as err:  # the check below still runs inside reload_config's safety net
+        logger.warning("sunat switch unread on reload: %s at %s", type(err).__name__, error_where(err))
+        lookups = None
+    return await reload_config(
+        partial(_check_reload_candidate, settings, lookups),
+        partial(_alert_config_rejected, pool, cfg),
+        partial(os.kill, os.getpid(), signal.SIGTERM),
+    )
+
+
+def _check_reload_candidate(settings: Settings, lookups: bool | None = None) -> RuntimeConfig:
     """Load a candidate config and the secrets it needs, rejecting either problem (R-9.6, D155).
 
     The config loader alone cannot see a feature switched on without its secret, so the
@@ -1129,7 +1141,9 @@ def _check_reload_candidate(settings: Settings) -> RuntimeConfig:
         store = _load_secrets(settings)
     except (OSError, ValueError, pyrage.DecryptError, pyrage.IdentityError) as err:
         raise ConfigRejected("secrets") from err
-    problem = _secret_problem(runtime.cfg, runtime.directory, store, _channel_builders(settings.data_dir))
+    problem = _secret_problem(
+        runtime.cfg, runtime.directory, store, _channel_builders(settings.data_dir), lookups
+    )
     if problem is not None:
         raise ConfigRejected(problem)
     return runtime
@@ -1622,8 +1636,11 @@ def _secret_problem(
     directory: StoreDirectory,
     store: SecretStore,
     builders: tuple[ChannelBuilder, ...],
+    lookups: bool | None = None,
 ) -> str | None:
     """Return the first secret the candidate needs but the store lacks (R-9.6, R-9.9, R-9.10, D155, D174).
+
+    ``lookups`` is the owner's SUNAT switch: set, it decides and no Perunio key is needed (R-A37).
 
     Startup keeps its own fail-closed checks; this one lets a reload refuse the same
     candidate before it restarts into a crash. Only the problem code is returned, never
@@ -1645,6 +1662,7 @@ def _secret_problem(
             "secrets:github": cfg.gaps.github.enabled and not _github_secrets(store).enabled,
             "secrets:laptop": _laptop_flow(cfg) is not None and not _laptop_secrets(store).enabled,
             "secrets:sunat_sol": _sol_secrets_unusable(cfg, directory, store),
+            "secrets:perunio": lookups is None and not file_starts(cfg, store),
         }
     )
     return next((code for code, problem in failed.items() if problem), None)
