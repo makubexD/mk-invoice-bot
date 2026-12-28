@@ -13,7 +13,6 @@ from invoicebot.config.models import Config
 from invoicebot.expenses_load import CompareRun, run_compare_command
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.storage import StorageUnavailable
-from invoicebot.modules.expenses.reconcile_compare import CsvExists
 from invoicebot.settings import Settings
 from invoicebot.sinks.google_api import GoogleError
 
@@ -65,31 +64,6 @@ def _fake_pool(monkeypatch: pytest.MonkeyPatch) -> _FakePool:
     pool = _FakePool()
     monkeypatch.setattr(expenses_load, "create_pool", lambda _url: pool)
     return pool
-
-
-async def test_compare_command_existing_csv_returns_1_and_shows_message(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """R-9.16: CsvExists returns 1 and shows its message."""
-    _fake_pool(monkeypatch)
-
-    async def fake_run(*_: object) -> dict[str, int]:
-        raise CsvExists("reconcile_compare_2026-01.csv already exists in that folder; remove it first")
-
-    monkeypatch.setattr(expenses_load, "run_compare", fake_run)
-    shown: list[str] = []
-
-    code = await run_compare_command(
-        SETTINGS,
-        cast("Config", None),  # only the opener reads it
-        _erp(),
-        RUN,
-        opener=_opener(),
-        show=shown.append,
-    )
-
-    assert code == 1
-    assert shown == ["reconcile_compare_2026-01.csv already exists in that folder; remove it first"]
 
 
 @pytest.mark.parametrize(

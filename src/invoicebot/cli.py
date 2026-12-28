@@ -150,6 +150,7 @@ from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
 from invoicebot.modules.bank.api import OPEN_ANSWERS, statement_rule
 from invoicebot.modules.bank.settings import BankAccount, BankSettings
 from invoicebot.modules.catalog.api import CatalogSettings
+from invoicebot.modules.expenses import names
 from invoicebot.modules.expenses.mailbox_dry_run import (
     AttachmentHead,
     DryRunMailbox,
@@ -746,7 +747,13 @@ async def _run_reconcile_month_done(
     try:
         async with pool.connection() as conn:
             await conn.set_read_only(True)
-            done = await month_done(conn, month, open_answers=OPEN_ANSWERS, account_firsts=account_firsts)
+            done = await month_done(
+                conn,
+                month,
+                open_answers=OPEN_ANSWERS,
+                account_firsts=account_firsts,
+                pending_mark=names.PENDING_MARK,
+            )
             await conn.rollback()
     finally:
         await pool.close()

@@ -28,6 +28,12 @@ JOIN expenses_book_rows r ON r.id = l.book_row_id
 JOIN expenses_expenses e ON e.id = r.expense_id
 WHERE l.year = %s AND l.month = %s AND e.invoice_state = 'missing' AND e.state <> 'cancelled'
 """
+_HAND_ROWS_SQL = """
+SELECT r.concept
+FROM bank_lines l
+JOIN expenses_book_rows r ON r.id = l.book_row_id
+WHERE l.year = %s AND l.month = %s AND r.expense_id IS NULL AND r.state = 'present'
+"""
 _TOTALS_SQL = """
 WITH statement_lines AS (
     SELECT s.total_in, s.total_out, s.lines_read_at, s.lines_failed_at,
@@ -102,6 +108,23 @@ async def _count(conn: AsyncConnection[Any], query: str, params: tuple[object, .
     return 0 if row is None else int(row[0])
 
 
+async def _pending_hand_rows_count(
+    conn: AsyncConnection[Any], year: int, mon: int, pending_mark: re.Pattern[str]
+) -> int:
+    """Count linked hand rows still carrying the pending mark: no expense says their invoice is missing."""
+    cur = await conn.execute(_HAND_ROWS_SQL, (year, mon))
+    return sum(pending_mark.search(str(row[0])) is not None for row in await cur.fetchall())
+
+
+async def _without_document_count(
+    conn: AsyncConnection[Any], year: int, mon: int, pending_mark: re.Pattern[str]
+) -> int:
+    """Count linked lines whose invoice is missing: a bot expense says so, or a hand row's concept does."""
+    return await _count(conn, _WITHOUT_DOCUMENT_SQL, (year, mon)) + await _pending_hand_rows_count(
+        conn, year, mon, pending_mark
+    )
+
+
 async def _missing_statements_count(
     conn: AsyncConnection[Any], year: int, mon: int, account_firsts: Mapping[str, tuple[int, int]]
 ) -> int:
@@ -130,11 +153,14 @@ async def month_done(
     *,
     open_answers: Sequence[str],
     account_firsts: Mapping[str, tuple[int, int]],
+    pending_mark: re.Pattern[str],
 ) -> MonthDone:
     """Return the four done checks of ``month`` (``YYYY-MM``); only SELECTs run.
 
     ``account_firsts`` maps each active account code to its first ``(year, month)``; an account
     is expected from its first month on, unless ``month`` is closed without a statement (R-G46).
+    ``pending_mark`` is the rule that says a book concept is still pending (the caller owns it, since ops
+    never imports an ERP module); a linked hand row it matches counts as without a document.
     """
     year, mon = year_month(month)
     return MonthDone(
@@ -142,7 +168,9 @@ async def month_done(
             "open_lines",
             await _count(conn, _OPEN_LINES_SQL, (year, mon, list(open_answers))),
         ),
-        without_document=Check("without_document", await _count(conn, _WITHOUT_DOCUMENT_SQL, (year, mon))),
+        without_document=Check(
+            "without_document", await _without_document_count(conn, year, mon, pending_mark)
+        ),
         totals=Check("totals", await _totals_count(conn, year, mon, account_firsts)),
         # shortcut: compare_findings passes when reconcile-compare never ran for the month; no run marker
         # is stored.

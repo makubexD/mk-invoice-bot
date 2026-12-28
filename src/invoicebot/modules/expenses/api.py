@@ -611,6 +611,15 @@ def account_of_erp(erp: ErpConfig) -> str:
     return ExpenseSettings.from_erp(erp).account
 
 
+def book_id_of_erp(erp: ErpConfig) -> str:
+    """Return the spreadsheet id of the book in use (E-D049).
+
+    Raises:
+        ValueError: ``modules.expenses`` is missing or bad.
+    """
+    return ExpenseSettings.from_erp(erp).book.spreadsheet_id
+
+
 def income_facts(erp: ErpConfig) -> dict[str, Any]:  # the host file's YAML
     """The book and the name of cash as ``erp.yaml`` gives them; follow :data:`INCOME_KEYS`."""
     section = erp.modules.get("expenses", {})
