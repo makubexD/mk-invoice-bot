@@ -60,6 +60,7 @@ EXPECTED_TABLES = {
     "expenses_checks",
     "expenses_documents",
     "expenses_expenses",
+    "expenses_joins",
     "expenses_months",
     "expenses_payments",
     "expenses_tips",
