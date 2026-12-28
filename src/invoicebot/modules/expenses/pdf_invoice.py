@@ -33,10 +33,15 @@ _TITLE_SEARCH_LINES: Final = 16
 #: Folded words of a line before the document word that make it another document's, never the invoice's.
 _OTHER_DOC_WORD: Final = re.compile(
     r"\b(?:proforma|cotizacion|constancia|orden|nota de venta|documento|se emitira|pagado|guia|percepcion"
-    r"|retencion|comprobante|recibo|letra|pedido|liquidacion|pre-cuenta|estado de cuenta|o/c)\b"
+    r"|retencion|comprobante|recibo|letra|pedido|liquidacion|pre-cuenta|estado de cuenta|o/c|presupuesto"
+    r"|ticket|o\.s\.|oc|anulad\w*|baja|quotation|purchase|cobranza|voucher|pago|concepto)\b"
 )
 #: Another document's series and number (``P001-45``, ``R001-9``, ``EG01-55``): no issuer block holds one.
-_SERIES_SHAPE: Final = re.compile(r"\b[A-Z][A-Z0-9]{3}\s*-\s*\d{1,8}\b")
+_SERIES_SHAPE: Final = re.compile(r"\b[A-Z](?=[A-Z0-9]{0,2}\d)[A-Z0-9]{3}\s*-\s*\d{1,8}\b")
+#: Folded words of an issuer block's contact line, which may carry a colon and digits.
+_CONTACT_LINE: Final = re.compile(r"\b(?:ruc|telefonos?|telf?|cel|celular|correo|email|e-mail|web|www)\b|@")
+#: A run of four or more digits: no issuer name or address line holds one.
+_LONG_DIGITS: Final = re.compile(r"\d{4}")
 #: The folded phrases that mark a text as a credit or debit note, as whole words.
 _CREDIT_NOTE_PHRASE: Final = re.compile(
     r"\b(?:nota de credito|nota credito|nota de debito|nota debito|documento que modifica)\b"
@@ -179,6 +184,10 @@ def _join_split_number(text: str) -> str:
 def _names_other_document(line: str) -> bool:
     """Return True when a line names a related document, a guía or another kind of document (R-9.16)."""
     folded = _collapse(line)
+    if _SERIES_SHAPE.search(line.upper()) is not None:
+        return True
+    if _CONTACT_LINE.search(folded) is None and (":" in line or _LONG_DIGITS.search(line) is not None):
+        return True
     return any(pattern.search(folded) is not None for pattern in (_RELATED_DOC, _GUIA_TITLE, _OTHER_DOC_WORD))
 
 

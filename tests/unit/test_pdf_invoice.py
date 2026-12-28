@@ -1456,3 +1456,27 @@ def test_guia_without_remision_in_title_before_a_factura_block_refuses() -> None
     )
 
     assert read_pdf(text, BUYER, TODAY) == PdfUnreadable("number")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "P001-45",
+        "EG01-55",
+        "Nro: R001-9",
+        "PRESUPUESTO N° 0045",
+        "ANULADO",
+        "Concepto: pago de",
+        "OC N° 4500012345",
+    ],
+)
+def test_ticket_layout_after_another_documents_line_refuses(line: str) -> None:
+    """R-9.16: any such line before the document word keeps the title where it was."""
+    assert read_pdf(_with_block_before_title(line), BUYER, TODAY) == PdfUnreadable("number")
+
+
+def test_ticket_layout_with_address_shapes_in_the_issuer_block_reads() -> None:
+    """R-9.16: an issuer block's ``LIMA - 15`` and ``LOTE-12`` are no other document's series."""
+    text = TICKET_LAYOUT.replace("LIMA - LIMA", "LIMA - 15\nLOTE-12 MZ A")
+
+    assert isinstance(read_pdf(text, BUYER, TODAY), PdfInvoice)
