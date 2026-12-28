@@ -213,11 +213,11 @@ async def _adopt(
         await ctx.reply("GA-677", buttons=(button("hand_0", ctx.texts[PIECES["back"]]),))
         return
     except api.NoAccount as refused:
-        currency = "soles" if refused.currency == "PEN" else "dólares"
+        currency = ctx.texts[PIECES["soles" if refused.currency == "PEN" else "dollars"]]
         await ctx.reply(
             "GA-707",
             buttons=(button("hand_0", ctx.texts[PIECES["back"]]),),
-            sheet_code=refused.sheet_code,
+            code=refused.sheet_code,
             currency=currency,
         )
         return

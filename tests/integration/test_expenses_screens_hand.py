@@ -651,7 +651,7 @@ async def test_the_refusal_names_the_sheet_code_and_currency_before_any_question
 async def test_the_second_row_picker_offers_only_rows_of_the_same_account(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
-    """R-G73: a row of another sheet code is not offered as the second; with none left, GA-688."""
+    """R-G70: a row of another sheet code is not offered as the second; with none left, GA-688."""
     a = await _row(db_pool, "(01_Acme) -- FACTURA PENDIENTE", 3, code="A S/")
     await _row(db_pool, "(01_Acme) -- FACTURA PENDIENTE", 4, code="IBK")
     chat = _chat(db_pool, tmp_path, channel)
@@ -661,3 +661,24 @@ async def test_the_second_row_picker_offers_only_rows_of_the_same_account(
     replies = await chat.press(f"gas_handsec_{a}")
 
     assert replies[-1].rule_id == "GA-688"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_forged_pair_on_two_accounts_gives_ga_708_and_writes_nothing(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G70: a stale or forged pair button over rows of two sheet codes is refused with GA-708."""
+    await _vendor(db_pool)
+    a = await _row(db_pool, "(07_Acme) -- FACTURA PENDIENTE", 5, code="A S/")
+    b = await _row(db_pool, "(07_Acme) -- FACTURA PENDIENTE", 6, code="IBK")
+    chat = _chat(db_pool, tmp_path, channel)
+    chat.erp_modules = {
+        "expenses": SETTINGS,
+        "bank": {"accounts": [*BANK["accounts"], *_ibk("PEN")["accounts"]]},
+    }
+
+    await chat.send("/gastos")
+    replies = await chat.press(f"gas_handpick_{a}-{b}")
+
+    assert replies[-1].rule_id == "GA-708"
+    assert await _expense_count(db_pool) == 0

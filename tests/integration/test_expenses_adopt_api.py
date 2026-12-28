@@ -354,7 +354,7 @@ async def test_a_cash_row_is_adopted_on_the_cash_account(conn: Conn, tmp_path: P
     """R-G71: a row on the cash sheet code takes the cash account, not GA-707."""
     category = await _seed(conn)
     env = _env(FakeFolders(), tmp_path, accounts=(IBK_S,))
-    row = await _row(conn, "(07_Acme) -- FACTURA PENDIENTE", code=env.settings.cash_sheet_code)
+    row = await _row(conn, "(07_Acme) -- FACTURA PENDIENTE", code=env.settings.cash_sheet_code.upper())
 
     adopted = await _adopt(conn, env, [row], category=category)
 

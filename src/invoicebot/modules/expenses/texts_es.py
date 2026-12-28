@@ -398,13 +398,15 @@ EXPENSES = Catalog(
         "GA-705": "¿Es otro pago de un gasto que ya existe?",
         "GA-706": "{vendor} · {category}\nPagos: {payments}{missing}",
         "GA-707": (
-            "La fila está en «{sheet_code}» en {currency}, y no encuentro una única cuenta activa con ese "
-            "código y moneda. Pide a quien administra el bot que revise las cuentas."
+            "La fila es de «{code}» en {currency} y no encuentro una sola cuenta activa con ese código "
+            "y esa moneda. Hay que revisar las cuentas."
         ),
         "GA-708": (
-            "Las dos filas son de cuentas distintas; una factura se paga desde una sola cuenta. "
-            "Elige filas de la misma."
+            "Las dos filas son de cuentas distintas y una factura se paga desde una sola cuenta. "
+            "Elige dos filas de la misma cuenta."
         ),
+        "GA-709": "soles",
+        "GA-710": "dólares",
         "GA-687": "Filas que dicen «{text}» ({n}):",
         "GA-128": "Está bien",
         "GA-129": "Corregir",
@@ -572,6 +574,7 @@ EXPENSES = Catalog(
         "days": ("cuántos días de ITF se confirmaron", "14"),
         "count": ("cuántas comisiones se agregaron", "2"),
         "left": ("cuántas líneas quedan por preguntar", "1"),
+        "GA-707.currency": ("la moneda de la fila, en palabras", "soles"),
         "GA-561.lines": ("cuántos movimientos tiene el estado de cuenta", "42"),
         "GA-564.total": ("cuánto suman las comisiones", "S/ 18.00"),
         "book": ("lo que dice el libro", "S/ 0.75"),
@@ -637,6 +640,8 @@ TITLES = {
 
 #: The ids of the parts the texts above are filled with (R-K10).
 PIECES = {
+    "soles": "GA-709",
+    "dollars": "GA-710",
     "mail_heading": "GA-532",
     "mail_line": "GA-533",
     "unknown_sender": "GA-534",
