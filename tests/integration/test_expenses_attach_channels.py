@@ -342,7 +342,8 @@ async def test_other_documents_are_saved_under_the_bots_name(
 
     replies = await _pdf(chat, sent)
 
-    assert [r.rule_id for r in replies] == ["GA-057", "GA-009"]
+    assert [r.rule_id for r in replies] == ["GA-057"]
+    assert [(b.id, b.title) for b in replies[0].buttons] == [(f"gas_card_{expense.id}", "Volver")]
     place = f"{folder.removeprefix('/')}/{saved}" if folder else saved
     assert replies[0].text.endswith(f"Archivo guardado: {place}")
     assert expense.number in replies[0].text
@@ -781,6 +782,40 @@ async def _expecting_proof(pool: Pool) -> Expense:
     return expense
 
 
+async def test_a_saved_file_that_completes_the_expense_says_so_in_the_same_message(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G13, E-D872: GA-057 carries GA-711 when nothing is left; one message, one button back."""
+    expense = await _expense(db_pool, paid=True)
+    filed = InvoiceFile("factura", "F001-7", Decimal("1200.00"), "PEN", "inv-7", "Factura_F001-7.pdf")
+    async with db_pool.connection() as conn:
+        await changes.file_invoice(conn, expense.id, filed, actor=OWNER, now=OPENED)
+        await changes.expect_document(conn, expense.id, "guia", None, actor=OWNER, now=OPENED)
+    chat = _chat(db_pool, tmp_path, "telegram", fakes=_Fakes())
+    await _choose_kind(chat, expense, "guia")
+
+    replies = await _pdf(chat, "guia.pdf")
+
+    assert [r.rule_id for r in replies] == ["GA-057"]
+    assert replies[0].text.endswith("Completo: ya no falta nada.")
+    assert [b.id for b in replies[0].buttons] == [f"gas_card_{expense.id}"]
+
+
+async def test_a_saved_file_on_an_expense_still_missing_its_invoice_has_no_complete_line(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G13, E-D872: the path and the way back to the card, nothing about being complete."""
+    expense = await _expense(db_pool, paid=True)
+    chat = _chat(db_pool, tmp_path, "telegram", fakes=_Fakes())
+    await _choose_kind(chat, expense, "guia")
+
+    replies = await _pdf(chat, "guia.pdf")
+
+    assert [r.rule_id for r in replies] == ["GA-057"]
+    assert "Completo" not in replies[0].text
+    assert [b.id for b in replies[0].buttons] == [f"gas_card_{expense.id}"]
+
+
 async def _proofs(pool: Pool, expense: Expense) -> list[Document]:
     async with pool.connection() as conn:
         return [d for d in await expenses.documents(conn, expense.id) if d.kind == "payment_proof"]
@@ -817,10 +852,10 @@ async def test_the_proof_button_asks_for_the_file_and_files_it_as_the_expected_p
 
     assert [r.rule_id for r in asked] == ["GA-011"]
     assert step == screens_attach.ATTACH_STEP
-    assert [r.rule_id for r in card] == ["GA-057", "GA-009"]
+    assert [r.rule_id for r in card] == ["GA-057"]
     assert card[0].text.endswith("Archivo guardado: Comprobantes/Pago_01.jpg")
     assert expense.number in card[0].text
-    assert expense.number in card[1].text
+    assert [b.id for b in card[0].buttons] == [f"gas_card_{expense.id}"]
     assert _saved_proofs(fakes) == {"Pago_01.jpg": PHOTO}
     (proof,) = await _proofs(db_pool, expense)
     assert proof.file_name == "Pago_01.jpg"

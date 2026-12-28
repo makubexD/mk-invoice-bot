@@ -408,6 +408,7 @@ EXPENSES = Catalog(
         "GA-709": "soles",
         "GA-710": "dólares",
         "GA-711": "Completo: ya no falta nada.",
+        "GA-712": "Más opciones",
         "GA-687": "Filas que dicen «{text}» ({n}):",
         "GA-128": "Está bien",
         "GA-129": "Corregir",
@@ -432,7 +433,7 @@ EXPENSES = Catalog(
             "Si la cambiaste por error, vuelve a poner eso en la fila {row}."
         ),
         # R-G13 (E-D864): a filed document that is not the invoice says where it was saved.
-        "GA-057": "Archivo guardado: {path}",
+        "GA-057": "Archivo guardado: {path}{complete}",
         "GA-048": "Ese RUC no es válido ({reason}). Envíamelo de nuevo.",
         "GA-049": "SUNAT no tiene el RUC {ruc}. Revísalo y envíamelo de nuevo.",
         "GA-123": "De ninguno",
@@ -458,6 +459,7 @@ EXPENSES = Catalog(
         "GA-709": VALUE_WORD,
         "GA-710": VALUE_WORD,
         "GA-711": VALUE_WORD,
+        "GA-712": LABEL,
         "GA-582": LABEL,
         "GA-583": LABEL,
         "GA-584": LABEL,
@@ -626,6 +628,7 @@ TITLES = {
     "no_invoice": "GA-110",
     "cancel": "GA-111",
     "back": "GA-112",
+    "more_options": "GA-712",
     "invoice": "GA-113",
     "guia": "GA-114",
     "quote": "GA-115",
