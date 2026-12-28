@@ -542,7 +542,7 @@ class AdminHandler:
             await self._take_email(ctx, text)
         elif step in messages.STEPS:
             await messages.typed(ctx, text)
-        elif step in settings_change.TEXT_STEPS:
+        elif step in settings_change.TEXT_STEPS or step == settings_change.CARD_STEP:
             await settings_change.typed(ctx, text, msg)
         elif step in module_screens.TEXT_STEPS and self._control is not None:
             await module_screens.typed(ctx, text, msg, self._control)

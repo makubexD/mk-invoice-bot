@@ -357,7 +357,7 @@ async def card(ctx: ModuleContext, key: str, page: int = 0, saved: StoredSetting
         await home(ctx)
         return
     section, setting = pair
-    await ctx.set_focus(VIEW_STEP, {})
+    await ctx.set_focus(VIEW_STEP, {"key": key})  # typed text then means "Cambiar" first
     change = saved or section.change(key)
     state = ctx.texts["AD-501"] if change is None else await origin(ctx, change.changed_by, change.changed_at)
     if isinstance(setting.kind, ImageKind):

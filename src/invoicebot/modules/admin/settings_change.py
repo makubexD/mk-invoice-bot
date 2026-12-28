@@ -48,6 +48,7 @@ from invoicebot.modules.admin import texts_es as texts
 from invoicebot.modules.admin.file_checks import shown_name, unusable
 
 PREFIX = screens.PREFIX
+CARD_STEP = screens.VIEW_STEP
 _ASK_STEP = "set_ask"
 _PICK_STEP = "set_pick"
 #: Waits for a picture: the one step of /admin a file goes to (R-E39).
@@ -404,6 +405,11 @@ async def typed(ctx: ModuleContext, text: str, msg: InboundMessage) -> None:
         return
     if focus.step == _PICK_STEP:
         await _take_title(ctx, focus.state, text.strip(), msg)
+        return
+    if focus.step == CARD_STEP and type(pair[1].kind) not in _TAKE:
+        # Picks, files, lists and actions need their buttons: say so, never drop the text (R-A19).
+        await ctx.reply(texts.TAP_CHANGE_FIRST, setting=screens.title(ctx, pair[1]))
+        await screens.card(ctx, key)
         return
     await _TAKE[type(pair[1].kind)](ctx, key, text.strip(), msg)
 

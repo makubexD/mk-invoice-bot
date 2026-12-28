@@ -148,6 +148,7 @@ PARTNER_NO_COMPANIES = "AD-888"
 PARTNER_ADMIN_ONLY = "AD-890"
 #: The "Empresas colaboradoras" row of Permisos opens the owner's partner screens (R-PD14).
 PARTNER_COMPANIES = "AD-891"
+TAP_CHANGE_FIRST = "AD-892"
 #: Channel names and SUNAT's, which are not texts (E-D201).
 SUNAT = "SUNAT"
 TELEGRAM = "Telegram"
@@ -269,6 +270,7 @@ ADMIN_CATALOG = Catalog(
         "AD-606": "Envía la imagen en PNG o JPG, de hasta 3 MB y 4000 píxeles por lado. "
         "Si tiene fondo transparente, envíala como archivo.",
         "AD-607": "Esa no sirve. Envía una imagen PNG o JPG de hasta 3 MB y 4000 píxeles por lado.",
+        "AD-892": "Para cambiar «{setting}», toca «Cambiar» primero.",
         "AD-608": "sin imagen",
         "AD-609": "imagen guardada",
         "AD-033": "{who} guardó tu correo para las copias: {email}.",

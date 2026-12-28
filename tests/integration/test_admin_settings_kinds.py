@@ -397,3 +397,36 @@ async def test_a_day_of_the_month_is_saved_and_says_when_it_applies(owner: Owner
 
     assert done.rule_id == "AD-084"
     assert await owner.rows() == {"shop.close_day": 5}
+
+
+async def test_a_value_typed_on_the_open_card_is_taken_as_a_change(owner: Owner) -> None:
+    """R-A42: typing on a card without "Cambiar" gets the same preview, then "Guardar" stores it."""
+    await owner.say(button_id="ad_s_card_shop.close_day")
+
+    [preview] = await owner.say("5")
+
+    assert preview.rule_id == "AD-076"
+    assert await owner.rows() == {}
+    [done] = await owner.press(preview, "Guardar")
+    assert done.rule_id == "AD-084"
+    assert await owner.rows() == {"shop.close_day": 5}
+
+
+async def test_a_bad_value_typed_on_the_open_card_is_refused(owner: Owner) -> None:
+    """R-A42: the same check as after "Cambiar"."""
+    await owner.say(button_id="ad_s_card_shop.close_day")
+
+    [refused] = await owner.say("mañana")
+
+    assert refused.rule_id == "AD-097"
+    assert await owner.rows() == {}
+
+
+async def test_text_typed_on_a_choice_card_says_to_tap_cambiar(owner: Owner) -> None:
+    """R-A42: a kind that needs its buttons answers with AD-892 and the card, never the home."""
+    await owner.say(button_id="ad_s_card_shop.account")
+
+    answered = await owner.say("Cuenta 2")
+
+    assert [m.rule_id for m in answered] == ["AD-892", "AD-066"]
+    assert await owner.rows() == {}
