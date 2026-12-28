@@ -123,6 +123,7 @@ async def _second_of_two(ctx: ModuleContext, seams: Seams, _msg: InboundMessage,
         if row.id != first
         and hand_rows.payee_of(row, labels) == hand_rows.payee_of(chosen, labels)
         and (row.out_pen is None) == (chosen.out_pen is None)
+        and row.sheet_code.casefold() == chosen.sheet_code.casefold()
     ]
     if not same:
         await ctx.reply("GA-688", buttons=(button("hand_0", ctx.texts[PIECES["back"]]),))
@@ -211,8 +212,17 @@ async def _adopt(
     except expenses.NumberTaken:
         await ctx.reply("GA-677", buttons=(button("hand_0", ctx.texts[PIECES["back"]]),))
         return
-    except api.NoAccount:
-        await ctx.reply("GA-707", buttons=(button("hand_0", ctx.texts[PIECES["back"]]),))
+    except api.NoAccount as refused:
+        currency = "soles" if refused.currency == "PEN" else "dólares"
+        await ctx.reply(
+            "GA-707",
+            buttons=(button("hand_0", ctx.texts[PIECES["back"]]),),
+            sheet_code=refused.sheet_code,
+            currency=currency,
+        )
+        return
+    except api.MixedAccounts:
+        await ctx.reply("GA-708", buttons=(button("hand_0", ctx.texts[PIECES["back"]]),))
         return
     except (api.NotAdoptable, expenses.RowChanged):
         await ctx.reply("GA-674", buttons=(button("hand_0", ctx.texts[PIECES["back"]]),))

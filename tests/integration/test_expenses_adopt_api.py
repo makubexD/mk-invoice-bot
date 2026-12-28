@@ -333,3 +333,43 @@ async def test_only_the_creator_cancels_an_adoption(conn: Conn, tmp_path: Path) 
         await api.unadopt(conn, GASTOS, person="luis", expense_id=adopted.expense.id, now=NOW)
 
     await api.unadopt(conn, GASTOS, person="ana", expense_id=adopted.expense.id, now=NOW)
+
+
+async def test_a_pair_on_two_banks_is_refused_and_writes_nothing(conn: Conn, tmp_path: Path) -> None:
+    """R-G71: one BCP and one Interbank row of one vendor and currency cannot share one payment account."""
+    category = await _seed(conn)
+    bcp = Account(code="BCP-S", name="BCP soles", currency="PEN", sheet_code="BCP")
+    env = _env(FakeFolders(), tmp_path, accounts=(bcp, IBK_S))
+    first = await _row(conn, "(07_Acme) -- FACTURA PENDIENTE", code="BCP")
+    second = await _row(conn, "(07_Acme) -- FACTURA PENDIENTE", code="IBK")
+
+    with pytest.raises(api.MixedAccounts):
+        await _adopt(conn, env, [first, second], category=category)
+
+    cur = await conn.execute("SELECT count(*) FROM expenses_payments")
+    assert (await cur.fetchone()) == (0,)
+
+
+async def test_a_cash_row_is_adopted_on_the_cash_account(conn: Conn, tmp_path: Path) -> None:
+    """R-G71: a row on the cash sheet code takes the cash account, not GA-707."""
+    category = await _seed(conn)
+    env = _env(FakeFolders(), tmp_path, accounts=(IBK_S,))
+    row = await _row(conn, "(07_Acme) -- FACTURA PENDIENTE", code=env.settings.cash_sheet_code)
+
+    adopted = await _adopt(conn, env, [row], category=category)
+
+    cur = await conn.execute(
+        "SELECT account_code FROM expenses_payments WHERE expense_id = %s", (adopted.expense.id,)
+    )
+    assert await cur.fetchall() == [("CASH",)]
+
+
+async def test_the_account_is_checked_before_the_vendor(conn: Conn, tmp_path: Path) -> None:
+    """R-G71: a row that cannot succeed is refused before any vendor question."""
+    env = _env(FakeFolders(), tmp_path, accounts=(IBK_D,))
+    row = await _row(conn, "(07_Nobody) -- FACTURA PENDIENTE", code="IBK")
+
+    with pytest.raises(api.NoAccount) as refused:
+        await _adopt(conn, env, [row])
+
+    assert (refused.value.sheet_code, refused.value.currency) == ("IBK", "PEN")

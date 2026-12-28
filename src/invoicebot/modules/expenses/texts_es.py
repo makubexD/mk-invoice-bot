@@ -397,7 +397,14 @@ EXPENSES = Catalog(
         "GA-704": "Unido con {kept}.",
         "GA-705": "¿Es otro pago de un gasto que ya existe?",
         "GA-706": "{vendor} · {category}\nPagos: {payments}{missing}",
-        "GA-707": "No hay una sola cuenta activa para el banco y la moneda de esa fila. Revisa las cuentas.",
+        "GA-707": (
+            "La fila está en «{sheet_code}» en {currency}, y no encuentro una única cuenta activa con ese "
+            "código y moneda. Pide a quien administra el bot que revise las cuentas."
+        ),
+        "GA-708": (
+            "Las dos filas son de cuentas distintas; una factura se paga desde una sola cuenta. "
+            "Elige filas de la misma."
+        ),
         "GA-687": "Filas que dicen «{text}» ({n}):",
         "GA-128": "Está bien",
         "GA-129": "Corregir",
