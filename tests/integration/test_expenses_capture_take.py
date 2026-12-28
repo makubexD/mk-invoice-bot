@@ -144,7 +144,8 @@ class _World:
                 (invoice_id,),
             )
             await conn.execute(
-                "INSERT INTO files (invoice_id, kind, local_path, sha256, size) VALUES (%s, 'photo', %s, 'x', 1)",
+                "INSERT INTO files (invoice_id, kind, local_path, sha256, size)"
+                " VALUES (%s, 'photo', %s, 'x', 1)",
                 (invoice_id, str(photo)),
             )
         return invoice_id
@@ -275,7 +276,7 @@ async def test_a_new_receipt_waits_with_its_facts_its_currency_and_a_copy(world:
 
 
 async def test_a_confirmed_receipt_with_no_pdf_waits_with_a_copy_of_its_photo(world: _World) -> None:
-    """R-G57, R-G61, D260: a receipt parked with a photo and no PDF is saved waiting, with its photo's copy."""
+    """R-G57, R-G61, D260: a receipt parked with a photo and no PDF waits, with its photo's copy."""
     await world.started()
     invoice_id = await world.parked()
 
