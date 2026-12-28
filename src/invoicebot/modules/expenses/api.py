@@ -342,6 +342,7 @@ async def join_expenses(
     """Join two expenses of one order; the person needs the right to cancel both (R-G74, R-G23).
 
     Raises:
+        ValueError: both ids are the same expense.
         ExpensesDenied: the person may not cancel one of them, or cannot see it.
         ExpenseMoved: one was already joined into another.
         JoinRefused: a rule of R-G74 forbids this join.

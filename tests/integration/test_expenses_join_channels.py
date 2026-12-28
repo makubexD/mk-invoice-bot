@@ -17,6 +17,7 @@ from integration.test_expenses_card_channels import (
     _say,
     _titles,
 )
+from invoicebot.modules.expenses.records import Expense
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -85,7 +86,7 @@ async def test_an_empty_list_says_so_and_offers_the_card(
 
 async def _join_screen(
     db_pool: Pool, tmp_path: Path, channel: Channel
-) -> tuple[CatalogChat, list, "Replies"]:  # noqa: UP037
+) -> tuple[CatalogChat, list[Expense], Replies]:
     first, second = await _expenses(db_pool, 2, paid=True)
     chat = _chat(db_pool, tmp_path, channel)
     await _say(chat, "/gastos")
@@ -150,13 +151,12 @@ async def test_a_refused_join_says_why_on_the_screen(db_pool: Pool, tmp_path: Pa
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
-async def test_a_cover_is_denied_at_the_confirmation(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
-    """R-G23: without the right to cancel the pick answers K-002."""
-    first, second = await _expenses(db_pool, 2, creator=OTHER)
+async def test_a_cover_is_denied_at_the_list(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-G23: without the right to cancel the list answers K-002."""
+    first = (await _expenses(db_pool, 1, creator=OTHER))[0]
     chat = _chat(db_pool, tmp_path, channel, DB_CHATTER)
     await _cover(db_pool, await chat.ready(), "gastos")
 
     denied = await chat.press(f"gas_join_{first.id}")
 
     assert denied[-1].rule_id == "K-002"
-    assert second.id != first.id

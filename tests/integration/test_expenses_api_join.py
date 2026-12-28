@@ -102,3 +102,10 @@ async def test_a_refused_join_leaves_nothing_changed(conn: Conn) -> None:
 
     assert refused.value.reason == "different_vendor"
     assert len(await expenses.payments(conn, first.id)) == 1
+
+
+async def test_an_expense_cannot_be_joined_with_itself(db_pool) -> None:  # type: ignore[no-untyped-def]  # fixture type
+    """R-G74: the same id twice is refused before anything is read."""
+    with pytest.raises(ValueError, match="itself"):
+        async with db_pool.connection() as conn:
+            await api.join_expenses(conn, {"gastos"}, person="ana", expense_id=1, other_id=1, now=NOW)
