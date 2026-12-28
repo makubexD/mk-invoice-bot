@@ -59,7 +59,8 @@ Perunio credits.
    ```
 
    In the chain, `perunio` runs only after SUNAT answers code 1 for the receipt (D250). With the SUNAT check off it
-   never runs from the chain.
+   never runs from the chain. For a store with no portal and no taught link it runs right after `portal_registry`
+   (D259); any other receipt asks it after the mailbox's first look, before the mailbox's long wait (D260).
 
    Then **reload**. Store the key first: with `port: mk_sunat`, a flow that lists `perunio` and no `perunio_api_key`,
    the app does not start (`SecretMissing`).

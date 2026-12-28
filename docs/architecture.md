@@ -460,7 +460,8 @@ While an operation in Embarques holds an accepted quotation, it stays `accepted`
 ## Fetching documents
 
 The fetcher chain is spec 03 §6's. The email inbox fetcher's first wait sends
-BR-F13 (`docs_needed_text`) with [📎 send_pdf] and [⏳ wait_mail], plus
+BR-F13 (`docs_needed_text`), or, when `perunio` is in the flow's chain and has not run yet, only after Perunio's
+miss (D260), with [📎 send_pdf] and [⏳ wait_mail], plus
 [🔗 teach_portal] only when chat teaching is on (`gaps.teach_via_chat`) and the
 issuer has no portal entry and no taught link; any other fetcher's wait keeps
 `FETCH_WAITING`. Either way the same fetcher runs again at `run_after`.
@@ -486,7 +487,7 @@ flowchart TD
     C -- yes --> D{"SUNAT's answer<br/>(apiperu, R-4.4)"}
     D -- "0: not registered yet" --> D0["BR-V01: tells the sender,<br/>re-checks 3 times, 24 h apart"]
     D -- "2 annulled, 4 not authorized" --> D2["BR-V02, BR-V06: asks<br/>whether to continue"]
-    D -- "3 authorized, or no answer" --> D3["Continues with a note<br/>(BR-V05) or not validated"]
+    D -- "3 authorized, or no answer" --> D3["Continues with a note (BR-V05) or,<br/>with no answer, BR-V04 and a re-check<br/>(growing back-off)"]
     D -- "1: accepted" --> E["Early filing: photos in Drive,<br/>row says PDF pendiente (R-5.9)"]
     D0 -- "meanwhile, free fetchers only" --> F1
     D3 -- "free fetchers only" --> F1
@@ -495,7 +496,7 @@ flowchart TD
     F2 -- "no PDF, no portal,<br/>no QR link (D259)" --> F5
     F2 -- no PDF --> F3{"qr_link: QR link on an unknown host<br/>(code 1 only)"}
     F3 -- no PDF --> F4{"email_inbox: one look at once,<br/>then Perunio, then 5 min, 1 h, 6 h, 24 h (D260)"}
-    F4 -. "first miss, unknown store" .-> T["BR-F13: asks to teach<br/>the store's link"]
+    F4 -. "first miss, unknown store" .-> T["BR-F13: says what was tried and offers<br/>[🔗] to teach the store's link<br/>(after Perunio's miss when it is in the chain)"]
     F5 -. "unknown store: at once" .-> T2["BR-F02: asks to teach, and the<br/>store's gap opens (D259)"]
     F4 -- no PDF --> F5{"perunio: paid, code 1 only<br/>(not in the live chain)"}
     F5 -- no PDF --> M["BR-F07: MANUAL_REQUIRED,<br/>asks the sender for the PDF"]
@@ -513,15 +514,15 @@ The owner's expected order (2026-12-28): read (QR, OCR), then the SUNAT check. O
 knows or the link in the invoice, the question to teach the store, and Perunio as the last layer. On no: say the
 receipt is not valid and try again later. Where the code differs today:
 
-| The owner expects                                         | Today                                                                                                                                                                                                                   | State                     |
-| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
-| Read, then validate with apiperu                          | as expected                                                                                                                                                                                                             | built, live               |
-| Store link the bot knows, or the invoice's own link       | `qr_url`, then `portal_registry`, then `qr_link` (which learns the store's link)                                                                                                                                        | built, live               |
-| The question to teach the store                           | BR-F13, at the mailbox fetcher's first miss, when the store is unknown                                                                                                                                                  | built, live               |
-| Perunio as the last layer, not held by the teach question | built (R-S5, D250), not in the live flow A chain. Where it runs: after the mailbox's first look, before its long wait (D260), or for an unknown store (no taught link, no QR link) right after `portal_registry` (D259) | built, off                |
-| The store's issue stays open until its link is known      | unknown store, with `perunio` in the flow's chain: gap and BR-F02 question at once, open after Perunio brings the file (D259); otherwise, and in live today, at BR-F07                                                  | built, off                |
-| On no: say so and try again later                         | BR-V01 says so and re-checks; the free fetchers still run meanwhile                                                                                                                                                     | decided, not built (D260) |
-| Always end with the digital PDF                           | with no PDF anywhere the receipt waits in `MANUAL_REQUIRED` and Gastos never makes its expense                                                                                                                          | decided, not built (D260) |
+| The owner expects                                         | Today                                                                                                                                                                                                                                      | State                     |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------- |
+| Read, then validate with apiperu                          | as expected                                                                                                                                                                                                                                | built, live               |
+| Store link the bot knows, or the invoice's own link       | `qr_url`, then `portal_registry`, then `qr_link` (which learns the store's link)                                                                                                                                                           | built, live               |
+| The question to teach the store                           | BR-F13 with a [🔗] button to teach, at the mailbox fetcher's first miss, when the store is unknown and chat teaching is on (held until Perunio's miss when `perunio` is in the chain, D260); BR-F02 asks it outright for D259's early case | built, live               |
+| Perunio as the last layer, not held by the teach question | built (R-S5, D250), not in the live flow A chain. Where it runs: after the mailbox's first look, before its long wait (D260), or for an unknown store (no taught link, no QR link) right after `portal_registry` (D259)                    | built, off                |
+| The store's issue stays open until its link is known      | unknown store, with `perunio` in the flow's chain: gap and BR-F02 question at once, open after Perunio brings the file (D259); otherwise, and in live today, at BR-F07                                                                     | built, off                |
+| On no: say so and try again later                         | BR-V01 says so and re-checks; the free fetchers still run meanwhile                                                                                                                                                                        | decided, not built (D260) |
+| Always end with the digital PDF                           | with no PDF anywhere the receipt waits in `MANUAL_REQUIRED` and Gastos never makes its expense                                                                                                                                             | decided, not built (D260) |
 
 ### A sent PDF
 
@@ -560,7 +561,7 @@ sequenceDiagram
     participant WA as WhatsApp
     participant Bot as app (Worker)
     participant SUNAT
-    participant Src as qr_url, portal, qr_link or Gmail inbox
+    participant Src as qr_url, portal, qr_link, Gmail inbox or Perunio
     participant Google as Drive and Sheets
 
     User->>WA: photo of the invoice
@@ -568,7 +569,7 @@ sequenceDiagram
     Bot-->>User: acknowledgement
     Bot->>Bot: extract (QR, OCR or PDF), route by buyer RUC
     opt validation on
-        Bot->>SUNAT: validez check
+        Bot->>SUNAT: existence check (validez API or apiperu)
     end
     Bot-->>User: summary with the flow
     Bot->>Src: fetch the official PDF
@@ -587,7 +588,7 @@ sequenceDiagram
     actor User
     participant WA as WhatsApp
     participant Bot as app (Worker)
-    participant Src as qr_url, portal, qr_link or Outlook inbox
+    participant Src as qr_url, portal, qr_link, Outlook inbox or Perunio
     participant MS as OneDrive and Excel
     participant Mail as Graph mail or laptop agent
 
