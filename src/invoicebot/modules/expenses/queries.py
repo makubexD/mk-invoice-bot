@@ -152,6 +152,24 @@ async def joinable(
     )
 
 
+async def awaiting_payment(conn: Conn, scope_: Scope, party_id: int, *, limit: int = 3) -> list[Expense]:
+    """Return the payee's open expenses that could take another payment, newest first (R-G75).
+
+    Those with no invoice yet, and those with a filed one paid short of its total in its currency.
+    """
+    paid_in_currency = (
+        "(SELECT COALESCE(SUM(CASE p.direction WHEN 'in' THEN -p.amount ELSE p.amount END), 0) "
+        "FROM expenses_payments p WHERE p.expense_id = e.id AND p.currency = e.invoice_currency)"
+    )
+    return await _expenses(
+        conn,
+        f"e.party_id = %s AND e.state = 'open' AND {_IN_SCOPE} AND (e.invoice_state = 'missing' "  # nosec B608  # fixed text of this module
+        f"OR (e.invoice_state = 'filed' AND e.invoice_total > {paid_in_currency}))",
+        (party_id, scope_.all, list(scope_.creators), limit),
+        "e.created_at DESC, e.id DESC LIMIT %s",
+    )
+
+
 async def missing_by_creator(conn: Conn) -> dict[str, list[PendingRow]]:
     """Return every open expense that lacks something, by creator, oldest first (R-G21)."""
     grouped: dict[str, list[PendingRow]] = {}
