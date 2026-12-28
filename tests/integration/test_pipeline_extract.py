@@ -722,11 +722,13 @@ async def test_valid_qr_photo_saves_the_reading_and_queues_routing(
         reading = await load_reading(conn, invoice_id)
         route_jobs = await _job_count(conn, invoice_id, ROUTE_STEP)
         unreadable = await _outbox_rows(conn, profile_id, "BR-E01")
+        flow_data = await load_flow_data(conn, invoice_id)
 
     assert (state, rule_id) == ("ROUTING", None)
     assert reading == parse_qr_payload(VALID_PAYLOAD)
     assert route_jobs == 1
     assert unreadable == []
+    assert SENT_PDF_DIGITAL not in flow_data  # D261: a photo is never the digital document
 
 
 def _write_prefix_script(tmp_path: Path) -> tuple[Path, Path, Path]:

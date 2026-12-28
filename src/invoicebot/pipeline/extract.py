@@ -230,6 +230,7 @@ def make_extract_handler(
             return
 
         await _keep_case(inputs.data_dir, job.invoice_id, kind, result)
+        await _mark_digital_pdf(pool, job.invoice_id, kind, result)
 
         if result.error == TOO_MANY_PAGES:
             await reject_media(
@@ -282,7 +283,6 @@ def make_extract_handler(
 
         async with pool.connection() as conn, conn.transaction():
             await save_reading(conn, job.invoice_id, reading)
-            await _mark_digital_pdf(conn, job.invoice_id, kind, ocr_ran=result.ocr)
             await _close_parser_gap(conn, reading, gaps)
             await set_state(conn, job.invoice_id, ROUTING, expected=EXTRACTING)
             await enqueue(conn, job.invoice_id, ROUTE_STEP)
@@ -291,11 +291,14 @@ def make_extract_handler(
     return handle
 
 
-async def _mark_digital_pdf(
-    conn: AsyncConnection[Any], invoice_id: int, kind: AttachmentKind, *, ocr_ran: bool
-) -> None:
-    """Record that the invoice's PDF was read from its text layer, so it is the digital document (D261)."""
-    if kind == "pdf" and not ocr_ran:
+async def _mark_digital_pdf(pool: Pool, invoice_id: int, kind: AttachmentKind, result: _HelperResult) -> None:
+    """Record that the invoice's PDF was read from its text layer, so it is the digital document (D261).
+
+    Done before the reading is judged, so a PDF whose missing field the sender completes is digital too.
+    """
+    if kind != "pdf" or result.ocr or result.error is not None:
+        return
+    async with pool.connection() as conn:
         await merge_flow_data(conn, invoice_id, {SENT_PDF_DIGITAL: True})
 
 
