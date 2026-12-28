@@ -372,8 +372,8 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
   the bot opens from a captured receipt that was paid from a bank account expects its payment proof (the voucher or
   the screenshot of the transfer); one paid in cash expects none. After the closing message the person gets "Si
   tienes la constancia de pago del gasto ..." with the button "Enviar constancia": a tap, then the file, saves it as
-  `Comprobantes/Pago_<pp>.<ext>`, and the bot answers "Archivo guardado: Comprobantes/Pago_<pp>.<ext>" before the
-  card (a guide, a quotation and any other document that is not the invoice get the same answer, with their own
+  `Comprobantes/Pago_<pp>.<ext>`, and the bot answers "Archivo guardado: Comprobantes/Pago_<pp>.<ext>" in one
+  message with a button back to the card (a guide, a quotation and any other document that is not the invoice get the same answer, with their own
   place). The proof is never required, and the expense is complete without it.
   - **To send it later:** open the expense's card, tap "Adjuntar", then "Constancia de pago", and send the file. Do
     not use "Registrar pago" for this: it adds a second payment with its own book row and leaves the proof missing.
@@ -540,7 +540,7 @@ tab: after a change typed in an older one, load that tab again.
 
 An order paid in two transfers and entered twice with "Nuevo gasto" is joined from the card.
 
-1. In `/gastos`, open the expense (for example from "Pendientes") and tap "Unir con otro gasto". It is offered to
+1. In `/gastos`, open the expense (for example from "Pendientes"; on a complete one tap "Más opciones" first) and tap "Unir con otro gasto". It is offered to
    whoever may "Anular" that expense.
 2. The bot lists the same vendor's other open expenses. Tap the one that belongs to the same order. If there is none
    it says so.

@@ -231,7 +231,7 @@ Sheet row are unchanged.
   and paid from a bank account expects its payment proof; one paid in cash expects none. Right after the closing
   message, and before the tip's offer, GA-664 says the proof can be sent, with the button "Enviar constancia". It
   opens no question, so a photo sent next is still read as a receipt. A tap asks for the file (GA-011) and saves it
-  as `Comprobantes/Pago_<pp>.<ext>`, and GA-057 names the saved file before the card (as for any document filed
+  as `Comprobantes/Pago_<pp>.<ext>`, and GA-057 names the saved file, in one message with a button back to the card and the GA-711 line when nothing is left (as for any document filed
   with "Adjuntar" that is not the invoice, R-G13); once the proof is filed or dropped, the button answers as an old one. The proof
   is never required: the expense, its book row and its bank link are complete without it.
 - **The expected proof in the reminder (R-G11, R-G21).** While it is expected, the proof is a missing document of the
