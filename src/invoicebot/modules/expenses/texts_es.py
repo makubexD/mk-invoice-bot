@@ -454,6 +454,8 @@ EXPENSES = Catalog(
         "GA-129": LABEL,
         "GA-577": VALUE_WORD,
         "GA-578": VALUE_WORD,
+        "GA-709": VALUE_WORD,
+        "GA-710": VALUE_WORD,
         "GA-582": LABEL,
         "GA-583": LABEL,
         "GA-584": LABEL,
