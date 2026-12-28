@@ -77,10 +77,12 @@ from invoicebot.rules.messages_es import (
 from invoicebot.states import StateMoved
 from invoicebot.store import captchas, learned_links, learned_portals
 from invoicebot.store.fetch_attempts import list_attempts, record_attempt
-from invoicebot.store.flow_b import load_flow_data
+from invoicebot.store.flow_b import SENT_PDF_DIGITAL, load_flow_data, merge_flow_data
 from invoicebot.store.gaps import get_gap
 from invoicebot.store.invoices import (
     CpStatus,
+    FileRecord,
+    add_file,
     create_invoice,
     load_reading,
     save_reading,
@@ -1298,6 +1300,62 @@ async def test_flow_with_nothing_to_fetch_but_a_required_document_ends_manual_re
     text, rule_id = outbox[0]
     assert rule_id == "BR-F07"
     assert text.startswith(f"❗ No pude obtener el PDF de {SERIE}-{NUMERO}.")
+
+
+async def _store_sent_pdf(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], invoice_id: int, *, digital: bool
+) -> None:
+    """Store the PDF the invoice arrived as, flagged digital when its text layer was read (D261)."""
+    async with pool.connection() as conn, conn.transaction():
+        await add_file(conn, invoice_id, FileRecord("pdf", "/sent.pdf", None, "0" * 64, 10))
+        if digital:
+            await merge_flow_data(conn, invoice_id, {SENT_PDF_DIGITAL: True})
+
+
+async def test_digital_sent_pdf_is_the_document_of_a_pdf_only_flow(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-5.1, D261: a PDF read from its text layer is the flow's PDF, so no fetcher runs."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")
+    await _store_sent_pdf(db_pool, invoice_id, digital=True)
+    fetcher = FakeFetcher(FetchReason.OK)
+
+    await _run(db_pool, fetcher, invoice_id, tmp_path, cfg=_config(required_docs=("pdf",)))
+
+    async with db_pool.connection() as conn:
+        invoice = await _invoice(conn, invoice_id)
+        attempts = await _attempts(conn, invoice_id)
+        deliver_jobs = await _deliver_jobs(conn, invoice_id)
+    assert invoice == ("DELIVERING", None, FLOW)
+    assert fetcher.calls == 0
+    assert attempts == []
+    assert len(deliver_jobs) == 1
+
+
+async def test_scanned_sent_pdf_still_runs_the_chain(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-5.1, D261: a PDF read by OCR counts as a photo, so the chain still looks for the digital one."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")
+    await _store_sent_pdf(db_pool, invoice_id, digital=False)
+    fetcher = FakeFetcher(FetchReason.OK)
+
+    await _run(db_pool, fetcher, invoice_id, tmp_path, cfg=_config(required_docs=("pdf",)))
+
+    assert fetcher.calls == 1
+
+
+async def test_digital_sent_pdf_does_not_stop_a_flow_that_needs_the_xml(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-5.1, D261: flow B still needs the XML, so the chain runs with a digital PDF in hand."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")
+    await _store_sent_pdf(db_pool, invoice_id, digital=True)
+    fetcher = FakeFetcher(FetchReason.OK)
+
+    await _run(db_pool, fetcher, invoice_id, tmp_path, cfg=_config(required_docs=("pdf", "xml")))
+
+    assert fetcher.calls == 1
 
 
 async def test_superseded_nothing_to_fetch_job_changes_nothing(

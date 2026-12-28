@@ -29,6 +29,10 @@ FAILED_BATCH_STATE = "failed"
 BOUNCED_BATCH_STATE = "bounced"
 
 
+#: Flow-data key: the sent PDF was read from its text layer, so it is the digital document (R-2.15, D261).
+SENT_PDF_DIGITAL = "sent_pdf_digital"
+
+
 async def load_flow_data(conn: AsyncConnection[Any], invoice_id: int) -> dict[str, Any]:
     """Return the invoice's flow data, or an empty mapping when it has none; does not commit.
 
