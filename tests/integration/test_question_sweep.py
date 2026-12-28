@@ -276,7 +276,7 @@ async def test_a_missing_stored_message_closes_with_the_dropped_text(
 async def test_a_file_asked_about_as_the_focus_ends_goes_to_capture(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """R-K47: the focus ends between the front door's decision and the question; capture still gets the file."""
+    """R-K47: the focus ends between the decision and the question; capture still gets the file."""
 
     async def ended(self: FrontDoor, conn: AsyncConnection[Any], msg: Any) -> None:
         return None
