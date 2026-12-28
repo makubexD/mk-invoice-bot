@@ -1,7 +1,8 @@
 """Remind an unanswered question once, then close it (R-K47): a file question hands its file on.
 
 The clock is the focus's last activity, kept by ``file_question.ask`` and ``KernelContext.set_focus``.
-``sweep`` is the loop the wiring runs; it takes its dependencies (pool, services, texts, windows) as arguments.
+``sweep`` is the loop the wiring runs; it takes its dependencies (pool, services, texts, windows)
+as arguments.
 """
 
 from __future__ import annotations
