@@ -37,7 +37,7 @@ from invoicebot.pipeline.steps import PORTAL_PROBE_STEP
 from invoicebot.queue import outbox
 from invoicebot.queue.jobs import enqueue
 from invoicebot.rules.messages_es import BUTTON_APPROVE, BUTTON_REJECT, MESSAGES, UNKNOWN_ISSUER
-from invoicebot.states import FETCHING_DOCS
+from invoicebot.states import DELIVERING, DONE, FETCHING_DOCS
 from invoicebot.store import learned_portals, portal_probes, taught_links
 from invoicebot.store.gaps import get_gap, set_hint
 from invoicebot.store.invoices import issuer_ruc, load_invoice_head, newest_waiting_invoice
@@ -56,6 +56,9 @@ RULE_DONT_KNOW = "BR-F02_dont_know"
 RULE_PORTAL_CHECKING = "BR-F14_checking"
 #: The answer when someone must add the issuer's portal by hand (BR-F02, D190).
 MESSAGE_DONT_KNOW_MANUAL = "BR-F02_dont_know_manual"
+#: [No sé] once the file is already filed: no PDF is asked for (D259).
+MESSAGE_DONT_KNOW_FILED = "BR-F02_dont_know_filed"
+_FILED_STATES = frozenset({DELIVERING, DONE})
 #: Rules whose messages are never the question a typed answer or a BR-F14 press waits
 #: on: BR-S02 answers a stale press, and BR-F13's buttons are gated by the invoice's
 #: state, so a BR-F13 sent for another invoice must not hide a pending BR-F02 (D189).
@@ -189,6 +192,15 @@ async def _start_probe(conn: AsyncConnection[Any], ruc_emisor: int, version: int
     await enqueue(conn, invoice_id, PORTAL_PROBE_STEP)
 
 
+def _dont_know_key(state: str | None) -> str:
+    """Return the message key [No sé] answers in ``state`` (BR-F02, D190, D259)."""
+    if state == FETCHING_DOCS:
+        return RULE_DONT_KNOW
+    if state in _FILED_STATES:
+        return MESSAGE_DONT_KNOW_FILED
+    return MESSAGE_DONT_KNOW_MANUAL
+
+
 async def dont_know_reply(
     conn: AsyncConnection[Any],
     addressee: Addressee,
@@ -204,7 +216,7 @@ async def dont_know_reply(
     ruc = await issuer_ruc(conn, invoice_id)
     if ruc is not None:
         await outbox.release_issue(conn, portal_gap_fingerprint(ruc))
-    key = RULE_DONT_KNOW if head is not None and head.state == FETCHING_DOCS else MESSAGE_DONT_KNOW_MANUAL
+    key = _dont_know_key(head.state if head is not None else None)
     await queue_message(
         conn,
         addressee,

@@ -13,6 +13,7 @@ from invoicebot.fetchers.chain import (
     Exhausted,
     Run,
     Wait,
+    after_no_portal,
     decide,
     retry_delay,
     technical_retry_delay,
@@ -267,3 +268,27 @@ def test_captcha_timeout_is_final() -> None:
 def test_captcha_asked_as_the_last_attempt_is_the_resume() -> None:
     """D209: an ask as the latest attempt runs the same fetcher, it is the resume."""
     assert _next(_captcha(FetchReason.CAPTCHA_ASKED)) == Run(FETCHER)
+
+
+ORDER = ["qr_url", "portal_registry", "qr_link", "email_inbox", "perunio", "manual"]
+
+
+def test_after_no_portal_moves_perunio_right_after_the_fetcher_that_found_no_portal() -> None:
+    """D259: no portal found, so perunio goes right after portal_registry."""
+    moved = after_no_portal(ORDER, [Attempt("portal_registry", FetchReason.NO_PORTAL)], "perunio")
+
+    assert moved == ["qr_url", "portal_registry", "perunio", "qr_link", "email_inbox", "manual"]
+
+
+def test_after_no_portal_keeps_the_order_when_a_portal_was_found() -> None:
+    """D259: a known store keeps the configured order."""
+    attempts = [Attempt("portal_registry", FetchReason.NOT_FOUND_YET)]
+
+    assert after_no_portal(ORDER, attempts, "perunio") == ORDER
+
+
+def test_after_no_portal_keeps_the_order_when_the_fetcher_is_not_listed() -> None:
+    """D259: a flow without perunio is left alone."""
+    order = ["portal_registry", "manual"]
+
+    assert after_no_portal(order, [Attempt("portal_registry", FetchReason.NO_PORTAL)], "perunio") == order
