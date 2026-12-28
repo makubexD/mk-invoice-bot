@@ -32,6 +32,7 @@ from invoicebot.channels.whatsapp.parse import parse_webhook
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MediaMaxBytes
 from invoicebot.kernel.files import SlowSlots
+from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.live_settings import LiveSettings
 from invoicebot.kernel.registry import Module
 from invoicebot.kernel.store import add_db_person, db_now, grant
@@ -253,6 +254,13 @@ class CatalogChat:
         assert self._intake is not None
         assert self._intake.front_door is not None
         return self._intake.front_door.registry.by_name(name)
+
+    async def front_door(self) -> FrontDoor:
+        """Return the built front door, for a test that runs a kernel loop over its services and texts."""
+        await self.ready()
+        assert self._intake is not None
+        assert self._intake.front_door is not None
+        return self._intake.front_door
 
     async def live_settings(self) -> LiveSettings:
         """The settings in use, for a test that changes one."""

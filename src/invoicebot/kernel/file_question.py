@@ -7,6 +7,9 @@ the stored message to the module at its attach step; "Descartar" forgets it. Cap
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import Any
+
+from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.context import KernelContext, fit, fit_buttons, heading
@@ -47,7 +50,7 @@ async def ask(ctx: KernelContext, msg: InboundMessage, files: FileSteps) -> None
     text_id = _QUESTION_WITH_RECORD if record is not None and is_db else _QUESTION
     kind = ctx.texts[FILE_PHOTO if msg.attachments and msg.attachments[0].kind == "photo" else FILE_OTHER]
     text = ctx.texts[text_id].format(area=heading(ctx.module.area), file=kind, record=shown)
-    buttons = fit_buttons(_buttons(ctx.texts, has_record=record is not None, is_db=is_db))
+    buttons = fit_buttons(answer_buttons(ctx.texts, has_record=record is not None, is_db=is_db))
     await queue_message(
         ctx.conn,
         Addressee(ctx.channel, ctx.person),
@@ -57,7 +60,7 @@ async def ask(ctx: KernelContext, msg: InboundMessage, files: FileSteps) -> None
     )
 
 
-def _buttons(texts: Mapping[str, str], *, has_record: bool, is_db: bool) -> tuple[Button, ...]:
+def answer_buttons(texts: Mapping[str, str], *, has_record: bool, is_db: bool) -> tuple[Button, ...]:
     """The answers offered: a database person never gets "Es una factura" (D2)."""
     if has_record and is_db:
         return (
@@ -94,6 +97,11 @@ async def take_pending(ctx: KernelContext) -> InboundMessage | None:
     state = {key: value for key, value in focus.state.items() if key != K_FILE}
     ctx.focus = Focus(focus.module, focus.step, state, focus.last_activity_at)
     await ctx.set_focus(focus.step, state)
-    cur = await ctx.conn.execute(_PENDING_SQL, (pending["channel"], pending["external_id"]))
+    return await stored_message(ctx.conn, pending)
+
+
+async def stored_message(conn: AsyncConnection[Any], pending: Mapping[str, Any]) -> InboundMessage | None:
+    """Return the stored message a pending file names, or None when it is gone."""
+    cur = await conn.execute(_PENDING_SQL, (pending["channel"], pending["external_id"]))
     row = await cur.fetchone()
     return None if row is None else InboundMessage.model_validate(row[0])

@@ -108,7 +108,8 @@ CLOSE_FOCUS_SQL = """
     WHERE profile_id = %s
 """
 
-#: Who has a file question (one ``ask`` wrote: it names a ``record``, even none) open that is due a reminder or a close, and is not past the focus timeout (R-K47).
+#: Who has a file question open (one `ask` wrote: it names a `record`, even none) that is due a reminder or a
+#: close and is not past the focus timeout (R-K47).
 QUESTIONS_DUE_SQL = """
     SELECT profile_id
     FROM k_focus
