@@ -484,11 +484,12 @@ flowchart TD
     B -- yes --> C{Issued to the company?}
     C -- no --> C1[Another flow, or refused]
     C -- yes --> D{"SUNAT's answer<br/>(apiperu, R-4.4)"}
-    D -- "0: not registered yet" --> D0["BR-V01: tells the sender,<br/>re-checks 3 times, 24 h apart"]
+    D -- "0: not registered yet" --> D0["BR-V01: tells the sender,<br/>no download, re-checks 3 times,<br/>24 h apart (D260)"]
     D -- "2 annulled, 4 not authorized" --> D2["BR-V02, BR-V06: asks<br/>whether to continue"]
     D -- "3 authorized, or no answer" --> D3["Continues with a note<br/>(BR-V05) or not validated"]
     D -- "1: accepted" --> E["Early filing: photos in Drive,<br/>row says PDF pendiente (R-5.9)"]
-    D0 -- "meanwhile, free fetchers only" --> F1
+    D0 -- "a re-check answers 1" --> E
+    D0 -- "3 re-checks still 0" --> D0M["BR-V07: MANUAL_REQUIRED,<br/>Reintentar asks SUNAT again"]
     D3 -- "free fetchers only" --> F1
     E --> F1{"qr_url: link printed in the QR"}
     F1 -- no PDF --> F2{"portal_registry: the store's portal"}
@@ -520,7 +521,7 @@ receipt is not valid and try again later. Where the code differs today:
 | The question to teach the store                           | BR-F13, at the mailbox fetcher's first miss, when the store is unknown                                                                                                                                                  | built, live               |
 | Perunio as the last layer, not held by the teach question | built (R-S5, D250), not in the live flow A chain. Where it runs: after the mailbox's first look, before its long wait (D260), or for an unknown store (no taught link, no QR link) right after `portal_registry` (D259) | built, off                |
 | The store's issue stays open until its link is known      | unknown store: gap and BR-F02 question at once, open after Perunio brings the file (D259); otherwise at BR-F07                                                                                                          | built (D259)              |
-| On no: say so and try again later                         | BR-V01 says so and re-checks; the free fetchers still run meanwhile                                                                                                                                                     | decided, not built (D260) |
+| On no: say so and try again later                         | BR-V01 says so, nothing downloads and a re-check later starts the chain; after the third BR-V07 offers [Reintentar]                                                                                                     | built (D260)              |
 | Always end with the digital PDF                           | with no PDF anywhere the receipt waits in `MANUAL_REQUIRED` and Gastos never makes its expense                                                                                                                          | decided, not built (D260) |
 
 ### A sent PDF
