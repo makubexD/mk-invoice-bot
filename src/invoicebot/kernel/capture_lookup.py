@@ -19,7 +19,8 @@ from psycopg import AsyncConnection
 from invoicebot.extract.qr_payload import canonical_numero
 from invoicebot.ops.forget import CAPTURED_DIRECTORY as CAPTURED_DIRECTORY  # modules name it from here (R-C2)
 from invoicebot.pipeline.chat_docs import kept_documents
-from invoicebot.states import DONE
+from invoicebot.pipeline.manual_message import RULE_EXHAUSTED
+from invoicebot.states import DONE, MANUAL_REQUIRED
 
 #: SUNAT document types an expense can be backed by.
 _KINDS = {"01": "factura", "03": "boleta"}
@@ -37,16 +38,26 @@ _DELIVERED_SQL = """
     ORDER BY i.id, f.id DESC
 """
 
-#: The delivered receipts of one buyer that no claim holds (R-G57). A claim of the receipt itself holds it
-#: in any state: a refused claim files nothing (R-U14). A claim of another receipt on the same document
-#: holds it unless it was rejected.
+#: The delivered receipts of one buyer that no claim holds (R-G57), and the receipts SUNAT confirmed (code 1)
+#: whose chain ended with no PDF (BR-F07) but which still hold a photo (D260). A claim of the receipt itself
+#: holds it in any state: a refused claim files nothing (R-U14). A claim of another receipt on the same
+#: document holds it unless it was rejected.
 _COMPANY_SQL = """
     SELECT i.id, i.profile_id, i.ruc_emisor, i.tipo, i.serie, i.numero, i.total, i.moneda, i.fecha,
            COALESCE(i.razon_social, p.razon_social, i.fields_json #>> '{fields,razon_social,value}',
-                    i.fields_json #>> '{fields,nombre_emisor,value}', '')
+                    i.fields_json #>> '{fields,nombre_emisor,value}', ''),
+           i.state, ph.local_path
     FROM invoices i
     LEFT JOIN padron p ON p.ruc = i.ruc_emisor
-    WHERE i.state = %s AND i.tipo = ANY(%s) AND i.ruc_adq = %s AND i.created_at >= %s
+    LEFT JOIN LATERAL (
+        SELECT local_path FROM files
+        WHERE invoice_id = i.id AND kind = 'photo' AND local_path IS NOT NULL
+        ORDER BY id LIMIT 1) ph ON true
+    WHERE (i.state = %s
+           OR (i.state = %s AND i.rule_id = %s AND i.sunat_status_json->>'estado_cp' = '1'
+               AND ph.local_path IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM files f WHERE f.invoice_id = i.id AND f.kind = 'pdf')))
+      AND i.tipo = ANY(%s) AND i.ruc_adq = %s AND i.created_at >= %s
       AND i.id <> ALL(%s)
       AND i.ruc_emisor IS NOT NULL AND i.serie IS NOT NULL AND i.numero IS NOT NULL
       AND i.fecha IS NOT NULL AND i.total > 0
@@ -113,6 +124,8 @@ class CompanyReceipt:
     issued_on: date
     #: The first PDF capture kept for it, when there is one.
     pdf_path: Path | None
+    #: Its photo, only for a receipt whose chain ended with no PDF (D260); None for a delivered one.
+    photo_path: Path | None = None
 
 
 def _doc(serie: str, numero: str) -> str:
@@ -132,7 +145,20 @@ def _kept_pdf(data_dir: Path, invoice_id: int) -> Path | None:
 
 def _company_receipt(row: tuple[Any, ...], pdf_path: Path | None) -> CompanyReceipt:
     """Build the receipt from one row of ``_COMPANY_SQL``."""
-    invoice_id, sender, issuer_ruc, tipo, serie, numero, total, currency, issued_on, issuer_name = row
+    (
+        invoice_id,
+        sender,
+        issuer_ruc,
+        tipo,
+        serie,
+        numero,
+        total,
+        currency,
+        issued_on,
+        issuer_name,
+        state,
+        photo,
+    ) = row
     return CompanyReceipt(
         invoice_id=invoice_id,
         sender=sender,
@@ -144,6 +170,7 @@ def _company_receipt(row: tuple[Any, ...], pdf_path: Path | None) -> CompanyRece
         currency=currency if currency in _CURRENCIES else None,
         issued_on=issued_on,
         pdf_path=pdf_path,
+        photo_path=None if state == DONE or photo is None else Path(photo),
     )
 
 
@@ -152,10 +179,50 @@ async def company_receipts(conn: AsyncConnection[Any], query: CompanyQuery) -> t
 
     Does not commit.
     """
-    cur = await conn.execute(_COMPANY_SQL, (DONE, list(_KINDS), query.ruc, query.since, list(query.skip)))
+    cur = await conn.execute(
+        _COMPANY_SQL,
+        (DONE, MANUAL_REQUIRED, RULE_EXHAUSTED, list(_KINDS), query.ruc, query.since, list(query.skip)),
+    )
     rows = await cur.fetchall()
     pdfs = await asyncio.to_thread(lambda: [_kept_pdf(query.data_dir, row[0]) for row in rows])
-    return tuple(_company_receipt(row, pdf) for row, pdf in zip(rows, pdfs, strict=True))
+    receipts = tuple(_company_receipt(row, pdf) for row, pdf in zip(rows, pdfs, strict=True))
+    return await asyncio.to_thread(lambda: tuple(r for r in receipts if _has_its_file(r)))
+
+
+def _has_its_file(receipt: CompanyReceipt) -> bool:
+    """Say whether a receipt that is not delivered still has its photo on disk (D260)."""
+    return receipt.photo_path is None or receipt.photo_path.is_file()
+
+
+@dataclass(frozen=True)
+class CaptureState:
+    """What capture holds of one invoice now: its state, and whether it kept a PDF or a photo."""
+
+    state: str
+    has_pdf: bool
+    has_photo: bool
+
+
+async def state_of(conn: AsyncConnection[Any], invoice_id: int, data_dir: Path) -> CaptureState | None:
+    """Return capture's state of the invoice, or None when it is gone (D260). Does not commit.
+
+    A ``DONE`` invoice has a PDF when capture kept one; any other has one when it holds a ``pdf`` file.
+    """
+    cur = await conn.execute(
+        "SELECT i.state,"
+        " EXISTS (SELECT 1 FROM files f WHERE f.invoice_id = i.id AND f.kind = 'pdf'),"
+        " EXISTS (SELECT 1 FROM files f WHERE f.invoice_id = i.id AND f.kind = 'photo'"
+        "         AND f.local_path IS NOT NULL)"
+        " FROM invoices i WHERE i.id = %s",
+        (invoice_id,),
+    )
+    row = await cur.fetchone()
+    if row is None:
+        return None
+    state, has_pdf, has_photo = row
+    if state == DONE:
+        has_pdf = await asyncio.to_thread(lambda: _kept_pdf(data_dir, invoice_id) is not None)
+    return CaptureState(state, bool(has_pdf), bool(has_photo))
 
 
 async def existing(conn: AsyncConnection[Any], ids: Collection[int]) -> frozenset[int]:
