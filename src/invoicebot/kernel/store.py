@@ -108,11 +108,11 @@ CLOSE_FOCUS_SQL = """
     WHERE profile_id = %s
 """
 
-#: Who has a file question open that is due a reminder or a close, and is not past the focus timeout (R-K47).
+#: Who has a file question (one ``ask`` wrote: it names a ``record``, even none) open that is due a reminder or a close, and is not past the focus timeout (R-K47).
 QUESTIONS_DUE_SQL = """
     SELECT profile_id
     FROM k_focus
-    WHERE state ? 'k_file'
+    WHERE (state -> 'k_file') ? 'record'
       AND last_activity_at > now() - make_interval(mins => %s)
       AND (last_activity_at <= now() - make_interval(mins => %s)
            OR (NOT (state -> 'k_file') ? 'reminded'
@@ -123,7 +123,7 @@ QUESTIONS_DUE_SQL = """
 MARK_REMINDED_SQL = """
     UPDATE k_focus
     SET state = jsonb_set(state, '{k_file,reminded}', 'true')
-    WHERE profile_id = %s AND state ? 'k_file'
+    WHERE profile_id = %s AND (state -> 'k_file') ? 'record'
 """
 
 ADD_DB_PERSON_SQL = """
@@ -623,12 +623,12 @@ async def set_focus(
     await conn.execute(SET_FOCUS_SQL, (profile_id, module, step, Jsonb(state), now))
 
 
-async def questions_due(conn: AsyncConnection[Any], timeout: int, close: int, remind: int) -> list[str]:
+async def questions_due(conn: AsyncConnection[Any], focus: int, close: int, remind: int) -> list[str]:
     """Return who has a file question to remind or close, by the database clock (R-K47). Does not commit.
 
-    The arguments are minutes. A focus older than ``timeout`` is not listed: R-K8 has already ended it.
+    The arguments are minutes. A focus older than ``focus`` is not listed: R-K8 has already ended it.
     """
-    cur = await conn.execute(QUESTIONS_DUE_SQL, (timeout, close, remind))
+    cur = await conn.execute(QUESTIONS_DUE_SQL, (focus, close, remind))
     return [row[0] for row in await cur.fetchall()]
 
 

@@ -404,10 +404,22 @@ async def _question(conn: AsyncConnection[Any], profile: str, age_minutes: int, 
 async def test_questions_due_by_age(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], age: int, extra: dict[str, Any], due: bool
 ) -> None:
-    """R-K47: a question is due after 10 minutes unless reminded, after 30 always, never past the focus timeout."""
+    """R-K47: due after 10 minutes unless reminded, after 30 always, never past the focus timeout."""
     async with db_pool.connection() as conn:
         await _question(conn, "a", age, **extra)
         assert (await questions_due(conn, 120, 30, 10) == ["a"]) is due
+
+
+async def test_questions_due_ignores_a_file_kept_by_a_screen_button(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K47: a file a module kept for "Es una factura" (no ``record`` key) is not a file question."""
+    async with db_pool.connection() as conn:
+        await set_focus(
+            conn, "a", "admin", "one", {"k_file": {"channel": "telegram", "external_id": "x"}}, NOW
+        )
+        await conn.execute("UPDATE k_focus SET last_activity_at = now() - interval '40 minutes'")
+        assert await questions_due(conn, 120, 30, 10) == []
 
 
 async def test_questions_due_ignores_focus_without_a_file(
