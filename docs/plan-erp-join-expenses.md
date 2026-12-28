@@ -26,12 +26,17 @@ brief (1 to 6) and added by this plan (7 to 10, each the least that keeps the mo
    one survives, whichever card the person pressed. When neither has one, the expense whose card started the
    join survives. The confirmation names both. (The brief's "the picked expense's payments move to this one" holds
    in the second case and when the card's expense has the invoice.)
-8. **Drive files stay where they are.** R-G10: the bot never moves or deletes Drive files. A document already
-   saved keeps its Drive id and stays in the closed expense's folder (its card says where it went); a document
-   still staged (no Drive id) is saved by the next sync into the survivor's folder, since it follows
-   `expense_id`. Moved documents keep their names; `drive.save_file` already takes the next free name on a clash.
+8. **Proof files are copied, never moved.** R-G10: the bot never moves or deletes Drive files. A moved proof
+   already saved is renumbered to the survivor's next R-Q16 name, loses its `file_id` and records
+   `copied_from` (the old Drive id); `drive.sync_files` then copies it with the add-only `Folders.copy_file`
+   into the survivor's proofs subfolder (`SUBFOLDERS`) and clears `copied_from`. The old file stays in the
+   closed expense's folder. A proof still staged (no Drive id) is saved by the same sync into the survivor's
+   folder, since it follows `expense_id`.
 9. Also refused, each with its own text: an expense that adopted a hand row (`adopted`, R-G70 to R-G73: its rows
-   are the owner's), and a closed expense that has a tip (R-G59). Both are rare; a later brief may lift them.
+   are the owner's), a closed expense that has a tip (R-G59), and a closed expense linked to a container
+   (`expenses_containers`) or to a purchases request (`purchases_requests.expense_id`): reason `linked`. Rare;
+   a later brief may lift them. Other tables naming the expense (`receipt_claims`, `expenses_captured`,
+   `inbox_mail`) stay on the closed expense as history.
 10. The closed expense keeps its number and folder name, its reminders end (a cancelled expense lacks nothing,
     `changes.lacking`), and it records `joined_into` so its card says "Unido con {number}".
 
@@ -62,11 +67,15 @@ Test: `git diff --stat`
 ## Step 2: the closed expense remembers where it went `[worker]`
 
 Files: `migrations/versions/0095_expenses_joined_into.py`, `src/invoicebot/modules/expenses/records.py`,
+`src/invoicebot/modules/expenses/expenses.py`,
 `tests/integration/test_expenses_joined_into.py`.
 
-Expand only: `ALTER TABLE expenses_expenses ADD COLUMN joined_into bigint REFERENCES expenses_expenses (id)`,
-with `CHECK (joined_into IS NULL OR state = 'cancelled')`. `down_revision` is `0094`. `Expense` gains
-`joined_into: int | None = None` after `adopted`. Cases: a new expense reads `joined_into` None; setting it on an
+Expand only: `ALTER TABLE expenses_expenses ADD COLUMN joined_into bigint REFERENCES expenses_expenses (id)` (nullable, no
+default needed) with `CHECK (joined_into IS NULL OR state = 'cancelled')`, and `ALTER TABLE expenses_documents ADD
+COLUMN copied_from text`; both expand-only, in the style of `0094` (docstring says why a rollback is safe).
+`down_revision` is `0094`. `Expense` gains
+`joined_into: int | None = None` after `adopted` and the document record gains `copied_from: str | None = None`
+(both read by the existing row mappers in `expenses.py`). Cases: a new expense reads `joined_into` None; setting it on an
 open expense violates the check; setting it on a cancelled one reads back.
 
 Test: `uv run pytest -q tests/integration/test_expenses_joined_into.py`
@@ -76,21 +85,27 @@ Test: `uv run pytest -q tests/integration/test_expenses_joined_into.py`
 Files: `src/invoicebot/modules/expenses/changes.py`, `tests/integration/test_expenses_join.py`.
 
 `class JoinRefused(ValueError)` with a `reason` in `different_vendor, different_currency, both_invoiced,
-cancelled, adopted, tip`. `async def join(conn, first_id, second_id, *, actor, now) -> Expense` (returns the
+cancelled, adopted, tip, linked`. `async def join(conn, first_id, second_id, *, actor, now) -> Expense` (returns the
 survivor): lock both expenses in id order with `expenses.lock_for_naming`, read them, refuse in the order
-`cancelled, different_vendor, adopted, tip, both_invoiced, different_currency` (currencies: the union of both
+`cancelled, different_vendor, adopted, tip, linked, both_invoiced, different_currency` (currencies: the union of both
 payments' currencies and both invoice currencies has more than one member). Survivor by answer 7. In one
 transaction: `UPDATE expenses_payments SET expense_id = survivor`, `UPDATE expenses_documents SET expense_id = survivor` for the closed one's documents with `kind <> 'invoice'` (its invoice placeholder stays, and it holds no filed invoice, since that one would have survived),
 `UPDATE expenses_book_rows SET expense_id = survivor, concept = <names.concept of the survivor>`
 where `state = 'pending' AND sheet_row IS NULL` and only `expense_id = survivor` for the rest (present rows get
 their concept from the sheet rewrite of Step 5); close the other as `cancel` does (`state = 'cancelled'`,
-`cancelled_at`, `joined_into`); one `audit_change` row `expenses_joined` on each, with the numbers only. A second
-call raises `ExpenseMoved` because the closed one is cancelled. Cases, all synthetic: two open expenses of one
+`cancelled_at`, `joined_into`); one `audit_change` row `expenses_joined` on each, with the numbers only. A closed expense
+that already has `joined_into` raises `ExpenseMoved` (the second press shows the card and writes nothing); a
+plainly cancelled one raises `JoinRefused("cancelled")`. Moved proofs follow answer 8: renumbered, `file_id`
+NULL, `copied_from` set. Month check: the live case spans two months, so the closed expense's folder name stays
+in its own month and the moved row's concept names the survivor's folder; `month_check._items` (it counts
+cancelled expenses) must not report the closed expense as lacking a document. Cases, all synthetic: two open expenses of one
 vendor, one payment each, no invoice, survivor is the first, payments 2, book rows follow, closed one cancelled
 with `joined_into`; the first has an invoice, the second is pressed: the first survives; the second has the
 invoice, the first is pressed: the second survives; both invoiced: refused `both_invoiced`; different vendors;
-PEN and USD payments; a cancelled one; an adopted one; one with a tip; a second call raises `ExpenseMoved`; a
-failure raised after the payments move rolls everything back (patch the audit call to raise).
+PEN and USD payments; a cancelled one; an adopted one; one with a tip; a second call raises `ExpenseMoved`; a plainly cancelled one is refused `cancelled`; a container link and a
+purchases request are refused `linked`; a two-month join (payments of month A and B) keeps each row's date and
+leaves `ops/reconcile_month_done`'s "expense lacks a document" count lower after joining into an invoiced
+survivor; a failure raised after the payments move rolls everything back (patch the audit call to raise).
 
 Test: `uv run pytest -q tests/integration/test_expenses_join.py`
 
@@ -99,8 +114,10 @@ Test: `uv run pytest -q tests/integration/test_expenses_join.py`
 Files: `src/invoicebot/modules/expenses/api.py`, `tests/integration/test_expenses_api_join.py`.
 
 `async def join_expenses(conn, areas, env, *, person, expense_id, other_id, now) -> JoinResult` with
-`JoinResult(kept: Expense, closed: Expense)`. It requires the `cancel` right on both through the same check
-`api.cancel` uses (`ExpensesDenied("cancel")`), then calls `changes.join`. Add the name to `__all__`. Cases: a
+`JoinResult(kept: Expense, closed: Expense)`. It resolves `queries.scope` and requires
+`rights.allowed(areas, "cancel", person=, created_by=, covered=)` on both expenses (the check "Anular" makes
+through `screens_actions.allowed_expense`; there is no `api.cancel`), raising `ExpensesDenied("cancel")`, then
+calls `changes.join`. Add the name to `__all__`. Cases: a
 person who may cancel both joins; one who may cancel only one gets `ExpensesDenied`, nothing moved; a refused join
 leaves nothing changed.
 
@@ -108,8 +125,7 @@ Test: `uv run pytest -q tests/integration/test_expenses_api_join.py`
 
 ## Step 5: finishing the sheet and Drive after the commit `[worker]`
 
-Files: `src/invoicebot/modules/expenses/screens_join.py` (new, only the job at first), `tests/integration/
-test_expenses_join_after.py`.
+Files: `tests/integration/test_expenses_join_after.py`.
 
 `after.after_message(env, kept_id, person=..., rewrite=True)` already files staged documents into the survivor's
 folder and rewrites its present rows through `book.rewrite_expense` (R-G16). The step adds nothing new to
@@ -118,13 +134,19 @@ runs, one regular `sync` pass (`sync._stale` finds the present bot row whose con
 rewrites the sheet row to the survivor's folder name, keeps its row id and its bank line, and a second pass
 changes nothing. Cases: a present row rewritten and audited; a row found twice on the sheet is asked, not
 guessed; storage unavailable leaves the row for the next pass; a staged proof is saved into the survivor's
-folder, a proof already saved keeps its Drive id.
+folder; a copied proof (`copied_from` set) is copied into the survivor's proofs subfolder by `drive.sync_files`
+(called from `after.py` and `sync.py`), its `copied_from` cleared, the old file untouched, and a second pass
+copies nothing. If `drive.sync_files` needs the copy step, the step adds it there and `drive.py` joins the
+files list.
 
 Test: `uv run pytest -q tests/integration/test_expenses_join_after.py`
 
 ## Step 6: Spanish texts `[inline: user-facing copy]`
 
 Files: `src/invoicebot/modules/expenses/texts_es.py`, `tests/unit/test_expenses_texts_join.py`.
+
+Also a `linked` refusal text. Check first whether a test compares the spec's GA ids with `texts_es` (GA-688 is in
+`specs/erp/mvp4a/spec.md`) and add the new ids to the spec accordingly (Step 1).
 
 New ids from GA-689 (re-check, Step 1): the card button piece (`PIECES["join"]`: "Unir con otro gasto"); the list
 (`Elige el gasto de {vendor} que se une con {number}:`) and its empty case (`No hay otro gasto abierto de este
@@ -144,9 +166,10 @@ Test: `uv run pytest -q tests/unit/test_expenses_texts_join.py`
 Files: `src/invoicebot/modules/expenses/screens_card.py`, `src/invoicebot/modules/expenses/screens_join.py`,
 `tests/integration/test_expenses_join_channels.py`.
 
-In `_actions` add `("join", "join", may(ctx, "cancel", expense, scope) and open)`: the title key is the new piece
+In `_actions` add `("join", "join", may(ctx, "cancel", expense, scope))` (`_actions` already filters open expenses): the title key is the new piece
 (Step 6 adds `PIECES["join"]`). In `screens_join.py`, `@screen("join")` lists, through `queries.of_parties`
-filtered to open expenses other than this one, the vendor's other open expenses in scope (page of 8 with "Más" and
+filtered to open expenses other than this one and passing the `cancel` right (`may`), the vendor's other
+open expenses in scope (page of 8 with "Más" and
 "Volver", as `_list` does), or shows the empty text. Each row picks `joinpick_<expense id>` with a token via
 `choice`. Cases: the entry shows for a person who may cancel, not for one who may not, not on a cancelled card;
 the list holds only same-vendor open expenses; an empty list answers the empty text with "Volver"; a stale press
