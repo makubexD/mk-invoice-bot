@@ -148,7 +148,11 @@ _WORDS_PREFIX: Final = re.compile(
 #: A real table header holds at least this many distinct column words; one is a label such as ``valor total``.
 _HEADER_COLUMN_WORDS: Final = 2
 #: An item row holds at least this many numbers (quantity, prices, amount).
-_ITEM_ROW_NUMBERS: Final = 2
+_ITEM_ROW_NUMBERS: Final = 3
+#: A whole number as written: digits with optional ``.`` or ``,`` groups.
+_NUMBER_TOKEN: Final = re.compile(r"\d+(?:[.,]\d+)*")
+#: An item code line: zero-padded digits only.
+_ITEM_CODE: Final = re.compile(r"0\d{2,}")
 #: The cents of an amount in words, written as ``57/100``.
 _WORDS_CENTS: Final = re.compile(r"(?<!\d)(\d{2})/100\b")
 
@@ -344,26 +348,35 @@ def _column_words(collapsed: str) -> set[str]:
     }
 
 
+def _is_item_start(line: str) -> bool:
+    """Return True when a line starts an item of the table: a zero-padded code or a row of numbers and a word.
+
+    A line with a money, or one that does not start with a digit, is never an item (R-9.16).
+    """
+    if _MONEY.search(line) is not None or _TOTAL_WORD.search(line) is not None or not line[:1].isdigit():
+        return False
+    if _ITEM_CODE.fullmatch(line.strip()) is not None:
+        return True
+    words = [word for word in _ITEM_WORD.findall(line) if word not in _CURRENCY_WORDS]
+    return bool(words) and len(_NUMBER_TOKEN.findall(line)) >= _ITEM_ROW_NUMBERS
+
+
 def _is_column_header(collapsed: str, following: str) -> bool:
-    """Return True for a total-word line that names an item table's columns and has no amount after it."""
-    if _TOTAL_WORD.search(collapsed) is None or _MONEY.search(collapsed) or _BARE_AMOUNT.search(collapsed):
+    """Return True for a total-word line that names an item table's columns, over an item's start."""
+    if _TOTAL_LABEL.search(collapsed) or _MONEY.search(collapsed) or _BARE_AMOUNT.search(collapsed):
+        return False
+    if _TOTAL_WORD.search(collapsed) is None:
         return False
     words = _column_words(collapsed)
     if len(words) < _HEADER_COLUMN_WORDS or not words & _TABLE_ONLY_WORDS:
         return False
-    return _MONEY.search(following) is None and _BARE_MONEY.search(following) is None
-
-
-def _is_item_row(line: str) -> bool:
-    """Return True when a line is an item row: a word that is not a currency word and two or more numbers."""
-    words = [word for word in _ITEM_WORD.findall(line) if word not in _CURRENCY_WORDS]
-    return bool(words) and len(re.findall(r"\d+", line)) >= _ITEM_ROW_NUMBERS
+    return _is_item_start(following)
 
 
 def _is_header_line(line: str, following: str) -> bool:
     """Return True when a line names a table column (a header, or a lone sign cell over an item row)."""
     if _SIGN_HEADER_CELL.fullmatch(line) is not None:
-        return _is_item_row(following)
+        return _is_item_start(following) and _NUMBER_TOKEN.search(following) is not None
     return _is_column_header(line, following)
 
 
