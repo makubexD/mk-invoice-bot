@@ -15,6 +15,11 @@ enabled:
 # Minutes of inactivity before a person's module focus ends (1 to 1440).
 focus_timeout_minutes: 120
 
+# An unanswered question is reminded once after question_remind_minutes, then closed after
+# question_close_minutes (R-K47). These are the defaults: 1 <= remind < close <= focus_timeout_minutes.
+# question_remind_minutes: 10
+# question_close_minutes: 30
+
 # The bot's own WhatsApp number, digits with the country code, no `+` (R-K27). With it, a WhatsApp
 # invite or link code is answered as a wa.me link; without it, as a code to type. Invented number.
 # Add it only once the image that knows it runs: an older one rejects the file.
