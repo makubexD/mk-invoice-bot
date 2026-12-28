@@ -17,7 +17,6 @@ from invoicebot.kernel import capture_lookup
 from invoicebot.kernel.registry import TaskContext
 from invoicebot.modules.expenses import after, api, capture_store, drive, expenses, rights
 from invoicebot.modules.expenses.records import ExpensesEnv
-from invoicebot.states import DONE
 
 Conn = AsyncConnection[Any]
 
@@ -37,6 +36,8 @@ async def attach(env: ExpensesEnv, task: TaskContext, invoice_id: int) -> None:
     async with env.lock:
         opened = await _file(env, task, invoice_id)
     if opened is not None:
+        # shortcut: a failure of this rewrite (other than unreachable storage) is not retried: the book row keeps
+        # its pending mark until another change to the expense rewrites it.
         expense_id, person = opened
         await after.after_message(env, expense_id, person=person, rewrite=True)(task)
 
@@ -48,7 +49,7 @@ async def _file(env: ExpensesEnv, task: TaskContext, invoice_id: int) -> tuple[i
         if row is None or row.state != "done" or row.expense_id is None:
             return None
         now = await capture_lookup.state_of(conn, invoice_id, env.data_dir)
-        if now is None or now.state != DONE or not now.has_pdf:
+        if now is None or not now.done or not now.has_pdf:
             return None
         data = await asyncio.to_thread(_read, capture_lookup.kept_pdf(env.data_dir, invoice_id))
         expense = await expenses.get(conn, row.expense_id)

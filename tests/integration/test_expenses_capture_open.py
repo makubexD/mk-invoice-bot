@@ -45,6 +45,7 @@ from invoicebot.modules.expenses.capture_store import Captured
 from invoicebot.modules.expenses.records import BookRow, Expense, ExpensesEnv, NewPayment, Payment
 from invoicebot.modules.expenses.settings import CASH_CODE, Account, ExpenseSettings
 from invoicebot.pipeline.chat_docs import keep_documents
+from invoicebot.store.invoices import create_invoice, set_state
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -91,7 +92,6 @@ async def _clean(db_pool: Pool) -> AsyncIterator[None]:
         await clear_expenses(conn)
         await clear_catalog(conn)
         await conn.execute("DELETE FROM k_grants")
-        await conn.execute("DELETE FROM invoices WHERE id = %s", (INVOICE_ID,))
         await conn.execute(
             "INSERT INTO k_people (profile_id, display_name, source, active, created_at) "
             "VALUES (%s, %s, 'config', true, %s) "
@@ -103,7 +103,6 @@ async def _clean(db_pool: Pool) -> AsyncIterator[None]:
     async with db_pool.connection() as conn:
         await clear_expenses(conn)
         await clear_catalog(conn)
-        await conn.execute("DELETE FROM invoices WHERE id = %s", (INVOICE_ID,))
 
 
 @dataclass
@@ -115,6 +114,7 @@ class _World:
     sheet: FakeSheet
     env: ExpensesEnv
     task: TaskContext
+    late_id: int = 0
 
     async def open(self) -> list[OutboundMessage]:
         """Call ``open_ready`` for the receipt and return what it queued."""
@@ -504,16 +504,28 @@ async def test_a_receipt_with_its_pdf_files_no_photo(world: _World) -> None:
 
 
 async def _capture_invoice(world: _World, state: str, *, pdf: bool) -> None:
-    """The capture invoice of the receipt, in ``state``, with the PDF capture kept when ``pdf``."""
+    """Make the receipt's capture invoice a real one in ``state``, with the PDF capture kept when ``pdf``."""
     async with world.pool.connection() as conn:
+        late_id = await create_invoice(conn, OWNER, "telegram")
+        await set_state(conn, late_id, state, rule_id="BR-F07" if state == "MANUAL_REQUIRED" else None)
         await conn.execute(
-            "INSERT INTO invoices (id, profile_id, origin_channel, state) VALUES (%s, %s, 'telegram', %s) "
-            "ON CONFLICT (id) DO UPDATE SET state = EXCLUDED.state",
-            (INVOICE_ID, OWNER, state),
+            "UPDATE expenses_captured SET capture_id = %s WHERE capture_id = %s", (late_id, INVOICE_ID)
         )
         await conn.commit()
     if pdf:
-        keep_documents(world.env.data_dir, INVOICE_ID, [("factura.pdf", PDF)])
+        keep_documents(world.env.data_dir, late_id, [("factura.pdf", PDF)])
+    world.late_id = late_id
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def late(world: _World) -> AsyncIterator[_World]:
+    """The world of a test that makes a real capture invoice; its invoice is deleted afterwards."""
+    yield world
+    if world.late_id:
+        async with world.pool.connection() as conn:
+            await conn.execute("DELETE FROM expenses_captured WHERE capture_id = %s", (world.late_id,))
+            await conn.execute("DELETE FROM invoices WHERE id = %s", (world.late_id,))
+            await conn.commit()
 
 
 async def _attach_late(world: _World) -> list[OutboundMessage]:
@@ -524,7 +536,8 @@ async def _attach_late(world: _World) -> list[OutboundMessage]:
     return await world._sent(before)
 
 
-async def test_a_pdf_that_arrives_later_is_filed_on_the_same_expense(world: _World) -> None:
+async def test_a_pdf_that_arrives_later_is_filed_on_the_same_expense(late: _World) -> None:
+    world = late
     """R-G57, D260: the capture invoice finishing with its PDF files it on the photo's expense, once."""
     await _ready_with_photo_only(world)
     await world.open()
@@ -547,7 +560,8 @@ async def test_a_pdf_that_arrives_later_is_filed_on_the_same_expense(world: _Wor
 
 
 @pytest.mark.parametrize(("state", "pdf"), [("MANUAL_REQUIRED", True), ("DONE", False)])
-async def test_a_pdf_not_yet_there_changes_nothing(world: _World, state: str, pdf: bool) -> None:
+async def test_a_pdf_not_yet_there_changes_nothing(late: _World, state: str, pdf: bool) -> None:
+    world = late
     """R-G57, D260: a capture invoice still parked, or done with no PDF, leaves the expense as it was."""
     await _ready_with_photo_only(world)
     await world.open()

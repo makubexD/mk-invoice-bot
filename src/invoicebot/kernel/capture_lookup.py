@@ -20,7 +20,7 @@ from invoicebot.extract.qr_payload import canonical_numero
 from invoicebot.ops.forget import CAPTURED_DIRECTORY as CAPTURED_DIRECTORY  # modules name it from here (R-C2)
 from invoicebot.pipeline.chat_docs import kept_documents
 from invoicebot.pipeline.manual_message import RULE_EXHAUSTED
-from invoicebot.states import DONE, MANUAL_REQUIRED
+from invoicebot.states import CANCELLED, DONE, MANUAL_REQUIRED
 
 #: SUNAT document types an expense can be backed by.
 _KINDS = {"01": "factura", "03": "boleta"}
@@ -201,6 +201,16 @@ class CaptureState:
     state: str
     has_pdf: bool
     has_photo: bool
+
+    @property
+    def done(self) -> bool:
+        """Say whether capture delivered the invoice."""
+        return self.state == DONE
+
+    @property
+    def gone(self) -> bool:
+        """Say whether the invoice was voided."""
+        return self.state == CANCELLED
 
 
 async def state_of(conn: AsyncConnection[Any], invoice_id: int, data_dir: Path) -> CaptureState | None:

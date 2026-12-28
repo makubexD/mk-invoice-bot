@@ -291,7 +291,7 @@ def _captured_directory(data_dir: Path) -> Path | None:
     return directory if directory.resolve() == data_dir.resolve() / CAPTURED_DIRECTORY else None
 
 
-def keep_captured(data_dir: Path, invoice_id: int, source: Path) -> bool:
+def keep_captured(data_dir: Path, invoice_id: int, source: Path, *, photo: bool = False) -> bool:
     """Copy a receipt's PDF, or its photo when ``source`` is an image, to Gastos's own folder (R-G61, D260).
 
     The copy is readable by the bot only. Capture deletes its file on its own schedule, so Gastos reads
@@ -306,15 +306,16 @@ def keep_captured(data_dir: Path, invoice_id: int, source: Path) -> bool:
         data = source.read_bytes()
     except FileNotFoundError:
         return False
-    extension = _PHOTO_SUFFIX_EXTENSION.get(source.suffix.lower(), "pdf")
+    # A downloaded photo has no suffix (capture names it ``file``): ``photo`` says what it is.
+    extension = _PHOTO_SUFFIX_EXTENSION.get(source.suffix.lower(), "jpg" if photo else "pdf")
     path = directory / f"{invoice_id}.{extension}"
     part = path.with_name(path.name + _PART_SUFFIX)
     part.unlink(missing_ok=True)
     _write_staged(part, data)
     part.replace(path)
     if extension == "pdf":
-        for photo in _PHOTO_EXTENSIONS:
-            (directory / f"{invoice_id}.{photo}").unlink(missing_ok=True)
+        for photo_extension in _PHOTO_EXTENSIONS:
+            (directory / f"{invoice_id}.{photo_extension}").unlink(missing_ok=True)
     return True
 
 

@@ -531,3 +531,14 @@ async def test_folder_invoices_offers_at_most_six() -> None:
         await folders.put_file(folder, f"{n}.pdf", b"%PDF-", "application/pdf")
 
     assert len(await drive.folder_invoices(folders, folder)) == drive.FOLDER_INVOICES_MAX
+
+
+def test_a_photo_with_no_suffix_is_kept_as_a_photo_and_never_as_a_pdf(tmp_path: Path) -> None:
+    """R-G61, D260: capture saves a download as ``file``: told it is a photo, it is kept as one."""
+    source = tmp_path / "file"
+    source.write_bytes(b"jpeg of a ticket")
+
+    assert drive.keep_captured(tmp_path, 7, source, photo=True)
+
+    assert drive.photo_only(tmp_path, 7)
+    assert drive.read_captured(tmp_path, 7) is None

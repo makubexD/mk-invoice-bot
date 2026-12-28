@@ -320,6 +320,24 @@ async def test_a_photo_receipt_whose_invoice_was_voided_goes_with_its_copy(world
     assert drive.read_captured_photo(world.env.data_dir, invoice_id) is None
 
 
+async def test_a_voided_photo_receipt_releases_the_copies_it_held_back(world: _World) -> None:
+    """R-G57, D260: a same-document copy saved ``known`` behind the photo row is taken again when it goes."""
+    await world.started()
+    invoice_id = await world.parked()
+    await world.take()
+    row = await world.row(invoice_id)
+    assert row is not None
+    async with world.pool.connection() as conn:
+        copy_id = await create_invoice(conn, SENDER, "telegram")
+        await capture_store.save(conn, replace(row, invoice_id=copy_id, state="known"))
+    await _set_capture_state(world, invoice_id, "CANCELLED")
+
+    await world.take()
+
+    assert await world.row(invoice_id) is None
+    assert await world.row(copy_id) is None
+
+
 async def test_a_photo_receipt_sent_back_to_fetching_stays_as_it_is(world: _World) -> None:
     """D260: [Reintentar] puts the capture invoice back to fetching; the waiting receipt is left alone."""
     await world.started()

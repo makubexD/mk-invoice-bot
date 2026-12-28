@@ -19,14 +19,11 @@ from invoicebot.kernel.registry import TaskContext
 from invoicebot.modules.expenses import candidates, capture_pick, capture_store, drive, names
 from invoicebot.modules.expenses.capture_store import Captured
 from invoicebot.modules.expenses.records import ExpensesEnv
-from invoicebot.states import CANCELLED, DONE
 
 Conn = AsyncConnection[Any]
 
 #: A receipt in one of these states made no expense, so it goes when its capture invoice does.
 _FORGOTTEN_WITH_ITS_INVOICE = frozenset({"waiting", "asked", "ready", "known", "dropped"})
-#: The capture states in which a photo-only receipt is no longer one (D260).
-_GONE_STATES = frozenset({CANCELLED})
 #: Forgetting a receipt in one of these states brings no later copy of its document back (R-G57, R-G68).
 _RELEASES_NOTHING = frozenset({"known", "dropped"})
 
@@ -77,16 +74,19 @@ async def _refresh_photo_rows(env: ExpensesEnv, conn: Conn) -> None:
     A voided invoice's receipt is gone; one that reached ``DONE`` is taken again by this same call as an
     ordinary receipt, with its PDF. Any other state leaves the row as it is. Only a row with no expense yet.
     """
+    # shortcut: an asked or ready row whose invoice got its PDF is forgotten and taken again, so its question
+    # is asked once more; carrying the answer over would need the PDF's path here.
     for row in await capture_store.open_rows(conn):
         if row.state == "opened" or not await asyncio.to_thread(
             drive.photo_only, env.data_dir, row.invoice_id
         ):
             continue
         now = await capture_lookup.state_of(conn, row.invoice_id, env.data_dir)
-        if now is None or now.state in _GONE_STATES or (now.state == DONE and now.has_pdf):
+        if now is None or now.gone or (now.done and now.has_pdf):
             locked = await capture_store.get(conn, row.invoice_id, lock=True)
             if locked is not None and locked.state in _FORGOTTEN_WITH_ITS_INVOICE:
                 await capture_store.delete(conn, row.invoice_id)
+                await capture_store.release_document(conn, row.ruc, row.kind, row.doc)
 
 
 async def _take_one(env: ExpensesEnv, task: TaskContext, receipt: CompanyReceipt) -> None:
@@ -127,7 +127,7 @@ async def _keep_and_read_currency(env: ExpensesEnv, task: TaskContext, receipt: 
     """
     source = receipt.pdf_path or receipt.photo_path
     kept = source is not None and await asyncio.to_thread(
-        drive.keep_captured, env.data_dir, receipt.invoice_id, source
+        drive.keep_captured, env.data_dir, receipt.invoice_id, source, photo=receipt.pdf_path is None
     )
     if receipt.currency is not None or not kept:
         return receipt.currency

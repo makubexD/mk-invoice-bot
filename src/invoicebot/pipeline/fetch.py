@@ -133,7 +133,6 @@ from invoicebot.store.invoices import (
     load_flow,
     load_invoice_head,
     load_reading,
-    pending_row,
     save_reading,
     set_state,
     sunat_answer,
@@ -1007,9 +1006,9 @@ async def _exhausted(inputs: _Inputs, reading: Reading) -> _Outcome:
 
 
 async def _registered_with_photo(conn: AsyncConnection[Any], invoice_id: int) -> bool:
-    """Return True when SUNAT confirmed the receipt and its row was filed before its PDF (R-5.9, D260)."""
+    """Return True when SUNAT confirmed the receipt: Gastos then registers it with its photo (D260)."""
     answer = await sunat_answer(conn, invoice_id)
-    return answer is not None and accepted(answer[0]) and await pending_row(conn, invoice_id) is not None
+    return answer is not None and accepted(answer[0])
 
 
 async def _portal_is_broken(conn: AsyncConnection[Any], reading: Reading, directory: StoreDirectory) -> bool:
