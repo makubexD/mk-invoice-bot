@@ -1372,3 +1372,68 @@ def test_ticket_layout_with_issuer_block_first_reads_whole() -> None:
 def test_ticket_layout_variants_still_refuse(text: str, field: str) -> None:
     """R-9.16: a second number, another buyer RUC, no currency word or a disagreeing one refuse by field."""
     assert read_pdf(text, BUYER, TODAY) == PdfUnreadable(field)
+
+
+def test_guia_citing_an_invoice_block_stays_ambiguous() -> None:
+    """R-9.16: a guía whose later block says FACTURA ELECTRÓNICA and a number is not read as that invoice."""
+    text = "\n".join(
+        [
+            "GUIA DE REMISION ELECTRONICA",
+            "T001-55",
+            f"RUC: {ISSUER}",
+            *["LINEA RELLENO"] * 8,
+            "FACTURA ELECTRÓNICA",
+            "F001-777",
+            f"RUC {BUYER}",
+            "IMPORTE TOTAL 10.00",
+            "SON DIEZ CON 00/100 SOLES",
+        ]
+    )
+
+    assert read_pdf(text, BUYER, TODAY) == PdfUnreadable("guia or invoice")
+
+
+def test_bare_total_with_a_symbol_of_the_other_currency_refuses() -> None:
+    """R-9.16: soles in words but a dollar symbol on an item line is no bare total in soles."""
+    text = TICKET_LAYOUT.replace("1 SERVICIO 30.7525830.00", "1 SERVICIO US$ 48285.00")
+
+    assert read_pdf(text, BUYER, TODAY) == PdfUnreadable("total")
+
+
+def _with_block_before_title(label: str) -> str:
+    return TICKET_LAYOUT.replace(
+        "FACTURA ELECTRÓNICA\nF001-16099", f"{label}\nFACTURA ELECTRÓNICA\nF001-16099"
+    )
+
+
+@pytest.mark.parametrize(
+    "label", ["Anticipo relacionado:", "CONSTANCIA DE PAGO", "PROFORMA", "Documento pagado:", "Se emitirá:"]
+)
+def test_ticket_layout_after_another_document_label_refuses(label: str) -> None:
+    """R-9.16: a document word and number after a related or other document's label are not the invoice."""
+    assert read_pdf(_with_block_before_title(label), BUYER, TODAY) == PdfUnreadable("number")
+
+
+def test_bare_total_with_only_words_line_refuses() -> None:
+    """R-9.16: a bare total takes its currency from a moneda line, not from the words line alone."""
+    text = TICKET_LAYOUT.replace("MONEDA SOLES\n", "")
+
+    assert read_pdf(text, BUYER, TODAY) == PdfUnreadable("total")
+
+
+def test_guia_with_related_factura_block_and_symbol_total_stays_ambiguous() -> None:
+    """R-9.16: a guía that lists a related factura and a symbol total is not read as that factura."""
+    text = "\n".join(
+        [
+            "GUIA DE REMISION ELECTRONICA REMITENTE",
+            "EG01-123",
+            f"RUC: {ISSUER}",
+            "Documentos relacionados:",
+            "FACTURA ELECTRONICA",
+            "F001-456",
+            f"RUC {BUYER}",
+            "IMPORTE TOTAL: S/ 100.00",
+        ]
+    )
+
+    assert read_pdf(text, BUYER, TODAY) == PdfUnreadable("guia or invoice")
