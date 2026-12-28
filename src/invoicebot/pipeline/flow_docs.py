@@ -9,8 +9,8 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from invoicebot.config.models import Flow
-from invoicebot.store.flow_b import SENT_PDF_DIGITAL, load_flow_data
+from invoicebot.config.models import PERUNIO_FETCHER, Flow
+from invoicebot.store.flow_b import PERUNIO_CHOSEN, SENT_PDF_DIGITAL, load_flow_data
 from invoicebot.store.invoices import get_file_path
 
 #: Given a connection, the flow's name and the flow of ``config.yaml``: the flow to use now.
@@ -37,3 +37,13 @@ async def without_held_pdf(conn: AsyncConnection[Any], invoice_id: int, flow: Fl
     if "pdf" not in flow.required_docs or not await holds_digital_pdf(conn, invoice_id):
         return flow
     return flow.model_copy(update={"required_docs": [kind for kind in flow.required_docs if kind != "pdf"]})
+
+
+async def with_chosen_perunio(conn: AsyncConnection[Any], invoice_id: int, flow: Flow) -> Flow:
+    """Return ``flow`` running Perunio alone when the sender chose it for this invoice (BR-F32, D261).
+
+    The round then asks nothing else again: the mailbox and the portals were already tried.
+    """
+    if not (await load_flow_data(conn, invoice_id)).get(PERUNIO_CHOSEN):
+        return flow
+    return flow.model_copy(update={"fetchers": [PERUNIO_FETCHER]})

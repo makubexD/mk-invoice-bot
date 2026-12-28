@@ -77,13 +77,14 @@ from invoicebot.rules.messages_es import (
 from invoicebot.states import StateMoved
 from invoicebot.store import captchas, learned_links, learned_portals
 from invoicebot.store.fetch_attempts import list_attempts, record_attempt
-from invoicebot.store.flow_b import SENT_PDF_DIGITAL, load_flow_data, merge_flow_data
+from invoicebot.store.flow_b import PERUNIO_CHOSEN, SENT_PDF_DIGITAL, load_flow_data, merge_flow_data
 from invoicebot.store.gaps import get_gap
 from invoicebot.store.invoices import (
     CpStatus,
     FileRecord,
     add_file,
     create_invoice,
+    get_file_path,
     load_reading,
     save_reading,
     set_flow,
@@ -1359,6 +1360,68 @@ async def test_digital_sent_pdf_leaves_a_flow_that_needs_the_xml_to_look_for_the
         invoice = await _invoice(conn, invoice_id)
     assert fetcher.calls == 1
     assert invoice[0] == "DELIVERING"
+
+
+async def _choose_perunio_round(
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    data_dir: Path,
+    *,
+    chosen: bool,
+    code: int | None = 1,
+) -> tuple[FakeFetcher, FakeFetcher, int]:
+    """Run flow B (portal, perunio) for a digital sent PDF; return the portal, perunio and invoice id."""
+    invoice_id = await _fetching_invoice(pool, f"fetch-{uuid4().hex}")
+    await _store_sent_pdf(pool, invoice_id, digital=True)
+    await _sunat_says(pool, invoice_id, code)
+    if chosen:
+        async with pool.connection() as conn, conn.transaction():
+            await merge_flow_data(conn, invoice_id, {PERUNIO_CHOSEN: True})
+    portal = FakeFetcher(FetchReason.NOT_FOUND)
+    perunio = FakeFetcher(FetchReason.OK, kinds=("xml",))
+    cfg = _config(("portal_registry",), required_docs=("pdf", "xml"))
+    handler = make_fetch_handler(
+        pool, cfg, _directory(), {FLOW: {"portal_registry": portal, "perunio": perunio}}, data_dir
+    )
+    await _drain(pool, handler, invoice_id)
+    return portal, perunio, invoice_id
+
+
+async def test_chosen_perunio_runs_alone_for_the_xml(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-5.1, D261, BR-F32: after the sender's choice only Perunio runs, and the sent PDF is kept."""
+    portal, perunio, invoice_id = await _choose_perunio_round(db_pool, tmp_path, chosen=True)
+
+    async with db_pool.connection() as conn:
+        state = (await _invoice(conn, invoice_id))[0]
+        attempts = await _attempts(conn, invoice_id)
+        pdf = await get_file_path(conn, invoice_id, "pdf")
+    assert (portal.calls, perunio.calls) == (0, 1)
+    assert [attempt[0] for attempt in attempts] == ["perunio"]
+    assert state == "DELIVERING"
+    assert pdf == "/sent.pdf"
+
+
+async def test_perunio_is_not_run_by_the_chain_of_a_flow_that_does_not_list_it(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-5.1, D261: without the sender's choice Perunio never runs in flow B."""
+    portal, perunio, invoice_id = await _choose_perunio_round(db_pool, tmp_path, chosen=False)
+
+    async with db_pool.connection() as conn:
+        state = (await _invoice(conn, invoice_id))[0]
+    assert perunio.calls == 0
+    assert portal.calls >= 1
+    assert state == "MANUAL_REQUIRED"
+
+
+async def test_chosen_perunio_still_waits_for_sunat_code_1(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D250: a chosen Perunio is not asked while SUNAT has not accepted the receipt."""
+    _, perunio, _ = await _choose_perunio_round(db_pool, tmp_path, chosen=True, code=0)
+
+    assert perunio.calls == 0
 
 
 async def test_scanned_sent_pdf_does_not_complete_a_flow_that_needs_the_xml(

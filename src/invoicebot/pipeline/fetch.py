@@ -74,7 +74,12 @@ from invoicebot.github.issue_text import IssueFields
 from invoicebot.pipeline.captcha import AskContext, AskedInvoice, CaptchaResumer, ask, drop_image
 from invoicebot.pipeline.deliver import AUTH_PROVIDER_SLUGS, RULE_AUTH_ADMIN
 from invoicebot.pipeline.docs_help import asked_portal
-from invoicebot.pipeline.flow_docs import FlowResolver, as_configured, without_held_pdf
+from invoicebot.pipeline.flow_docs import (
+    FlowResolver,
+    as_configured,
+    with_chosen_perunio,
+    without_held_pdf,
+)
 from invoicebot.pipeline.gaps import GapContext, GapSighting, close_if_fixed, close_served, raise_gap
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
 from invoicebot.pipeline.link_learning import FoundByLink, mirror_repo, record_found
@@ -268,7 +273,13 @@ def make_fetch_handler(
                 if configured is None or flow_name is None
                 else await flow_resolver(conn, flow_name, configured)
             )
-            flow = None if resolved is None else await without_held_pdf(conn, job.invoice_id, resolved)
+            flow = (
+                None
+                if resolved is None
+                else await with_chosen_perunio(
+                    conn, job.invoice_id, await without_held_pdf(conn, job.invoice_id, resolved)
+                )
+            )
             gate = {} if flow is None else await _sunat_gate(conn, job.invoice_id, flow.fetchers)
             ruc_emisor = None if reading is None else reading.value("ruc_emisor")
             has_taught_link = ruc_emisor is not None and await taught_links.exists(conn, int(ruc_emisor))

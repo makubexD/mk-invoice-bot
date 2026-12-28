@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Mapping
+from dataclasses import replace
 from datetime import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -42,6 +43,7 @@ from invoicebot.app import (
     _laptop_secrets,
     _log_reload_failure,
     _no_cookies,
+    _perunio_runs,
     _portal_handlers,
     _secret_problem,
     _sol_fetcher,
@@ -1003,6 +1005,51 @@ def test_perunio_is_in_a_flows_registry_only_when_the_flow_lists_it(
     )
 
     assert isinstance(registries[name].get("perunio"), PerunioFetcher) is listed
+
+
+@pytest.mark.parametrize(("on_choice", "expected"), [(True, True), (False, False)])
+def test_perunio_is_in_an_xml_flows_registry_on_the_senders_choice_only_when_it_can_run(
+    tmp_path: Path, on_choice: bool, expected: bool
+) -> None:
+    """BR-F32, D261: an xml flow not listing perunio gets one that asks for the XML only."""
+    cfg = load_config(EXAMPLE)
+    name, flow = next(iter(cfg.flows.items()))
+    flow = flow.model_copy(update={"fetchers": ["manual"], "required_docs": ["pdf", "xml"]})
+    cfg = cfg.model_copy(update={"flows": {name: flow}})
+    deps = replace(_fetcher_deps(), perunio_on_choice=on_choice)
+
+    registries = _fetch_registries(
+        Settings(data_dir=tmp_path),
+        cfg,
+        _sol_directory("todo"),
+        cast(httpx.AsyncClient, object()),
+        _InboxDeps(cast(httpx.AsyncClient, object()), cast(httpx.AsyncClient, object()), {}),
+        deps,
+    )
+
+    assert isinstance(registries[name].get("perunio"), PerunioFetcher) is expected
+
+
+@pytest.mark.parametrize(
+    ("env", "port", "secrets", "lookups", "expected"),
+    [
+        ("production", "mk_sunat", {"perunio_api_key": "k"}, None, True),
+        ("production", "mk_sunat", {}, None, False),
+        ("production", "fake", {}, None, False),
+        ("development", "fake", {}, None, True),
+        ("production", "mk_sunat", {"perunio_api_key": "k"}, True, False),
+    ],
+)
+def test_perunio_runs_on_choice_only_with_a_real_port_and_its_key(
+    env: str, port: str, secrets: dict[str, str], lookups: bool | None, expected: bool
+) -> None:
+    """E-D660, BR-F32: the choice is offered only where a flow listing perunio could be built."""
+    cfg = load_config(EXAMPLE)
+    cfg = cfg.model_copy(
+        update={"env": env, "sunat": cfg.sunat.model_copy(update={"port": port, "fake_data": None})}
+    )
+
+    assert _perunio_runs(cfg, SecretStore(secrets), lookups) is expected
 
 
 @pytest.mark.parametrize(("fetchers", "listed"), [(["qr_link"], True), (["manual"], False)])
