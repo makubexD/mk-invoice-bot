@@ -211,6 +211,9 @@ async def _adopt(
     except expenses.NumberTaken:
         await ctx.reply("GA-677", buttons=(button("hand_0", ctx.texts[PIECES["back"]]),))
         return
+    except api.NoAccount:
+        await ctx.reply("GA-707", buttons=(button("hand_0", ctx.texts[PIECES["back"]]),))
+        return
     except (api.NotAdoptable, expenses.RowChanged):
         await ctx.reply("GA-674", buttons=(button("hand_0", ctx.texts[PIECES["back"]]),))
         return

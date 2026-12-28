@@ -118,8 +118,24 @@ async def test_a_row_with_no_account_in_its_currency_is_not_adoptable(conn: Conn
     env = _env(FakeFolders(), tmp_path, accounts=(IBK_D,))
     row = await _row(conn, "(07_Acme) -- FACTURA PENDIENTE", code="IBK")
 
-    with pytest.raises(api.NotAdoptable):
+    with pytest.raises(api.NoAccount):
         await _adopt(conn, env, [row], category=category)
+
+
+async def test_two_accounts_of_one_sheet_code_and_currency_are_not_adoptable(
+    conn: Conn, tmp_path: Path
+) -> None:
+    """R-G71: several active accounts with the row's sheet code and currency refuse, writing nothing."""
+    category = await _seed(conn)
+    twin = Account(code="IBK-S2", name="Interbank soles 2", currency="PEN", sheet_code="IBK")
+    env = _env(FakeFolders(), tmp_path, accounts=(IBK_S, twin))
+    row = await _row(conn, "(07_Acme) -- FACTURA PENDIENTE", code="IBK")
+
+    with pytest.raises(api.NoAccount):
+        await _adopt(conn, env, [row], category=category)
+
+    cur = await conn.execute("SELECT count(*) FROM expenses_payments")
+    assert (await cur.fetchone()) == (0,)
 
 
 async def _adopt(

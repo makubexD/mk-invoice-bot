@@ -649,6 +649,10 @@ class NotAdoptable(ValueError):
     """The rows cannot be adopted together: one is not free, or they differ in vendor or currency."""
 
 
+class NoAccount(NotAdoptable):
+    """The row is fine but no single active account has its sheet code and currency (GA-707)."""
+
+
 class PayeeUnknown(ValueError):
     """No one catalog vendor is the row's: none or several match, or the named one is gone (GA-668)."""
 
@@ -750,10 +754,10 @@ async def adopt_rows(  # noqa: PLR0913  # the plan fixes this signature (R-G71)
     accounts = [
         a
         for a in env.settings.accounts
-        if a.active and a.sheet_code == rows[0].sheet_code and a.currency == currency
+        if a.active and a.sheet_code.casefold() == rows[0].sheet_code.casefold() and a.currency == currency
     ]
     if len(accounts) != 1:  # IBK-S and IBK-D share a sheet code: the currency tells them apart
-        raise NotAdoptable
+        raise NoAccount
     account = accounts[0]
     new = AdoptedExpense(
         year=row_date.year,
