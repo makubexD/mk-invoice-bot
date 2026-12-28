@@ -1345,17 +1345,35 @@ async def test_scanned_sent_pdf_still_runs_the_chain(
     assert fetcher.calls == 1
 
 
-async def test_digital_sent_pdf_does_not_stop_a_flow_that_needs_the_xml(
+async def test_digital_sent_pdf_leaves_a_flow_that_needs_the_xml_to_look_for_the_xml_only(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
-    """R-5.1, D261: flow B still needs the XML, so the chain runs with a digital PDF in hand."""
+    """R-5.1, D261: flow B still runs the chain, but an XML alone completes it: the PDF is in hand."""
     invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")
     await _store_sent_pdf(db_pool, invoice_id, digital=True)
-    fetcher = FakeFetcher(FetchReason.OK)
+    fetcher = FakeFetcher(FetchReason.OK, kinds=("xml",))
 
     await _run(db_pool, fetcher, invoice_id, tmp_path, cfg=_config(required_docs=("pdf", "xml")))
 
+    async with db_pool.connection() as conn:
+        invoice = await _invoice(conn, invoice_id)
     assert fetcher.calls == 1
+    assert invoice[0] == "DELIVERING"
+
+
+async def test_scanned_sent_pdf_does_not_complete_a_flow_that_needs_the_xml(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-5.1, D261: a PDF read by OCR is no flow B document, so an XML alone is still missing_docs."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")
+    await _store_sent_pdf(db_pool, invoice_id, digital=False)
+    fetcher = FakeFetcher(FetchReason.OK, kinds=("xml",))
+
+    await _run(db_pool, fetcher, invoice_id, tmp_path, cfg=_config(required_docs=("pdf", "xml")))
+
+    async with db_pool.connection() as conn:
+        invoice = await _invoice(conn, invoice_id)
+    assert invoice[0] != "DELIVERING"
 
 
 async def test_superseded_nothing_to_fetch_job_changes_nothing(

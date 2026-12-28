@@ -10,6 +10,8 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from invoicebot.config.models import Flow
+from invoicebot.store.flow_b import SENT_PDF_DIGITAL, load_flow_data
+from invoicebot.store.invoices import get_file_path
 
 #: Given a connection, the flow's name and the flow of ``config.yaml``: the flow to use now.
 type FlowResolver = Callable[[AsyncConnection[Any], str, Flow], Awaitable[Flow]]
@@ -18,3 +20,20 @@ type FlowResolver = Callable[[AsyncConnection[Any], str, Flow], Awaitable[Flow]]
 async def as_configured(_conn: AsyncConnection[Any], _flow_name: str, flow: Flow) -> Flow:
     """The default resolver: the flow of ``config.yaml``, unchanged."""
     return flow
+
+
+async def holds_digital_pdf(conn: AsyncConnection[Any], invoice_id: int) -> bool:
+    """Return whether the invoice arrived as a PDF read from its text layer and that PDF is stored (D261)."""
+    if not (await load_flow_data(conn, invoice_id)).get(SENT_PDF_DIGITAL):
+        return False
+    return await get_file_path(conn, invoice_id, "pdf") is not None
+
+
+async def without_held_pdf(conn: AsyncConnection[Any], invoice_id: int, flow: Flow) -> Flow:
+    """Return ``flow`` without the PDF in its required documents when the sender's digital PDF is it (D261).
+
+    The chain then looks only for what is still missing, and no message asks for the PDF again.
+    """
+    if "pdf" not in flow.required_docs or not await holds_digital_pdf(conn, invoice_id):
+        return flow
+    return flow.model_copy(update={"required_docs": [kind for kind in flow.required_docs if kind != "pdf"]})

@@ -51,7 +51,7 @@ from invoicebot.pipeline.field_ask import (
     likely_values,
     picker,
 )
-from invoicebot.pipeline.flow_docs import FlowResolver, as_configured
+from invoicebot.pipeline.flow_docs import FlowResolver, as_configured, without_held_pdf
 from invoicebot.pipeline.orphan_row import queue_row_check
 from invoicebot.pipeline.outgoing import (
     RULE_STALE_BUTTON,
@@ -512,7 +512,9 @@ async def _xml_ok(
     if flow_name is None or field_ask is None:
         raise RuntimeError(f"invoice {invoice_id} cannot answer BR-F30: no flow or config")
     await merge_flow_data(conn, invoice_id, {"answers": {**answers, XML_BUYER_KEY: asked}})
-    flow = await field_ask.flow_resolver(conn, flow_name, field_ask.flows[flow_name])
+    flow = await without_held_pdf(
+        conn, invoice_id, await field_ask.flow_resolver(conn, flow_name, field_ask.flows[flow_name])
+    )
     required = flow.required_docs
     missing = await missing_docs(conn, invoice_id, required)
     if not missing:

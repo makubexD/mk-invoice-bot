@@ -538,7 +538,7 @@ flowchart TD
     D --> E
     E --> F{Flow}
     F -- "A: PDF only" --> G["Digital PDF: it is the document, no fetch (D261).<br/>A scan: the chain still looks for the digital one"]
-    F -- "B: XML and PDF" --> H["Today: the whole chain runs;<br/>BR-F07 asks for the PDF and the XML"]
+    F -- "B: XML and PDF" --> H["Digital PDF in hand: the chain looks only for the XML (D261);<br/>BR-F07 names only what is missing"]
 ```
 
 | The owner expects                                                  | Today                                                                         | State     |
@@ -546,7 +546,7 @@ flowchart TD
 | A digital PDF needs no OCR                                         | read from its text layer; a scan is OCR'd                                     | built     |
 | The SUNAT check stays for a PDF (owner, 2026-12-28)                | checked like a photo (D243)                                                   | built     |
 | Flow A: the sent PDF is the document, nothing searches for it      | a digital PDF skips the chain (D261); a scan still runs it                    | built     |
-| Flow B: only the XML is looked for, from the store's site if known | the whole chain runs and a result without both files is dropped               | not built |
+| Flow B: only the XML is looked for, from the store's site if known | a digital PDF in hand leaves the chain looking for the XML alone (D261)       | built     |
 | Flow B, no XML found: the sender chooses Perunio or sends it       | no such choice; BR-F07 asks for both files, a sent XML alone does complete it | not built |
 
 ## Flow A (RK EXPORT, Google)
