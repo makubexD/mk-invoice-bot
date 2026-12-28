@@ -180,8 +180,10 @@ class _Inputs:
     data_dir: Path
     #: ``qr_link`` is registered for this job, after the SUNAT gate (D254).
     link_follows: bool
-    #: Perunio runs at once for this receipt: the issuer has no taught link and Perunio is registered (D259).
-    perunio_early: bool = False
+    #: Perunio may go right after the portal lookup: it is registered, the issuer has no taught
+    #: link and the receipt has no QR link for the free ``qr_link`` (D259). It goes early only once
+    #: the lookup found no portal (``_perunio_early``).
+    perunio_may_go_early: bool = False
 
 
 @dataclass(frozen=True)
@@ -305,7 +307,9 @@ def make_fetch_handler(
             schedules=retry_schedules,
             data_dir=data_dir,
             link_follows=QR_LINK_FETCHER in registry,
-            perunio_early=PERUNIO_FETCHER in registry and not has_taught_link,
+            perunio_may_go_early=(
+                PERUNIO_FETCHER in registry and not has_taught_link and reading.document_url is None
+            ),
         )
         outcome = await _step(inputs, reading, registry, pending)
         logger.info(
@@ -367,7 +371,7 @@ async def _step(
         )
     order = (
         after_no_portal(inputs.flow.fetchers, inputs.attempts, PERUNIO_FETCHER)
-        if inputs.perunio_early
+        if inputs.perunio_may_go_early
         else inputs.flow.fetchers
     )
     decision = decide(
@@ -719,12 +723,11 @@ async def _record_found(
         await close_served(conn, int(inputs.invoice.ruc_emisor), repo)
     await _found_notice(conn, inputs, reading, fetcher, result)
     await enqueue(conn, inputs.job.invoice_id, DELIVER_STEP)
-    if fetcher == PERUNIO_FETCHER and inputs.perunio_early:
+    if fetcher == PERUNIO_FETCHER and _perunio_early(inputs):
         await _ask_to_teach(conn, inputs, reading)
     # The invoice got past the fetch step, so its fixed portal gaps close (R-11.9).
-    if not (fetcher == PERUNIO_FETCHER and inputs.perunio_early):
-        # D259: a file Perunio brought for an unknown store does not teach the bot its portal.
-        await close_if_fixed(conn, inputs.job.invoice_id, PORTAL_MISSING, repo)
+    # D259: an open gap stays open when Perunio brought the file; only a fixed one closes here.
+    await close_if_fixed(conn, inputs.job.invoice_id, PORTAL_MISSING, repo)
     await close_if_fixed(conn, inputs.job.invoice_id, PORTAL_BROKEN, repo)
 
 
@@ -982,6 +985,9 @@ async def _raise_portal_gap(conn: AsyncConnection[Any], inputs: _Inputs, reading
     ruc_emisor = reading.value("ruc_emisor")
     if ruc_emisor is None or not _saw_no_portal(inputs.attempts) or reading.document_url is not None:
         return None
+    if _perunio_early(inputs):
+        # D259: the gap was raised when the lookup found no portal; read it, do not count it again.
+        return await get_gap(conn, fingerprint(PORTAL_MISSING, ruc_emisor))
     ctx = GapContext(profiles=inputs.cfg.profiles, gaps_cfg=inputs.cfg.gaps)
     return await raise_gap(conn, ctx, _portal_sighting(inputs, reading, ruc_emisor))
 
@@ -999,7 +1005,7 @@ async def _ask_for_portal(
     Due when this call raised the gap; for an unknown store Perunio ran first and raised it at
     once (D259), so it is due while the invoice was not asked yet.
     """
-    if gap is None or not (gap.raised_now or inputs.perunio_early):
+    if gap is None or not (gap.raised_now or _perunio_early(inputs)):
         return
     await _ask_to_teach(conn, inputs, reading)
 
@@ -1010,6 +1016,9 @@ async def _ask_to_teach(conn: AsyncConnection[Any], inputs: _Inputs, reading: Re
     if not inputs.cfg.gaps.teach_via_chat or ruc_emisor is None:
         return
     if await taught_links.exists(conn, int(ruc_emisor)) or await asked_portal(conn, inputs.job.invoice_id):
+        return
+    gap = await get_gap(conn, fingerprint(PORTAL_MISSING, ruc_emisor))
+    if gap is not None and gap.state == "ignored":
         return
     razon_social = reading.value("razon_social") or UNKNOWN_ISSUER
     text = MESSAGES[RULE_ASK_PORTAL].format(razon_social=razon_social, ruc_emisor=ruc_emisor)
@@ -1024,12 +1033,15 @@ async def _raise_early_gap(
     Only where Perunio runs at once; elsewhere BR-F07 raises it. One gap per issuer.
     """
     ruc_emisor = reading.value("ruc_emisor")
-    if not inputs.perunio_early or result.reason is not FetchReason.NO_PORTAL:
-        return
-    if ruc_emisor is None or reading.document_url is not None:
+    if not inputs.perunio_may_go_early or result.reason is not FetchReason.NO_PORTAL or ruc_emisor is None:
         return
     ctx = GapContext(profiles=inputs.cfg.profiles, gaps_cfg=inputs.cfg.gaps)
     await raise_gap(conn, ctx, _portal_sighting(inputs, reading, ruc_emisor))
+
+
+def _perunio_early(inputs: _Inputs) -> bool:
+    """Return True when Perunio went right after a portal lookup that found no portal (D259)."""
+    return inputs.perunio_may_go_early and _saw_no_portal(inputs.attempts)
 
 
 def _saw_no_portal(attempts: Sequence[Attempt]) -> bool:

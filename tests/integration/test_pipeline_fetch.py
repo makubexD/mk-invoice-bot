@@ -3506,7 +3506,7 @@ async def test_unknown_store_asks_perunio_before_the_mailbox_and_keeps_its_gap_o
         attempts = await _attempts(conn, invoice_id)
         state = (await _invoice(conn, invoice_id))[0]
         gaps = await _gaps(conn)
-        gap_state = await conn.execute("SELECT state FROM gaps")
+        gap_rows = await (await conn.execute("SELECT state, count FROM gaps")).fetchall()
         outbox = await _outbox(conn, profile_id)
     assert [(attempt[0], attempt[3]) for attempt in attempts] == [
         ("portal_registry", "no_portal"),
@@ -3515,7 +3515,7 @@ async def test_unknown_store_asks_perunio_before_the_mailbox_and_keeps_its_gap_o
     assert inbox.calls == 0
     assert state == "DELIVERING"
     assert gaps == [(f"portal_missing:{UNKNOWN_RUC}", "PORTAL_MISSING")]
-    assert [str(row[0]) for row in await gap_state.fetchall()] != ["closed"]
+    assert gap_rows == [("open", 1)]
     assert "BR-F02" in [rule_id for _text, rule_id in outbox]
 
 
@@ -3539,3 +3539,49 @@ async def test_unknown_store_with_a_taught_link_keeps_the_mailbox_before_perunio
         attempts = await _attempts(conn, invoice_id)
     assert [attempt[0] for attempt in attempts] == ["portal_registry", "email_inbox"]
     assert perunio.calls == 0
+
+
+async def test_known_store_is_not_asked_to_teach_after_perunio(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D259, BR-F02: a store whose lookup found a portal gets no teach question when Perunio files it."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id)
+    await _sunat_says(db_pool, invoice_id, 1)
+    cfg = _config(("portal_registry", "perunio", "manual"), required_docs=("pdf",))
+    registry = {
+        "portal_registry": FakeFetcher(FetchReason.NOT_FOUND_YET),
+        "perunio": FakeFetcher(FetchReason.OK, kinds=("pdf",)),
+    }
+    handler = make_fetch_handler(db_pool, cfg, _directory(), {FLOW: registry}, tmp_path)
+    await handler(_job(invoice_id))
+    async with db_pool.connection() as conn:
+        job_id = await _latest_fetch_job_id(conn, invoice_id)
+    await handler(_job(invoice_id, job_id))
+
+    async with db_pool.connection() as conn:
+        outbox = await _outbox(conn, profile_id)
+        gaps = await _gaps(conn)
+    assert "BR-F02" not in [rule_id for _text, rule_id in outbox]
+    assert gaps == []
+
+
+async def test_unknown_store_whose_perunio_fails_asks_once_and_counts_the_gap_once(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D259, BR-F02: Perunio finds no file, the chain ends in BR-F07: one question, one sighting."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id, reading=_reading_for(UNKNOWN_RUC))
+    await _sunat_says(db_pool, invoice_id, 1)
+    inbox = FakeFetcher(FetchReason.NOT_FOUND)
+    perunio = FakeFetcher(FetchReason.NOT_FOUND)
+
+    await _drain(db_pool, _unknown_store_handler(db_pool, tmp_path, inbox, perunio), invoice_id)
+
+    async with db_pool.connection() as conn:
+        outbox = await _outbox(conn, profile_id)
+        gap_rows = await (await conn.execute("SELECT count FROM gaps")).fetchall()
+        state = (await _invoice(conn, invoice_id))[0]
+    assert state == "MANUAL_REQUIRED"
+    assert [rule_id for _text, rule_id in outbox].count("BR-F02") == 1
+    assert gap_rows == [(1,)]
