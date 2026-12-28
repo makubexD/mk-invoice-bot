@@ -17,7 +17,7 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel import file_question, store
 from invoicebot.kernel.context import KernelServices, capture_copy, fit, fit_buttons, heading
-from invoicebot.kernel.registry import K_CHANNEL, K_FILE
+from invoicebot.kernel.registry import K_FILE
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.kernel.texts_es import (
     FILE_OTHER,
@@ -169,7 +169,7 @@ async def _settle_idle(
     focus = await store.get_focus(conn, profile_id)
     if focus is None:
         return
-    channel = focus.state.get(K_CHANNEL) or services.recipient_channel(profile_id)  # where they last wrote
+    channel = await store.last_inbound_channel(conn, profile_id) or services.recipient_channel(profile_id)
     to = Addressee(channel, profile_id)
     area = heading(module.area)
     closing = (await store.db_now(conn) - focus.last_activity_at).total_seconds() >= windows.close * 60

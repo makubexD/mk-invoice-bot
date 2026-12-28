@@ -87,8 +87,6 @@ _KERNEL_PREFIX = "k_"
 K_FILE = "k_file"
 #: R-K47: the focus state key that marks the reminder of a step that asks went out; any activity drops it.
 K_REMINDED = "k_reminded"
-#: R-K47: the channel of the person's last activity at a step, so a reminder goes where they are writing.
-K_CHANNEL = "k_channel"
 #: The text a person gets when a module fails (R-K14).
 K_MODULE_FAILED = "K-001"
 

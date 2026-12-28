@@ -12,6 +12,7 @@ from typing import Any
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
+from invoicebot.channels.base import ChannelName
 from invoicebot.kernel.registry import Focus
 from invoicebot.store import whatsapp_ids
 
@@ -673,6 +674,16 @@ async def idle_due(conn: AsyncConnection[Any], focus: int, close: int, remind: i
     """
     cur = await conn.execute(IDLE_DUE_SQL, (focus, close, remind))
     return [IdleFocus(*row) for row in await cur.fetchall()]
+
+
+async def last_inbound_channel(conn: AsyncConnection[Any], profile_id: str) -> ChannelName | None:
+    """Return the channel the person last wrote on, or None when nothing is recorded (R-1.10). No commit."""
+    cur = await conn.execute(
+        "SELECT channel FROM channel_windows WHERE recipient = %s ORDER BY last_inbound_at DESC LIMIT 1",
+        (profile_id,),
+    )
+    row = await cur.fetchone()
+    return None if row is None else row[0]
 
 
 async def mark_idle_reminded(conn: AsyncConnection[Any], profile_id: str) -> None:
