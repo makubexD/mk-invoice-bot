@@ -36,6 +36,7 @@ from invoicebot.modules.expenses import (
     screens,
     screens_actions,
     screens_attach,
+    screens_card,
     screens_new,
     sync,
 )
@@ -150,6 +151,7 @@ def build(
             _record,
             screens_attach.ATTACH_STEP,
             named=record_name,
+            takes_none=screens_card.is_complete,
         ),
         daily=(ModuleTask("daily", lambda: settings.current.daily_at, partial(_daily, seams, erp, held)),),
         periodic=(

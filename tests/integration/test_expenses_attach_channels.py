@@ -432,10 +432,10 @@ async def test_the_question_names_the_record_with_the_stored_words(db_pool: Pool
     assert list(await chat.press("k_fq_att")) != []
 
 
-async def _copies_for_capture(pool: Pool) -> int:
+async def _copies_for_capture(pool: Pool, person: str = OWNER) -> int:
     async with pool.connection() as conn:
         cur = await conn.execute(
-            "SELECT count(*) FROM messages WHERE profile_id = %s AND external_id LIKE '%%#k'", (OWNER,)
+            "SELECT count(*) FROM messages WHERE profile_id = %s AND external_id LIKE '%%#k'", (person,)
         )
         row = await cur.fetchone()
     assert row is not None
@@ -1022,3 +1022,70 @@ async def test_a_pdf_whose_number_is_on_another_expense_asks_as_before(db_pool: 
     assert [r.rule_id for r in asked] == ["GA-013"]
     assert "GA-055" in [r.rule_id for r in refused]
     assert (await _stored(db_pool, second)).invoice_state == "missing"
+
+
+async def _complete_expense(pool: Pool, *, creator: str = OWNER) -> Expense:
+    """A paid expense whose filed invoice is the amount paid: its card says GA-711."""
+    expense = await _expense(pool, creator=creator, paid=True)
+    filed = InvoiceFile("factura", "F001-9", Decimal("1200.00"), "PEN", "file-1", "Factura_F001-9.pdf")
+    async with pool.connection() as conn:
+        await changes.file_invoice(conn, expense.id, filed, actor=creator, now=OPENED)
+    return expense
+
+
+async def _focus_of(pool: Pool, person: str) -> store.Focus | None:
+    async with pool.connection() as conn:
+        return await store.get_focus(conn, person)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize(
+    ("name", "mime", "data"),
+    [("foto.jpg", "image/jpeg", b"photo"), ("F001-1.pdf", "application/pdf", PDF)],
+)
+async def test_a_file_on_a_complete_card_goes_to_capture_unasked(
+    db_pool: Pool, tmp_path: Path, channel: Channel, name: str, mime: str, data: bytes
+) -> None:
+    """R-G26: a capture person's file on the card of a complete expense is asked nothing, capture takes it."""
+    chat = _chat(db_pool, tmp_path, channel)
+    expense = await _complete_expense(db_pool)
+    shown = await chat.press(f"gas_card_{expense.id}")
+    assert "Completo: ya no falta nada." in shown[0].text
+    before = await _copies_for_capture(db_pool)
+
+    replies = await chat.send_file(name, mime, data)
+
+    assert replies.texts_with("K-010") == []
+    assert await _copies_for_capture(db_pool) == before + 1
+    assert await _focus_of(db_pool, OWNER) is None  # the focus ended, so the next message is capture's
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_file_on_a_card_that_lacks_something_is_still_asked(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G26: with something lacking "Adjuntar aquí" is a real choice, so K-010 keeps both buttons."""
+    chat = _chat(db_pool, tmp_path, channel)
+    expense = await _expense(db_pool, paid=True)
+    await chat.press(f"gas_card_{expense.id}")
+    before = await _copies_for_capture(db_pool)
+
+    replies = await chat.send_file("foto.jpg", "image/jpeg", b"photo")
+
+    assert _titles(replies) == ["Adjuntar aquí", "Es una factura"]
+    assert await _copies_for_capture(db_pool) == before
+
+
+async def test_a_database_person_on_a_complete_card_is_asked_as_before(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G26, R-K21: capture is never a database person's, so K-011 stays and capture is not called."""
+    chat = _chat(db_pool, tmp_path, "telegram", sender=DB_CHATTER)
+    person = await chat.ready()
+    expense = await _complete_expense(db_pool, creator=person)
+    await chat.press(f"gas_card_{expense.id}")
+    before = await _copies_for_capture(db_pool, person)
+
+    replies = await chat.send_file("foto.jpg", "image/jpeg", b"photo")
+
+    assert replies.texts_with("K-011") != []
+    assert await _copies_for_capture(db_pool, person) == before
+    assert await _focus_of(db_pool, person) is not None

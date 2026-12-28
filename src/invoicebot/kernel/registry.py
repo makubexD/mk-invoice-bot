@@ -382,7 +382,9 @@ class FileSteps:
     ``named`` words it for the question with the texts in use ("el gasto G-2026-11-14"); ``attach_step`` is
     the step that attaches such a file. With ``ask_elsewhere`` off, a file at another step goes to capture
     as if the module took none. With ``zips``, a .zip sent at a file step reaches the module as its attachment
-    (R-G55). Focus state keys starting with ``k_`` belong to the kernel.
+    (R-G55). ``takes_none`` says a focus outside ``steps`` takes no file now, so a
+    capture person's file goes to capture with no question (R-G26). Focus state keys starting with ``k_``
+    belong to the kernel.
     """
 
     steps: frozenset[str]
@@ -391,6 +393,7 @@ class FileSteps:
     named: Callable[[str, Mapping[str, str]], str] | None = None
     ask_elsewhere: bool = True
     zips: bool = False
+    takes_none: Callable[[AsyncConnection[Any], Focus], Awaitable[bool]] | None = None
 
 
 @dataclass(frozen=True)
