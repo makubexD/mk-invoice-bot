@@ -608,6 +608,7 @@ class FrontDoor:
             return False
         if self._is_db_person(ctx.person) or not await self._module_takes_none(ctx, files, ctx.focus):
             return False
+        # shortcut: a file still pending from an earlier K-010 is dropped with the focus (rare).
         await ctx.close_focus()
         await ctx.services.capture(ctx.conn, capture_copy(msg))
         return True

@@ -167,9 +167,7 @@ async def _tail(ctx: ModuleContext, expense: Expense, documents: Sequence[Docume
     lacking = changes.lacking(expense, documents)
     if lacking:
         return missing_text(lacking, ctx.texts)
-    if await settled(ctx.conn, expense):
-        return "\n" + ctx.texts[PIECES["complete"]]
-    return ""
+    return "\n" + ctx.texts[PIECES["complete"]] if await settled(ctx.conn, expense) else ""
 
 
 async def is_complete(conn: Conn, focus: Focus) -> bool:
@@ -181,7 +179,7 @@ async def is_complete(conn: Conn, focus: Focus) -> bool:
     if expense is None or expense.state == "cancelled":
         return False
     if changes.lacking(expense, await expenses.documents(conn, expense.id)):
-        return False
+        return False  # the same two tests as the card's last line (_tail)
     return await settled(conn, expense)
 
 
