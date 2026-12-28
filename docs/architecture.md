@@ -539,13 +539,13 @@ flowchart TD
     F -- "B: XML and PDF" --> H["Today: the whole chain runs;<br/>BR-F07 asks for the PDF and the XML"]
 ```
 
-| The owner expects                                                  | Today                                                                         | State        |
-| ------------------------------------------------------------------ | ----------------------------------------------------------------------------- | ------------ |
-| A digital PDF needs no OCR                                         | read from its text layer; a scan is OCR'd                                     | built        |
-| No SUNAT check for a PDF                                           | checked like a photo (D243); recommended to keep                              | owner to say |
-| Flow A: the sent PDF is the document, nothing searches for it      | the chain runs; BR-F13 and BR-F07 may ask for a PDF the bot holds             | not built    |
-| Flow B: only the XML is looked for, from the store's site if known | the whole chain runs and a result without both files is dropped               | not built    |
-| Flow B, no XML found: the sender chooses Perunio or sends it       | no such choice; BR-F07 asks for both files, a sent XML alone does complete it | not built    |
+| The owner expects                                                  | Today                                                                         | State     |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------------------- | --------- |
+| A digital PDF needs no OCR                                         | read from its text layer; a scan is OCR'd                                     | built     |
+| The SUNAT check stays for a PDF (owner, 2026-12-28)                | checked like a photo (D243)                                                   | built     |
+| Flow A: the sent PDF is the document, nothing searches for it      | the chain runs; BR-F13 and BR-F07 may ask for a PDF the bot holds             | not built |
+| Flow B: only the XML is looked for, from the store's site if known | the whole chain runs and a result without both files is dropped               | not built |
+| Flow B, no XML found: the sender chooses Perunio or sends it       | no such choice; BR-F07 asks for both files, a sent XML alone does complete it | not built |
 
 ## Flow A (RK EXPORT, Google)
 
