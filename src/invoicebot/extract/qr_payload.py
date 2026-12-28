@@ -46,7 +46,6 @@ QR_SERIE_SHAPE = re.compile(r"[A-Z0-9]{1,4}")
 NUMERO_PATTERN = re.compile(r"[0-9]{1,8}")
 TIPO_DOC_ADQ_PATTERN = re.compile(r"[0-9A-Z]")
 NUM_DOC_ADQ_PATTERN = re.compile(r"[0-9A-Z]{1,15}")
-SERIE_WITH_LETTER = re.compile(r"[A-Z][A-Z0-9]{0,3}")
 PREFIXED_RUC_PATTERN = re.compile(r"[^0-9|]{1,10} - ([0-9]{11})")
 
 
@@ -64,7 +63,16 @@ def parse_qr_payload(text: str) -> Reading | None:
     if stripped.startswith(URL_PREFIXES):
         return Reading(fields=_url_query_fields(stripped), document_url=stripped)
 
-    parts = _with_tipo_slot([part.strip() for part in stripped.split(PIPE)])
+    parts = [part.strip() for part in stripped.split(PIPE)]
+    reading = _parse_parts(parts)
+    if reading is None and len(parts) >= REQUIRED_PART_COUNT - 1:
+        # D79: a ticket that prints no document-type part; tried only when the standard read fails.
+        reading = _parse_parts([parts[0], "", *parts[1:]])
+    return reading
+
+
+def _parse_parts(parts: list[str]) -> Reading | None:
+    """Return the reading of the pipe-separated ``parts`` read by position, or ``None``."""
     if len(parts) < REQUIRED_PART_COUNT:
         return None
 
@@ -95,22 +103,6 @@ def parse_qr_payload(text: str) -> Reading | None:
         fields["tipo"] = tipo
     fields.update(_buyer_fields(parts))
     return Reading(fields=fields, document_url=None)
-
-
-def _with_tipo_slot(parts: list[str]) -> list[str]:
-    """Return ``parts``, with an empty document-type part put in when the payload has none (D79).
-
-    Some tickets print ``ruc|serie|numero|igv|total|fecha|...``: the second part is a serie with a
-    letter and the third a number. A standard payload never has a number there, its third part
-    being the serie.
-    """
-    if (
-        len(parts) >= REQUIRED_PART_COUNT - 1
-        and SERIE_WITH_LETTER.fullmatch(parts[1]) is not None
-        and NUMERO_PATTERN.fullmatch(parts[2]) is not None
-    ):
-        return [parts[0], "", *parts[1:]]
-    return parts
 
 
 def with_url_trust(reading: Reading, hosts: Collection[str]) -> Reading:

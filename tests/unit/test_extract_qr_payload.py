@@ -246,6 +246,23 @@ def test_parse_qr_payload_reads_a_payload_with_no_document_type_part() -> None:
     assert reading.fields["tipo"].flag == "inferred"
 
 
+def test_parse_qr_payload_reads_a_six_part_payload_with_no_document_type_part() -> None:
+    """D79: the shortest no-tipo payload reads, the tipo inferred and no buyer fields."""
+    reading = parse_qr_payload(f"{SYNTHETIC_RUC}|F001|1464|3.69|38.80|2026-11-20")
+
+    assert reading is not None
+    assert reading.fields["tipo"].value == "01"
+    assert "num_doc_adq" not in reading.fields
+
+
+def test_parse_qr_payload_keeps_a_word_type_with_a_numeric_serie() -> None:
+    """D79: a standard read that works is never shifted by the missing-tipo repair."""
+    reading = parse_qr_payload(f"{SYNTHETIC_RUC}|BV|0001|1464|3.69|38.80|2026-11-20|1|{DNI}")
+
+    assert reading is not None
+    assert (reading.fields["serie"].value, reading.fields["numero"].value) == ("0001", "1464")
+
+
 def test_parse_qr_payload_still_refuses_a_payload_with_a_bad_amount_and_no_document_type() -> None:
     """D79: the missing-tipo repair keeps the other shape checks."""
     assert parse_qr_payload(f"{SYNTHETIC_RUC}|F001|00001464|abc|38.80|2026-11-20") is None
