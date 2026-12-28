@@ -535,6 +535,7 @@ EXPENSES = Catalog(
         "document": ("el documento que falta", "guía"),
         "folder": ("la carpeta del gasto", "14_Grifo PENDIENTE"),
         "folder_note": ("lo que se dijo de la carpeta", "La carpeta ya existía: 14_Grifo."),
+        "GA-057.complete": ("la línea «Completo» si ya no falta nada", "\nCompleto: ya no falta nada."),
         "month": ("el mes", "noviembre"),
         "name": ("la carpeta del gasto", "12_Taller"),
         "names": ("los nombres que comparten número", "12_Taller, 12_Grifo"),
