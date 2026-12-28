@@ -22,7 +22,7 @@ dependencies = [
     "sqlalchemy>=2.0",
     "pyrage>=1.2",
     "httpx>=0.28",
-    "zxing-cpp==3.2.2",
+    "zxing-cpp==3.2.3",
     "opencv-python-headless==5.1.0.95",
     "lxml==6.2.1",
     "playwright==1.66.1",
