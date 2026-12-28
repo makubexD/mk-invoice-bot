@@ -254,6 +254,80 @@ async def cancel(conn: Conn, expense_id: int, *, actor: str, now: datetime) -> N
     await audit_change(conn, now, actor, "cancelled", expense.number, {})
 
 
+class JoinRefused(ValueError):
+    """Two expenses cannot be joined; ``reason`` says why, one of ``JOIN_REASONS`` (R-G74)."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+JOIN_REASONS = (
+    "cancelled",
+    "different_vendor",
+    "adopted",
+    "tip",
+    "linked",
+    "both_invoiced",
+    "different_currency",
+)
+# Which expense survives a join: the one that has the invoice, then the one waiting for it (E-D870).
+_SURVIVOR_RANK = {"filed": 0, "missing": 1, "not_applicable": 2}
+# Rows that tie an expense to something the join does not move (R-G74, E-D870).
+_LINKED_SQL = (
+    "SELECT EXISTS (SELECT 1 FROM expenses_containers WHERE expense_id = %(id)s) "
+    "OR EXISTS (SELECT 1 FROM purchases_requests WHERE expense_id = %(id)s) "
+    "OR EXISTS (SELECT 1 FROM expenses_captured WHERE expense_id = %(id)s AND state = 'opened')"
+)
+
+
+async def _join_expense(conn: Conn, expense_id: int) -> Expense:
+    await expenses.lock_for_naming(conn, expense_id)
+    expense = await expenses.get(conn, expense_id)
+    if expense is None:
+        raise ValueError(f"no expense {expense_id}")
+    if expense.state == "cancelled":
+        if await expenses.joined_into(conn, expense_id) is not None:
+            raise ExpenseMoved(f"expense {expense.number} was already joined")
+        raise JoinRefused("cancelled")
+    return expense
+
+
+async def _payment_currencies(conn: Conn, expense_id: int) -> set[str]:
+    return {payment.currency for payment in await expenses.payments(conn, expense_id)}
+
+
+async def join_plan(conn: Conn, first_id: int, second_id: int) -> tuple[Expense, Expense]:
+    """Lock two expenses and return ``(survivor, closed)``, or refuse the join (R-G74, E-D870).
+
+    The survivor is the one with the invoice, else the one waiting for it, else the one not needing it,
+    else the first (the card the person pressed).
+
+    Raises:
+        ExpenseMoved: one was already joined into another.
+        JoinRefused: a rule of R-G74 forbids this join.
+    """
+    ids = sorted((first_id, second_id))
+    found = {i: await _join_expense(conn, i) for i in ids}
+    first, second = found[first_id], found[second_id]
+    if first.party_id != second.party_id:
+        raise JoinRefused("different_vendor")
+    if first.adopted or second.adopted:
+        raise JoinRefused("adopted")
+    kept, closed = sorted((first, second), key=lambda e: _SURVIVOR_RANK.get(e.invoice_state, 3))
+    if closed.tip is not None:
+        raise JoinRefused("tip")
+    cur = await conn.execute(_LINKED_SQL, {"id": closed.id})
+    if (await cur.fetchone() or (False,))[0]:
+        raise JoinRefused("linked")
+    if first.invoice_state == "filed" and second.invoice_state == "filed":
+        raise JoinRefused("both_invoiced")
+    paid = await _payment_currencies(conn, first.id) | await _payment_currencies(conn, second.id)
+    if len(paid) > 1:  # two filed invoices, the only way their currencies differ, are refused above
+        raise JoinRefused("different_currency")
+    return kept, closed
+
+
 async def set_folder(conn: Conn, expense_id: int, folder_id: str, *, suffixed: bool) -> None:
     """Record the Drive folder of an expense; Drive's own doing, so no audit row."""
     await conn.execute(
