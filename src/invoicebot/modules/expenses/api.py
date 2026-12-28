@@ -649,6 +649,10 @@ class NotAdoptable(ValueError):
     """The rows cannot be adopted together: one is not free, or they differ in vendor or currency."""
 
 
+class NoAccount(NotAdoptable):
+    """The row is fine but no single active account has its sheet code and currency (GA-707)."""
+
+
 class PayeeUnknown(ValueError):
     """No one catalog vendor is the row's: none or several match, or the named one is gone (GA-668)."""
 
@@ -746,11 +750,15 @@ async def adopt_rows(  # noqa: PLR0913  # the plan fixes this signature (R-G71)
     row_date = min(row.row_date for row in rows if row.row_date is not None)
     folder = None if key is None else await _hand_folder(env, row_date, nn, key)
     found = None if folder is None else names.folder_key(folder.name, labels)
-    account = next(
-        (a for a in env.settings.accounts if a.active and a.sheet_code == rows[0].sheet_code), None
-    )
-    if account is None or account.currency != ("PEN" if rows[0].out_pen is not None else "USD"):
-        raise NotAdoptable
+    currency = "PEN" if rows[0].out_pen is not None else "USD"
+    accounts = [
+        a
+        for a in env.settings.accounts
+        if a.active and a.sheet_code.casefold() == rows[0].sheet_code.casefold() and a.currency == currency
+    ]
+    if len(accounts) != 1:  # IBK-S and IBK-D share a sheet code: the currency tells them apart
+        raise NoAccount
+    account = accounts[0]
     new = AdoptedExpense(
         year=row_date.year,
         month=row_date.month,

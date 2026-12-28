@@ -63,13 +63,13 @@ def _chat(pool: Pool, tmp_path: Path, channel: Channel, folders: FakeFolders | N
     return chat
 
 
-async def _row(pool: Pool, concept: str, day: int, amount: str = "118.00") -> int:
+async def _row(pool: Pool, concept: str, day: int, amount: str = "118.00", *, code: str = "A S/") -> int:
     async with pool.connection() as conn:
         cur = await conn.execute(
             "INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, row_date, date_text, concept, "
             "out_pen, state, kind, sheet_row, expense_id) "
-            "VALUES ('owner', %s, 'A S/', %s, 'x', %s, %s, 'present', 'expense', %s, %s) RETURNING id",
-            (uuid4().hex, date(2026, 12, day), concept, Decimal(amount), day + 10, None),
+            "VALUES ('owner', %s, %s, %s, 'x', %s, %s, 'present', 'expense', %s, %s) RETURNING id",
+            (uuid4().hex, code, date(2026, 12, day), concept, Decimal(amount), day + 10, None),
         )
         [(row_id,)] = await cur.fetchall()
     return int(row_id)
@@ -322,6 +322,50 @@ async def test_a_changed_row_answers_and_writes_nothing(
     replies = await chat.press(f"gas_handpick_{row}")
 
     assert replies[-1].rule_id == "GA-674"
+    assert await _expense_count(db_pool) == 0
+
+
+def _ibk(*currencies: str) -> dict[str, list[dict[str, str]]]:
+    return {
+        "accounts": [
+            {"code": f"IBK-{cur}", "name": f"Interbank {cur}", "currency": cur, "sheet_code": "IBK"}
+            for cur in currencies
+        ]
+    }
+
+
+@pytest.mark.parametrize("currencies", [("USD", "PEN"), ("PEN", "USD")])
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_row_of_a_shared_sheet_code_is_adopted_on_its_currency(
+    db_pool: Pool, tmp_path: Path, channel: Channel, currencies: tuple[str, ...]
+) -> None:
+    """R-G71: two accounts share one sheet code; the soles row still gets to the invoice question."""
+    await _vendor(db_pool)
+    row = await _row(db_pool, "(07_Acme) -- FACTURA PENDIENTE", 5, code="IBK")
+    chat = _chat(db_pool, tmp_path, channel)
+    chat.erp_modules = {"expenses": SETTINGS, "bank": _ibk(*currencies)}
+
+    await chat.send("/gastos")
+    replies = await chat.press(f"gas_handpick_{row}")
+
+    assert replies[-1].rule_id == "GA-669"
+    assert await _expense_count(db_pool) == 1
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_row_with_no_account_in_its_currency_says_so(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G71: the sheet code has only a dollar account, so a soles row gets GA-707 and writes nothing."""
+    await _vendor(db_pool)
+    row = await _row(db_pool, "(07_Acme) -- FACTURA PENDIENTE", 5, code="IBK")
+    chat = _chat(db_pool, tmp_path, channel)
+    chat.erp_modules = {"expenses": SETTINGS, "bank": _ibk("USD")}
+
+    await chat.send("/gastos")
+    replies = await chat.press(f"gas_handpick_{row}")
+
+    assert replies[-1].rule_id == "GA-707"
     assert await _expense_count(db_pool) == 0
 
 
