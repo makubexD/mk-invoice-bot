@@ -85,6 +85,8 @@ _PREFIX = re.compile(r"[a-z]{2,10}_")
 _KERNEL_PREFIX = "k_"
 #: R-G26: the focus state key holding the file a person sent at a step that takes none.
 K_FILE = "k_file"
+#: R-K47: the focus state key that marks the reminder of a step that asks went out; any activity drops it.
+K_REMINDED = "k_reminded"
 #: The text a person gets when a module fails (R-K14).
 K_MODULE_FAILED = "K-001"
 
@@ -543,6 +545,9 @@ class Module:
     periodic: tuple[PeriodicTask, ...] = ()
     #: Steps where typed text is an answer even when it starts like a command (admin spec R-A23).
     text_steps: frozenset[str] = frozenset()
+    #: Steps where the module waits for a typed value or a file. A module that lists some is reminded and
+    #: closed when idle (R-K47); a module with none keeps ending at the focus timeout.
+    ask_steps: frozenset[str] = frozenset()
     summary: SummarySource | None = None
     #: The area whose holders read ``summary``, when it is not the module's own (E-D496).
     summary_area: str | None = None

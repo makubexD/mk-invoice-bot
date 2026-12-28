@@ -32,6 +32,7 @@ from invoicebot.kernel.people import DbSenders, hash_code
 from invoicebot.kernel.registry import (
     AREA_TITLES,
     K_FILE,
+    K_REMINDED,
     PRESS_CAPTURE,
     RECEIPTS_AREA,
     Focus,
@@ -367,6 +368,7 @@ class KernelContext:
                 **state,
                 K_FILE: self.focus.state[K_FILE],
             }  # R-G26: a module cannot drop the pending file
+        state = {key: value for key, value in state.items() if key != K_REMINDED}  # activity: a new clock
         await store.set_focus(self.conn, self.person, self.module.name, step, state, self.now)
         self.focus = Focus(module=self.module.name, step=step, state=state, last_activity_at=self.now)
 

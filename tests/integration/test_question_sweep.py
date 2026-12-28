@@ -33,6 +33,7 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 WINDOWS = QuestionWindows(focus=120, close=30, remind=10)
 STEP = "ficha"
+ASK_STEP = "valor"
 JPEG = (b"\xff\xd8synthetic", "image/jpeg")
 
 
@@ -43,6 +44,11 @@ async def _handle(ctx: ModuleContext, msg: Any) -> None:
 def _toy(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
     files = FileSteps(frozenset({"archivo"}), lambda focus: "el gasto G-1", "archivo")
     return replace(admin.build(erp, roles, deps), area="gastos", handle=_handle, files=files)
+
+
+def _toy_asks(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
+    """The toy module with a step that asks for a value, so the idle sweep applies to it (R-K47)."""
+    return replace(_toy(erp, roles, deps), ask_steps=frozenset({ASK_STEP}))
 
 
 class _Rig:
@@ -94,13 +100,18 @@ class _Rig:
 
 
 async def _rig(
-    pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any, channel: Channel, sender: str
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Any,
+    channel: Channel,
+    sender: str,
+    factory: Any = _toy,
+    step: str = STEP,
 ) -> _Rig:
     deps = ModuleDeps(FakeSunat({}, {}), "20999999990", media=FakeMedia())
-    chat = CatalogChat(pool, tmp_path, channel, factories={admin.NAME: _toy}, deps=deps, sender=sender)
+    chat = CatalogChat(pool, tmp_path, channel, factories={admin.NAME: factory}, deps=deps, sender=sender)
     person = await chat.ready()
     async with pool.connection() as conn:
-        await set_focus(conn, person, admin.NAME, STEP, {}, await db_now(conn))
+        await set_focus(conn, person, admin.NAME, step, {}, await db_now(conn))
     return _Rig(pool, chat, person)
 
 
@@ -289,3 +300,106 @@ async def test_a_file_asked_about_as_the_focus_ends_goes_to_capture(
     await rig.ask()
 
     assert await rig.invoices() == before + 1
+
+
+async def test_asking_step_is_reminded_once_then_closed_with_a_message(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47: a step listed in ask_steps gets K-038 once at 11 minutes, then K-035 with K-039 at 31."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy_asks, ASK_STEP)
+    await rig.age(5)
+    early = await rig.sweep()
+    await rig.age(11)
+    first = await rig.sweep()
+    second = await rig.sweep()
+    still = await rig.focus()
+    await rig.age(31)
+    closing = await rig.sweep()
+
+    assert early == []
+    assert _ids(first) == ["K-038"]
+    assert second == []
+    assert still is not None
+    assert _ids(closing) == ["K-035"]
+    assert "No guardé lo que estabas haciendo." in closing[0].text
+    assert await rig.focus() is None
+
+
+async def test_idle_card_of_an_opted_in_module_closes_with_no_message(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47: a step not in ask_steps gets no reminder; it closes silently at the close time."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy_asks, STEP)
+    await rig.age(11)
+    assert await rig.sweep() == []
+    assert await rig.focus() is not None
+    await rig.age(31)
+    assert await rig.sweep() == []
+    assert await rig.focus() is None
+
+
+async def test_module_without_ask_steps_is_left_to_the_focus_timeout(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47: a module that lists no ask_steps is neither reminded nor closed early."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, ASK_STEP)
+    await rig.age(45)
+    assert await rig.sweep() == []
+    assert await rig.focus() is not None
+
+
+async def test_activity_after_the_reminder_starts_a_new_clock(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47: a message at the step drops the mark, so a later wait is reminded again."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy_asks, ASK_STEP)
+    await rig.age(11)
+    assert _ids(await rig.sweep()) == ["K-038"]
+    await rig.chat.send("42")
+    focus = await rig.focus()
+    assert focus is not None
+    assert "k_reminded" not in focus.state
+    await rig.age(11)
+    assert _ids(await rig.sweep()) == ["K-038"]
+
+
+async def test_asking_step_older_than_the_focus_timeout_is_left_alone(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47, R-K8: a focus past the focus timeout gets no reminder and no message."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy_asks, ASK_STEP)
+    await rig.age(130)
+    assert await rig.sweep() == []
+
+
+async def test_asking_step_past_the_close_time_gets_no_reminder(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47: after a restart a step already 45 minutes idle is closed with K-035 only, no K-038."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy_asks, ASK_STEP)
+    await rig.age(45)
+    assert _ids(await rig.sweep()) == ["K-035"]
+
+
+async def test_file_question_at_an_asking_step_gets_only_its_own_reminder(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47: a pending file question is reminded by K-034 alone, never also by K-038."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy_asks, ASK_STEP)
+    await rig.ask()
+    await rig.age(11)
+    assert _ids(await rig.sweep()) == ["K-034"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_step_reminder_goes_to_the_channel_of_the_last_activity(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any, channel: Channel
+) -> None:
+    """R-K47: a message at the step records its channel; the reminder and the close go there."""
+    rig = await _rig(db_pool, tmp_path, channel, OWNER, _toy_asks, ASK_STEP)
+    await rig.chat.send("42")
+    await rig.age(11)
+    reminder = await rig.sweep()
+    await rig.age(31)
+    closing = await rig.sweep()
+    assert [m.channel for m in reminder + closing] == [channel, channel]

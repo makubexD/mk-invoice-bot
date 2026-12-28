@@ -12,6 +12,7 @@ from typing import Any
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
+from invoicebot.channels.base import ChannelName
 from invoicebot.kernel.registry import Focus
 from invoicebot.store import whatsapp_ids
 
@@ -119,6 +120,24 @@ QUESTIONS_DUE_SQL = """
            OR (NOT (state -> 'k_file') ? 'reminded'
                AND last_activity_at <= now() - make_interval(mins => %s)))
     ORDER BY last_activity_at
+"""
+
+#: Who has a module step open (no pending file) that is due a reminder or a close, not past the focus
+#: timeout (R-K47). The module and step are filtered by the caller, who knows which steps ask.
+IDLE_DUE_SQL = """
+    SELECT profile_id, module, step, state ? 'k_reminded'
+    FROM k_focus
+    WHERE NOT coalesce((state -> 'k_file') ? 'record', false)
+      AND last_activity_at > now() - make_interval(mins => %s)
+      AND (last_activity_at <= now() - make_interval(mins => %s)
+           OR (NOT state ? 'k_reminded' AND last_activity_at <= now() - make_interval(mins => %s)))
+    ORDER BY last_activity_at
+"""
+
+MARK_IDLE_REMINDED_SQL = """
+    UPDATE k_focus
+    SET state = jsonb_set(state, '{k_reminded}', 'true')
+    WHERE profile_id = %s AND NOT coalesce((state -> 'k_file') ? 'record', false)
 """
 
 MARK_REMINDED_SQL = """
@@ -636,6 +655,40 @@ async def questions_due(conn: AsyncConnection[Any], focus: int, close: int, remi
 async def mark_reminded(conn: AsyncConnection[Any], profile_id: str) -> None:
     """Note on the pending file that its reminder went out; the activity stamp stays (R-K47). No commit."""
     await conn.execute(MARK_REMINDED_SQL, (profile_id,))
+
+
+@dataclass(frozen=True)
+class IdleFocus:
+    """A module step due a reminder or a close: whose, where, and whether it was reminded (R-K47)."""
+
+    profile_id: str
+    module: str
+    step: str
+    reminded: bool
+
+
+async def idle_due(conn: AsyncConnection[Any], focus: int, close: int, remind: int) -> list[IdleFocus]:
+    """Return the module steps to remind or close, by the database clock (R-K47). Does not commit.
+
+    The arguments are minutes. A focus older than ``focus`` is not listed: R-K8 has already ended it.
+    """
+    cur = await conn.execute(IDLE_DUE_SQL, (focus, close, remind))
+    return [IdleFocus(*row) for row in await cur.fetchall()]
+
+
+async def last_inbound_channel(conn: AsyncConnection[Any], profile_id: str) -> ChannelName | None:
+    """Return the channel the person last wrote on, or None when nothing is recorded (R-1.10). No commit."""
+    cur = await conn.execute(
+        "SELECT channel FROM channel_windows WHERE recipient = %s ORDER BY last_inbound_at DESC LIMIT 1",
+        (profile_id,),
+    )
+    row = await cur.fetchone()
+    return None if row is None else row[0]
+
+
+async def mark_idle_reminded(conn: AsyncConnection[Any], profile_id: str) -> None:
+    """Note on the focus that its reminder went out; the activity stamp stays (R-K47). No commit."""
+    await conn.execute(MARK_IDLE_REMINDED_SQL, (profile_id,))
 
 
 async def close_focus(conn: AsyncConnection[Any], profile_id: str) -> None:

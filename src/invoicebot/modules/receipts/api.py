@@ -65,6 +65,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         handle=guides.WithGuide(handle, guides.RECEIPTS),
         catalog=RECEIPTS,
         text_steps=frozenset({screens.REASON_STEP, approval.REJECT_STEP}),
+        ask_steps=frozenset({screens.REASON_STEP, approval.REJECT_STEP}),
         periodic=(
             PeriodicTask("ask", screens.ASK_EVERY, partial(screens.ask, wait=wait)),
             PeriodicTask("repaid", listing.WATCH_EVERY, partial(listing.watch, release=seams.release)),

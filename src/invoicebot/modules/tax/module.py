@@ -77,4 +77,7 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
         summary=TaxSummary(),
         files=FileSteps(frozenset({screens_files.FILE_STEP}), _no_record, screens_files.FILE_STEP),
         text_steps=frozenset({screens_files.AMOUNT_STEP, screens_refunds.REFUND_STEP}),
+        ask_steps=frozenset(
+            {screens_files.FILE_STEP, screens_files.AMOUNT_STEP, screens_refunds.REFUND_STEP}
+        ),
     )

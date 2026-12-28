@@ -16,6 +16,8 @@ QUESTION_REMINDER = "K-034"
 QUESTION_CLOSED = "K-035"
 QUESTION_SENT_ON = "K-036"
 QUESTION_DROPPED = "K-037"
+STEP_REMINDER = "K-038"
+STEP_DROPPED = "K-039"
 FILE_PHOTO = "K-513"
 FILE_OTHER = "K-514"
 #: The words of an area list.
@@ -90,6 +92,9 @@ KERNEL = Catalog(
         "Escribe o manda lo que necesites y empezamos de nuevo.",
         QUESTION_SENT_ON: "Mandé {file} a revisión como una factura nueva.",
         QUESTION_DROPPED: "No guardé {file}.",
+        STEP_REMINDER: "⏰ Sigo esperando lo que me ibas a enviar. "
+        "Si no me dices nada, cierro esta conversación.",
+        STEP_DROPPED: "No guardé lo que estabas haciendo.",
         "K-017": "Gracias. Pedí permiso al administrador; si lo aprueba, te escribiré.",
         "K-020": "Ya no tienes acceso. Escríbeme si quieres pedirlo de nuevo.",
         "K-021": (
