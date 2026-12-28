@@ -29,6 +29,8 @@ links after a lost database. `qr_link` stands aside only for an issuer whose sto
 `manual`; a card on a `todo` or `broken` portal leaves the issuer to it. A receipt fetched by its issuer's approved
 link closes that issuer's `PORTAL_MISSING` gap and its issue (D257).
 
+**Perunio on the sender's choice (BR-F32, D261).** In flow B, when a digital PDF is in hand and the XML is not found, BR-F07 offers [🔎 Probar con Perunio] after SUNAT code 1; a press runs one new round with Perunio alone, asking for the XML only. Flow B's `fetchers` never list it.
+
 **A QR link not followed (BR-F31).** When nothing followed the link (`qr_url` blocked it and `qr_link` did not run or
 found nothing), the admins get the link as plain text, to tap or copy, with no preview asked for (D253). The sender's
 messages do not change.
