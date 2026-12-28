@@ -43,8 +43,11 @@ _MAX_ID_DIGITS = 18
 _INVOICE_PREFIXES = ("factura_", "boleta_")
 #: A copy being written, until it is renamed to its final name.
 _PART_SUFFIX = ".part"
-#: The copy of a receipt's PDF, finished or being written, named by its invoice id.
-_CAPTURED_NAME = re.compile(rf"(\d+)\.pdf({re.escape(_PART_SUFFIX)})?", re.ASCII)
+#: The copy of a receipt's PDF or photo, finished or being written, named by its invoice id.
+_CAPTURED_NAME = re.compile(rf"(\d+)\.(pdf|jpg|png)({re.escape(_PART_SUFFIX)})?", re.ASCII)
+#: The extensions of Gastos's copy of a receipt's photo, and what each source suffix is kept as (D260).
+_PHOTO_EXTENSIONS = ("jpg", "png")
+_PHOTO_SUFFIX_EXTENSION = {".png": "png", ".jpg": "jpg", ".jpeg": "jpg"}
 
 
 def mime_of(ext: str) -> str:
@@ -289,11 +292,12 @@ def _captured_directory(data_dir: Path) -> Path | None:
 
 
 def keep_captured(data_dir: Path, invoice_id: int, source: Path) -> bool:
-    """Copy a receipt's PDF to Gastos's own folder, readable by the bot only (R-G61).
+    """Copy a receipt's PDF, or its photo when ``source`` is an image, to Gastos's own folder (R-G61, D260).
 
-    Capture deletes its file on its own schedule, so Gastos reads its copy from then on. The copy
-    appears whole or not at all, and keeping again replaces it. False, with nothing written, when
-    ``source`` is no longer there (capture purged it after the lookup) or the folder is behind a link.
+    The copy is readable by the bot only. Capture deletes its file on its own schedule, so Gastos reads
+    its copy from then on. The copy appears whole or not at all, and keeping again replaces it. Keeping a
+    PDF removes the receipt's photo copy: the PDF wins. False, with nothing written, when ``source`` is no
+    longer there (capture purged it after the lookup) or the folder is behind a link.
     """
     directory = _captured_directory(data_dir)
     if directory is None:
@@ -302,11 +306,15 @@ def keep_captured(data_dir: Path, invoice_id: int, source: Path) -> bool:
         data = source.read_bytes()
     except FileNotFoundError:
         return False
-    path = directory / f"{invoice_id}.pdf"
+    extension = _PHOTO_SUFFIX_EXTENSION.get(source.suffix.lower(), "pdf")
+    path = directory / f"{invoice_id}.{extension}"
     part = path.with_name(path.name + _PART_SUFFIX)
     part.unlink(missing_ok=True)
     _write_staged(part, data)
     part.replace(path)
+    if extension == "pdf":
+        for photo in _PHOTO_EXTENSIONS:
+            (directory / f"{invoice_id}.{photo}").unlink(missing_ok=True)
     return True
 
 
@@ -314,6 +322,18 @@ def read_captured(data_dir: Path, invoice_id: int) -> bytes | None:
     """Return Gastos's copy of the receipt's PDF, or None when it has none (R-G61)."""
     directory = _captured_directory(data_dir)
     return None if directory is None else _read_staged(directory / f"{invoice_id}.pdf")
+
+
+def read_captured_photo(data_dir: Path, invoice_id: int) -> tuple[bytes, str] | None:
+    """Return Gastos's copy of the receipt's photo with its extension, or None when it has none (D260)."""
+    directory = _captured_directory(data_dir)
+    if directory is None:
+        return None
+    for extension in _PHOTO_EXTENSIONS:
+        data = _read_staged(directory / f"{invoice_id}.{extension}")
+        if data is not None:
+            return data, extension
+    return None
 
 
 def sweep_captured(data_dir: Path, keep: Collection[int]) -> None:

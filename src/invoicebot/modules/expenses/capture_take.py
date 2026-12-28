@@ -99,9 +99,13 @@ async def _has_document(env: ExpensesEnv, conn: Conn, receipt: CompanyReceipt) -
 
 
 async def _keep_and_read_currency(env: ExpensesEnv, task: TaskContext, receipt: CompanyReceipt) -> str | None:
-    """Keep Gastos's copy of the receipt's PDF and return its currency: capture's, else the PDF's own."""
-    kept = receipt.pdf_path is not None and await asyncio.to_thread(
-        drive.keep_captured, env.data_dir, receipt.invoice_id, receipt.pdf_path
+    """Keep Gastos's copy of the receipt's PDF, or its photo when it has no PDF (D260), and return its currency.
+
+    The currency is capture's, else the PDF's own; a photo names none.
+    """
+    source = receipt.pdf_path or receipt.photo_path
+    kept = source is not None and await asyncio.to_thread(
+        drive.keep_captured, env.data_dir, receipt.invoice_id, source
     )
     if receipt.currency is not None or not kept:
         return receipt.currency
