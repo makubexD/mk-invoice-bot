@@ -99,7 +99,7 @@ async def _has_document(env: ExpensesEnv, conn: Conn, receipt: CompanyReceipt) -
 
 
 async def _keep_and_read_currency(env: ExpensesEnv, task: TaskContext, receipt: CompanyReceipt) -> str | None:
-    """Keep Gastos's copy of the receipt's PDF, or its photo when it has no PDF (D260), and return its currency.
+    """Keep Gastos's copy of the receipt's PDF, or its photo when it has none (D260); return its currency.
 
     The currency is capture's, else the PDF's own; a photo names none.
     """
