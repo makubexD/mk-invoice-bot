@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -24,6 +25,8 @@ from invoicebot.kernel.texts_es import (
     QUESTION_DROPPED,
     QUESTION_REMINDER,
     QUESTION_SENT_ON,
+    STEP_DROPPED,
+    STEP_REMINDER,
 )
 from invoicebot.logging import error_where
 from invoicebot.pipeline.intake import LOCK_PREFIX
@@ -65,11 +68,18 @@ async def sweep(pool: Pool, services: KernelServices, texts: LiveTexts, windows:
     """
     async with pool.connection() as conn:
         due = await store.questions_due(conn, windows.focus, windows.close, windows.remind)
+        idle = await store.idle_due(conn, windows.focus, windows.close, windows.remind)
     first: Exception | None = None
-    for profile_id in due:
+    settles = [partial(_settle, profile_id=profile_id) for profile_id in due]
+    settles += [
+        partial(_settle_idle, profile_id=item.profile_id)
+        for item in idle
+        if services.registry.has(item.module) and services.registry.by_name(item.module).ask_steps
+    ]
+    for settle in settles:
         try:
             async with pool.connection() as conn, conn.transaction():
-                await _settle(conn, services, texts, windows, profile_id)
+                await settle(conn, services, texts, windows)
         except Exception as exc:  # one person's failure never stops the others
             logger.error(
                 "file question sweep failed",
@@ -86,6 +96,7 @@ async def _settle(
     services: KernelServices,
     texts: LiveTexts,
     windows: QuestionWindows,
+    *,
     profile_id: str,
 ) -> None:
     """Under the person's lock, decide again and remind or close: an answer that came meanwhile wins."""
@@ -130,3 +141,42 @@ async def _close(
     text = texts[QUESTION_CLOSED].format(outcome=outcome.format(file=question.word))
     await queue_message(conn, question.to, fit(f"{question.area}\n{text}", ()), rule_id=QUESTION_CLOSED)
     await store.close_focus(conn, question.to.profile_id)
+
+
+async def _settle_idle(
+    conn: AsyncConnection[Any],
+    services: KernelServices,
+    texts: LiveTexts,
+    windows: QuestionWindows,
+    *,
+    profile_id: str,
+) -> None:
+    """Under the person's lock, decide again about a module step: remind one that asks, close any (R-K47).
+
+    Only a module that lists ``ask_steps`` is touched. A step that asks is reminded once and its close says
+    so; an idle card or menu of such a module ends with no message.
+    """
+    await conn.execute(store.LOCK_SQL, (LOCK_PREFIX + profile_id,))
+    current = await store.idle_due(conn, windows.focus, windows.close, windows.remind)
+    item = next((i for i in current if i.profile_id == profile_id), None)
+    if item is None or not services.registry.has(item.module):
+        return
+    module = services.registry.by_name(item.module)
+    if not module.ask_steps:
+        return
+    asks = item.step in module.ask_steps
+    focus = await store.get_focus(conn, profile_id)
+    if focus is None:
+        return
+    to = Addressee(services.recipient_channel(profile_id), profile_id)
+    area = heading(module.area)
+    closing = (await store.db_now(conn) - focus.last_activity_at).total_seconds() >= windows.close * 60
+    if closing:
+        if asks:
+            text = texts[QUESTION_CLOSED].format(outcome=texts[STEP_DROPPED])
+            await queue_message(conn, to, fit(f"{area}\n{text}", ()), rule_id=QUESTION_CLOSED)
+        await store.close_focus(conn, profile_id)
+    elif asks:
+        body = fit(f"{area}\n{texts[STEP_REMINDER]}", ())
+        await queue_message(conn, to, body, rule_id=STEP_REMINDER)
+        await store.mark_idle_reminded(conn, profile_id)
