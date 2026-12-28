@@ -273,6 +273,8 @@ def _asked_step(ctx: ModuleContext, text: str) -> str | None:
     step = ctx.focus.step
     if step in messages.STEPS - messages.TEXT_STEPS and command_word(text) == COMMAND:
         return None  # a screen that asks for nothing: "admin" is the command (R-A23)
+    if settings_change.on_card(ctx) and command_word(text) == COMMAND:
+        return None
     return step
 
 
@@ -542,7 +544,7 @@ class AdminHandler:
             await self._take_email(ctx, text)
         elif step in messages.STEPS:
             await messages.typed(ctx, text)
-        elif step in settings_change.TEXT_STEPS:
+        elif step in settings_change.TEXT_STEPS or (step is not None and settings_change.on_card(ctx)):
             await settings_change.typed(ctx, text, msg)
         elif step in module_screens.TEXT_STEPS and self._control is not None:
             await module_screens.typed(ctx, text, msg, self._control)

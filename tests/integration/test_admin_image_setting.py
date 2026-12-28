@@ -125,6 +125,14 @@ async def test_text_instead_of_a_file_is_refused(db_pool: Pool, tmp_path: Path) 
     assert await _stored(db_pool) is None
 
 
+async def test_text_on_the_open_picture_card_says_to_use_the_buttons(db_pool: Pool, tmp_path: Path) -> None:
+    """R-A42: no picture is awaited yet, so typed text gets AD-892 and the card."""
+    chat, _ = _chat(db_pool, tmp_path)
+    await chat.press(_EDIT.replace("edit", "card"))
+
+    assert _rules(await chat.send("el logo")) == ["AD-892", "AD-066"]
+
+
 async def test_a_file_on_another_admin_screen_is_not_read(db_pool: Pool, tmp_path: Path) -> None:
     """R-G26, R-E39: only the picture step takes a file."""
     chat, media = _chat(db_pool, tmp_path)

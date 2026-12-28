@@ -48,6 +48,7 @@ from invoicebot.modules.admin import texts_es as texts
 from invoicebot.modules.admin.file_checks import shown_name, unusable
 
 PREFIX = screens.PREFIX
+CARD_STEP = screens.VIEW_STEP
 _ASK_STEP = "set_ask"
 _PICK_STEP = "set_pick"
 #: Waits for a picture: the one step of /admin a file goes to (R-E39).
@@ -211,6 +212,9 @@ _TAKE: dict[type[SettingKind], Callable[[ModuleContext, str, str, InboundMessage
     TimeKind: _take_time,
     ImageKind: _take_image,
 }
+
+#: The kinds whose typed text is a value; the others need their buttons or a picture.
+_TYPED = frozenset(_TAKE) - {ImageKind}
 
 
 type _Answer = Callable[[ModuleContext], Awaitable[None]]
@@ -389,6 +393,11 @@ async def _take_title(ctx: ModuleContext, state: dict[str, Any], name: str, msg:
     await ctx.reply(text_id, buttons=(step.cancel(ctx, str(state["key"])),), tab=name[:40])
 
 
+def on_card(ctx: ModuleContext) -> bool:
+    """True while a setting's card is open: the one view screen that remembers its key."""
+    return ctx.focus is not None and ctx.focus.step == CARD_STEP and "key" in ctx.focus.state
+
+
 async def typed(ctx: ModuleContext, text: str, msg: InboundMessage) -> None:
     """Take typed text as the value or the tab the open step asked for."""
     focus = ctx.focus
@@ -404,6 +413,12 @@ async def typed(ctx: ModuleContext, text: str, msg: InboundMessage) -> None:
         return
     if focus.step == _PICK_STEP:
         await _take_title(ctx, focus.state, text.strip(), msg)
+        return
+    if focus.step == CARD_STEP and type(pair[1].kind) not in _TYPED:
+        # Picks, pictures, lists and actions need their buttons: say so, never drop the text (R-A42).
+        if not isinstance(pair[1].kind, StatusKind):  # a read-only card has nothing to tap
+            await ctx.reply(texts.TAP_CHANGE_FIRST, setting=screens.title(ctx, pair[1]))
+        await screens.card(ctx, key)
         return
     await _TAKE[type(pair[1].kind)](ctx, key, text.strip(), msg)
 
