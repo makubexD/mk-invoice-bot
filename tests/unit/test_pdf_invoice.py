@@ -1437,3 +1437,22 @@ def test_guia_with_related_factura_block_and_symbol_total_stays_ambiguous() -> N
     )
 
     assert read_pdf(text, BUYER, TODAY) == PdfUnreadable("guia or invoice")
+
+
+def test_perception_certificate_citing_an_invoice_refuses() -> None:
+    """R-9.16: a perception certificate that cites a factura is not read as that factura."""
+    text = TICKET_LAYOUT.replace(
+        "FACTURA ELECTRÓNICA\nF001-16099",
+        "COMPROBANTE DE PERCEPCION\nELECTRONICO\nP001-45\nFACTURA ELECTRÓNICA\nF001-16099",
+    )
+
+    assert read_pdf(text, BUYER, TODAY) == PdfUnreadable("number")
+
+
+def test_guia_without_remision_in_title_before_a_factura_block_refuses() -> None:
+    """R-9.16: a guía with a series on a skipped line is not read as the factura it cites."""
+    text = TICKET_LAYOUT.replace(
+        "FACTURA ELECTRÓNICA\nF001-16099", "GUIA REMITENTE\nEG01-55\nFACTURA ELECTRÓNICA\nF001-16099"
+    )
+
+    assert read_pdf(text, BUYER, TODAY) == PdfUnreadable("number")

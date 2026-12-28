@@ -32,8 +32,11 @@ _TITLE_LINES: Final = 8
 _TITLE_SEARCH_LINES: Final = 16
 #: Folded words of a line before the document word that make it another document's, never the invoice's.
 _OTHER_DOC_WORD: Final = re.compile(
-    r"\b(?:proforma|cotizacion|constancia|orden|nota de venta|documento|se emitira|pagado)\b"
+    r"\b(?:proforma|cotizacion|constancia|orden|nota de venta|documento|se emitira|pagado|guia|percepcion"
+    r"|retencion|comprobante|recibo|letra|pedido|liquidacion|pre-cuenta|estado de cuenta|o/c)\b"
 )
+#: Another document's series and number (``P001-45``, ``R001-9``, ``EG01-55``): no issuer block holds one.
+_SERIES_SHAPE: Final = re.compile(r"\b[A-Z][A-Z0-9]{3}\s*-\s*\d{1,8}\b")
 #: The folded phrases that mark a text as a credit or debit note, as whole words.
 _CREDIT_NOTE_PHRASE: Final = re.compile(
     r"\b(?:nota de credito|nota credito|nota de debito|nota debito|documento que modifica)\b"
@@ -221,7 +224,7 @@ def _line_total(
 ) -> tuple[Decimal, Literal["PEN", "USD"]] | None:
     """Return the one money when the label line is exactly the label and that money.
 
-    A bare amount (no symbol) takes the currency ``stated`` by a ``moneda`` line or the words line.
+    A bare amount (no symbol) takes the currency ``stated`` by a ``moneda`` line.
     """
     if _APOSTROPHE_THOUSANDS.search(collapsed):
         return None
