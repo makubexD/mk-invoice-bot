@@ -76,7 +76,10 @@ async def _another(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: s
 
 
 async def _reask(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
-    await _offer(ctx, seams, {key: value for key, value in draft.items() if key != "own_asked"})
+    """Ask again; when no expense waits any more, go on as a new expense."""
+    fresh = {key: value for key, value in draft.items() if key != "own_asked"}
+    if not await _offer(ctx, seams, fresh):
+        await choose_account(ctx, seams, draft)
 
 
 REASK[_STEP] = _reask

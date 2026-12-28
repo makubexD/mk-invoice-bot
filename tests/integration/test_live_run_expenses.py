@@ -164,12 +164,15 @@ async def _pick_category(chat: CatalogChat, asked: Replies) -> Replies:
     return await chat.press(_button(asked, "Combustible"))
 
 
-async def _new_expense(chat: CatalogChat, proof: bytes) -> Replies:
+async def _new_expense(chat: CatalogChat, proof: bytes, *, again: bool = False) -> Replies:
     """Send a proof through "Nuevo gasto" and pick a category."""
     await _menu(chat, "Nuevo gasto")
     asked = await chat.send_file("proof.jpg", "image/jpeg", proof)
-    if "GA-705" in _rules(asked):  # the payee has an expense waiting for its invoice (R-G75)
+    if again:  # the payee has an expense waiting for its invoice (R-G75)
+        assert _rules(asked) == ["GA-705"]
         asked = await chat.press(_button(asked, "No, es otro gasto"))
+    else:
+        assert "GA-705" not in _rules(asked)
     return await _pick_category(chat, asked)
 
 
@@ -397,7 +400,7 @@ async def test_the_reminder_waits_for_the_summary_by_default(
 
     sent = await company.task(chat, "daily", _next_month(1))
     one = await _daily_summary(db_pool, chat, _next_month(1))
-    await _new_expense(chat, _SECOND_PROOF)
+    await _new_expense(chat, _SECOND_PROOF, again=True)
     two = await _daily_summary(db_pool, chat, _next_month(2))
 
     assert "GA-018" not in _rules(sent)

@@ -66,7 +66,7 @@ async def _ask_list(ctx: ModuleContext, expense: Expense, start: int, token: int
     )
     await ctx.reply(
         "GA-690",
-        buttons=(*rows, *turns, _back_to_card(ctx, expense.id)),
+        buttons=(*rows, *turns, *((_back_to_card(ctx, expense.id),) if start == 0 else ())),
         record=expense.number,
         vendor=vendor,
         number=expense.number,

@@ -346,6 +346,8 @@ async def join_expenses(
         ExpenseMoved: one was already joined into another.
         JoinRefused: a rule of R-G74 forbids this join.
     """
+    if expense_id == other_id:
+        raise ValueError("an expense cannot be joined with itself")
     scope = await queries.scope(conn, person, areas)
     for expense_id_ in (expense_id, other_id):
         expense = await queries.visible(conn, scope, expense_id_)
