@@ -11,6 +11,11 @@ BUTTON_ATTACH_HERE = "K-112"
 BUTTON_IS_INVOICE = "K-113"
 BUTTON_ATTACH = "K-114"
 BUTTON_DISCARD = "K-115"
+#: R-K47: the reminder of an unanswered file question and the close that follows it.
+QUESTION_REMINDER = "K-034"
+QUESTION_CLOSED = "K-035"
+QUESTION_SENT_ON = "K-036"
+QUESTION_DROPPED = "K-037"
 FILE_PHOTO = "K-513"
 FILE_OTHER = "K-514"
 #: The words of an area list.
@@ -79,6 +84,12 @@ KERNEL = Catalog(
         "K-009": "Aún no hay comandos para {areas}.",
         "K-010": "Estás en {area}. ¿Qué hago con {file}?",
         "K-011": "¿Adjunto {file} a {record}?",
+        QUESTION_REMINDER: "⏰ Sigo esperando tu respuesta sobre {file}. "
+        "Si no me dices nada, cierro esta conversación.",
+        QUESTION_CLOSED: "Cerré esta conversación porque no me respondiste. {outcome} "
+        "Escribe o manda lo que necesites y empezamos de nuevo.",
+        QUESTION_SENT_ON: "Mandé {file} a revisión como una factura nueva.",
+        QUESTION_DROPPED: "No guardé {file}.",
         "K-017": "Gracias. Pedí permiso al administrador; si lo aprueba, te escribiré.",
         "K-020": "Ya no tienes acceso. Escríbeme si quieres pedirlo de nuevo.",
         "K-021": (
@@ -253,6 +264,7 @@ KERNEL = Catalog(
         "areas": ("las áreas de la persona", "Ventas y Compras"),
         "commands": ("los comandos que puede usar", "/gastos, /catalogo"),
         "file": ("el archivo recibido", "la foto"),
+        "outcome": ("lo que pasó con el archivo", "Mandé la foto a revisión como una factura nueva."),
         "name": ("el nombre de la persona", "Ana"),
         "record": ("el registro abierto", "12_Taller"),
         "weekday": ("el día de la semana", "lunes"),
