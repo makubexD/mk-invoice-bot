@@ -20,6 +20,7 @@ from invoicebot.config.loader import load_config
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.notices import SUMMARY_AT
+from invoicebot.kernel.question_sweep import QuestionWindows
 from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext
 from invoicebot.kernel.store import add_db_person, db_now
 from invoicebot.kernel.text_store import StoredText, save_text, stored_texts
@@ -245,7 +246,8 @@ async def test_without_expenses_or_a_notice_template_nothing_of_the_notices_is_o
 
     assert erp is not None
     assert erp.notice is None
-    assert len(erp.periodic) == 1  # only the held files' release loop (R-G54)
+    names = [getattr(loop, "args", ("",))[0] for loop in erp.periodic]
+    assert names == ["held_files", "question_sweep"]  # the held files' release (R-G54) and R-K47's sweep
     assert erp.front_door.registry.settings.section(SUMMARY_AT) is None
 
 
@@ -361,3 +363,21 @@ async def test_wiring_alerts_a_job_an_earlier_run_never_finished(
         assert row[0] > 0
         assert await ops_state.last(conn, "after_running:admin:left") is None
         await conn.execute("DELETE FROM outbox WHERE payload_json->>'rule_id' = 'K-033'")
+
+
+async def test_question_sweep_loop_takes_the_configured_windows(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-K47: the sweep loop runs with the focus, close and reminder minutes of erp.yaml."""
+    (tmp_path / "erp.yaml").write_text(
+        "enabled: [admin]\nquestion_remind_minutes: 4\nquestion_close_minutes: 9\n", encoding="utf-8"
+    )
+    deps = ModuleDeps(FakeSunat({}, {}), "20999999990")
+
+    erp = await erp_wiring(
+        db_pool, tmp_path, load_config(EXAMPLE_CONFIG), SHIPPED_MODULES, deps=deps, code_key=CODE_KEY
+    )
+
+    assert erp is not None
+    (loop,) = (cast(partial[Any], p) for p in erp.periodic if p.args[0] == "question_sweep")
+    assert loop.args[2].args[3] == QuestionWindows(focus=120, close=9, remind=4)

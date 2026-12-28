@@ -42,6 +42,7 @@ from invoicebot.kernel.module_health import build_modules
 from invoicebot.kernel.module_setup import effective_erp_config
 from invoicebot.kernel.pdf_unlock import PdfUnlocker
 from invoicebot.kernel.people import DbSenders
+from invoicebot.kernel.question_sweep import QuestionWindows, sweep
 from invoicebot.kernel.registry import Module, Registry
 from invoicebot.kernel.setting_store import StoredSetting, stored_settings
 from invoicebot.kernel.storage import Folders, SheetValues
@@ -163,6 +164,7 @@ type ModuleFactory = Callable[[ErpConfig, Roles, ModuleDeps | None], Module]
 _MODULES_OFF = "every ERP module stays off"
 #: How often a held file past its release time is released (R-G54).
 _HELD_FILES_EVERY = timedelta(minutes=1)
+_QUESTION_SWEEP_EVERY = timedelta(minutes=1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -245,10 +247,20 @@ async def erp_wiring(
     on_stuck = stuck_alert(pool, cfg.profiles, timedelta(hours=cfg.ops.self_alerts.realert_hours))
     if deps is not None and deps.failing is not None:
         on_stuck = deps.failing.watch(on_stuck)
+    windows = QuestionWindows(
+        erp.focus_timeout_minutes, erp.question_close_minutes, erp.question_remind_minutes
+    )
     periodic = module_periodic_loops(registry, pool, services, texts, settings, on_stuck)
     periodic = (
         *periodic,
         partial(repeat, "held_files", _HELD_FILES_EVERY, partial(release_due, pool, services), on_stuck),
+        partial(
+            repeat,
+            "question_sweep",
+            _QUESTION_SWEEP_EVERY,
+            partial(sweep, pool, services, texts, windows),
+            on_stuck,
+        ),
     )
     if any(module.summary is not None for module in registry.modules):
         periodic = (*periodic, Summary(registry, pool, texts, services, settings, on_stuck).run)
