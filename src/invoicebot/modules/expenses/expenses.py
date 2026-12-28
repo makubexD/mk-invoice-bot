@@ -138,6 +138,20 @@ async def _insert_book_row(conn: Conn, expense: Expense, payment: Payment, sheet
     )
 
 
+async def joined_into(conn: Conn, expense_id: int) -> int | None:
+    """The id of the expense this one was joined into, or None (R-G74)."""
+    cur = await conn.execute("SELECT kept_id FROM expenses_joins WHERE closed_id = %s", (expense_id,))
+    row = await cur.fetchone()
+    return None if row is None else int(row[0])
+
+
+async def record_join(conn: Conn, closed_id: int, kept_id: int) -> None:
+    """Remember that ``closed_id`` was joined into ``kept_id``; a second record fails (R-G74)."""
+    await conn.execute(
+        "INSERT INTO expenses_joins (closed_id, kept_id) VALUES (%s, %s)", (closed_id, kept_id)
+    )
+
+
 async def lock_for_naming(conn: Conn, expense_id: int) -> None:
     """Hold the expense until commit: two files at once never take one name (R-G10), and no change
     writes over another it did not see (R-G8, R-G14)."""
