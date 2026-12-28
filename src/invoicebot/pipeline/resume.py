@@ -12,6 +12,7 @@ from invoicebot.pipeline.fetch_key import retry_key_fetch
 from invoicebot.pipeline.handlers import document_message
 from invoicebot.pipeline.key_data import awaiting_key
 from invoicebot.pipeline.steps import DOWNLOAD_STEP, EXTRACT_STEP
+from invoicebot.pipeline.validate import ask_sunat_again
 from invoicebot.queue.jobs import enqueue
 from invoicebot.states import BATCHED, DELIVERING, FAILED, FETCHING_DOCS, MANUAL_REQUIRED, RECEIVED
 from invoicebot.store.flow_b import FAILED_BATCH_STATE, get_batch_state
@@ -28,6 +29,8 @@ from invoicebot.store.resends import release_resends
 async def retry_documents(conn: AsyncConnection[Any], invoice_id: int, state: str) -> bool:
     """Send a failed, manual or fetching invoice back to its fetch step in a new round, if it has a flow.
 
+    A receipt SUNAT never registered goes back to ask SUNAT again instead (BR-V01, D260).
+
     A key invoice with no file has nothing to fetch documents for: its key is fetched again (R-S12).
     S4.9, D96, D166, D226.
     """
@@ -35,6 +38,8 @@ async def retry_documents(conn: AsyncConnection[Any], invoice_id: int, state: st
         return await retry_key_fetch(conn, invoice_id, state)
     if state == FAILED and await load_flow(conn, invoice_id) is None:
         return False
+    if state == MANUAL_REQUIRED and await ask_sunat_again(conn, invoice_id):
+        return True
     await set_state(conn, invoice_id, FETCHING_DOCS, expected=state)
     await start_fetch_round(conn, invoice_id)
     await enqueue(conn, invoice_id, FETCH_STEP)

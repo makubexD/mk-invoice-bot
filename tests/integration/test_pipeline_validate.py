@@ -315,10 +315,10 @@ async def test_estado_cp_1_stores_the_status_without_a_sunat_line(
     assert saved["extra_lines"] == []
 
 
-async def test_estado_cp_0_adds_br_v01_and_schedules_a_recheck(
+async def test_estado_cp_0_waits_tells_the_sender_and_schedules_a_recheck(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """R-4.2, BR-V01: estadoCp 0 adds the BR-V01 line and a recheck job about 24 hours ahead."""
+    """R-4.2, BR-V01, D260: estadoCp 0 starts no download, tells the sender and rechecks in about 24 hours."""
     profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
     cfg = _config(profile_id, FULL_PROFILE)
     invoice_id = await _validating_invoice(db_pool, profile_id, _reading(await _today(db_pool)))
@@ -331,12 +331,12 @@ async def test_estado_cp_0_adds_br_v01_and_schedules_a_recheck(
         minutes = await _run_after_minutes(conn, invoice_id, "sunat_recheck")
         outbox = await _outbox(conn, profile_id)
         saved = await _saved(conn, invoice_id)
-    assert row == ("FETCHING_DOCS", "BR-R02", WORK_FLOW)
-    assert jobs == ["fetch", "fetch_progress", "sunat_recheck"]
+    assert row == ("VALIDATING", "BR-R02", WORK_FLOW)
+    assert jobs == ["sunat_recheck"]
     assert minutes is not None
     assert 1439 <= minutes <= 1441
-    assert outbox == []
-    assert "SUNAT aún no lo registra" in saved["extra_lines"][0]
+    assert [(text, rule_id) for text, rule_id, _ in outbox] == [(MESSAGES["BR-V01"], "BR-V01")]
+    assert saved["extra_lines"] == []
 
 
 async def test_estado_cp_3_adds_br_v05(
@@ -811,19 +811,20 @@ async def test_apiperu_code_3_adds_br_v05_and_confirms(
 async def test_apiperu_code_0_adds_br_v01_keeps_the_buttons_and_rechecks(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """R-4.4, BR-V01: a missing receipt keeps its reading and is asked again in 24 hours."""
+    """R-4.4, BR-V01, D260: a missing receipt keeps its reading, waits and is asked again in 24 hours."""
     checked = await _to_check(db_pool, total=_read_total(0.43))
 
     await _check(db_pool, checked, _Apiperu(0))
 
     async with db_pool.connection() as conn:
-        saved = await _saved(conn, checked.invoice_id)
+        row = await _invoice(conn, checked.invoice_id)
+        jobs = await _jobs(conn, checked.invoice_id)
         minutes = await _run_after_minutes(conn, checked.invoice_id, "sunat_recheck")
-    assert saved["extra_lines"] == [MESSAGES["BR-V01"]]
+    assert row[0] == "VALIDATING"
+    assert jobs == ["sunat_recheck"]
     assert minutes is not None
     assert 1439 <= minutes <= 1441
     assert await _stored(db_pool, checked.invoice_id) == checked.reading
-    assert await _summary_buttons_of(db_pool, checked) != []
 
 
 @pytest.mark.parametrize(("estado_cp", "rule_id"), [(2, "BR-V02"), (4, "BR-V06")])

@@ -108,7 +108,7 @@ Priority: **M** = must, in the MVP; **S** = should, in v1; **C** = could (later)
 - **R-4.1 (S)** WHEN SUNAT API credentials are configured, THE SYSTEM SHALL call `validarcomprobante` for every confirmed invoice, regardless of flow, and store `estadoCp`, `estadoRuc` and `condDomiRuc`.
 - **R-4.2 (S)** THE SYSTEM SHALL act on `estadoCp` as spec 06 defines:
   - `1` (accepted) → continue;
-  - `0` (doesn't exist yet) → continue and re-check later (BR-V01);
+  - `0` (doesn't exist yet) → the invoice waits in `VALIDATING`, no download runs, and a re-check later (BR-V01) starts the fetch chain on code 1 or 3, asks the sender on code 2 or 4, or ends in `MANUAL_REQUIRED` after the third (BR-V07, D260);
   - `2` (annulled) → ask whether to continue (BR-V02);
   - `3` (authorized, only for some CPE types) → continue with a note (BR-V05);
   - `4` (not authorized) → ask whether to continue (BR-V06).

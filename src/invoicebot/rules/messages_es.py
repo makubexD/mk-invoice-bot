@@ -109,7 +109,15 @@ MESSAGES: dict[str, str] = {
         "ruc=… serie=F001 numero=123 fecha=dd/mm/aaaa total=…"
     ),
     "BR-E08_admin": ("🤖 Se alcanzó el tope mensual de lectura con IA ({cap}). Se reactiva el {date}."),
-    "BR-V01": "⏳ SUNAT aún no lo registra; vuelvo a revisar mañana.",
+    "BR-V01": (
+        "⏳ SUNAT aún no registra este comprobante; lo reviso de nuevo mañana "
+        "y, cuando aparezca, sigo con sus archivos."
+    ),
+    "BR-V01_found": "✅ SUNAT ya registra el comprobante; busco sus archivos.",
+    "BR-V07": (
+        "⚠️ SUNAT no llegó a registrar este comprobante después de varias revisiones. "
+        "[Reintentar] vuelve a preguntarle a SUNAT; [Anular] lo descarta."
+    ),
     "BR-V01_admin": (
         "⚠️ SUNAT sigue sin registrar el comprobante #{id} ({serie}-{numero}). "
         "Sin prueba: {fields_desc}. Revísalo."

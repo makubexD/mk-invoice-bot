@@ -55,6 +55,7 @@ RULES: dict[str, Rule] = {
     "BR-V04": Rule("BR-V04", None, "BR-V04"),
     "BR-V05": Rule("BR-V05", None, "BR-V05"),
     "BR-V06": Rule("BR-V06", "CONFIRM_INVALID", "BR-V06"),
+    "BR-V07": Rule("BR-V07", "MANUAL_REQUIRED", "BR-V07"),
     "BR-F01": Rule("BR-F01", None, "BR-F01"),
     "BR-F02": Rule("BR-F02", None, "BR-F02"),
     "BR-F03": Rule("BR-F03", None, "BR-F03"),

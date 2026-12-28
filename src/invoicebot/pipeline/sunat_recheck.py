@@ -5,7 +5,10 @@ The validate step and each earlier recheck enqueue it after a BR-V01 (missing) o
 (unavailable) verdict. It asks SUNAT outside any transaction, stores the answer with an
 incremented ``rechecks`` count, schedules another recheck while the count is below
 :data:`MAX_RECHECKS`, and — when a later answer turns into BR-V02 or BR-V06 — tells the
-admins without moving the invoice: the sender already accepted or answered it (D125).
+admins without moving the invoice: the sender already accepted or answered it (D125). An invoice
+still waiting in ``VALIDATING`` (code 0 at validation, D260) is moved on by the answer instead: a
+found receipt starts the fetch chain, and one SUNAT never registers after the last re-check goes to
+``MANUAL_REQUIRED``.
 A cancelled invoice, one with no reading, an incomplete reading or one another check
 superseded meanwhile writes nothing and makes the job end quietly. With the validez API
 off, :func:`make_apiperu_recheck_handler` asks apiperu about its own BR-V01 answers (R-4.4);
@@ -30,12 +33,18 @@ from invoicebot.extract.fields import FULL_CONFIDENCE, REQUIRED, Field, Reading
 from invoicebot.pipeline.outgoing import queue_admin_alert
 from invoicebot.pipeline.questions import PRINTED_SOURCES
 from invoicebot.pipeline.steps import SUNAT_RECHECK_STEP
-from invoicebot.pipeline.validate import ask_sunat, qualifies, recheck_run_after
+from invoicebot.pipeline.validate import (
+    ask_sunat,
+    give_up_waiting,
+    qualifies,
+    recheck_run_after,
+    resume_validation,
+)
 from invoicebot.queue.jobs import Job, enqueue, is_superseded
 from invoicebot.queue.worker import Handler
 from invoicebot.rules.messages_es import MESSAGES, fields_desc
 from invoicebot.secrets import Secrets
-from invoicebot.states import CANCELLED
+from invoicebot.states import CANCELLED, VALIDATING
 from invoicebot.store.db import Pool
 from invoicebot.store.invoices import (
     CpStatus,
@@ -49,7 +58,7 @@ from invoicebot.store.invoices import (
     sunat_rechecks,
 )
 from invoicebot.sunat.validator import Validator
-from invoicebot.sunat.verdict import RULE_ANNULLED, RULE_NOT_AUTHORIZED, Verdict, decide
+from invoicebot.sunat.verdict import RULE_ANNULLED, RULE_MISSING, RULE_NOT_AUTHORIZED, Verdict, decide
 
 logger = logging.getLogger(__name__)
 
@@ -87,8 +96,9 @@ def make_sunat_recheck_handler(pool: Pool, http: httpx.AsyncClient, secrets: Sec
 
     It reads the invoice and its count, asks SUNAT with no transaction held, then in one
     transaction stores the answer with the count incremented and, depending on the
-    verdict, schedules the next recheck or alerts the admins. It never changes the
-    invoice's state, so a state change another handler committed meanwhile is harmless.
+    verdict, schedules the next recheck or alerts the admins. It changes the state
+    only of an invoice waiting in ``VALIDATING`` (D260); any other state is left alone, so a state
+    change another handler committed meanwhile is harmless.
     A cancelled invoice, one with no reading, or an incomplete reading ends the job
     quietly; so does another check that committed a new count first.
     """
@@ -215,6 +225,12 @@ async def _record(
         await bump_rechecks(conn, recheck.invoice_id, count)
     else:
         await set_sunat_status(conn, recheck.invoice_id, status, rechecks=count)
+    if status is None and state == VALIDATING and await sunat_answer(conn, recheck.invoice_id) == (0,):
+        # A silent SUNAT must not shorten the wait of a receipt it reported missing: tomorrow, not minutes.
+        verdict = replace(verdict, rule_id=RULE_MISSING)
+    # D260: an invoice waiting in VALIDATING resumes on an answer; the chain starts once, under the lock.
+    if await resume_validation(conn, cfg, recheck.invoice_id, recheck.reading, verdict):
+        return
     if verdict.ask:
         await _alert(conn, cfg, recheck, verdict.rule_id)
     elif verdict.recheck and count < MAX_RECHECKS:
@@ -222,6 +238,7 @@ async def _record(
         await enqueue(conn, recheck.invoice_id, SUNAT_RECHECK_STEP, run_after)
     if count >= MAX_RECHECKS and await _still_unregistered(conn, recheck.invoice_id, status):
         await _flag_unproven(conn, cfg, recheck)
+        await give_up_waiting(conn, recheck.invoice_id)
 
 
 async def _still_unregistered(conn: AsyncConnection[Any], invoice_id: int, status: CpStatus | None) -> bool:

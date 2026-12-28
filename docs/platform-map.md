@@ -93,8 +93,10 @@ The paid `perunio` fetcher runs from the fetch chain only after SUNAT answers co
 check off it never runs from the chain; the fetch by typed key does not check (D250). For an issuer with no portal and no taught link it runs right after
 `portal_registry`, and the store's gap opens at once and stays open (D259); any other receipt asks it after the
 mailbox's first look, before the mailbox's long wait (D260).
-When the last re-check still finds no receipt, the fields read only doubtfully from the print are flagged and the
-admins are told to review it (BR-V01, D246).
+SUNAT code 0 keeps the invoice in `VALIDATING` with no download (BR-V01, D260); a re-check that answers code 1 or 3 starts
+the fetch chain. When the last re-check still finds no receipt, the fields read only doubtfully from the print are
+flagged, the admins are told to review it (BR-V01, D246) and the invoice goes to `MANUAL_REQUIRED` (BR-V07), where
+[Reintentar] asks SUNAT again.
 
 **Decision flow.** Every yes and no of a company receipt, from the photo to the expense, is drawn in
 `docs/architecture.md` ("Decision flow of a company receipt"), with the owner's expected order (2026-12-28: read,

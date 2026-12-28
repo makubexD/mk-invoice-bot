@@ -28,25 +28,27 @@ import psycopg
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
+from invoicebot.channels.buttons import command_button_id
 from invoicebot.config.models import Config
 from invoicebot.extract.confirm import confirmed_by_sunat
 from invoicebot.extract.fields import REQUIRED, Reading
 from invoicebot.pipeline.outgoing import Addressee, queue_message
-from invoicebot.pipeline.questions import invalid_question
+from invoicebot.pipeline.questions import invalid_question, retry_button
 from invoicebot.pipeline.steps import (
     FETCH_PROGRESS_STEP,
     FETCH_STEP,
     FILE_PENDING_STEP,
     SUNAT_RECHECK_STEP,
 )
-from invoicebot.pipeline.summary_post import hold_summary_inputs, save_summary_inputs
+from invoicebot.pipeline.summary_post import SUMMARY_KEY, hold_summary_inputs, save_summary_inputs
 from invoicebot.queue.jobs import Job, db_now_plus, enqueue
 from invoicebot.queue.retry import backoff_minutes
 from invoicebot.queue.worker import Handler
-from invoicebot.rules.messages_es import MESSAGES
+from invoicebot.rules.messages_es import BUTTON_VOID, MESSAGES
 from invoicebot.secrets import Secrets
-from invoicebot.states import CONFIRM_INVALID, FETCHING_DOCS, VALIDATING, StateMoved
+from invoicebot.states import CONFIRM_INVALID, FETCHING_DOCS, MANUAL_REQUIRED, VALIDATING, StateMoved
 from invoicebot.store.db import Pool
+from invoicebot.store.flow_b import load_flow_data
 from invoicebot.store.invoices import (
     CpStatus,
     InvoiceHead,
@@ -66,7 +68,14 @@ from invoicebot.sunat.token import SunatUnavailable, forget, token
 from invoicebot.sunat.validator import Validator
 from invoicebot.sunat.validez import SunatUnauthorized
 from invoicebot.sunat.validez import validate as sunat_validate
-from invoicebot.sunat.verdict import RULE_ISSUER_STATE, RULE_MISSING, Verdict, confirms, decide
+from invoicebot.sunat.verdict import (
+    RULE_ISSUER_STATE,
+    RULE_MISSING,
+    RULE_UNAVAILABLE,
+    Verdict,
+    confirms,
+    decide,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +83,10 @@ logger = logging.getLogger(__name__)
 VALIDATE_STEP = "validate"
 #: The recheck delay for a comprobante SUNAT does not know yet (BR-V01, D125).
 MISSING_RECHECK_HOURS = 24
+#: The sender's notice that a re-check found the receipt: the download starts now (BR-V01, D260).
+RULE_FOUND = "BR-V01_found"
+#: SUNAT never registered the receipt after the last re-check: [Reintentar] asks again (BR-V07, D260).
+RULE_NEVER = "BR-V07"
 #: Validez calls per answer: the first, and one retry after a 401 drops the token (R-4.3).
 VALIDEZ_ATTEMPTS = 2
 
@@ -260,6 +273,9 @@ async def _apply(conn: AsyncConnection[Any], inputs: _Inputs, cfg: Config, verdi
     if verdict.ask:
         await _ask(conn, inputs, verdict)
         return
+    if verdict.rule_id == RULE_MISSING:
+        await _wait_for_sunat(conn, inputs, verdict)
+        return
     await save_summary_inputs(
         conn, inputs.invoice_id, rule_id=inputs.rule_id, extra_lines=_extra_lines(verdict)
     )
@@ -267,6 +283,92 @@ async def _apply(conn: AsyncConnection[Any], inputs: _Inputs, cfg: Config, verdi
     run_after = await recheck_run_after(conn, verdict, 1)
     if run_after is not None:
         await enqueue(conn, inputs.invoice_id, SUNAT_RECHECK_STEP, run_after)
+
+
+async def _wait_for_sunat(conn: AsyncConnection[Any], inputs: _Inputs, verdict: Verdict) -> None:
+    """Tell the sender SUNAT lacks the receipt and wait in ``VALIDATING`` for its re-check (BR-V01, D260).
+
+    No fetch runs and the invoice keeps its state, so nothing downloads for a receipt SUNAT does
+    not know. The summary's inputs are saved now and posted by the fetch step once a re-check
+    answers; the BR-V01 line is not among them, as it will no longer be true.
+    """
+    # D95: a cancel during the SUNAT call wins; the guard rolls the answer and this notice back.
+    await set_state(conn, inputs.invoice_id, VALIDATING, rule_id=inputs.rule_id, expected=VALIDATING)
+    await save_summary_inputs(
+        conn, inputs.invoice_id, rule_id=inputs.rule_id, extra_lines=_issuer_lines(verdict)
+    )
+    await _reply(conn, inputs.invoice, inputs.invoice_id, RULE_MISSING, MESSAGES[RULE_MISSING])
+    run_after = await recheck_run_after(conn, verdict, 1)
+    if run_after is not None:
+        await enqueue(conn, inputs.invoice_id, SUNAT_RECHECK_STEP, run_after)
+
+
+async def resume_validation(
+    conn: AsyncConnection[Any], cfg: Config, invoice_id: int, reading: Reading, verdict: Verdict
+) -> bool:
+    """Move an invoice waiting in ``VALIDATING`` on with a re-check's verdict, or return False (BR-V01, D260).
+
+    Only an accepted or authorized answer (codes 1 and 3) starts the fetch chain, exactly as
+    the first answer does, and tells the sender; codes 2 and 4 ask the sender as the first
+    answer does. The caller holds the invoice's row lock, so two re-checks never both resume it.
+    A verdict that still waits (code 0, no answer) moves nothing. The reading is not marked
+    confirmed by a found receipt here: only the first apiperu answer does that (D244).
+    """
+    invoice = await load_invoice_head(conn, invoice_id)
+    state_rule = await get_state_rule(conn, invoice_id)
+    if invoice is None or invoice.state != VALIDATING or state_rule is None or state_rule[1] is None:
+        return False
+    if verdict.rule_id in (RULE_MISSING, RULE_UNAVAILABLE):
+        return False
+    padron = await lookup(conn, reading.value("ruc_emisor") or "")
+    inputs = _Inputs(
+        invoice=invoice, invoice_id=invoice_id, reading=reading, rule_id=state_rule[1], padron=padron
+    )
+    await _apply(conn, inputs, cfg, verdict)
+    if not verdict.ask:
+        await _reply(conn, invoice, invoice_id, RULE_FOUND, MESSAGES[RULE_FOUND])
+    return True
+
+
+async def ask_sunat_again(conn: AsyncConnection[Any], invoice_id: int) -> bool:
+    """Send a receipt SUNAT never registered back to ``VALIDATING`` to be asked again, or False (BR-V07).
+
+    False when the invoice is not in the state :func:`give_up_waiting` left it in. The validation
+    asks SUNAT again with a fresh re-check count; a code 1 then starts the fetch chain.
+    """
+    state_rule = await get_state_rule(conn, invoice_id)
+    if state_rule != (MANUAL_REQUIRED, RULE_NEVER):
+        return False
+    saved = (await load_flow_data(conn, invoice_id)).get(SUMMARY_KEY)
+    routed_rule = saved.get("rule_id") if isinstance(saved, dict) else None
+    if not isinstance(routed_rule, str):
+        raise RuntimeError(f"invoice {invoice_id} waited for SUNAT with no saved routing rule")
+    await set_state(conn, invoice_id, VALIDATING, rule_id=routed_rule, expected=MANUAL_REQUIRED)
+    await enqueue(conn, invoice_id, VALIDATE_STEP)
+    return True
+
+
+async def give_up_waiting(conn: AsyncConnection[Any], invoice_id: int) -> bool:
+    """Move an invoice SUNAT never registered to ``MANUAL_REQUIRED`` with [Reintentar] and [Anular] (BR-V07).
+
+    Returns False when the invoice is no longer waiting in ``VALIDATING``. The caller holds its row lock.
+    """
+    invoice = await load_invoice_head(conn, invoice_id)
+    if invoice is None or invoice.state != VALIDATING:
+        return False
+    await set_state(conn, invoice_id, MANUAL_REQUIRED, rule_id=RULE_NEVER, expected=VALIDATING)
+    await _reply(
+        conn,
+        invoice,
+        invoice_id,
+        RULE_NEVER,
+        MESSAGES[RULE_NEVER],
+        [
+            retry_button(invoice_id),
+            Button(id=command_button_id("cancelar", str(invoice_id)), title=BUTTON_VOID),
+        ],
+    )
+    return True
 
 
 async def _start_fetching(conn: AsyncConnection[Any], inputs: _Inputs, cfg: Config) -> None:
