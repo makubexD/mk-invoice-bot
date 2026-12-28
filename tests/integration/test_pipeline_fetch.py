@@ -40,6 +40,7 @@ from invoicebot.fetchers.perunio import PerunioFetcher
 from invoicebot.gaps.kinds import fingerprint
 from invoicebot.pipeline.captcha_timeout import make_captcha_timeout_handler
 from invoicebot.pipeline.fetch import FETCH_STEP, PORTAL_FETCHER, FetchOptions, Schedule, make_fetch_handler
+from invoicebot.pipeline.flow_docs import perunio_offerable
 from invoicebot.pipeline.manual_message import portal_for
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.questions import (
@@ -1498,6 +1499,57 @@ async def test_br_f07_does_not_offer_perunio_when_the_choice_does_not_hold(
 
     assert [button.split(" ")[0] for button in buttons] == ["/reprocesar", "/cancelar"]
     assert PERUNIO_OFFER_LINE not in text
+
+
+async def test_mailbox_wait_never_hands_the_turn_to_an_unchosen_perunio(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D250, D261: D260's mailbox-then-Perunio turn applies only to a flow that lists Perunio."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")
+    await _store_sent_pdf(db_pool, invoice_id, digital=True)
+    await _sunat_says(db_pool, invoice_id, 0)
+    mailbox = FakeFetcher(FetchReason.NOT_FOUND_YET)
+    perunio = FakeFetcher(FetchReason.OK, kinds=("xml",))
+    cfg = _config(("email_inbox",), required_docs=("pdf", "xml"))
+    handler = make_fetch_handler(
+        db_pool, cfg, _directory(), {FLOW: {"email_inbox": mailbox, "perunio": perunio}}, tmp_path
+    )
+
+    await _drain(db_pool, handler, invoice_id)
+
+    assert mailbox.calls >= 1
+    assert perunio.calls == 0
+
+
+async def test_a_spent_choice_does_not_run_perunio_again_or_offer_it(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F33: after the chosen round found nothing, a retry runs the chain as configured, without Perunio."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id)
+    await _store_sent_pdf(db_pool, invoice_id, digital=True)
+    await _sunat_says(db_pool, invoice_id, 1)
+    async with db_pool.connection() as conn, conn.transaction():
+        await merge_flow_data(conn, invoice_id, {PERUNIO_CHOSEN: True})
+    portal = FakeFetcher(FetchReason.NOT_FOUND)
+    perunio = FakeFetcher(FetchReason.NOT_FOUND, kinds=("xml",))
+    cfg = _config(("portal_registry",), required_docs=("pdf", "xml"))
+    handler = make_fetch_handler(
+        db_pool, cfg, _directory(), {FLOW: {"portal_registry": portal, "perunio": perunio}}, tmp_path
+    )
+
+    await _drain(db_pool, handler, invoice_id)
+    async with db_pool.connection() as conn, conn.transaction():
+        data = await load_flow_data(conn, invoice_id)
+        await retry_documents(conn, invoice_id, "MANUAL_REQUIRED")
+        job_id = await _latest_fetch_job_id(conn, invoice_id)
+    await _drain(db_pool, handler, invoice_id, job_id)
+
+    assert data[PERUNIO_CHOSEN] is False
+    assert perunio.calls == 1
+    assert portal.calls >= 1
+    async with db_pool.connection() as conn:
+        assert not await perunio_offerable(conn, invoice_id)
 
 
 async def test_scanned_sent_pdf_does_not_complete_a_flow_that_needs_the_xml(

@@ -132,7 +132,7 @@ from invoicebot.store.captchas import PendingCaptcha
 from invoicebot.store.clock import owner_today
 from invoicebot.store.db import Pool
 from invoicebot.store.fetch_attempts import list_attempts, record_attempt, technical_streak
-from invoicebot.store.flow_b import load_flow_data, merge_flow_data
+from invoicebot.store.flow_b import PERUNIO_CHOSEN, PERUNIO_TRIED, load_flow_data, merge_flow_data
 from invoicebot.store.gaps import GapRow, get_gap
 from invoicebot.store.invoices import (
     FileRecord,
@@ -198,6 +198,8 @@ class _Inputs:
     #: BR-F07 offers the sender [Probar con Perunio]: a digital PDF is in hand, Perunio can run for this
     #: flow without listing it, SUNAT accepted the receipt and the sender has not chosen it yet (D261).
     perunio_offer: bool = False
+    #: The sender chose Perunio and this round runs it alone; when it ends the choice is spent (BR-F33).
+    perunio_chosen: bool = False
 
 
 @dataclass(frozen=True)
@@ -289,6 +291,7 @@ def make_fetch_handler(
             gate = {} if flow is None else await _sunat_gate(conn, job.invoice_id, flow.fetchers)
             ruc_emisor = None if reading is None else reading.value("ruc_emisor")
             has_taught_link = ruc_emisor is not None and await taught_links.exists(conn, int(ruc_emisor))
+            perunio_chosen = bool((await load_flow_data(conn, job.invoice_id)).get(PERUNIO_CHOSEN))
             offer_perunio = (
                 PERUNIO_FETCHER in registries.get(flow_name or "", {})
                 and resolved is not None
@@ -302,7 +305,9 @@ def make_fetch_handler(
         if flow is None:
             raise RuntimeError(f"invoice {job.invoice_id} has unknown flow {flow_name!r}")
         registry = {
-            name: each for name, each in registries.get(flow_name, {}).items() if f"{name}_gated" not in gate
+            name: each
+            for name, each in registries.get(flow_name, {}).items()
+            if f"{name}_gated" not in gate and (name != PERUNIO_FETCHER or name in flow.fetchers)
         }
         if _needs_no_fetch(flow) or _pdf_is_all_it_needs(flow, cast(Flow, resolved)):
             await _nothing_to_fetch(pool, cfg, job)
@@ -341,6 +346,7 @@ def make_fetch_handler(
             perunio_in_turn=PERUNIO_FETCHER in registry
             and not any(attempt.fetcher == PERUNIO_FETCHER for attempt in attempts),
             perunio_offer=offer_perunio,
+            perunio_chosen=perunio_chosen,
         )
         outcome = await _step(inputs, reading, registry, pending)
         logger.info(
@@ -1012,6 +1018,9 @@ async def _exhausted(inputs: _Inputs, reading: Reading) -> _Outcome:
         await set_state(
             conn, inputs.job.invoice_id, MANUAL_REQUIRED, rule_id=RULE_EXHAUSTED, expected=FETCHING_DOCS
         )
+        if inputs.perunio_chosen:
+            # BR-F33: the chosen round is over; later rounds use the flow as configured, with no Perunio.
+            await merge_flow_data(conn, inputs.job.invoice_id, {PERUNIO_CHOSEN: False, PERUNIO_TRIED: True})
         if inputs.perunio_offer:
             text = f"{text}\n{PERUNIO_OFFER_LINE}"
         text, links = _portal_links(text, inputs, reading, taught_url)
