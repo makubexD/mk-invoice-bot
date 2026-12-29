@@ -256,8 +256,12 @@ Files: `src/invoicebot/modules/expenses/capture_store.py`, `src/invoicebot/modul
 ## Step 15: every drop trigger, and the left-over files `[inline: R-G68 and R-G57 behaviour]`
 
 Files: `src/invoicebot/modules/expenses/capture_store.py`, `src/invoicebot/modules/expenses/capture_open.py`,
-`src/invoicebot/modules/expenses/drive.py`, `tests/integration/test_capture_drop_triggers.py`.
+`src/invoicebot/modules/expenses/drive.py`, `tests/integration/test_capture_drop_triggers.py`,
+`tests/integration/test_capture_leftover_move.py`, `tests/integration/test_capture_no_expense_move.py`.
 
+- As built: the three triggers need the chat's test world and the other cases the opening's, whose cleanup
+  fixtures do not mix, so the tests are two files. Step 14's "refused" case left its file for the new rule.
+  `_file_invoice` marks only an expense whose invoice is `filed`, not a cancelled one or one that needs none.
 - Amended 2026-12-29 after step 14. The first draft said all three drops end in `capture_store.save`; the admin's
   "Ninguno es un gasto" updates the rows itself (`capture_store.drop_open`), so step 14 marks there too. It also
   binned a duplicate here, which needs a bin on the `Folders` port and the upload folder of a reader's file: that
@@ -317,7 +321,32 @@ company_ruc, since)` returns delivered invoices that have `capture_drive_files` 
 - Test every case: a foreign receipt is moved and recorded; a second pass moves nothing; the company's receipt is not
   touched; a boleta with no buyer RUC is not touched; the move fails once, a later pass completes it.
 
-## Step 18: docs `[inline: docs wording]`
+## Step 18: the photos and XML follow a receipt that joins an expense `[inline: what the expense holds]`
+
+Files: `src/invoicebot/modules/expenses/capture_rest.py` (new), `src/invoicebot/modules/expenses/capture_open.py`,
+`src/invoicebot/modules/expenses/invoices.py`, `src/invoicebot/modules/expenses/capture_late.py`,
+`tests/integration/test_capture_join_rest_move.py`.
+
+- Added 2026-12-29 after step 15, from the code (no owner review): only `capture_open._file_rest` files a
+  receipt's photos and XML. A receipt that joins a waiting expense (`capture_attach`, through
+  `invoices.file_candidate`), the R-G20 search and the GA-020 pick of a captured PDF, and a late PDF
+  (`capture_late._file`) move the PDF alone, so the reader's photo and XML stay in `00_Por registrar`. E-D882
+  says they go with the invoice. Confirm in the code first, then name any other such path.
+- `_extras`, `_Extra` and `_file_rest` move from `capture_open.py` to `capture_rest.py`, which says what of a
+  receipt the expense does not hold yet and files it; they take the invoice id, the document number and the
+  person, not a `Captured`. `invoices.file_candidate` (a candidate with a `capture_id`) and `capture_late._file`
+  call it after the PDF, in the same transaction, as `capture_open._file_invoice` does.
+- A D260 expense carries the photo uploaded from Gastos' copy: the reader's photo that arrives with the late PDF
+  is not filed a second time. The receipt is marked (`capture_store.mark_move`) and step 16's pass bins that photo
+  when its md5 equals a file of the receipt's own expense (widen step 16's comparison from the invoice files to
+  every file of that expense), else moves it to `00_No es gasto`.
+- Test every case: a receipt with a photo and an XML joins a waiting expense: both in the expense's folder, ids
+  kept, nothing uploaded; the R-G20 search of a captured PDF: its photo follows; a late PDF with an XML: both
+  moved; a late PDF over a photo-backed expense: one `Foto_…jpg` in the folder, the reader's photo binned; the
+  same with other bytes: moved to `00_No es gasto`; a refused photo move: logged, the invoice stays filed; no
+  reader files: nothing filed, nothing raised.
+
+## Step 19: docs `[inline: docs wording]`
 
 Files: `docs/platform-map.md`, `docs/architecture.md`, `config/example.yaml`.
 
@@ -326,7 +355,7 @@ Files: `docs/platform-map.md`, `docs/architecture.md`, `config/example.yaml`.
   Formatter, then `rtk git diff --stat`.
 - Test: none (docs).
 
-## Step 19: finish `[inline: roadmap and memory]`
+## Step 20: finish `[inline: roadmap and memory]`
 
 Mark the brief done in the roadmap row if one exists, write the project memory note (`receipt-one-home`: merged, NOT
 deployed; the live config change and the old "Comprobantes" root clean-up are the recon lane's), then the finish of
