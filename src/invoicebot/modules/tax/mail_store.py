@@ -83,6 +83,13 @@ async def add(
     return cur.rowcount == 1
 
 
+async def open_proposals(conn: Conn) -> int:
+    """How many guide mails wait for the admin to say whether their sender is the accountant."""
+    cur = await conn.execute("SELECT count(*) FROM tax_mail_files WHERE asked = 'sender' AND done_at IS NULL")
+    row = await cur.fetchone()
+    return 0 if row is None else int(row[0])
+
+
 async def propose(
     conn: Conn,
     message_id: str,
@@ -98,12 +105,13 @@ async def propose(
     year, month = subject_on if subject_on is not None else (None, None)
     cur = await conn.execute(
         """
-        INSERT INTO tax_mail_files (message_id, thread_id, received_at, subject_year, subject_month, asked)
-        VALUES (%s, %s, %s, %s, %s, %s)
+        INSERT INTO tax_mail_files
+            (message_id, thread_id, received_at, subject_year, subject_month, asked, kind)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (message_id) DO NOTHING
         RETURNING id
         """,
-        (message_id, thread_id, received_at, year, month, asked),
+        (message_id, thread_id, received_at, year, month, asked, GUIDE),
     )
     row = await cur.fetchone()
     return None if row is None else int(row[0])
@@ -214,9 +222,9 @@ async def proof_month(conn: Conn, thread_id: str, received_at: datetime) -> tupl
     """
     cur = await conn.execute(
         "SELECT filed_year, filed_month FROM tax_mail_files "
-        "WHERE thread_id = %s AND kind = %s AND received_at <= %s AND decision IS DISTINCT FROM 'declined' "
+        "WHERE thread_id = %s AND kind = %s AND received_at <= %s AND decision IS DISTINCT FROM %s "
         "ORDER BY received_at DESC, id DESC LIMIT 1",
-        (thread_id, GUIDE, received_at),
+        (thread_id, GUIDE, received_at, DECLINED),
     )
     row = await cur.fetchone()
     if row is None or row[0] is None or row[1] is None:
@@ -228,8 +236,8 @@ async def guides_pending(conn: Conn, thread_id: str, received_at: datetime) -> b
     """Whether a guide of the thread received at or before ``received_at`` is not filed yet."""
     cur = await conn.execute(
         "SELECT EXISTS (SELECT 1 FROM tax_mail_files WHERE thread_id = %s AND kind = %s "
-        "AND received_at <= %s AND done_at IS NULL AND decision IS DISTINCT FROM 'declined')",
-        (thread_id, GUIDE, received_at),
+        "AND received_at <= %s AND done_at IS NULL AND decision IS DISTINCT FROM %s)",
+        (thread_id, GUIDE, received_at, DECLINED),
     )
     row = await cur.fetchone()
     return row is not None and bool(row[0])

@@ -335,19 +335,24 @@ def _dmarc_pass(results: list[list[str]], domain: str) -> bool:
     return words[:1] == ["dmarc=pass"] and f"header.from={domain}" in words
 
 
-def _dkim_signed_by(results: list[list[str]], domain: str, outcome: str) -> bool:
-    """Whether a signature of exactly ``domain`` has the DKIM ``outcome`` ("pass" or "fail")."""
+#: DKIM outcomes for the sender's own domain, and SPF results, that are evidence against a mail (R-TX13).
+_DKIM_AGAINST = frozenset({"fail", "neutral", "permerror", "policy"})
+_SPF_AGAINST = frozenset({"spf=fail", "spf=softfail"})
+
+
+def _dkim_signed_by(results: list[list[str]], domain: str, outcomes: frozenset[str]) -> bool:
+    """Whether a signature of exactly ``domain`` has one of the DKIM ``outcomes``."""
     return any(
         word.startswith(("header.i=", "header.d=")) and word.partition("=")[2].rpartition("@")[2] == domain
         for words in results
-        if words[0] == f"dkim={outcome}"
+        if words[0].partition("=")[0] == "dkim" and words[0].partition("=")[2] in outcomes
         for word in words[1:]
     )
 
 
 def _dkim_pass(results: list[list[str]], domain: str) -> bool:
     """Whether a signature of exactly ``domain`` passed."""
-    return _dkim_signed_by(results, domain, "pass")
+    return _dkim_signed_by(results, domain, frozenset({"pass"}))
 
 
 def _verified(message: Message, sender: str) -> bool:
@@ -370,8 +375,9 @@ def _unproven(message: Message, sender: str) -> str:
     """Why an unverified mail may be shown to the admin to vouch for, or "" when it must not be (R-TX13).
 
     A mail may be proposed only when the mailbox's own verdict is there and holds no evidence against the
-    sender: one From, no DMARC fail and at most one DMARC result, no failed signature of the sender's own
-    domain. The reason is a short code for the log: it never holds an address or a domain.
+    sender: one From, no DMARC fail and at most one DMARC result (about the sender's own domain), no
+    failed or doubtful signature of the sender's own domain, no SPF fail.
+    The reason is a short code for the log: it never holds an address or a domain.
     """
     domain = sender.rpartition("@")[2]
     if not domain or len(_raw_headers(message, "from")) != 1 or _verified(message, sender):
@@ -380,9 +386,12 @@ def _unproven(message: Message, sender: str) -> str:
     dmarc_results = _dmarc_results(results)
     if not results or len(dmarc_results) > 1 or any(words[0] == "dmarc=fail" for words in dmarc_results):
         return ""
-    if _dkim_signed_by(results, domain, "fail"):
+    if _dkim_signed_by(results, domain, _DKIM_AGAINST) or any(words[0] in _SPF_AGAINST for words in results):
         return ""
     if dmarc_results:
+        # A DMARC result must be about the sender's own domain: Gmail may have judged another From.
+        if f"header.from={domain}" not in dmarc_results[0]:
+            return ""
         return dmarc_results[0][0].replace("=", "_")
     return "dkim_other_domain" if any(words[0] == "dkim=pass" for words in results) else "no_dmarc"
 

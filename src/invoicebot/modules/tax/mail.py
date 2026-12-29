@@ -7,7 +7,6 @@ transaction. Sender, subject, file names and PDF text are untrusted (R-I5).
 
 from __future__ import annotations
 
-import hashlib
 import logging
 from dataclasses import dataclass
 from datetime import timedelta
@@ -18,6 +17,7 @@ from zoneinfo import ZoneInfo
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
+from invoicebot.kernel import shown
 from invoicebot.kernel.files import FileReader, MediaFile, kind_of
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.log import error_where
@@ -48,6 +48,8 @@ KEEP_TYPED = "typed"
 MONTH_PREFIX = "month:"
 _SUBJECT_MAX_CHARS = 300
 _FILE_MAX_CHARS = 80
+#: Sender proposals waiting for the admin at once; more are left until one is answered (R-TX13).
+MAX_OPEN_PROPOSALS = 3
 
 
 class NoGuideFile(Exception):
@@ -86,7 +88,7 @@ def tax_mail_verdict(settings: TaxSettings, mail: ReadMail) -> str:
     if mail.verified:
         return TAKE
     if not mail.unproven:
-        logger.info(
+        logger.debug(
             "tax mail %s: sender not verified and the verdict is against it, left to the inbox", mail.id
         )
     return PROPOSE if mail.unproven else SKIP
@@ -100,15 +102,15 @@ async def propose(
     Returns False when the mail was proposed before. The admin's answer stands in for the verification
     of that one mail. The thread is registered only on the answer "yes".
     """
+    if await mail_store.open_proposals(conn) >= MAX_OPEN_PROPOSALS:
+        logger.warning(
+            "tax mail %s: not proposed, %s proposals already wait for the admin", mail.id, MAX_OPEN_PROPOSALS
+        )
+        return False
     row_id = await mail_store.propose(conn, mail.id, mail.thread_id, mail.received, subject_on, ASK_SENDER)
     if row_id is None:
         return False
-    logger.info(
-        "tax mail %s: sender not verified (%s), asked the admin; sender %s",
-        mail.id,
-        mail.unproven,
-        hashlib.sha256(mail.sender.encode()).hexdigest()[:8],
-    )
+    logger.info("tax mail %s: sender not verified (%s), asked the admin", mail.id, mail.unproven)
     guide = next((name for name in mail.attachment_names if name.lower().endswith(".pdf")), "")
     when = mail.received.astimezone(ZoneInfo(task.timezone))
     await task.notify(
@@ -120,10 +122,10 @@ async def propose(
             button("mailsender", task.texts[texts_es.SENDER_YES], f"{row_id}_y"),
             button("mailsender", task.texts[texts_es.SENDER_NO], f"{row_id}_n"),
         ),
-        sender=mail.sender[:_FILE_MAX_CHARS],
+        sender=shown.line(mail.sender, _FILE_MAX_CHARS),
         date=f"{when:%d/%m/%Y}",
-        subject=mail.subject[:_FILE_MAX_CHARS],
-        file=guide[:_FILE_MAX_CHARS],
+        subject=shown.line(mail.subject, _FILE_MAX_CHARS),
+        file=shown.file_name(guide, _FILE_MAX_CHARS),
     )
     return True
 

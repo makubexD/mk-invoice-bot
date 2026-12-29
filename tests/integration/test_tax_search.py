@@ -176,7 +176,7 @@ async def test_an_unverified_mail_is_proposed_not_filed_and_the_search_does_not_
 
     assert [one.asked for one in await _rows(db_pool)] == [mail.ASK_SENDER]
     assert len([text for text in first if "no pude comprobar" in text]) == 1
-    assert not [text for text in [*first, *second] if "No encontré" in text]
+    assert not [text for text in first if "No encontré" in text]
     assert not [text for text in second if "no pude comprobar" in text]
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT count(*) FROM k_mail_threads WHERE module = 'tax'")
@@ -192,3 +192,18 @@ async def test_an_unverified_mail_with_a_forged_verdict_is_not_proposed_by_the_s
 
     assert [text for text in sent if "no pude comprobar" in text] == []
     assert await _rows(db_pool) == []
+
+
+async def test_searching_again_after_a_no_finds_nothing_and_says_so(db_pool: Pool) -> None:
+    """R-TX18: a mail the admin refused is not found again; the search says it found nothing."""
+    rig = _Rig(db_pool, "")
+    _guide(rig, verified=False, unproven="no_dmarc")
+    await _search(rig)
+    row = (await _rows(db_pool))[0]
+    async with db_pool.connection() as conn:
+        assert await mail_store.decline(conn, row.id, mail.ASK_SENDER)
+
+    again = await _search(rig)
+
+    assert [text for text in again if "no pude comprobar" in text] == []
+    assert len(again) == 1

@@ -40,9 +40,10 @@ texts are the `IM-` catalog in `src/invoicebot/modules/tax/texts_es.py`, their o
   is one of the addresses (or `@domain`s) set in /admin, it is not spam, trash or sent by the company, it has at
   least one PDF and its subject has one of the subject words (default "Impuesto"), and `mail.verified` is true (the
   inbox's check, R-E31). A mail that fits all but the check, and whose verdict holds nothing against its sender
-  (the mailbox's own verdict is there, no DMARC fail, at most one DMARC result, no failed signature of the sender's
-  own domain, one From), is not filed by itself: the admin is shown its sender, date, subject and file once (IM-141)
-  and "Sí, es de él" stands in for the check for that mail only, "No es eso" drops it and it is never asked again
+  (the mailbox's own verdict is there, no DMARC fail, at most one DMARC result and it about the sender's domain,
+  no failed or doubtful signature of the sender's own domain, no SPF fail, one From; at most three such mails
+  wait for the admin at once), is not filed by itself: the admin is shown its sender, date, subject and file once (IM-141)
+  and "Sí, es de él" stands in for the check for that mail only, "No es de él" drops it and it is never asked again
   (E-D881). Any other unverified mail is not taken. Sender, subject, names and the PDF are untrusted (R-I5): no link is followed and the size is capped
   before a file is read. A mail that does not fit goes on to the inbox as today. A taken mail waits in a table until
   it is filed, so a restart loses nothing (as R-G51).

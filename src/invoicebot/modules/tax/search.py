@@ -55,17 +55,15 @@ async def _run(seams: MailSeams, task: TaskContext, target: tuple[int, int] | No
     found = 0
     for message_id in (await seams.mailbox.search_since(today - timedelta(days=SEARCH_DAYS)))[-MAX_MESSAGES:]:
         mail = await seams.mailbox.read(message_id)
-        verdict = None if mail is None else tax_mail_verdict(settings, mail)
-        if mail is None or verdict is None or verdict == SKIP:
+        if mail is None or (verdict := tax_mail_verdict(settings, mail)) == SKIP:
             continue
         subject_on = guide_read.month_of_subject(mail.subject[:_SUBJECT_MAX_CHARS])
         # A subject with no month is queued too: the filing pass reads the month from the guide (R-TX14).
         if target is not None and subject_on is not None and subject_on != target:
             continue
-        found += 1
         proofs = await _own_replies(seams, mail)
         async with task.transaction() as conn:
-            await _queue(conn, mail, subject_on, proofs, verdict == PROPOSE, task)
+            found += await _queue(conn, mail, subject_on, proofs, verdict == PROPOSE, task)
     if found == 0:
         async with task.transaction() as conn:
             await task.notify(conn, task.owner, texts_es.SEARCH_NOTHING, record=ids.NAME)
@@ -94,15 +92,21 @@ async def _queue(
     proofs: list[ReadMail],
     unproven: bool,
     task: TaskContext,
-) -> None:
-    """Queue the guide and its proofs; an unverified guide waits for the admin's word first (R-TX13)."""
+) -> bool:
+    """Queue the guide and its proofs, and say whether it counts as found (R-TX13, R-TX18).
+
+    An unverified guide waits for the admin's word first and counts only when it is asked about now:
+    one already asked about, answered or not, is not found again.
+    """
     if unproven:
-        await propose(task, conn, guide, subject_on)  # its thread is registered when the admin says yes
+        if not await propose(task, conn, guide, subject_on):  # its thread is tied when the admin says yes
+            return False
     else:
         await mail_store.add(conn, guide.id, guide.thread_id, guide.received, subject_on)
         await register_thread(conn, guide.thread_id, ids.NAME, guide.thread_id)
     for proof in proofs:
         await mail_store.add(conn, proof.id, proof.thread_id, proof.received, None, mail_store.PROOF)
+    return True
 
 
 async def forget_search(conn: AsyncConnection[Any], key: line_holds.LineKey) -> None:

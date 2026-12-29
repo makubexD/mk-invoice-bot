@@ -960,6 +960,10 @@ async def test_a_from_too_long_or_too_deep_has_no_sender(
         ((_REFUSED,), 1, ""),
         (("mx.google.com; dkim=none; dmarc=none; dmarc=none",), 1, ""),
         (("mx.google.com; dkim=fail header.i=@example.com",), 1, ""),
+        (("mx.google.com; dkim=neutral header.i=@example.com",), 1, ""),
+        (("mx.google.com; spf=softfail smtp.mailfrom=example.com; dkim=none",), 1, ""),
+        (("mx.google.com; dmarc=pass header.from=other.example",), 1, ""),
+        (("mx.google.com; dmarc=none header.from=other.example",), 1, ""),
         (("mail.example.com; dmarc=pass header.from=example.com",), 1, ""),
         ((), 1, ""),
         (("mx.google.com; dkim=none",), 2, ""),
@@ -972,6 +976,10 @@ async def test_a_from_too_long_or_too_deep_has_no_sender(
         "dmarc fail",
         "two dmarc results",
         "own dkim fails",
+        "own dkim doubtful",
+        "spf softfail",
+        "dmarc pass for another domain",
+        "dmarc none for another domain",
         "a verdict of another server",
         "no verdict",
         "two From headers",
@@ -981,7 +989,7 @@ async def test_a_from_too_long_or_too_deep_has_no_sender(
 async def test_an_unverified_mail_is_proposable_only_without_evidence_against_it(
     gmail: FakeGmail, mail: GmailCompanyMail, verdicts: tuple[str, ...], froms: int, reason: str
 ) -> None:
-    """R-TX13: ReadMail.unproven names why an unverified mail may be shown to the admin, "" when it must not."""
+    """R-TX13: ReadMail.unproven says why an unverified mail may be proposed, "" when it must not."""
     stamped = "".join(f"Authentication-Results: {v}\n" for v in verdicts)
     senders = "From: Ana <ana@example.com>\n" * froms
 

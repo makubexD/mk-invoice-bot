@@ -356,7 +356,7 @@ async def _chat_with_row(db_pool: Pool, tmp_path: Path, asked: str) -> tuple[Cat
 
 
 async def _chat_for(db_pool: Pool, tmp_path: Path, asked: str | None) -> tuple[CatalogChat, int]:
-    """A chat on the tax module and the id of the row: the one waiting, or the first row when ``asked`` is None."""
+    """A chat on the tax module and a row id: the first row, or a new waiting one parked on ``asked``."""
     deps = ModuleDeps(
         sunat=catalog_fake_sunat(),
         company_ruc=COMPANY_RUC,
@@ -692,7 +692,7 @@ async def _outbox_texts(db_pool: Pool) -> list[str]:
 
 
 async def test_an_unverified_mail_is_proposed_once_and_parked(db_pool: Pool) -> None:
-    """R-TX13: an unverified mail of the sender is parked on the sender question, asked once, thread not tied."""
+    """R-TX13: an unverified mail of the sender is parked and asked once; its thread is not tied."""
     rig = _Rig(db_pool, "Periodo octubre 2026\nTotal a pagar: S/ 1,723.00")
     await rig.take_raw(verified=False, unproven="no_dmarc")
     await rig.take_raw(verified=False, unproven="no_dmarc")
@@ -742,7 +742,7 @@ async def test_yes_files_the_proposed_mail_like_a_verified_one(db_pool: Pool, tm
 async def test_no_drops_the_mail_and_its_queued_proof_and_is_not_asked_again(
     db_pool: Pool, tmp_path: Path
 ) -> None:
-    """R-TX13: "No es eso" finishes the mail and the proofs waiting on its thread; it is never proposed again."""
+    """R-TX13: "No es de él" finishes the mail and its thread's proofs; it is never asked again."""
     rig = _Rig(db_pool, "Periodo octubre 2026")
     await rig.take_raw(verified=False, unproven="no_dmarc")
     async with db_pool.connection() as conn:
@@ -775,3 +775,58 @@ async def test_a_stale_or_forged_sender_button_changes_nothing(db_pool: Pool, tm
         await chat.press(button_id)
     row = (await _rows(db_pool))[0]
     assert (row.asked, row.decision, row.done_at) == (None, None, None)
+
+
+async def test_the_proposal_shows_no_link_and_the_log_no_address(
+    db_pool: Pool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-TX13: an untrusted subject loses its link and its markup; the log holds a reason, not the sender."""
+    rig = _Rig(db_pool, "")
+    with caplog.at_level("INFO", logger=mail.logger.name):
+        await rig.take_raw(
+            verified=False, unproven="no_dmarc", subject="Impuesto *urgente* www.malo.com/pagar"
+        )
+
+    text = next(one for one in await _outbox_texts(db_pool) if "no pude comprobar" in one)
+    assert "malo.com" not in text
+    assert "no_dmarc" in caplog.text
+    assert SENDER not in caplog.text
+
+
+async def test_only_three_proposals_wait_at_once(db_pool: Pool) -> None:
+    """R-TX13: a flood of unverified mails asks the admin at most three times until one is answered."""
+    rig = _Rig(db_pool, "")
+    for number in range(5):
+        await rig.take_raw(verified=False, unproven="no_dmarc", id=f"m-{number}", thread_id=f"t-{number}")
+
+    assert len(await _rows(db_pool)) == mail.MAX_OPEN_PROPOSALS
+
+
+async def test_a_later_unverified_guide_on_a_tied_thread_is_proposed_too(db_pool: Pool) -> None:
+    """R-TX13: a thread already tied to tax gets the same rule for a new unverified guide."""
+    rig = _Rig(db_pool, "")
+    await rig.take(id="m-1")
+    sent = _mail(id="m-2", verified=False, unproven="no_dmarc")
+    async with db_pool.connection() as conn:
+        assert await rig_message(rig, conn, sent) is True
+
+    assert [one.asked for one in await _rows(db_pool)] == [None, mail.ASK_SENDER]
+
+
+async def rig_message(rig: _Rig, conn: Conn, sent: ReadMail) -> bool:
+    return await mail.TaxMail(rig.live).message(rig.task, conn, "t-1", sent)
+
+
+async def test_declining_one_guide_keeps_the_proofs_of_another_guide_of_the_thread(db_pool: Pool) -> None:
+    """R-TX13, R-TX15: a "No" closes the proofs only when no other usable guide is left on the thread."""
+    rig = _Rig(db_pool, "")
+    await rig.take(id="m-1")
+    await rig.take_raw(verified=False, unproven="no_dmarc", id="m-2")
+    async with db_pool.connection() as conn:
+        await mail_store.add(conn, "p-1", "t-1", NOW, None, mail_store.PROOF)
+    parked = next(one for one in await _rows(db_pool) if one.asked == mail.ASK_SENDER)
+    async with db_pool.connection() as conn:
+        assert await mail_store.decline(conn, parked.id, mail.ASK_SENDER)
+        assert await mail_store.proof_month(conn, "t-1", NOW) is None
+    proof = next(one for one in await _rows(db_pool) if one.kind == mail_store.PROOF)
+    assert proof.done_at is None
