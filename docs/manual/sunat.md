@@ -147,6 +147,11 @@ Fetch by key through SOL is not offered yet: it waits for the first month of Per
 - `sunat.port: mk_sunat` looks taxpayers up with no key. `perunio_api_key` is needed only for downloads ([§20](#20-perunio-r-s6-r-s7-e-d018)).
 - `sunat.timeout_seconds` is the limit for downloads; `sunat.lookup_timeout_seconds` is the limit for lookups
   (default 5).
+- When SUNAT answers code 0 (receipt not registered), the invoice waits in `VALIDATING` and no download runs, Perunio
+  included. The daily re-check asks again: code 1 or 3 starts the fetch chain; if the last re-check still finds nothing,
+  the admins are told and the invoice goes to `MANUAL_REQUIRED` (BR-V01, BR-V07, D260).
+- A sender can also run Perunio alone for the XML of one waiting invoice with `/perunio <id>` (BR-F32, BR-F33, D261). It
+  needs a real port, the key and the SUNAT switch not set to off; it may spend a credit.
 - `<data_dir>/tmp/<invoice_id>/perunio-paid/` holds downloads already paid for. A retry reuses them, and they are
   removed with the invoice's folder: never delete it by hand while the invoice is open.
 - Housekeeping removes `tmp/<invoice_id>/` once the invoice is terminal, with three exceptions. A `DONE`
