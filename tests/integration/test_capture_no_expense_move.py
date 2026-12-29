@@ -26,7 +26,6 @@ from integration.test_capture_open_photo_move import _in_inbox
 from integration.test_expenses_capture_open import DOC, OWNER, PDF, RUC, _ready, _vendor_expense, _World
 from invoicebot.kernel.capture_lookup import PDF_KIND, PHOTO_KIND
 from invoicebot.kernel.registry import TaskDegraded
-from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.expenses import capture_store, capture_task
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -135,17 +134,17 @@ async def test_a_saved_again_dropped_receipt_is_not_marked_again(world: _World, 
     assert not await _marked(world, receipt)
 
 
-@pytest.mark.parametrize("error", [StorageUnavailable, StorageRefused], ids=["transient", "refused"])
 async def test_a_failed_move_keeps_the_mark_and_a_later_pass_completes_it(
-    world: _World,
-    receipt: int,
-    error: type[StorageUnavailable],
+    world: _World, receipt: int
 ) -> None:
-    """E-D882: Drive fails, or refuses a file that is alive: the mark stays and the next pass moves it."""
+    """E-D882: Drive fails in a way a retry may fix: the mark stays and the next pass moves the files.
+
+    A move Drive refuses is in ``test_capture_leftover_move.py``: that file is left and the mark cleared.
+    """
     await _ready(world, copy=False, invoice_id=receipt, **_DROPPED)
     await _in_inbox(world, receipt, PDF_KIND, PDF)
     await _in_inbox(world, receipt, PHOTO_KIND, _PHOTO)
-    world.folders.fail("move_file", 1, error)
+    world.folders.fail("move_file", 1)
 
     with pytest.raises(TaskDegraded):
         await _pass(world)

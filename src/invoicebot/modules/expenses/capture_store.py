@@ -3,7 +3,8 @@
 One row of ``expenses_captured`` per capture invoice id; the readers below it say whether a receipt's
 expense, book row or payment is already there. A row a person said is no expense is ``dropped``, and
 ``expenses_captured_dropped`` holds the vendors none of whose receipts is one (R-G68). A row that
-becomes ``dropped`` is marked ``pending_move``: its Drive files wait to go to ``00_No es gasto``
+becomes ``dropped`` or ``known`` is marked ``pending_move``, and so is one whose expense has its invoice
+from elsewhere (``mark_move``): its Drive files left in the tray wait to go to ``00_No es gasto``
 (E-D882). No function commits: the caller owns the transaction.
 """
 
@@ -48,6 +49,9 @@ _COLUMNS = (
 _PAID_STATES = frozenset({"ready", "opened", "done"})
 #: The state of a receipt a person said is no expense (R-G68).
 _DROPPED = "dropped"
+#: The states that close a receipt with no expense of its own: its files are left in the tray (E-D882).
+#: ``_SAVE`` names the same two.
+_LEAVES_FILES = frozenset({_DROPPED, "known"})
 _SELECT = "SELECT " + _COLUMNS + " FROM expenses_captured"  # noqa: S608  # nosec B608  # fixed text above
 _SAVE = """
     INSERT INTO expenses_captured (
@@ -65,10 +69,10 @@ _SAVE = """
         category_id = EXCLUDED.category_id, expense_id = EXCLUDED.expense_id, tapped = EXCLUDED.tapped,
         told = EXCLUDED.told, cash = EXCLUDED.cash, refused_expenses = EXCLUDED.refused_expenses,
         asked_expense = EXCLUDED.asked_expense, offered = EXCLUDED.offered, by_hand = EXCLUDED.by_hand,
-        -- Set when the row becomes dropped and cleared when it stops being so; else left as it is: a
-        -- row saved again in its state keeps a move that is still owed, or already made (E-D882).
+        -- Set when the row becomes dropped or known and cleared when it stops being either; else left
+        -- as it is: a row saved again keeps a move that is still owed, or already made (E-D882).
         pending_move = CASE
-            WHEN (EXCLUDED.state = 'dropped') = (expenses_captured.state = 'dropped')
+            WHEN (EXCLUDED.state IN ('dropped', 'known')) = (expenses_captured.state IN ('dropped', 'known'))
                 THEN expenses_captured.pending_move
             ELSE EXCLUDED.pending_move END
 """
@@ -229,8 +233,8 @@ async def save(conn: Conn, row: Captured) -> None:
 
     ``cash`` and ``by_hand`` are kept only on a row that is ``ready``, ``opened`` or ``done``: a receipt
     that waits or is asked again has no payment yet, and a bank line may still be found for it (R-G62,
-    R-G65). A row that becomes ``dropped`` is marked for the move of its files, and one that stops being
-    dropped loses the mark (E-D882).
+    R-G65). A row that becomes ``dropped`` or ``known`` is marked for the move of its files, whichever
+    path closes it, and one that stops being either loses the mark (E-D882).
     """
     account_code, year, month, nn = row.line or (None, None, None, None)
     await conn.execute(
@@ -261,7 +265,7 @@ async def save(conn: Conn, row: Captured) -> None:
             row.asked_expense,
             list(row.offered),
             row.by_hand and row.state in _PAID_STATES,
-            row.state == _DROPPED,
+            row.state in _LEAVES_FILES,
         ),
     )
 
@@ -269,6 +273,17 @@ async def save(conn: Conn, row: Captured) -> None:
 async def delete(conn: Conn, invoice_id: int) -> None:
     """Remove the receipt of that capture invoice, if there is one."""
     await conn.execute("DELETE FROM expenses_captured WHERE capture_id = %s", (invoice_id,))
+
+
+async def mark_move(conn: Conn, invoice_id: int) -> None:
+    """Say that the receipt's files left in the tray wait to go to ``00_No es gasto`` (E-D882).
+
+    For a receipt that keeps its state while its expense has its invoice from elsewhere; ``save`` marks
+    the one that closes as ``dropped`` or ``known``.
+    """
+    await conn.execute(
+        "UPDATE expenses_captured SET pending_move = true WHERE capture_id = %s", (invoice_id,)
+    )
 
 
 async def to_move(conn: Conn) -> list[int]:

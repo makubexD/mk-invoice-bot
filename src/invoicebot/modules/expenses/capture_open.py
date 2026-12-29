@@ -425,7 +425,10 @@ async def _file_invoice(env: ExpensesEnv, task: TaskContext, invoice_id: int) ->
     """Transaction B: the receipt's PDF becomes the expense's invoice, its photos and XML go with it.
 
     Return the opened row; None when the receipt is not opened. With no PDF the photo stands in and the
-    invoice stays missing (D260). The caller holds ``env.lock``, as ``api.file_document`` asks.
+    invoice stays missing (D260). A receipt whose expense has its invoice, from this filing or another
+    path's, is marked: the files it left in the tray are moved out by the capture task, which passes
+    over the ones the expense holds (E-D882). The caller holds ``env.lock``, as ``api.file_document``
+    asks.
     """
     async with task.transaction() as conn:
         row = await capture_store.get(conn, invoice_id, lock=True)
@@ -433,9 +436,13 @@ async def _file_invoice(env: ExpensesEnv, task: TaskContext, invoice_id: int) ->
             return None
         expense = await expenses.get(conn, row.expense_id)
         if expense is None or not drive.lacks_invoice(expense):
+            if expense is not None and expense.invoice_state == "filed":
+                await capture_store.mark_move(conn, invoice_id)
             return row
         if await _file_pdf(env, task, conn, row, expense):
             await _file_rest(env, task, conn, row, expense)
+        else:
+            await capture_store.mark_move(conn, invoice_id)
         return row
 
 

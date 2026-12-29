@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import hashlib
 import logging
 import os
@@ -21,6 +20,8 @@ from invoicebot.kernel.storage import (
     DriveItem,
     FileGone,
     Folders,
+    SignInNeeded,
+    StorageRefused,
     StorageUnavailable,
 )
 from invoicebot.modules.expenses import changes, expenses, names
@@ -292,18 +293,29 @@ async def move_no_expense(
 
     The folder is the one of the month of ``issued_on``, the receipt's date, made when missing. Each file
     keeps the name the reader gave it, or takes its next free copy name when another file holds it
-    (E-D122). A file that is gone is passed over: nothing of it is left to move. A file already there is
+    (E-D122). A file that is gone is passed over: nothing of it is left to move. So is a file Drive
+    refuses to move, which is logged and stays where it is: no retry moves it. A file already there is
     left as it is, so a repeated call moves only the rest.
 
     Raises:
-        StorageUnavailable: a file was not moved, and neither were the ones after it.
+        StorageUnavailable: a failure a retry may fix; that file was not moved, nor the ones after it.
+        SignInNeeded: the account has to sign in again; the same.
     """
     folder_id = root_id
     for name in (*month_path(issued_on.year, issued_on.month), NO_EXPENSE_FOLDER):
         folder_id = await folders.ensure_folder(folder_id, name)
+    refused = []
     for file in files:
-        with contextlib.suppress(FileGone):
+        try:
             await _move_under_free_name(folders, folder_id, file.file_id, file.name)
+        except FileGone:
+            continue
+        except SignInNeeded:
+            raise
+        except StorageRefused:
+            refused.append(file.name)
+    if refused:
+        logger.warning("Drive refused to move %s to %s; left where they are", refused, NO_EXPENSE_FOLDER)
 
 
 def _staging_dir(data_dir: Path) -> Path:
