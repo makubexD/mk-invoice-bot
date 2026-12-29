@@ -122,4 +122,5 @@ async def test_a_hand_over_leaves_the_other_module_in_charge(db_pool: Pool) -> N
     assert (focus.module, focus.step, focus.state) == ("purchases", "pick", {"n": 1})
     assert sent[0][0]["text"] == "Compras\nHola."
     assert audited == [("purchases",)]
-    assert started.modules == ["sales", "purchases"]
+    # Each module's batch is its job and the kernel's own last job, which restarts the idle clock (R-K47).
+    assert started.modules == ["sales", "sales", "purchases", "purchases"]
