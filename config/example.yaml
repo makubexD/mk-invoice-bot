@@ -158,9 +158,11 @@ flows:
     deliver_without_docs: false         # true => files the row once SUNAT answers code 1, before the PDF (D251)
     sinks:
       - kind: google_drive
-        account: owner                   # the account `invoicebot auth-google` signs in (D128)
-        root_folder_id: "DRIVE_FOLDER_ID"
-        path: "{fecha:%Y}/{fecha:%m}"
+        # The company's own tree (D265): the account the ERP uses, the `Facturas` folder, and the month's tray.
+        # Gastos moves each file from `00_Por registrar` into its expense folder.
+        account: invoices_a              # the account `invoicebot auth-google` signs in (D128)
+        root_folder_id: "FACTURAS_FOLDER_ID"
+        path: "{fecha:%Y}/{fecha:%m}/Compras - Pagos/00_Por registrar"
         filename: "{fecha:%Y-%m-%d}_{ruc_emisor}_{serie}-{numero}"
         upload: [photo, pdf, xml]
       - kind: google_sheets

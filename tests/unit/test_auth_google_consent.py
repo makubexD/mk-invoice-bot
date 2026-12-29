@@ -64,11 +64,12 @@ def test_example_config_owner_signs_in_with_drive_file_only(example_config: Conf
     assert google_scopes_for(example_config, "owner") == [OPENID_SCOPE, EMAIL_SCOPE, DRIVE_FILE_SCOPE]
 
 
-def test_example_config_invoices_a_signs_in_with_gmail_read_only(example_config: Config) -> None:
-    """R-6.5: a gmail inbox's account gets gmail.readonly, not drive.file."""
+def test_example_config_invoices_a_signs_in_with_drive_file_and_gmail_read(example_config: Config) -> None:
+    """R-6.5, D265: the account of the Drive sink and the gmail inbox gets drive.file and gmail.readonly."""
     assert google_scopes_for(example_config, "invoices_a") == [
         OPENID_SCOPE,
         EMAIL_SCOPE,
+        DRIVE_FILE_SCOPE,
         GMAIL_READ_SCOPE,
     ]
 
@@ -202,7 +203,7 @@ def test_catalog_load_does_not_repeat_the_gmail_scope(example_config: Config) ->
     """R-C23: a gmail inbox account already holds gmail.readonly and gets it once."""
     scopes = google_scopes_for(example_config, "invoices_a", catalog_load=True)
 
-    assert scopes == [OPENID_SCOPE, EMAIL_SCOPE, GMAIL_READ_SCOPE, DRIVE_READ_SCOPE]
+    assert scopes == [OPENID_SCOPE, EMAIL_SCOPE, DRIVE_FILE_SCOPE, GMAIL_READ_SCOPE, DRIVE_READ_SCOPE]
 
 
 def test_catalog_load_off_leaves_the_scopes_as_before(example_config: Config) -> None:
