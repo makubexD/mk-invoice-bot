@@ -27,8 +27,10 @@ async def _record(
 ) -> WayBack | None:
     """Name the claim's document and give the press that asks again; a gone claim keeps the table."""
     claim_id = number_in(str(focus.state.get("claim", "")))
-    claim = None if claim_id is None else await claims.get(conn, claim_id)
-    if claim is None or focus.step not in _PRESS:
+    if claim_id is None or focus.step not in _PRESS:
+        return None
+    claim = await claims.peek(conn, claim_id)
+    if claim is None:
         return None
     return WayBack(
         texts["RC-050"].format(step=plain.place, documento=document_of(claim)),

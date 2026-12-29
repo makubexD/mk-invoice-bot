@@ -80,12 +80,14 @@ async def _quote_way(
     ask: _Ask,
 ) -> WayBack | None:
     """The quotation the step keeps (by ``quote_id``, or by ``version_id`` for the owner's steps)."""
+    if focus.step not in ask.press:
+        return None
     quote_id = _kept(focus.state, "quote_id")
     version_id = _kept(focus.state, "version_id")
     if quote_id is None and version_id is not None:
         quote_id = await store.quote_of_version(conn, version_id)
     quote = None if quote_id is None else await sales_api.get_quote(conn, quote_id)
-    if quote is None or focus.step not in ask.press:
+    if quote is None:
         return None
     arg = version_id if version_id is not None else quote.id
     return WayBack(
