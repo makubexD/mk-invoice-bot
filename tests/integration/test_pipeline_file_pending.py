@@ -74,6 +74,9 @@ class _Drive:
         link = f"https://drive.example.test/{name}"
         return self.files.setdefault((folder_id, name), DriveFile(id=name, link=link))
 
+    async def get_file(self, file_id: str) -> DriveFile | None:
+        return next((file for file in self.files.values() if file.id == file_id), None)
+
     def folder_link(self, folder_id: str) -> str:
         return f"https://drive.example.test/{folder_id}"
 
