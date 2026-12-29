@@ -347,6 +347,8 @@ PURCHASES = Catalog(
         "CP-546": "Compras, armando un pedido",
         "CP-547": "Compras, esperando la fecha de entrega",
         "CP-548": "Compras, guardando un pedido",
+        "CP-550": "{step}, en el pedido {number}",
+        "CP-551": "Abrir {number}",
     },
     title="Compras",
     kinds={
@@ -489,6 +491,8 @@ PURCHASES = Catalog(
         "CP-546": SUMMARY_LINE,
         "CP-547": SUMMARY_LINE,
         "CP-548": SUMMARY_LINE,
+        "CP-550": SUMMARY_LINE,
+        "CP-551": LABEL,
     },
     samples={
         "CP-540.n": ("cuántos quedan sin nombrar", "3"),
@@ -541,6 +545,7 @@ PURCHASES = Catalog(
         "row": ("fila del libro", "14/01 Bebidas Alfa 500.00"),
         "next": ("número del siguiente pago", "2"),
         "number": ("número", "COT-2027-007"),
+        "step": ("dónde estaba la conversación", "Compras, esperando la fecha de entrega"),
         "kind": ("tipo de archivo", "un Excel"),
         "doc": ("serie y número", "F001-123"),
         "quoted": ("total cotizado", "S/ 1,180.00"),
