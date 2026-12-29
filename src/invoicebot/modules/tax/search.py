@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 #: How far back the search looks, and how many messages of that window it reads.
 SEARCH_DAYS = 90
 MAX_MESSAGES = 300
+MAX_THREAD_REPLIES = 20
 _SUBJECT_MAX_CHARS = 300
 
 
@@ -71,12 +72,15 @@ async def _run(seams: MailSeams, task: TaskContext, target: tuple[int, int] | No
 
 async def _own_replies(seams: MailSeams, guide: ReadMail) -> list[ReadMail]:
     """What the company sent on the guide's thread after it, with a file (R-TX15)."""
+    later = [
+        one
+        for one in await seams.mailbox.thread_headers(guide.thread_id)
+        if one.id != guide.id and one.sent and one.received > guide.received
+    ]
     found: list[ReadMail] = []
-    for message_id in await seams.mailbox.thread_messages(guide.thread_id):
-        if message_id == guide.id:
-            continue
-        mail = await seams.mailbox.read(message_id)
-        if mail is not None and mail.received > guide.received and is_proof_mail(mail):
+    for header in later[:MAX_THREAD_REPLIES]:  # headers first: no message is downloaded to be skipped
+        mail = await seams.mailbox.read(header.id)
+        if mail is not None and is_proof_mail(mail):
             found.append(mail)
     return found
 
@@ -88,6 +92,14 @@ async def _queue(
     await register_thread(conn, guide.thread_id, ids.NAME, guide.thread_id)
     for proof in proofs:
         await mail_store.add(conn, proof.id, proof.thread_id, proof.received, None, mail_store.PROOF)
+
+
+async def forget_search(conn: AsyncConnection[Any], key: line_holds.LineKey) -> None:
+    """Let ``key``'s automatic search run again, after one that failed."""
+    await conn.execute(
+        "DELETE FROM tax_searched WHERE account_code = %s AND line_year = %s AND line_month = %s AND nn = %s",
+        key,
+    )
 
 
 async def first_search(conn: AsyncConnection[Any], key: line_holds.LineKey) -> bool:

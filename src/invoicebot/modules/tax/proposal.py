@@ -193,4 +193,10 @@ async def offer(task: TaskContext, slot: SeamSlot, searcher: Searcher | None = N
             ):
                 lonely.append(key)
     if lonely and searcher is not None:
-        await searcher.run(task, None)
+        try:
+            await searcher.run(task, None)
+        except Exception:
+            async with task.transaction() as conn:  # a failed search is tried again by the next pass
+                for key in lonely:
+                    await search.forget_search(conn, key)
+            raise
