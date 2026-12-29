@@ -1,4 +1,4 @@
-"""Taking the accountant's tax mails and filing their guides (R-TX13, R-TX14).
+"""Taking the accountant's tax mails and filing their guides and the proofs we send back (R-TX13 to R-TX15).
 
 The claim only writes a row and registers the thread, in the watch's transaction. The guide is read,
 uploaded and recorded later by a periodic pass, so a restart loses nothing and no network work holds a
@@ -51,6 +51,16 @@ class NoGuideFile(Exception):
     """The mail has no readable PDF within the size cap now."""
 
 
+_PROOF_SUFFIXES = (".pdf", ".jpg", ".jpeg", ".png")
+
+
+def is_proof_mail(mail: ReadMail) -> bool:
+    """Whether ``mail`` is one the company sent with a PDF, JPG or PNG, a month's proof by R-TX15."""
+    if not mail.sent or mail.oversized or mail.labels & _IGNORED_LABELS:
+        return False
+    return any(name.lower().endswith(_PROOF_SUFFIXES) for name in mail.attachment_names)
+
+
 def is_tax_mail(settings: TaxSettings, mail: ReadMail) -> bool:
     """Whether ``mail`` is a tax mail by R-TX13: sender, verified, received, a PDF and a subject word."""
     if not settings.sender_ok(mail.sender) or not mail.verified or mail.sent or mail.oversized:
@@ -65,7 +75,7 @@ def is_tax_mail(settings: TaxSettings, mail: ReadMail) -> bool:
 
 @dataclass(frozen=True)
 class TaxMail:
-    """Takes the accountant's tax mails for the tax module; its sends and replies are not its concern."""
+    """Takes the accountant's tax mails, and our own replies with a file on their threads."""
 
     live: LiveSection[TaxSettings]
 
@@ -73,10 +83,13 @@ class TaxMail:
         """Take a tax mail: one waiting row and a registered thread, nothing else is done here (R-TX13)."""
         if not is_tax_mail(self.live.current, mail):
             return False
+        await self._take(conn, mail)
+        return True
+
+    async def _take(self, conn: AsyncConnection[Any], mail: ReadMail) -> None:
         subject_on = guide_read.month_of_subject(mail.subject[:_SUBJECT_MAX_CHARS])
         await mail_store.add(conn, mail.id, mail.thread_id, mail.received, subject_on)
         await register_thread(conn, mail.thread_id, ids.NAME, mail.thread_id)
-        return True
 
     async def sent(self, task: TaskContext, conn: AsyncConnection[Any], send: Any) -> None:
         """Tax keeps no record of sent mail."""
@@ -85,9 +98,20 @@ class TaxMail:
         """Tax keeps no record of failed mail."""
 
     async def message(
-        self, task: TaskContext, conn: AsyncConnection[Any], record: str, mail: ReadMail
-    ) -> None:
-        """Tax has no use yet for a later message of a taken thread (the proof is a later step)."""
+        self, _task: TaskContext, conn: AsyncConnection[Any], _record: str, mail: ReadMail
+    ) -> bool:
+        """A later message of a taken thread (R-TX15): our own file reply is a proof, a new guide is taken.
+
+        Returns False for anything else, so the kernel passes it on to the inbox.
+        """
+        if is_proof_mail(mail):
+            # The month is worked out when it is filed, once the guides before it are settled.
+            await mail_store.add(conn, mail.id, mail.thread_id, mail.received, None, mail_store.PROOF)
+            return True
+        if is_tax_mail(self.live.current, mail):
+            await self._take(conn, mail)
+            return True
+        return False
 
     async def bounced(self, task: TaskContext, conn: AsyncConnection[Any], send: Any) -> None:
         """Tax keeps no record of bounced mail."""
@@ -143,16 +167,20 @@ async def file_mails(task: TaskContext, seams: MailSeams) -> None:
 
 async def _give_up(task: TaskContext, row: mail_store.MailFile) -> None:
     async with task.transaction() as conn:
-        await task.notify(conn, task.owner, texts_es.MAIL_GAVE_UP, record=ids.NAME)
+        await task.notify(conn, task.owner, _gave_up_text(row), record=ids.NAME)
         await mail_store.finish(conn, row.id, None)
     logger.warning("tax mail %s: gave up, no closed month to file it in", row.id)
+
+
+def _gave_up_text(row: mail_store.MailFile) -> str:
+    return texts_es.MAIL_PROOF_GAVE_UP if row.kind == mail_store.PROOF else texts_es.MAIL_GAVE_UP
 
 
 async def _failed(task: TaskContext, row: mail_store.MailFile) -> None:
     async with task.transaction() as conn:
         attempts = await mail_store.fail(conn, row.id)
         if attempts >= _MAX_ATTEMPTS:
-            await task.notify(conn, task.owner, texts_es.MAIL_GAVE_UP, record=ids.NAME)
+            await task.notify(conn, task.owner, _gave_up_text(row), record=ids.NAME)
             await mail_store.finish(conn, row.id, None)
             logger.warning("tax mail %s: gave up after %s attempts", row.id, attempts)
 
@@ -197,6 +225,9 @@ def _guide_pdf(files: tuple[MediaFile, ...], max_bytes: int) -> MediaFile | None
 
 async def _file_one(task: TaskContext, seams: MailSeams, row: mail_store.MailFile) -> None:
     """File one waiting mail, or park it with a question for the admin (R-TX14)."""
+    if row.kind == mail_store.PROOF:
+        await _file_proof(task, seams, row)
+        return
     settings = seams.live.current
     found = _guide_pdf(await seams.mailbox.attachments(row.message_id), seams.max_bytes)
     if found is None:
@@ -220,7 +251,7 @@ async def _file_one(task: TaskContext, seams: MailSeams, row: mail_store.MailFil
         return
     if KEEP in row.answers:
         async with task.transaction() as conn:
-            await mail_store.finish(conn, row.id, None)
+            await mail_store.finish(conn, row.id, target)
         return
     if (
         amount is not None
@@ -245,6 +276,39 @@ async def _file_one(task: TaskContext, seams: MailSeams, row: mail_store.MailFil
     if not uploaded:
         raise NoGuideFile(row.message_id)
     await _record(task, row, target, uploaded, amount, month)
+
+
+async def _file_proof(task: TaskContext, seams: MailSeams, row: mail_store.MailFile) -> None:
+    """Save the files of a mail we sent as the proof of the month of the thread's latest guide (R-TX15)."""
+    async with task.transaction() as conn:
+        if await mail_store.guides_pending(conn, row.thread_id, row.received_at):
+            return  # a guide before it is still waiting for its month or an answer: look again later
+        target = await mail_store.proof_month(conn, row.thread_id, row.received_at)
+    if target is None:
+        await _give_up(task, row)
+        return
+    files = tuple(
+        one for one in await seams.mailbox.attachments(row.message_id) if len(one.data) <= seams.max_bytes
+    )
+    async with task.transaction() as conn:
+        recorded = await api.recorded_ids(conn)
+    uploaded = await api.upload_mail_files(
+        api.Seams(seams.live, seams.folders), api.Target(*target, api.PROOF), files, recorded
+    )
+    if not uploaded:
+        raise NoGuideFile(row.message_id)
+    async with task.transaction() as conn:
+        await records.lock_month(conn, *target)
+        names = await api.record_mail_files(conn, uploaded, api.Target(*target, api.PROOF), task.owner)
+        await task.notify(
+            conn,
+            task.owner,
+            texts_es.MAIL_PROOF,
+            record=ids.NAME,
+            month=f"{bank_api.month_name(target[1])} {target[0]}",
+            file=", ".join(names)[:_FILE_MAX_CHARS],
+        )
+        await mail_store.finish(conn, row.id, target)
 
 
 def _money(amount: Decimal) -> str:

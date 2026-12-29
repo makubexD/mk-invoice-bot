@@ -52,8 +52,10 @@ texts are the `IM-` catalog in `src/invoicebot/modules/tax/texts_es.py`, their o
   A month already holding a guide keeps it and the mail is offered as a replacement (IM-125, "Reemplazar" and "Dejar
   la actual"), never saved over it. The mail's date and message id are stored with the file.
 - **R-TX15** The thread of a taken guide is registered with the module. A mail the company sent on it, with a PDF,
-  JPG or PNG, is saved as the proof of the month of the thread's latest guide mail received before it (the month of
-  that guide's subject, R-TX14). A received mail on a registered thread from a sender of R-TX13 is taken again by
+  JPG or PNG, is saved as the proof of the month of the thread's latest guide mail received before it (the month that
+  guide was filed into, or its subject's month when it was kept as it was, R-TX14). The month is worked out when the
+  proof is filed, and the proof waits while a guide before it is still waiting for its month or an answer. With no
+  month at all the admin is told to look at the mail (IM-136). A received mail on a registered thread from a sender of R-TX13 is taken again by
   R-TX14; any other received mail goes on to the inbox (the kernel passes it on when the module does not take it).
 - **R-TX16** A bank line that is open, names SUNAT, is in soles and goes out, whose amount equals to the cent the
   amount of exactly one tax month with no payment, and is dated on or after that month's guide mail, is proposed

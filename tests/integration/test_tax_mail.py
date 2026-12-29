@@ -284,7 +284,8 @@ async def test_keeping_the_current_guide_finishes_the_mail(db_pool: Pool) -> Non
     await second.run()
 
     assert len((await second.month()).guides) == 1
-    assert (await _rows(db_pool))[-1].done_at is not None
+    kept = (await _rows(db_pool))[-1]
+    assert (kept.done_at is not None, kept.filed_on) == (True, (2026, 10))
 
 
 async def test_a_different_typed_amount_asks_which_stays(db_pool: Pool) -> None:
@@ -405,8 +406,8 @@ async def test_a_button_of_a_closed_question_or_an_open_month_changes_nothing(
     assert await _decision(db_pool, row_id) == (mail.ASK_REPLACE, None)
 
 
-async def _answer(db_pool: Pool, asked: str, decision: str) -> None:
-    row = (await _rows(db_pool))[-1]
+async def _answer(db_pool: Pool, asked: str, decision: str, *, first: bool = False) -> None:
+    row = (await _rows(db_pool))[0 if first else -1]
     async with db_pool.connection() as conn:
         assert await mail_store.answer(conn, row.id, asked, decision)
 
@@ -517,3 +518,146 @@ async def test_a_new_month_answer_drops_the_answers_given_for_the_old_month(db_p
         await mail_store.answer(conn, row.id, mail.ASK_MONTH, f"{mail.MONTH_PREFIX}202608")
 
     assert (await _rows(db_pool))[0].answers == (f"{mail.MONTH_PREFIX}202608",)
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 20
+
+
+async def _deliver(rig: _Rig, conn: Conn, reply: ReadMail, files: tuple[MediaFile, ...] = ()) -> bool | None:
+    rig.mailbox.files[reply.id] = files
+    return await mail.TaxMail(rig.live).message(cast(TaskContext, None), conn, "t-1", reply)
+
+
+def _reply(**fields: Any) -> ReadMail:
+    base: dict[str, Any] = {
+        "id": "r-1",
+        "labels": frozenset({"SENT"}),
+        "sender": "company@example.test",
+        "subject": "Re: Impuesto Octubre 2026",
+        "attachment_names": ("constancia.png",),
+        "received": datetime(2026, 12, 21, 9, tzinfo=UTC),
+    }
+    base.update(fields)
+    return _mail(**base)
+
+
+async def test_our_reply_with_an_image_is_saved_as_the_proof_of_the_threads_month(db_pool: Pool) -> None:
+    """R-TX15: a mail the company sent on a taken thread, with an image, is that month's proof."""
+    rig = _Rig(db_pool, "Periodo octubre 2026\nTotal a pagar 100.00")
+    await rig.take()
+    await rig.run()
+    async with db_pool.connection() as conn:
+        assert await _deliver(rig, conn, _reply(), (MediaFile(PNG, "image/png", "constancia.png"),)) is True
+    await rig.run()
+
+    month = await rig.month()
+    assert (len(month.guides), len(month.proofs)) == (1, 1)
+    assert [one.done_at is not None for one in await _rows(db_pool)] == [True, True]
+
+
+async def test_the_proof_goes_to_the_latest_guide_before_it(db_pool: Pool) -> None:
+    """R-TX15: one thread with two months: the proof belongs to the latest guide received before it."""
+    october = _Rig(db_pool, "Periodo octubre 2026\nTotal a pagar 100.00")
+    await october.take(id="g-oct", received=datetime(2026, 12, 20, 9, tzinfo=UTC))
+    await october.run()
+    november = _Rig(db_pool, "Periodo noviembre 2026\nTotal a pagar 90.00")
+    await november.take(
+        id="g-nov", subject="Impuesto Noviembre 2026", received=datetime(2026, 12, 20, 12, tzinfo=UTC)
+    )
+    await november.run()
+    async with db_pool.connection() as conn:
+        early = _reply(id="r-early", received=datetime(2026, 12, 20, 10, tzinfo=UTC))
+        await _deliver(november, conn, early, (MediaFile(PNG, "image/png", "constancia.png"),))
+    await november.run()
+
+    assert len((await november.month(2026, 10)).proofs) == 1
+    assert len((await november.month(2026, 11)).proofs) == 0
+
+
+async def test_our_reply_with_no_file_is_not_taken(db_pool: Pool) -> None:
+    """R-TX15: a reply with no PDF, JPG or PNG is not taken (nothing files it)."""
+    rig = _Rig(db_pool, "Periodo octubre 2026\nTotal a pagar 100.00")
+    async with db_pool.connection() as conn:
+        assert await _deliver(rig, conn, _reply(attachment_names=("nota.txt",))) is False
+    assert await _rows(db_pool) == []
+
+
+async def test_a_received_mail_from_an_outsider_is_not_taken(db_pool: Pool) -> None:
+    """R-TX15: a received mail on a taken thread from someone else is not taken (nothing files it)."""
+    rig = _Rig(db_pool, "Periodo octubre 2026\nTotal a pagar 100.00")
+    await rig.take()
+    outsider = _mail(id="o-1", sender="otro@example.test", attachment_names=("x.pdf",))
+    async with db_pool.connection() as conn:
+        assert await _deliver(rig, conn, outsider) is False
+    assert len(await _rows(db_pool)) == 1
+
+
+async def test_a_new_guide_from_the_accountant_on_the_thread_is_taken_again(db_pool: Pool) -> None:
+    """R-TX15: a received mail on a registered thread from an R-TX13 sender is taken as a guide."""
+    rig = _Rig(db_pool, "Periodo octubre 2026\nTotal a pagar 100.00")
+    await rig.take()
+    again = _mail(id="m-2", received=datetime(2026, 12, 22, 9, tzinfo=UTC))
+    async with db_pool.connection() as conn:
+        assert await _deliver(rig, conn, again) is True
+    assert len(await _rows(db_pool)) == 2
+
+
+async def test_a_proof_waits_while_a_guide_before_it_is_parked(db_pool: Pool) -> None:
+    """R-TX15: the month is worked out at filing, and a guide still waiting for its month holds the proof."""
+    rig = _Rig(db_pool, "Periodo setiembre 2026\nTotal a pagar 100.00")
+    await rig.take()
+    await rig.run()  # the subject says October, the guide September: parked on the month question
+    async with db_pool.connection() as conn:
+        await _deliver(rig, conn, _reply(), (MediaFile(PNG, "image/png", "constancia.png"),))
+    await rig.run()
+    assert (await rig.month(2026, 9)).proofs == ()
+    await _answer(db_pool, mail.ASK_MONTH, f"{mail.MONTH_PREFIX}202609", first=True)
+    await rig.run()
+    await rig.run()
+
+    assert len((await rig.month(2026, 9)).proofs) == 1
+
+
+async def test_the_proof_month_is_none_when_the_newest_guide_has_no_month(db_pool: Pool) -> None:
+    """R-TX15: a given-up newest guide with no month never sends the proof to an older guide's month."""
+    rig = _Rig(db_pool, "Periodo octubre 2026\nTotal a pagar 100.00")
+    await rig.take(id="g-oct", received=datetime(2026, 12, 20, 9, tzinfo=UTC))
+    await rig.run()
+    await rig.take(id="g-none", subject="Impuesto", received=datetime(2026, 12, 20, 12, tzinfo=UTC))
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE tax_mail_files SET done_at = now() WHERE message_id = %s", ("g-none",))
+        later = datetime(2026, 12, 21, 9, tzinfo=UTC)
+        assert await mail_store.proof_month(conn, "t-1", later) is None
+        before = datetime(2026, 12, 20, 10, tzinfo=UTC)
+        assert await mail_store.proof_month(conn, "t-1", before) == (2026, 10)
+
+
+async def test_a_proof_after_a_given_up_newest_guide_is_given_up_too(db_pool: Pool) -> None:
+    """R-TX15: the newest guide has no month, so the proof is not filed into an older guide's month."""
+    rig = _Rig(db_pool, "Periodo octubre 2026\nTotal a pagar 100.00")
+    await rig.take(id="g-oct", received=datetime(2026, 12, 20, 9, tzinfo=UTC))
+    await rig.run()
+    await rig.take(id="g-none", subject="Impuesto", received=datetime(2026, 12, 20, 12, tzinfo=UTC))
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE tax_mail_files SET done_at = now() WHERE message_id = 'g-none'")
+        await _deliver(rig, conn, _reply(), (MediaFile(PNG, "image/png", "constancia.png"),))
+    await rig.run()
+
+    assert (await rig.month()).proofs == ()
+    proof = (await _rows(db_pool))[-1]
+    assert (proof.done_at is not None, proof.filed_on) == (True, None)
+
+
+async def test_a_proof_with_no_usable_file_is_given_up_after_five_tries(db_pool: Pool) -> None:
+    """R-TX15: a proof whose files cannot be saved counts attempts and ends with no month filed."""
+    rig = _Rig(db_pool, "Periodo octubre 2026\nTotal a pagar 100.00")
+    await rig.take()
+    await rig.run()
+    async with db_pool.connection() as conn:
+        await _deliver(rig, conn, _reply(), ())
+    for _ in range(5):
+        await rig.run()
+
+    assert (await rig.month()).proofs == ()
+    proof = (await _rows(db_pool))[-1]
+    assert (proof.done_at is not None, proof.filed_on) == (True, None)

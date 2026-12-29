@@ -30,6 +30,7 @@ class MailFile:
     decision: str | None
     attempts: int
     done_at: datetime | None
+    kind: str
 
     @property
     def answers(self) -> tuple[str, ...]:
@@ -54,18 +55,30 @@ class MailFile:
 _COLUMNS = ", ".join(field.name for field in fields(MailFile))
 
 
+GUIDE = "guide"
+PROOF = "proof"
+
+
 async def add(
-    conn: Conn, message_id: str, thread_id: str, received_at: datetime, subject_on: tuple[int, int] | None
+    conn: Conn,
+    message_id: str,
+    thread_id: str,
+    received_at: datetime,
+    subject_on: tuple[int, int] | None,
+    kind: str = GUIDE,
 ) -> bool:
-    """Add a mail to the waiting list; the same message twice leaves one row and returns False."""
+    """Add a mail to the waiting list; the same message twice leaves one row and returns False.
+
+    A ``proof`` row carries no month: it is worked out when the proof is filed (R-TX15).
+    """
     year, month = subject_on if subject_on is not None else (None, None)
     cur = await conn.execute(
         """
-        INSERT INTO tax_mail_files (message_id, thread_id, received_at, subject_year, subject_month)
-        VALUES (%s, %s, %s, %s, %s)
+        INSERT INTO tax_mail_files (message_id, thread_id, received_at, subject_year, subject_month, kind)
+        VALUES (%s, %s, %s, %s, %s, %s)
         ON CONFLICT (message_id) DO NOTHING
         """,
-        (message_id, thread_id, received_at, year, month),
+        (message_id, thread_id, received_at, year, month, kind),
     )
     return cur.rowcount == 1
 
@@ -140,3 +153,32 @@ async def finish(conn: Conn, row_id: int, filed_on: tuple[int, int] | None) -> N
         "WHERE id = %s AND done_at IS NULL",
         (year, month, row_id),
     )
+
+
+async def proof_month(conn: Conn, thread_id: str, received_at: datetime) -> tuple[int, int] | None:
+    """The month of the thread's latest guide mail received at or before ``received_at``, or None (R-TX15).
+
+    It is the month the guide was filed into, or the month chosen for it when it was kept as it was.
+    The newest guide decides: when it has no month the answer is None, never an older guide's month.
+    """
+    cur = await conn.execute(
+        "SELECT filed_year, filed_month FROM tax_mail_files "
+        "WHERE thread_id = %s AND kind = %s AND received_at <= %s "
+        "ORDER BY received_at DESC, id DESC LIMIT 1",
+        (thread_id, GUIDE, received_at),
+    )
+    row = await cur.fetchone()
+    if row is None or row[0] is None or row[1] is None:
+        return None
+    return (int(row[0]), int(row[1]))
+
+
+async def guides_pending(conn: Conn, thread_id: str, received_at: datetime) -> bool:
+    """Whether a guide of the thread received at or before ``received_at`` is not filed yet."""
+    cur = await conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM tax_mail_files WHERE thread_id = %s AND kind = %s "
+        "AND received_at <= %s AND done_at IS NULL)",
+        (thread_id, GUIDE, received_at),
+    )
+    row = await cur.fetchone()
+    return row is not None and bool(row[0])
