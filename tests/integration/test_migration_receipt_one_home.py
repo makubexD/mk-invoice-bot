@@ -38,8 +38,8 @@ async def _invoice(db_pool: Pool) -> int:
     return int(row[0])
 
 
-async def test_upgrade_creates_the_tables_and_columns(db_pool: Pool) -> None:
-    """The head holds both tables and both columns."""
+async def test_upgrade_creates_the_tables_and_the_column(db_pool: Pool) -> None:
+    """E-D882: the head holds both tables and ``pending_move``; a document has no move column."""
     tables = await _names(db_pool, "SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
     docs = await _names(
         db_pool,
@@ -51,7 +51,7 @@ async def test_upgrade_creates_the_tables_and_columns(db_pool: Pool) -> None:
     )
 
     assert {"capture_drive_files", "expenses_foreign_moved"} <= tables
-    assert "move_from_id" in docs
+    assert "move_from_id" not in docs
     assert "pending_move" in captured
 
 
@@ -73,34 +73,27 @@ async def test_a_drive_file_row_round_trips_and_its_key_is_unique(db_pool: Pool)
             await conn.execute(_FILE, (invoice, "zip", 0))
 
 
-async def test_defaults_of_the_new_columns(db_pool: Pool) -> None:
-    """``move_from_id`` is NULL and ``pending_move`` false unless set."""
+async def test_default_of_the_new_column(db_pool: Pool) -> None:
+    """``pending_move`` is false unless set."""
     async with db_pool.connection() as conn:
         cur = await conn.execute(
             "SELECT column_default, is_nullable FROM information_schema.columns "
             "WHERE table_name = 'expenses_captured' AND column_name = 'pending_move'"
         )
         pending = await cur.fetchone()
-        cur = await conn.execute(
-            "SELECT column_default, is_nullable FROM information_schema.columns "
-            "WHERE table_name = 'expenses_documents' AND column_name = 'move_from_id'"
-        )
-        moved = await cur.fetchone()
     assert pending == ("false", "NO")
-    assert moved == (None, "YES")
 
 
 async def test_downgrade_drops_them_and_upgrade_restores(db_pool: Pool) -> None:
-    """Downgrading to 0099 removes the tables and columns; the head brings them back."""
+    """Downgrading to 0099 removes the tables and the column; the head brings them back."""
     try:
         await asyncio.to_thread(_run_alembic, db_pool.conninfo, "0099", downgrade=True)
         tables = await _names(db_pool, "SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
         columns = await _names(
             db_pool,
-            "SELECT column_name FROM information_schema.columns "
-            "WHERE table_name IN ('expenses_documents', 'expenses_captured')",
+            "SELECT column_name FROM information_schema.columns WHERE table_name = 'expenses_captured'",
         )
     finally:
         await asyncio.to_thread(_run_alembic, db_pool.conninfo, "head")
     assert not ({"capture_drive_files", "expenses_foreign_moved"} & tables)
-    assert not ({"move_from_id", "pending_move"} & columns)
+    assert "pending_move" not in columns
