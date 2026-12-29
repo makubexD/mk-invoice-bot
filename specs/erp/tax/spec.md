@@ -8,8 +8,10 @@ texts are the `IM-` catalog in `src/invoicebot/modules/tax/texts_es.py`, their o
 
 - **R-TX1** The module `tax`, command `/impuestos`, answers only people of the `admin` area. It needs `expenses`
   (the bank book) and Drive; without them it does not start.
-- **R-TX2** The bot never pays, declares or files anything with SUNAT and never works out a tax amount: a guide's
-  amount is the one the admin types. Nothing is matched by guess: every payment, credit and file is the admin's tap.
+- **R-TX2** The bot never pays, declares or files anything with SUNAT and never works out a tax amount: the amount is
+  the one a guide prints (R-TX14) or the admin types. Amended by the owner, 2026-12-28 (E-D874): a payment, credit or
+  file may be proposed from what the bot already holds (R-TX13 to R-TX19), but nothing reaches the book, a tax month's
+  payment or a bank answer without the admin's one tap on the proposal. Nothing is matched silently.
 - **R-TX3** A tax month is a year and month from the first month setting up to the current one. IM-001 lists this
   year's months that have data, newest first, with the refunds in progress, and offers the two latest closed months,
   "Otro mes" and "Devoluciones".
@@ -34,6 +36,35 @@ texts are the `IM-` catalog in `src/invoicebot/modules/tax/texts_es.py`, their o
 - **R-TX11** The folder and the first month are set in /admin, and every text is editable there.
 - **R-TX12** The expense categories "Impuestos" and "Bancos" replace "Impuestos y bancos" (mock-ups section 5). The
   old category is no longer offered. Expenses already in it keep it and show its name, and no book row is changed.
+- **R-TX13** The accountant's tax mail is found by itself while the module is on. A mail counts only when its sender
+  is one of the addresses (or domains) set in /admin, `mail.verified` is true (the inbox's check, R-E31), it is not
+  spam, trash or sent by the company, it has at least one PDF and its subject has one of the subject words (default
+  "Impuesto"). Sender, subject, names and the PDF are untrusted (R-I5): no link is followed and the size is capped
+  before a file is read. A mail that does not fit goes on to the inbox as today.
+- **R-TX14** The month and year come from the subject (a Spanish month name and a four-digit year). They are checked
+  against the guide's own text or file name when it can be read; if they disagree or none is found, the admin is
+  asked for the month (IM-120). The guide's PDF is saved as the month's guide (R-TX6, R-TX10). Its amount is read from
+  the PDF's text under one strict pattern (a number after the word "Total" or "Importe a pagar", never a sum). When
+  the read is clean the bot says in one message the month, the amount and the file saved, with a button to correct
+  the amount (IM-121); no question is asked. With no readable amount the file is saved and "Escribir importe"
+  (E-D775) is offered (IM-122). A month already holding a guide keeps it and the mail is offered as a replacement guide (IM-125, "Reemplazar" and "Dejar la actual"), never saved over it.
+- **R-TX15** A later message of the same thread, sent from the company's own mailbox with a PDF, JPG or PNG, is saved
+  as the month's proof, only for a thread tied to a tax month by R-TX14 (the thread is registered when the guide is
+  taken). Mail received on that thread from a sender of R-TX13 is taken again by R-TX14 (a corrected guide is offered as a replacement); any other received mail goes on to the inbox.
+- **R-TX16** A bank line that is open, names SUNAT, is in soles and goes out, whose amount equals to the cent the
+  amount of exactly one tax month with no payment, and is dated on or after that month's guide mail, is not asked
+  with "¿Qué es?". The admin is asked "Es el pago del impuesto de <month> (guía S/ <amount>)" with "Sí, registrar"
+  and "No es eso" (IM-123). "Sí" in one transaction writes the book row, named by the setting `tax.payment_name`
+  (default "Pago impuestos SUNAT"), marks it as the month's payment (R-TX5) and answers the line. "No es eso" gives
+  the plain question. When two months fit or the amount differs by a cent, the plain question is asked with the
+  tax months offered first. The line is held while the proposal is open. A line already asked and unanswered (E-D737) counts: the proposal replaces its question, whose old buttons answer as stale and which leaves the pending list (amends R-G45, E-D875).
+- **R-TX17** Either order: when a guide arrives and an open SUNAT line, or an unmarked book row, already fits R-TX16,
+  the same proposal is made then, also for a line whose plain question is already out and unanswered.
+- **R-TX18** The month card has "Buscar en el correo": one search of the mailbox with the R-TX13 rule for that month
+  (a mail before the watch began is found this way). The same search runs by itself, once for each line, when a SUNAT
+  line fits no month, before the plain question. When the search finds a guide mail, the later messages of its thread are read too and a company-sent file there is saved as the proof (R-TX15). A search that finds nothing says so (IM-124).
+- **R-TX19** The settings of /admin: `tax.mail_senders`, `tax.mail_subject_words` and `tax.payment_name`
+  (R-TX11). With no sender set R-TX13 finds nothing and the module behaves as before. Every text is editable there.
 
 ## Decisions
 
@@ -51,3 +82,10 @@ texts are the `IM-` catalog in `src/invoicebot/modules/tax/texts_es.py`, their o
 - **E-D782** The split hides "Impuestos y bancos" instead of renaming it: old expenses belong to either side, and
   only a person can tell which. An expense is moved with "Cambiar categoría". The change is made by a migration,
   because the chat does not manage expense categories.
+- **E-D874** The owner (2026-12-28, about the accountant's monthly tax mail) wants the tax mail, the guide, the proof and the bank
+  payment tied by the bot, with one confirming tap. This amends R-TX2 and E-D775 (the amount is read when it is
+  clean) and extends R-TX10: the mail path in `/correo` stays for mail the rule does not take. The bot still never
+  works out a tax amount and writes nothing without the tap.
+- **E-D875** Tax stays behind its module switch: with `tax` off, the mail rule, the proposal and the search do not
+  run and the bank question is unchanged. The proposal is a port the expenses question calls (open/closed); `tax`
+  registers it, expenses never imports `tax`.
