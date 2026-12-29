@@ -3106,3 +3106,76 @@ async def test_a_second_tap_is_answered_that_the_file_is_gone(
         received = await cur.fetchone()
     assert [rule for _, rule in replies][-1] == "BR-D32"
     assert received == (3,)
+
+
+async def test_a_tap_never_takes_an_older_upload_than_the_newest(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D263, BR-D32: an older unplaced upload is not taken once a newer upload was placed."""
+    profile_id = _profile()
+    old = _message(profile_id, external_id=_external_id(), attachments=[_upload("xml")])
+    await _send(db_pool, old)
+    await _ambiguous_pdf(db_pool, profile_id)
+    await _send(db_pool, _tap(profile_id, "w0"))
+
+    await _send(db_pool, _tap(profile_id, "w0"))
+
+    async with db_pool.connection() as conn:
+        assert await _linked_invoice(conn, old) is None
+        assert [rule for _, rule in await _replies(conn, profile_id)][-1] == "BR-D32"
+
+
+async def test_another_receipt_for_an_xml_is_answered_that_the_file_is_gone(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D263, R-1.5, BR-D32: an XML cannot start a receipt, so w0 changes nothing."""
+    profile_id = _profile()
+    msg, _ = await _ambiguous_pdf(db_pool, profile_id, "xml")
+
+    await _send(db_pool, _tap(profile_id, "w0"))
+
+    async with db_pool.connection() as conn:
+        assert await _linked_invoice(conn, msg) is None
+        assert [rule for _, rule in await _replies(conn, profile_id)][-1] == "BR-D32"
+
+
+async def test_a_tap_on_a_receipt_no_longer_open_is_answered_that_the_file_is_gone(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D263, BR-D32: a receipt that is not open for this profile takes nothing."""
+    profile_id = _profile()
+    msg, _ = await _ambiguous_pdf(db_pool, profile_id)
+    other = await _invoice_in(db_pool, _profile(), "MANUAL_REQUIRED", None, rule_id="BR-F07")
+
+    await _send(db_pool, _tap(profile_id, f"w{other}"))
+
+    async with db_pool.connection() as conn:
+        assert await _linked_invoice(conn, msg) is None
+        assert await _jobs(conn, other) == []
+        assert [rule for _, rule in await _replies(conn, profile_id)][-1] == "BR-D32"
+
+
+async def test_a_tap_moves_the_pdf_off_the_copy_d262_cancelled(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D263, D262: the PDF whose key could not be read goes from its cancelled copy to the chosen receipt."""
+    profile_id = _profile()
+    waiting = [
+        await _invoice_in(db_pool, profile_id, "MANUAL_REQUIRED", None, rule_id="BR-F07") for _ in range(2)
+    ]
+    msg = _message(profile_id, external_id=_external_id(), attachments=[_upload("pdf")])
+    async with db_pool.connection() as conn, conn.transaction():
+        await store_inbound(conn, msg)
+        copy = await create_invoice(conn, profile_id, "whatsapp")
+        await link_message_to_invoice(conn, msg.channel, msg.external_id, copy)
+        await settle_unreadable(
+            conn, copy, profile_id, Addressee("whatsapp", profile_id), expected="RECEIVED"
+        )
+        [buttons] = await _reply_buttons(conn, profile_id)
+    assert [button["id"] for button in buttons] == [f"w{waiting[1]}", f"w{waiting[0]}", "w0"]
+
+    await _send(db_pool, _tap(profile_id, f"w{waiting[0]}"))
+
+    async with db_pool.connection() as conn:
+        assert await _linked_invoice(conn, msg) == waiting[0]
+        assert await _jobs(conn, waiting[0]) == ["attach_upload"]

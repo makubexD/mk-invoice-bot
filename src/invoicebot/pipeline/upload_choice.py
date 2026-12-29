@@ -12,10 +12,11 @@ from typing import Any, Final
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import InboundMessage
+from invoicebot.pipeline.bare_pdf import RULE_AMBIGUOUS_UPLOAD
 from invoicebot.pipeline.fetch_key import take_key_upload
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.steps import ATTACH_STEP
-from invoicebot.pipeline.upload_choice_buttons import OTHER_RECEIPT, PRESS
+from invoicebot.pipeline.upload_choice_buttons import OTHER_RECEIPT, PRESS, can_start_receipt
 from invoicebot.queue.jobs import enqueue
 from invoicebot.rules.messages_es import MESSAGES
 from invoicebot.store.messages import link_message_to_invoice, list_open_invoices
@@ -23,31 +24,29 @@ from invoicebot.store.messages import link_message_to_invoice, list_open_invoice
 #: Rule that answers a tap whose upload is no longer waiting (D263).
 RULE_UPLOAD_GONE: Final = "BR-D32"
 _UPLOAD_KINDS: Final = ("pdf", "xml")
-#: A rule of a copy D262 cancelled while it asked which receipt a PDF belongs to.
-_ASKED_RULE: Final = "BR-D14"
 
 type StartReceipt = Callable[[AsyncConnection[Any], InboundMessage], Awaitable[object]]
 
 
 async def _pending_upload(conn: AsyncConnection[Any], profile_id: str) -> InboundMessage | None:
-    """Return the profile's newest upload that waits for a choice, or None (D263).
+    """Return the profile's newest upload if it still waits for a choice, else None (D263).
 
-    It is unlinked, or linked to the copy D262 cancelled with BR-D14.
-    shortcut: the newest such upload is taken, not the one the pressed message asked about.
+    Only the newest upload counts: an older one was never asked about, or was placed since.
+    It waits when it is unlinked, or linked to the copy D262 cancelled with BR-D14.
     """
     cur = await conn.execute(
         """
-        SELECT payload_json FROM messages AS m
-        WHERE profile_id = %s AND kind = ANY(%s)
-          AND (m.invoice_id IS NULL
-               OR EXISTS (SELECT 1 FROM invoices AS i
-                          WHERE i.id = m.invoice_id AND i.state = 'CANCELLED' AND i.rule_id = %s))
-        ORDER BY received_at DESC LIMIT 1
+        SELECT m.payload_json,
+               m.invoice_id IS NULL OR EXISTS (SELECT 1 FROM invoices AS i
+                   WHERE i.id = m.invoice_id AND i.state = 'CANCELLED' AND i.rule_id = %s)
+        FROM messages AS m
+        WHERE m.profile_id = %s AND m.kind = ANY(%s)
+        ORDER BY m.received_at DESC, m.external_id DESC LIMIT 1
         """,
-        (profile_id, list(_UPLOAD_KINDS), _ASKED_RULE),
+        (RULE_AMBIGUOUS_UPLOAD, profile_id, list(_UPLOAD_KINDS)),
     )
     row = await cur.fetchone()
-    return None if row is None else InboundMessage.model_validate(row[0])
+    return InboundMessage.model_validate(row[0]) if row is not None and row[1] else None
 
 
 async def handle_upload_choice_press(
@@ -66,9 +65,8 @@ async def handle_upload_choice_press(
         await _say_gone(conn, msg)
         return
     target = int(match.group(1))
-    kinds = {attachment.kind for attachment in pending.attachments}
     if target == OTHER_RECEIPT:
-        if "pdf" not in kinds or "xml" in kinds:
+        if not can_start_receipt(pending.attachments):
             await _say_gone(conn, msg)
             return
         await start_receipt(conn, pending)

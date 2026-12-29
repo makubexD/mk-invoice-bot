@@ -6,7 +6,7 @@ import re
 from collections.abc import Sequence
 from typing import Final
 
-from invoicebot.channels.base import Button
+from invoicebot.channels.base import Attachment, Button
 from invoicebot.config.checks import BUTTON_TITLE_MAX
 from invoicebot.rules.messages_es import BUTTON_OTHER_RECEIPT
 
@@ -24,6 +24,12 @@ def invoice_label(invoice_id: int, serie: str | None, numero: str | None) -> str
     if serie is None or numero is None:
         return f"#{invoice_id}"
     return f"#{invoice_id} {serie}-{numero}"
+
+
+def can_start_receipt(attachments: Sequence[Attachment]) -> bool:
+    """Return whether a message's files can start a receipt: a PDF with no XML (R-1.5)."""
+    kinds = {attachment.kind for attachment in attachments}
+    return "pdf" in kinds and "xml" not in kinds
 
 
 def upload_choice_button_id(target: int) -> str:

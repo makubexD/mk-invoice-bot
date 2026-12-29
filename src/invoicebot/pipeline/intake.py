@@ -71,7 +71,11 @@ from invoicebot.pipeline.teach import (
 )
 from invoicebot.pipeline.unreadable import RULE_UNREADABLE
 from invoicebot.pipeline.upload_choice import handle_upload_choice_press
-from invoicebot.pipeline.upload_choice_buttons import is_upload_choice_button, upload_choice_buttons
+from invoicebot.pipeline.upload_choice_buttons import (
+    can_start_receipt,
+    is_upload_choice_button,
+    upload_choice_buttons,
+)
 from invoicebot.queue.jobs import enqueue
 from invoicebot.queue.outbox import newest_id
 from invoicebot.rules.messages_es import KEY_RUC_CHECK, KEY_RUC_LENGTH, MESSAGES, REJECTION_DESC
@@ -619,8 +623,7 @@ async def _ask_which_invoice(conn: AsyncConnection[Any], msg: InboundMessage) ->
     text = ambiguous_upload_text(open_invoices)
     if text is None:
         return
-    kinds = {attachment.kind for attachment in msg.attachments}
-    buttons = upload_choice_buttons(open_invoices, can_start_new=PDF_KIND in kinds and XML_KIND not in kinds)
+    buttons = upload_choice_buttons(open_invoices, can_start_new=can_start_receipt(msg.attachments))
     await queue_message(
         conn, Addressee(msg.channel, msg.profile_id), text, rule_id=RULE_AMBIGUOUS_UPLOAD, buttons=buttons
     )
