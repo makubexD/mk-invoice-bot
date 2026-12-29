@@ -19,10 +19,10 @@ amounts:   # field -> keywords; the first keyword (in list order) with a match w
     - 'TOTAL\s+A\s+PAGAR'
     - 'TOTAL\s+VENTA'
     - '(?<!SUB)(?<!SUB[-\s])\bTOTAL\b(?!\s*(?:GRAVAD|IGV|DESC|EXONER|INAFEC))'
-  base: ['\b[OD0]\s?P(?:ERACION(?:ES)?)?(?:\s?[.,]){0,3}\s?GRA[VYB]ADA?S?']
+  base: ['\b[OD0]\s?P(?:ERACION(?:ES)?)?(?:\s?[.,]){0,3}\s?GRA[VYB]ADA?S?', '\bVALOR\s+VENTA\b']
   igv: ['\b[IT1J]\.?\s?[GO]\.?\s?[VY]\.?(?![A-Z])']
   service_charge: ['RECARGO', '\bRC(?=\s*[:;(])','\bR\.?\s?CONS(?:UMO)?\b(?:\s?D\.?\s?L\.?\s?\d{5})?']
-  icbper: ['ICBPER']
+  icbper: ['ICBPER\s*:', 'ICBPER']   # the colon form first: an item table's ICBPER column header has none
   discounts: ['DESCUENTOS?']
   sub_total: ['\bSUB\s?[-.]?\s?TOTAL']
   card_total: ['\bTARJETA\b', '\bVISA\b', '\bMASTER\s?CARD\b']

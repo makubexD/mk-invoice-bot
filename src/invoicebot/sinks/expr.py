@@ -19,6 +19,12 @@ class ExprError(ValueError):
 class _Formatter(string.Formatter):
     """A formatter that reads fields from a mapping and rejects unsafe field forms."""
 
+    def format_field(self, value: object, format_spec: str) -> str:
+        """Render a missing value (``None``) as an empty string, never the text ``None``."""
+        if value is None:
+            return ""
+        return format(value, format_spec)
+
     def get_field(
         self, field_name: str, _args: Sequence[object], kwargs: Mapping[str, object]
     ) -> tuple[object, str]:
