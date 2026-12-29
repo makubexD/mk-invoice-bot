@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, ChannelName, Document, InboundMessage, Link, SenderRole
+from invoicebot.kernel.idle_settings import IdleHost, idle_section
 from invoicebot.kernel.igv import igv_section
 from invoicebot.kernel.live_settings import LiveSection, LiveSettings
 from invoicebot.kernel.mail import ReadMail
@@ -714,7 +715,10 @@ class Registry:
         bot_commands: frozenset[str],
         off: Mapping[str, ModuleProblem] | None = None,
         known: tuple[str, ...] = (),
+        idle: IdleHost | None = None,
     ) -> None:
+        #: The host file's idle numbers; None leaves them out of Ajustes (R-K47).
+        self.idle = idle
         #: Every module the bot has, enabled or not (R-A30).
         self.known = known
         #: The enabled modules that did not start, and why (R-K17).
@@ -731,6 +735,7 @@ class Registry:
         bot_commands: frozenset[str],
         off: Mapping[str, ModuleProblem] | None = None,
         known: tuple[str, ...] = (),
+        idle: IdleHost | None = None,
     ) -> Registry:
         """Validate ``modules`` (E-D008) and index them; raise ``ValueError`` naming the culprit."""
         built = tuple(modules)
@@ -740,7 +745,7 @@ class Registry:
         _check_tasks(built)
         _check_file_steps(built)
         _check_guests(built)
-        return cls(built, bot_commands, off, known)
+        return cls(built, bot_commands, off, known, idle)
 
     @cached_property
     def texts(self) -> LiveTexts:
@@ -753,6 +758,8 @@ class Registry:
         own = [module.settings for module in self.modules if module.settings is not None]
         if any(module.area in NOTICE_AREAS or module.summary is not None for module in self.modules):
             own.append(notice_section())
+        if self.idle is not None:
+            own.append(idle_section(self.idle))
         if any(module.reads_igv for module in self.modules):
             own.append(igv_section())
         if any(module.reads_date_format for module in self.modules):

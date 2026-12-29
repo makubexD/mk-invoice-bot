@@ -3,7 +3,7 @@
 import logging
 from collections.abc import AsyncIterator
 from dataclasses import replace
-from datetime import time
+from datetime import UTC, datetime, time
 from functools import partial
 from pathlib import Path
 from typing import Any, cast
@@ -22,6 +22,7 @@ from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.notices import SUMMARY_AT
 from invoicebot.kernel.question_sweep import QuestionWindows
 from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext
+from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.store import add_db_person, db_now
 from invoicebot.kernel.text_store import StoredText, save_text, stored_texts
 from invoicebot.kernel.texts import Catalog
@@ -378,4 +379,7 @@ async def test_question_sweep_loop_takes_the_configured_windows(
 
     assert erp is not None
     (loop,) = (cast(partial[Any], p) for p in erp.periodic if p.args[0] == "question_sweep")
-    assert loop.args[2].args[3] == QuestionWindows(focus=120, idle=4)
+    assert loop.args[2].args[3]() == QuestionWindows(focus=120, idle=4)
+    stored = StoredSetting("idle.minutes", 6, "owner", datetime(2026, 12, 29, tzinfo=UTC))
+    erp.front_door.registry.settings.put("idle.minutes", stored)
+    assert loop.args[2].args[3]() == QuestionWindows(focus=120, idle=6)
