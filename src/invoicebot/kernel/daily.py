@@ -19,6 +19,7 @@ from invoicebot.kernel.access import Roles, areas_for
 from invoicebot.kernel.context import KernelServices, context_for, fit, fit_buttons, heading
 from invoicebot.kernel.live_settings import LiveSettings
 from invoicebot.kernel.registry import (
+    K_BOT,
     Module,
     ModuleContext,
     PeriodicTask,
@@ -126,7 +127,7 @@ class KernelTaskContext:
         focus = await store.get_focus(conn, profile_id)
         if focus is not None and now - focus.last_activity_at <= self.focus_timeout:
             return False
-        await store.set_focus(conn, profile_id, self.module.name, step, state, now)
+        await store.set_focus(conn, profile_id, self.module.name, step, {**state, K_BOT: True}, now)
         return True
 
     async def holders(self, conn: AsyncConnection[Any], area: str) -> tuple[str, ...]:

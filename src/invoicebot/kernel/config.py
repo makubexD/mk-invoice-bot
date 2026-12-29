@@ -108,9 +108,9 @@ class ErpConfig(BaseModel):
     held_file_minutes: int = Field(default=15, ge=1, le=1440)
     #: How long after holding a file the module is asked what it is.
     held_file_check_minutes: int = Field(default=5, ge=2, le=60)
-    #: How long after a file question the person is reminded once, and when the question closes (R-K47).
-    question_remind_minutes: int = Field(default=10, ge=1, le=1440)
-    question_close_minutes: int = Field(default=30, ge=2, le=1440)
+    #: The idle gap of R-K47: a conversation gets a warning after this many minutes of silence, a second one
+    #: after twice that, and closes after three times.
+    idle_minutes: int = Field(default=2, ge=1, le=120)
     telegram_bot_username: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_]{5,32}$")
     whatsapp_bot_number: str | None = Field(default=None, pattern=r"^[1-9][0-9]{7,14}$")
     join_requests: JoinLimits = Field(default_factory=JoinLimits)
@@ -122,10 +122,10 @@ class ErpConfig(BaseModel):
     _rejected: tuple[str, ...] = PrivateAttr(default=())
 
     @model_validator(mode="after")
-    def _question_times_fit(self) -> ErpConfig:
-        """The reminder comes before the close (R-K47); a focus that times out first is left to R-K8."""
-        if not self.question_remind_minutes < self.question_close_minutes:
-            raise ValueError("question_remind_minutes must be below question_close_minutes")
+    def _close_fits_the_focus(self) -> ErpConfig:
+        """The close (3 gaps) must come before the focus timeout, or the warnings never all fire (R-K47)."""
+        if 3 * self.idle_minutes > self.focus_timeout_minutes:
+            raise ValueError("3 * idle_minutes must not exceed focus_timeout_minutes")
         return self
 
     @property

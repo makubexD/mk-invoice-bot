@@ -304,9 +304,9 @@ async def test_pagos_en_otra_moneda_with_no_soles_line_says_so(db_pool: Pool, tm
 
 
 async def test_a_soles_line_that_may_not_be_named_is_not_listed(db_pool: Pool, tmp_path: Path) -> None:
-    """R-G67, R-G65: a line the receipt refused, one another receipt holds, one whose unknown-line
-    question is open, one 40 days away, money in, an ITF and a line of 0.00 are not listed. One answered
-    "después" is."""
+    """R-G67, R-G65: a line the receipt refused, one another receipt holds, one 40 days away, money
+    in, an ITF and a line of 0.00 are not listed. One answered "después" is, and so is one whose
+    unknown-line question is open (E-D877)."""
     company = _Company(db_pool, tmp_path)
     await company.statement(9, _out("70.00", ISSUED - timedelta(days=40)))
     invoice_id, _ = await _receipt(company)
@@ -326,7 +326,7 @@ async def test_a_soles_line_that_may_not_be_named_is_not_listed(db_pool: Pool, t
     listed = await company.chat.press(_other(invoice_id))
 
     assert _rules(listed) == ["GA-649"]
-    assert _titles(listed) == ["29/10 S/ 60.00", BACK]
+    assert _titles(listed) == ["29/10 S/ 30.00", "29/10 S/ 60.00", BACK]
 
 
 # --- Who may use it, and when ---

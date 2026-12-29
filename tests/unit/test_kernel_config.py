@@ -274,27 +274,27 @@ def test_the_example_with_the_new_keys_uncommented_loads(tmp_path: Path) -> None
     assert cfg.notices.whatsapp_template is not None
 
 
-def test_question_times_default(tmp_path: Path) -> None:
-    """R-K47: the reminder comes after 10 minutes and the close after 30."""
-    cfg = load_erp_config(tmp_path)
-    assert (cfg.question_remind_minutes, cfg.question_close_minutes) == (10, 30)
+def test_idle_minutes_default(tmp_path: Path) -> None:
+    """R-K47: the idle gap is 2 minutes: warnings at 2 and 4, the close at 6."""
+    assert load_erp_config(tmp_path).idle_minutes == 2
 
 
-@pytest.mark.parametrize(
-    "body",
-    [
-        "question_remind_minutes: 30\n",
-        "question_remind_minutes: 5\nquestion_close_minutes: 5\n",
-    ],
-)
-def test_question_times_out_of_order_are_invalid(tmp_path: Path, body: str) -> None:
-    """R-K47: remind equal to close, or a close past the focus timeout, fails validation."""
-    (tmp_path / "erp.yaml").write_text(body)
+@pytest.mark.parametrize("value", [0, 121])
+def test_idle_minutes_out_of_range_is_invalid(tmp_path: Path, value: int) -> None:
+    """R-K47: the gap is 1 to 120 minutes."""
+    (tmp_path / "erp.yaml").write_text(f"idle_minutes: {value}\n")
     with pytest.raises(ValidationError):
         load_erp_config(tmp_path)
 
 
-def test_question_times_small_are_valid(tmp_path: Path) -> None:
-    """R-K47: remind 1 and close 2 inside a focus timeout of 120 are accepted."""
-    (tmp_path / "erp.yaml").write_text("question_remind_minutes: 1\nquestion_close_minutes: 2\n")
-    assert load_erp_config(tmp_path).question_close_minutes == 2
+def test_idle_minutes_is_read(tmp_path: Path) -> None:
+    """R-K47: the host sets the gap in erp.yaml."""
+    (tmp_path / "erp.yaml").write_text("idle_minutes: 5\n")
+    assert load_erp_config(tmp_path).idle_minutes == 5
+
+
+def test_idle_close_past_the_focus_timeout_is_invalid(tmp_path: Path) -> None:
+    """R-K47: 3 gaps of 41 minutes would end after the 120-minute focus timeout: refused."""
+    (tmp_path / "erp.yaml").write_text("idle_minutes: 41\n")
+    with pytest.raises(ValidationError):
+        load_erp_config(tmp_path)

@@ -242,6 +242,10 @@ Sheet row are unchanged.
   currency (in the amount in words, a "moneda" line or the total's own symbol) and writes no other
   (`pdf_invoice.stated_currency`). With neither, the currency stays unknown and a line of any
   account may pay the receipt.
+- **A line under its own question (R-G58, E-D877, `capture_open._usable`).** The receipt wins: a bank line whose
+  unknown-line question is sent and unanswered is proposed to the receipt like a free line. Taking it links the
+  line (`bank_api.link_line`), which closes the question: it leaves the pending list and its buttons answer as stale.
+  Only a line another receipt holds still keeps a receipt waiting in silence.
 - **The questions (R-G60, `screens_captured.py`).** The category question names the receipt (GA-661). A new vendor's
   short name is proposed with "Usar ese nombre"; a name the person writes is repeated back first (GA-659) and saved
   only by "Sí, guardar", and writing another name changes it.
@@ -368,13 +372,12 @@ only canonical messages (`channels/base.py`); wiring is in `src/invoicebot/wirin
 
 ## 5. Gaps: where the code does not match the picture
 
-- **Unanswered questions (R-K47, E-D873).** A file question (K-010, K-011) left unanswered is reminded once after
-  `question_remind_minutes` (10) and closed after `question_close_minutes` (30) by `kernel/question_sweep.py`
-  (a loop run every minute): the file goes to capture as "Es una factura" would send it, or is dropped for a database
-  person, and the focus ends. A module step that asks for a value or a file is reminded and closed the same way when the
-  module lists it in `Module.ask_steps` (K-038, K-039); its idle cards and menus close at 30 minutes with no message.
-  Only tax and receipts list their steps so far; every other module ends at `focus_timeout_minutes` (120), silently,
-  until its lane lists its own.
+- **Idle conversations (R-K47, E-D873).** Every open focus of every module is warned after `idle_minutes` (2) of
+  silence, warned again as the last time after two gaps and closed after three, by `kernel/question_sweep.py` (a loop
+  run every minute). A pending file (K-010, K-011) goes to capture as "Es una factura" would send it at the close, or
+  is dropped for a database person; any other step closes saying that what was half done was not saved (K-039). Not
+  built yet: the buttons "Sigo aquí" and "Necesito más tiempo", warnings that name the step, and a closing message
+  with the way back per module (brief `1229-idle-session-buttons-and-way-back`).
 - **Places that still need an XML (D242).** Purchases' SUNAT download (`purchases/screens_invoice.py` `_pair`) asks
   for PDF and XML, because the XML is the only source of the invoice's lines; a PDF sent by hand is filed without one
   (E-D297). The `/admin` docs screen can also set any flow with fetchers to require XML.

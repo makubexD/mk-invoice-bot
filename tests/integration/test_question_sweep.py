@@ -31,9 +31,8 @@ from invoicebot.sunat.fake import FakeSunat
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
-WINDOWS = QuestionWindows(focus=120, close=30, remind=10)
+WINDOWS = QuestionWindows(focus=120, idle=2)
 STEP = "ficha"
-ASK_STEP = "valor"
 JPEG = (b"\xff\xd8synthetic", "image/jpeg")
 
 
@@ -44,11 +43,6 @@ async def _handle(ctx: ModuleContext, msg: Any) -> None:
 def _toy(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
     files = FileSteps(frozenset({"archivo"}), lambda focus: "el gasto G-1", "archivo")
     return replace(admin.build(erp, roles, deps), area="gastos", handle=_handle, files=files)
-
-
-def _toy_asks(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
-    """The toy module with a step that asks for a value, so the idle sweep applies to it (R-K47)."""
-    return replace(_toy(erp, roles, deps), ask_steps=frozenset({ASK_STEP}))
 
 
 class _Rig:
@@ -133,10 +127,10 @@ def _ids(sent: list[OutboundMessage]) -> list[str | None]:
 async def test_reminder_goes_once_with_the_questions_buttons(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any, channel: Channel
 ) -> None:
-    """R-K47: 11 minutes after the question one reminder goes, with its buttons, and no second one."""
+    """R-K47: 3 minutes after the question the first warning goes, with its buttons, and no second one."""
     rig = await _rig(db_pool, tmp_path, channel, OWNER)
     await rig.ask()
-    await rig.age(11)
+    await rig.age(3)
 
     first = await rig.sweep()
     second = await rig.sweep()
@@ -152,34 +146,34 @@ async def test_reminder_goes_once_with_the_questions_buttons(
 async def test_no_reminder_before_the_time(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
 ) -> None:
-    """R-K47: a question 5 minutes old is left alone."""
+    """R-K47: a question 1 minute old is left alone."""
     rig = await _rig(db_pool, tmp_path, "telegram", OWNER)
     await rig.ask()
-    await rig.age(5)
+    await rig.age(1)
     assert await rig.sweep() == []
 
 
 async def test_no_reminder_once_answered(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
 ) -> None:
-    """R-K47: an answered question has no pending file, so nothing is due however old the focus."""
+    """R-K47: an answered question has no pending file, so only the step's own warning (K-038) is due."""
     rig = await _rig(db_pool, tmp_path, "telegram", OWNER)
     await rig.ask()
     await rig.chat.press("k_fq_drop")
-    await rig.age(40)
-    assert await rig.sweep() == []
+    await rig.age(3)
+    assert _ids(await rig.sweep()) == ["K-038"]
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_close_hands_the_file_to_capture_and_ends_the_focus(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any, channel: Channel
 ) -> None:
-    """R-K47: 31 minutes on, K-035 says the photo went to review; capture gets it, the focus is gone."""
+    """R-K47: 7 minutes on, K-035 says the photo went to review; capture gets it, the focus is gone."""
     rig = await _rig(db_pool, tmp_path, channel, OWNER)
     await rig.ask()
     before = await rig.invoices()
     copies_before = await _copies(db_pool)
-    await rig.age(31)
+    await rig.age(7)
 
     all_sent = await rig.sweep()
     sent = [m for m in all_sent if not (m.rule_id or "").startswith("BR-")]
@@ -197,10 +191,10 @@ async def test_close_hands_the_file_to_capture_and_ends_the_focus(
 async def test_close_after_a_restart_sends_no_reminder(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
 ) -> None:
-    """R-K47: a question already past the close time at the first sweep is closed with no K-034."""
+    """R-K47: a question already past the close time at the first sweep is closed with no warning."""
     rig = await _rig(db_pool, tmp_path, "telegram", OWNER)
     await rig.ask()
-    await rig.age(45)
+    await rig.age(8)
     assert _ids(await rig.sweep()) == ["K-035"]
 
 
@@ -211,7 +205,7 @@ async def test_database_person_file_is_dropped_not_sent_to_capture(
     """R-K47, R-K21: a database person's file is not handed to capture; K-035 says it was not kept."""
     rig = await _rig(db_pool, tmp_path, channel, DB_CHATTER)
     await rig.ask()
-    await rig.age(31)
+    await rig.age(7)
 
     sent = await rig.sweep()
 
@@ -237,14 +231,14 @@ async def test_focus_older_than_the_timeout_is_left_to_r_k8(
 async def test_a_second_question_gets_its_own_reminder(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
 ) -> None:
-    """R-K47: after a reminded question is answered, the next one starts a new clock and is reminded."""
+    """R-K47: after a warned question is answered, the next one starts a new clock and is warned."""
     rig = await _rig(db_pool, tmp_path, "telegram", OWNER)
     await rig.ask()
-    await rig.age(11)
+    await rig.age(3)
     assert _ids(await rig.sweep()) == ["K-034"]
     await rig.chat.press("k_fq_drop")
     await rig.ask()
-    await rig.age(11)
+    await rig.age(3)
 
     assert _ids(await rig.sweep()) == ["K-034"]
 
@@ -255,7 +249,7 @@ async def test_the_next_file_after_a_close_goes_to_capture(
     """R-K47: with the focus closed, the next photo is a fresh start: capture takes it with no question."""
     rig = await _rig(db_pool, tmp_path, "telegram", OWNER)
     await rig.ask()
-    await rig.age(31)
+    await rig.age(7)
     await rig.sweep()
     before = await rig.invoices()
 
@@ -274,7 +268,7 @@ async def test_a_missing_stored_message_closes_with_the_dropped_text(
     async with db_pool.connection() as conn:
         await conn.execute("DELETE FROM messages WHERE external_id NOT LIKE '%#k'")
     before = await rig.invoices()
-    await rig.age(31)
+    await rig.age(7)
 
     sent = await rig.sweep()
 
@@ -302,104 +296,181 @@ async def test_a_file_asked_about_as_the_focus_ends_goes_to_capture(
     assert await rig.invoices() == before + 1
 
 
-async def test_asking_step_is_reminded_once_then_closed_with_a_message(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_idle_step_gets_two_warnings_then_the_close(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any, channel: Channel
 ) -> None:
-    """R-K47: a step listed in ask_steps gets K-038 once at 11 minutes, then K-035 with K-039 at 31."""
-    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy_asks, ASK_STEP)
-    await rig.age(5)
+    """R-K47: a module with nothing declared gets K-038 at 2 minutes, K-041 at 4, K-035 at 6; each once."""
+    rig = await _rig(db_pool, tmp_path, channel, OWNER, _toy, STEP)
+    await rig.chat.send("42")
+    await rig.age(1)
     early = await rig.sweep()
-    await rig.age(11)
+    await rig.age(2)
     first = await rig.sweep()
+    again = await rig.sweep()
+    await rig.age(4)
     second = await rig.sweep()
     still = await rig.focus()
-    await rig.age(31)
+    await rig.age(6)
     closing = await rig.sweep()
 
     assert early == []
     assert _ids(first) == ["K-038"]
-    assert second == []
+    assert "4 minutos" in first[0].text
+    assert again == []
+    assert _ids(second) == ["K-041"]
+    assert "2 minutos" in second[0].text
     assert still is not None
     assert _ids(closing) == ["K-035"]
-    assert "No guardé lo que estabas haciendo." in closing[0].text
+    assert "Si algo quedó a medias, no lo guardé." in closing[0].text
+    assert [m.channel for m in first + second + closing] == [channel] * 3
     assert await rig.focus() is None
 
 
-async def test_idle_card_of_an_opted_in_module_closes_with_no_message(
+async def test_a_sweep_that_missed_a_gap_sends_the_warning_it_is_at(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
 ) -> None:
-    """R-K47: a step not in ask_steps gets no reminder; it closes silently at the close time."""
-    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy_asks, STEP)
-    await rig.age(11)
-    assert await rig.sweep() == []
-    assert await rig.focus() is not None
-    await rig.age(31)
-    assert await rig.sweep() == []
+    """R-K47: first seen at 4 minutes, the step gets the second warning, not the first."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, STEP)
+    await rig.age(4)
+    assert _ids(await rig.sweep()) == ["K-041"]
+    assert _ids(await rig.sweep()) == []
+
+
+async def test_idle_step_past_the_close_time_gets_no_warning(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47: after a restart a step already 8 minutes idle is closed with K-035 only."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, STEP)
+    await rig.age(8)
+    assert _ids(await rig.sweep()) == ["K-035"]
     assert await rig.focus() is None
 
 
-async def test_module_without_ask_steps_is_left_to_the_focus_timeout(
+async def test_activity_after_a_warning_starts_a_new_clock(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
 ) -> None:
-    """R-K47: a module that lists no ask_steps is neither reminded nor closed early."""
-    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, ASK_STEP)
-    await rig.age(45)
-    assert await rig.sweep() == []
-    assert await rig.focus() is not None
-
-
-async def test_activity_after_the_reminder_starts_a_new_clock(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
-) -> None:
-    """R-K47: a message at the step drops the mark, so a later wait is reminded again."""
-    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy_asks, ASK_STEP)
-    await rig.age(11)
+    """R-K47: a message at the step drops the count, so the person is warned again from the first."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, STEP)
+    await rig.age(3)
     assert _ids(await rig.sweep()) == ["K-038"]
     await rig.chat.send("42")
     focus = await rig.focus()
     assert focus is not None
-    assert "k_reminded" not in focus.state
-    await rig.age(11)
+    assert "k_warned" not in focus.state
+    await rig.age(3)
     assert _ids(await rig.sweep()) == ["K-038"]
 
 
-async def test_asking_step_older_than_the_focus_timeout_is_left_alone(
+async def test_idle_step_older_than_the_focus_timeout_is_left_alone(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
 ) -> None:
-    """R-K47, R-K8: a focus past the focus timeout gets no reminder and no message."""
-    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy_asks, ASK_STEP)
+    """R-K47, R-K8: a focus past the focus timeout gets no warning and no message."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, STEP)
     await rig.age(130)
     assert await rig.sweep() == []
 
 
-async def test_asking_step_past_the_close_time_gets_no_reminder(
+async def test_file_question_gets_two_warnings_and_then_hands_its_file_on(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
 ) -> None:
-    """R-K47: after a restart a step already 45 minutes idle is closed with K-035 only, no K-038."""
-    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy_asks, ASK_STEP)
-    await rig.age(45)
-    assert _ids(await rig.sweep()) == ["K-035"]
-
-
-async def test_file_question_at_an_asking_step_gets_only_its_own_reminder(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
-) -> None:
-    """R-K47: a pending file question is reminded by K-034 alone, never also by K-038."""
-    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy_asks, ASK_STEP)
+    """R-K47: a pending file is warned by K-034 then K-040, never by K-038, and goes to capture at 6."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, STEP)
     await rig.ask()
-    await rig.age(11)
+    before = await rig.invoices()
+    await rig.age(3)
+    first = await rig.sweep()
+    await rig.age(5)
+    second = await rig.sweep()
+    await rig.age(7)
+    closing = [m for m in await rig.sweep() if not (m.rule_id or "").startswith("BR-")]
+
+    assert _ids(first) == ["K-034"]
+    assert _ids(second) == ["K-040"]
+    assert "la foto" in second[0].text
+    assert _ids(closing) == ["K-035"]
+    assert await rig.invoices() == before + 1
+
+
+async def test_the_idle_gap_is_the_configured_number(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47: with a gap of 5, 3 minutes of silence warns nobody and the first warning says 10 minutes."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, STEP)
+    front = await rig.chat.front_door()
+    windows = QuestionWindows(focus=120, idle=5)
+    await rig.age(3)
+    await sweep(rig.pool, front.services, front.texts, windows)
+    assert await _outbox_ids(db_pool, "K-038") == []
+    await rig.age(5)
+    await sweep(rig.pool, front.services, front.texts, windows)
+    (text,) = await _outbox_ids(db_pool, "K-038")
+    assert "10 minutos" in text
+
+
+async def _outbox_ids(pool: AsyncConnectionPool[AsyncConnection[Any]], rule_id: str) -> list[str]:
+    async with pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT payload_json->>'text' FROM outbox WHERE payload_json->>'rule_id' = %s", (rule_id,)
+        )
+        return [r[0] for r in await cur.fetchall()]
+
+
+async def test_activity_at_a_file_question_restarts_its_warnings(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47: a typed message while a file question is open restarts the count: K-034 again, not K-040."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, STEP)
+    await rig.ask()
+    await rig.age(3)
+    assert _ids(await rig.sweep()) == ["K-034"]
+    await rig.chat.send("42")
+    await rig.age(3)
     assert _ids(await rig.sweep()) == ["K-034"]
 
 
-@pytest.mark.parametrize("channel", CHANNELS)
-async def test_step_reminder_goes_to_the_channel_of_the_last_activity(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any, channel: Channel
+async def test_a_parked_focus_is_not_warned(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
 ) -> None:
-    """R-K47: a message at the step records its channel; the reminder and the close go there."""
-    rig = await _rig(db_pool, tmp_path, channel, OWNER, _toy_asks, ASK_STEP)
+    """R-K47: the parked focus that keeps a button alive is left to R-K8: no warning, no close at 6."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, "k_parked")
+    await rig.age(8)
+    assert await rig.sweep() == []
+    assert await rig.focus() is not None
+
+
+async def test_a_focus_the_bot_opened_is_left_until_the_person_acts(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47: a focus opened by a reminder (k_bot) is not warned; once the person acts it is."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, STEP)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE k_focus SET state = state || '{\"k_bot\": true}'")
+    await rig.age(8)
+    assert await rig.sweep() == []
     await rig.chat.send("42")
-    await rig.age(11)
-    reminder = await rig.sweep()
-    await rig.age(31)
-    closing = await rig.sweep()
-    assert [m.channel for m in reminder + closing] == [channel, channel]
+    focus = await rig.focus()
+    assert focus is not None
+    assert "k_bot" not in focus.state
+    await rig.age(3)
+    assert _ids(await rig.sweep()) == ["K-038"]
+
+
+async def test_a_file_kept_for_a_button_goes_to_capture_at_the_close(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47: a kept file with no record question is not lost at the idle close: capture gets it."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, STEP)
+    await rig.ask()
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE k_focus SET state = jsonb_set(state, '{k_file}', (state->'k_file') - 'record')"
+        )
+    before = await rig.invoices()
+    await rig.age(8)
+
+    sent = [m for m in await rig.sweep() if not (m.rule_id or "").startswith("BR-")]
+
+    assert _ids(sent) == ["K-035"]
+    assert await rig.focus() is None
+    assert await rig.invoices() == before + 1

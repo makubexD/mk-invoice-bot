@@ -90,7 +90,7 @@ async def ask_next(env: ExpensesEnv, task: TaskContext) -> None:
 
     A line a captured receipt holds is left to that receipt's own question (R-G58). A line on a
     receipt's standing list of payments is not picked either, though an open question on one still
-    counts as the open question (R-G64).
+    counts as the open question (R-G64), and so does one a receipt took while its question stood (E-D877).
     """
     accounts = {account.code: account for account in env.settings.accounts}
     async with task.transaction() as conn:
@@ -98,11 +98,11 @@ async def ask_next(env: ExpensesEnv, task: TaskContext) -> None:
         skipped = [_key(line) for line in lines if _unanswered(line) and _kind_of(line) != "other"]
         if skipped:
             await bank_api.skip_lines(conn, skipped)
+        if has_open_question(lines, accounts):
+            return
         candidates = await unheld(
             conn, [line for line in lines if _unanswered(line) and _kind_of(line) == "other"]
         )
-        if any(line.asked for line in candidates):
-            return
         listed = await capture_store.listed_lines(conn)
         found = next(
             (line for line in candidates if not line.asked and reconcile.line_key(*_key(line)) not in listed),
@@ -112,6 +112,17 @@ async def ask_next(env: ExpensesEnv, task: TaskContext) -> None:
             return
         people = await reconcile.question_holders(task, conn)
         await send_question(env, task, conn, found, people)
+
+
+def has_open_question(lines: Sequence[bank_api.OpenLine], codes: Collection[str]) -> bool:
+    """Say whether a line of ``codes`` has an unknown-line question sent and not answered (R-G45, E-D736).
+
+    It counts even when a captured receipt took the line meanwhile (E-D877).
+    """
+    return any(
+        line.asked and _unanswered(line) and _kind_of(line) == "other" and line.code in codes
+        for line in lines
+    )
 
 
 async def unheld(conn: Conn, lines: Sequence[bank_api.OpenLine]) -> list[bank_api.OpenLine]:

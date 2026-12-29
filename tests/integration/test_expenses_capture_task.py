@@ -537,11 +537,11 @@ async def _hand_row_of_its_amount(world: _World) -> None:
 
 @pytest.mark.parametrize(
     "taken",
-    [_answered_sale, _answered_gone, _under_question, _hand_row_of_its_amount],
-    ids=["sale", "gone", "under-question", "unlinked-row"],
+    [_answered_sale, _answered_gone, _hand_row_of_its_amount],
+    ids=["sale", "gone", "unlinked-row"],
 )
 async def test_a_line_that_is_not_free_is_never_proposed(world: _World, taken: Any) -> None:
-    """R-G58: a line answered as something else, being asked, or already in the book is no payment."""
+    """R-G58: a line answered as something else, or already in the book, is no payment."""
     await world.statement([_line()])
     await taken(world)
     invoice_id = await world.receipt()
@@ -550,6 +550,36 @@ async def test_a_line_that_is_not_free_is_never_proposed(world: _World, taken: A
 
     assert [rule for rule in _rules(sent) if rule in QUESTIONS] == []
     assert await world.state(invoice_id) == "waiting"
+
+
+async def test_a_line_under_its_own_unanswered_question_is_proposed_to_the_receipt(world: _World) -> None:
+    """R-G58, E-D877: the receipt wins over an unanswered unknown-line question: GA-612 names the line."""
+    await world.statement([_line()])
+    await _under_question(world)
+    invoice_id = await world.receipt()
+
+    [asked] = await world.run()
+
+    assert (asked.rule_id, _body(asked)) == ("GA-612", ASKS)
+    row = await world.row(invoice_id)
+    assert (row.state, row.line) == ("asked", LINE_KEY)
+
+
+async def test_taking_a_line_under_question_closes_that_question(world: _World) -> None:
+    """R-G58, E-D877: the opened expense links the line, so its question leaves the open lines and its old
+    buttons are answered as stale."""
+    await world.statement([_line()])
+    await _vendor(world)
+    await _under_question(world)
+    invoice_id = await world.receipt()
+    world.keep_copy(invoice_id)
+
+    sent = await world.run()
+
+    assert _rules(sent) == ["GA-617", "GA-664"]
+    async with world.pool.connection() as conn:
+        assert await bank_api.open_lines(conn) == []
+        assert not await bank_api.answer_line(conn, LINE_KEY, "expense")
 
 
 async def test_two_equal_receipts_and_one_line_never_open_alone(world: _World) -> None:
@@ -1003,11 +1033,10 @@ async def _held_by_a_question(world: _World) -> None:
     await world.receipt(OTHER_DOC, state="asked", person=OWNER, line=LINE_KEY)
 
 
-@pytest.mark.parametrize("busy", [_held_by_a_question, _under_question], ids=["held", "unknown-line"])
-async def test_a_line_in_another_question_brings_no_message(world: _World, busy: Any) -> None:
+async def test_a_line_held_by_another_receipt_brings_no_message(world: _World) -> None:
     """R-G61: the line may still become this receipt's payment, so it is not told there is none."""
     await world.statement([_line()])
-    await busy(world)
+    await _held_by_a_question(world)
     invoice_id = await world.receipt()
 
     sent = await world.run()

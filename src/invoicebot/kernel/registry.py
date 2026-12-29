@@ -85,8 +85,10 @@ _PREFIX = re.compile(r"[a-z]{2,10}_")
 _KERNEL_PREFIX = "k_"
 #: R-G26: the focus state key holding the file a person sent at a step that takes none.
 K_FILE = "k_file"
-#: R-K47: the focus state key that marks the reminder of a step that asks went out; any activity drops it.
-K_REMINDED = "k_reminded"
+#: R-K47: the focus state key counting the warnings sent to an idle step; any activity drops it.
+K_WARNED = "k_warned"
+#: R-K47: marks a focus the bot opened itself (a reminder); the sweep leaves it until the person acts.
+K_BOT = "k_bot"
 #: The text a person gets when a module fails (R-K14).
 K_MODULE_FAILED = "K-001"
 
@@ -314,6 +316,7 @@ class TaskContext(Protocol):
         """Put ``profile_id`` in this module's focus at ``step`` unless a live one is open; say if it did.
 
         Takes the person's intake lock first, so it never interleaves with a message (R-G32, R-K8).
+        The focus is marked ``k_bot``: the idle sweep leaves it until the module moves the step (R-K47).
         """
 
     async def holders(self, conn: AsyncConnection[Any], area: str) -> tuple[str, ...]:
@@ -545,9 +548,6 @@ class Module:
     periodic: tuple[PeriodicTask, ...] = ()
     #: Steps where typed text is an answer even when it starts like a command (admin spec R-A23).
     text_steps: frozenset[str] = frozenset()
-    #: Steps where the module waits for a typed value or a file. A module that lists some is reminded and
-    #: closed when idle (R-K47); a module with none keeps ending at the focus timeout.
-    ask_steps: frozenset[str] = frozenset()
     summary: SummarySource | None = None
     #: The area whose holders read ``summary``, when it is not the module's own (E-D496).
     summary_area: str | None = None

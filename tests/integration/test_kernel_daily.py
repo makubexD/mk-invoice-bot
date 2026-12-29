@@ -258,7 +258,7 @@ async def test_open_focus_without_a_focus_opens_it(db_pool: Db) -> None:
     """R-G32 with no focus, a task opens its module's focus at the step."""
     assert await _open(db_pool, "ask", {"n": 1}) == [True]
 
-    assert await _focus_row(db_pool) == ("demo", "ask", {"n": 1})
+    assert await _focus_row(db_pool) == ("demo", "ask", {"n": 1, "k_bot": True})
 
 
 async def test_open_focus_leaves_a_fresh_focus_alone(db_pool: Db) -> None:
@@ -279,7 +279,7 @@ async def test_open_focus_replaces_a_timed_out_focus(db_pool: Db) -> None:
 
     assert await _open(db_pool, "ask", {"n": 1}) == [True]
 
-    assert await _focus_row(db_pool) == ("demo", "ask", {"n": 1})
+    assert await _focus_row(db_pool) == ("demo", "ask", {"n": 1, "k_bot": True})
 
 
 def _answered() -> InboundMessage:
