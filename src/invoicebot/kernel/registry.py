@@ -316,6 +316,7 @@ class TaskContext(Protocol):
         """Put ``profile_id`` in this module's focus at ``step`` unless a live one is open; say if it did.
 
         Takes the person's intake lock first, so it never interleaves with a message (R-G32, R-K8).
+        The focus is marked ``k_bot``: the idle sweep leaves it until the module moves the step (R-K47).
         """
 
     async def holders(self, conn: AsyncConnection[Any], area: str) -> tuple[str, ...]:
