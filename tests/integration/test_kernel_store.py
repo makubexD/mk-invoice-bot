@@ -26,7 +26,7 @@ from invoicebot.kernel.store import (
     granted_areas,
     invite_used_by,
     list_people,
-    mark_reminded,
+    mark_warned,
     own_areas,
     person_by_telegram,
     questions_due,
@@ -394,20 +394,21 @@ async def _question(conn: AsyncConnection[Any], profile: str, age_minutes: int, 
     ("age", "extra", "due"),
     [
         (1, {}, False),
-        (11, {}, True),
-        (11, {"reminded": True}, False),
-        (31, {}, True),
-        (31, {"reminded": True}, True),
+        (3, {}, True),
+        (3, {"warned": 1}, False),
+        (5, {"warned": 1}, True),
+        (5, {"warned": 2}, False),
+        (7, {"warned": 2}, True),
         (121, {}, False),
     ],
 )
 async def test_questions_due_by_age(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], age: int, extra: dict[str, Any], due: bool
 ) -> None:
-    """R-K47: due after 10 minutes unless reminded, after 30 always, never past the focus timeout."""
+    """R-K47: warning n is due at n gaps (2 minutes) unless sent, the close at 3; never past the focus."""
     async with db_pool.connection() as conn:
         await _question(conn, "a", age, **extra)
-        assert (await questions_due(conn, 120, 30, 10) == ["a"]) is due
+        assert (await questions_due(conn, 120, 2) == ["a"]) is due
 
 
 async def test_questions_due_ignores_a_file_kept_by_a_screen_button(
@@ -419,7 +420,7 @@ async def test_questions_due_ignores_a_file_kept_by_a_screen_button(
             conn, "a", "admin", "one", {"k_file": {"channel": "telegram", "external_id": "x"}}, NOW
         )
         await conn.execute("UPDATE k_focus SET last_activity_at = now() - interval '40 minutes'")
-        assert await questions_due(conn, 120, 30, 10) == []
+        assert await questions_due(conn, 120, 2) == []
 
 
 async def test_questions_due_ignores_focus_without_a_file(
@@ -429,26 +430,26 @@ async def test_questions_due_ignores_focus_without_a_file(
     async with db_pool.connection() as conn:
         await set_focus(conn, "a", "admin", "one", {"n": 1}, NOW)
         await conn.execute("UPDATE k_focus SET last_activity_at = now() - interval '40 minutes'")
-        assert await questions_due(conn, 120, 30, 10) == []
+        assert await questions_due(conn, 120, 2) == []
 
 
-async def test_mark_reminded_keeps_the_stamp_and_state(
+async def test_mark_warned_keeps_the_stamp_and_state(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
     """R-K47: marking keeps the activity stamp and other keys; a new file starts unmarked."""
     async with db_pool.connection() as conn:
-        await _question(conn, "a", 11)
+        await _question(conn, "a", 3)
         before = await get_focus(conn, "a")
-        await mark_reminded(conn, "a")
+        await mark_warned(conn, "a", 1)
         after = await get_focus(conn, "a")
         assert before is not None
         assert after is not None
         assert after.last_activity_at == before.last_activity_at
-        assert after.state["k_file"] == {**before.state["k_file"], "reminded": True}
-        assert await questions_due(conn, 120, 30, 10) == []
+        assert after.state["k_file"] == {**before.state["k_file"], "warned": 1}
+        assert await questions_due(conn, 120, 2) == []
         await set_focus(
             conn, "a", "admin", "one", {"k_file": {"channel": "telegram", "external_id": "y"}}, NOW
         )
         fresh = await get_focus(conn, "a")
         assert fresh is not None
-        assert "reminded" not in fresh.state["k_file"]
+        assert "warned" not in fresh.state["k_file"]

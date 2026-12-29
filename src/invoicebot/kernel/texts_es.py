@@ -18,6 +18,8 @@ QUESTION_SENT_ON = "K-036"
 QUESTION_DROPPED = "K-037"
 STEP_REMINDER = "K-038"
 STEP_DROPPED = "K-039"
+QUESTION_LAST = "K-040"
+STEP_LAST = "K-041"
 FILE_PHOTO = "K-513"
 FILE_OTHER = "K-514"
 #: The words of an area list.
@@ -87,14 +89,18 @@ KERNEL = Catalog(
         "K-010": "Estás en {area}. ¿Qué hago con {file}?",
         "K-011": "¿Adjunto {file} a {record}?",
         QUESTION_REMINDER: "⏰ Sigo esperando tu respuesta sobre {file}. "
-        "Si no me dices nada, cierro esta conversación.",
+        "Si no me dices nada, cierro esta conversación en {wait}.",
+        QUESTION_LAST: "⏰ Último aviso: sigo esperando tu respuesta sobre {file}. "
+        "Si no me dices nada, cierro esta conversación en {wait}.",
         QUESTION_CLOSED: "Cerré esta conversación porque no me respondiste. {outcome} "
         "Escribe o manda lo que necesites y empezamos de nuevo.",
         QUESTION_SENT_ON: "Mandé {file} a revisión como una factura nueva.",
         QUESTION_DROPPED: "No guardé {file}.",
-        STEP_REMINDER: "⏰ Sigo esperando lo que me ibas a enviar. "
-        "Si no me dices nada, cierro esta conversación.",
-        STEP_DROPPED: "No guardé lo que estabas haciendo.",
+        STEP_REMINDER: "⏰ ¿Sigues ahí? Sigo esperando tu respuesta. "
+        "Si no me dices nada, cierro esta conversación en {wait}.",
+        STEP_LAST: "⏰ Último aviso: sigo esperando tu respuesta. "
+        "Si no me dices nada, cierro esta conversación en {wait}.",
+        STEP_DROPPED: "Si algo quedó a medias, no lo guardé.",
         "K-017": "Gracias. Pedí permiso al administrador; si lo aprueba, te escribiré.",
         "K-020": "Ya no tienes acceso. Escríbeme si quieres pedirlo de nuevo.",
         "K-021": (

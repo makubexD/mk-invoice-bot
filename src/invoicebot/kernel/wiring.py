@@ -248,9 +248,7 @@ async def erp_wiring(
     on_stuck = stuck_alert(pool, cfg.profiles, timedelta(hours=cfg.ops.self_alerts.realert_hours))
     if deps is not None and deps.failing is not None:
         on_stuck = deps.failing.watch(on_stuck)
-    windows = QuestionWindows(
-        erp.focus_timeout_minutes, erp.question_close_minutes, erp.question_remind_minutes
-    )
+    windows = QuestionWindows(erp.focus_timeout_minutes, erp.idle_minutes)
     periodic = module_periodic_loops(registry, pool, services, texts, settings, on_stuck)
     periodic = (
         *periodic,
