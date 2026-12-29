@@ -29,9 +29,11 @@ from invoicebot.modules.tax import (  # noqa: F401  imports register their scree
     screens_pay,
     screens_proposal,
     screens_refunds,
+    screens_search,
     texts_es,
 )
 from invoicebot.modules.tax import mail as tax_mail
+from invoicebot.modules.tax.search import MailSearcher
 from invoicebot.modules.tax.settings import NAME_MAX_CHARS, TaxSettings
 from invoicebot.modules.tax.summary import TaxSummary
 from invoicebot.modules.tax.way import WAY_BACK
@@ -93,22 +95,28 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
         deps.tax_seams.held = api.Seams(settings, folders)
     taker: tax_mail.TaxMail | None = None
     expenses_slot = deps.expenses_seams if isinstance(deps, ModuleDeps) else SeamSlot()
-    periodic: tuple[PeriodicTask, ...] = (
-        PeriodicTask("tax_proposals", _PROPOSAL_EVERY, lambda task: proposal.offer(task, expenses_slot)),
-    )
+    searcher: MailSearcher | None = None
+    mail_periodic: tuple[PeriodicTask, ...] = ()
     if erp.mail is not None and deps.company_mail is not None and deps.reader is not None:
         taker = tax_mail.TaxMail(settings)
         mail_seams = tax_mail.MailSeams(
             settings, folders, deps.company_mail, deps.reader, deps.mail_pdf_bytes
         )
-        periodic = (*periodic, tax_mail.mail_task(mail_seams, erp.mail.poll_minutes))
+        searcher = MailSearcher(mail_seams)
+        mail_periodic = (tax_mail.mail_task(mail_seams, erp.mail.poll_minutes),)
+    periodic = (
+        PeriodicTask(
+            "tax_proposals", _PROPOSAL_EVERY, lambda task: proposal.offer(task, expenses_slot, searcher)
+        ),
+        *mail_periodic,
+    )
     return Module(
         name=NAME,
         area=ids.AREA,
         title=texts_es.TAX.title,
         commands=(MenuEntry(ids.COMMAND, "IM-101"),),
         button_prefix=ids.PREFIX,
-        handle=Handler(screens.Seams(settings, folders, media, expenses_slot)),
+        handle=Handler(screens.Seams(settings, folders, media, expenses_slot, searcher)),
         catalog=texts_es.TAX,
         way_back=WAY_BACK,
         settings=settings,

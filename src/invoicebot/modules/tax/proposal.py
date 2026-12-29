@@ -23,8 +23,8 @@ from invoicebot.kernel.registry import TaskContext
 from invoicebot.kernel.wiring import SeamSlot
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.expenses import api as expenses_api
-from invoicebot.modules.tax import ids, texts_es
-from invoicebot.modules.tax.screens import amount_text, button
+from invoicebot.modules.tax import ids, search, texts_es
+from invoicebot.modules.tax.screens import Searcher, amount_text, button
 
 logger = logging.getLogger(__name__)
 
@@ -170,11 +170,34 @@ async def propose(
     return True
 
 
-async def offer(task: TaskContext, slot: SeamSlot) -> None:
-    """Propose every open SUNAT line that fits a month; the periodic pass (R-TX16, R-TX17)."""
+async def offer(task: TaskContext, slot: SeamSlot, searcher: Searcher | None = None) -> None:
+    """Propose every open SUNAT line that fits a month; the periodic pass (R-TX16, R-TX17).
+
+    A line that fits no month and has no search yet gets one mailbox search, once, after the transaction
+    (R-TX18): what it finds is filed by the mail pass and proposed by a later pass.
+    """
     sol_codes = expenses_api.sol_accounts(slot)
+    lonely: list[LineKey] = []
     async with task.transaction() as conn:
         receipt_held = await expenses_api.receipt_held_lines(conn)
         for line in await bank_api.open_lines(conn):
-            if is_sunat_payment(line, sol_codes):
-                await propose(task, conn, line, receipt_held)
+            if not is_sunat_payment(line, sol_codes) or await propose(task, conn, line, receipt_held):
+                continue
+            key = (line.code, line.year, line.month, line.line.nn)
+            if (
+                key not in receipt_held
+                and searcher is not None
+                and searcher.ready
+                and not await _known(conn, key)
+                and await month_fitting(conn, task.timezone, line.line.day, line.line.amount) is None
+                and await search.first_search(conn, key)
+            ):
+                lonely.append(key)
+    if lonely and searcher is not None:
+        try:
+            await searcher.run(task, None)
+        except Exception:
+            async with task.transaction() as conn:  # a failed search is tried again by the next pass
+                for key in lonely:
+                    await search.forget_search(conn, key)
+            raise

@@ -243,6 +243,12 @@ class CatalogChat:
         self._next_at = when
 
     @property
+    def deps(self) -> ModuleDeps:
+        """The seams the modules were built with, for a test that calls a module's function itself."""
+        assert self._deps is not None
+        return self._deps
+
+    @property
     def slots(self) -> SlowSlots:
         """The slow-work slots the modules share, for a test that fills them."""
         assert self._deps is not None

@@ -112,4 +112,4 @@ async def _payrow(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: s
         await ctx.reply("IM-026")
         return
     await ctx.audit("tax_payment", month_key(*month), {"row": row_id})
-    await show_month(ctx, *month)
+    await show_month(ctx, seams, *month)
