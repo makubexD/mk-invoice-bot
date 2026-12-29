@@ -124,7 +124,7 @@ class _World:
         return GoogleDeliverContext(
             self.pool,
             self.cfg,
-            {"owner": self.drive},
+            {"invoices_a": self.drive},
             {"owner": self.sheet},
             self.cfg.profiles,
             self.tmp_path / "data",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -19,6 +20,7 @@ from invoicebot.sinks.drive_files import (
     PHOTO_MIME,
     XML_MIME,
     DriveInput,
+    KnownFile,
     file_to_drive,
 )
 from invoicebot.sinks.expr import ExprError
@@ -50,6 +52,7 @@ class FakeDrive:
     def __init__(self) -> None:
         self.ensured: list[tuple[str, str, str]] = []
         self.uploads: list[Upload] = []
+        self.gone: set[str] = set()
         self._next_id = 0
 
     async def ensure_folder(self, parent_id: str, name: str) -> str:
@@ -62,6 +65,12 @@ class FakeDrive:
         """Record the upload and return a drive file with a new id and link."""
         file_id = self._new_id("file")
         self.uploads.append(Upload(folder_id, name, data, mime, file_id))
+        return DriveFile(id=file_id, link=f"https://drive.example/files/{file_id}")
+
+    async def get_file(self, file_id: str) -> DriveFile | None:
+        """Return the file when it was uploaded and is not in ``gone`` (trashed)."""
+        if file_id in self.gone or not any(upload.file_id == file_id for upload in self.uploads):
+            return None
         return DriveFile(id=file_id, link=f"https://drive.example/files/{file_id}")
 
     def folder_link(self, folder_id: str) -> str:
@@ -120,9 +129,9 @@ async def test_example_sink_files_under_the_months_tray(
     photo = _photo(tmp_path, "photo.jpg", b"synthetic-photo")
     drive = FakeDrive()
 
-    links = await file_to_drive(
-        example_sink, drive, DriveInput([photo], b"synthetic-pdf", b"<Invoice/>"), values
-    )
+    links = (
+        await file_to_drive(example_sink, drive, DriveInput([photo], b"synthetic-pdf", b"<Invoice/>"), values)
+    ).links
 
     name = _expected_name(values)
     folder_id = drive.ensured[-1][2]
@@ -151,7 +160,7 @@ async def test_two_photos_get_the_sequence_suffix(
     second = _photo(tmp_path, "second.jpg", b"second")
     drive = FakeDrive()
 
-    links = await file_to_drive(example_sink, drive, DriveInput([first, second], None, None), values)
+    links = (await file_to_drive(example_sink, drive, DriveInput([first, second], None, None), values)).links
 
     name = _expected_name(values)
     assert [upload.name for upload in drive.uploads] == [f"{name}.jpg", f"{name}_2.jpg"]
@@ -165,7 +174,7 @@ async def test_absent_pdf_leaves_its_link_empty(
     photo = _photo(tmp_path, "photo.jpg", b"synthetic-photo")
     drive = FakeDrive()
 
-    links = await file_to_drive(example_sink, drive, DriveInput([photo], None, b"<Invoice/>"), values)
+    links = (await file_to_drive(example_sink, drive, DriveInput([photo], None, b"<Invoice/>"), values)).links
 
     assert links[LINK_PDF] == ""
     assert [upload.mime for upload in drive.uploads] == [PHOTO_MIME, XML_MIME]
@@ -193,9 +202,112 @@ async def test_a_kind_not_in_upload_is_not_uploaded(
     sink = example_sink.model_copy(update={"upload": ["pdf"]})
     drive = FakeDrive()
 
-    links = await file_to_drive(sink, drive, DriveInput([photo], b"synthetic-pdf", b"<Invoice/>"), values)
+    links = (
+        await file_to_drive(sink, drive, DriveInput([photo], b"synthetic-pdf", b"<Invoice/>"), values)
+    ).links
 
     assert [upload.name for upload in drive.uploads] == [f"{_expected_name(values)}.pdf"]
     assert links[LINK_PHOTO] == ""
     assert links[LINK_PDF] != ""
     assert links[LINK_XML] == ""
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+async def _first_delivery(
+    sink: GoogleDriveSink, drive: FakeDrive, values: dict[str, object], pdf: bytes
+) -> dict[tuple[str, int], KnownFile]:
+    """Deliver a PDF once and return what a later delivery would know of it."""
+    result = await file_to_drive(sink, drive, DriveInput([], pdf, None), values)
+    return {key: KnownFile(item.file_id, item.name, item.sha256) for key, item in result.uploaded.items()}
+
+
+async def test_folders_are_created_once_and_the_month_path_is_walked_from_the_root(
+    example_sink: GoogleDriveSink, values: dict[str, object]
+) -> None:
+    """D265: `2026/11/Compras - Pagos/00_Por registrar` under the root, each folder once."""
+    drive = FakeDrive()
+
+    result = await file_to_drive(example_sink, drive, DriveInput([], b"pdf", None), values)
+
+    names = [folder for _, folder, _ in drive.ensured]
+    assert names == ["2026", "11", "Compras - Pagos", "00_Por registrar"]
+    assert len(set(names)) == len(names)
+    assert drive.ensured[0][0] == example_sink.root_folder_id
+    assert drive.uploads[0].folder_id == drive.ensured[-1][2]
+    assert result.uploaded[("pdf", 0)].folder_id == drive.ensured[-1][2]
+
+
+async def test_uploaded_reports_id_name_hash_and_folder_per_kind_and_position(
+    example_sink: GoogleDriveSink, values: dict[str, object], tmp_path: Path
+) -> None:
+    """D265: `uploaded` keys each new file by (kind, position) with id, name, sha256 and folder."""
+    first = _photo(tmp_path, "a.jpg", b"first")
+    second = _photo(tmp_path, "b.jpg", b"second")
+    drive = FakeDrive()
+
+    result = await file_to_drive(example_sink, drive, DriveInput([first, second], b"pdf", b"<x/>"), values)
+
+    name = _expected_name(values)
+    assert set(result.uploaded) == {("photo", 0), ("photo", 1), ("pdf", 0), ("xml", 0)}
+    pdf = result.uploaded[("pdf", 0)]
+    assert (pdf.file_id, pdf.name, pdf.sha256) == (drive.uploads[2].file_id, f"{name}.pdf", _sha(b"pdf"))
+    assert result.uploaded[("photo", 1)].name == f"{name}_2.jpg"
+
+
+async def test_a_known_alive_file_with_the_same_name_and_bytes_is_not_uploaded(
+    example_sink: GoogleDriveSink, values: dict[str, object]
+) -> None:
+    """D265: known, alive, same sha and name: no put_file, the link comes from the drive."""
+    drive = FakeDrive()
+    known = await _first_delivery(example_sink, drive, values, b"pdf")
+    uploads_before = len(drive.uploads)
+
+    result = await file_to_drive(example_sink, drive, DriveInput([], b"pdf", None, known), values)
+
+    assert len(drive.uploads) == uploads_before
+    assert result.uploaded == {}
+    assert result.links[LINK_PDF] == f"https://drive.example/files/{known[('pdf', 0)].file_id}"
+
+
+async def test_a_known_but_trashed_file_is_uploaded_again(
+    example_sink: GoogleDriveSink, values: dict[str, object]
+) -> None:
+    """D265: a trashed known file does not count; the file goes up again."""
+    drive = FakeDrive()
+    known = await _first_delivery(example_sink, drive, values, b"pdf")
+    drive.gone.add(known[("pdf", 0)].file_id)
+
+    result = await file_to_drive(example_sink, drive, DriveInput([], b"pdf", None, known), values)
+
+    assert len(drive.uploads) == 2
+    assert result.uploaded[("pdf", 0)].file_id == drive.uploads[1].file_id
+
+
+async def test_a_replaced_pdf_with_another_sha_is_uploaded_again(
+    example_sink: GoogleDriveSink, values: dict[str, object]
+) -> None:
+    """D265: another sha256 means the bytes changed; upload."""
+    drive = FakeDrive()
+    known = await _first_delivery(example_sink, drive, values, b"pdf")
+
+    result = await file_to_drive(example_sink, drive, DriveInput([], b"pdf v2", None, known), values)
+
+    assert len(drive.uploads) == 2
+    assert result.uploaded[("pdf", 0)].sha256 == _sha(b"pdf v2")
+
+
+async def test_a_corrected_date_renames_the_file_so_it_is_uploaded_again(
+    example_sink: GoogleDriveSink, values: dict[str, object]
+) -> None:
+    """D265: another rendered name (a corrected date) means upload again."""
+    drive = FakeDrive()
+    known = await _first_delivery(example_sink, drive, values, b"pdf")
+    corrected = {**values, "fecha": date(2026, 11, 6)}
+
+    result = await file_to_drive(example_sink, drive, DriveInput([], b"pdf", None, known), corrected)
+
+    assert len(drive.uploads) == 2
+    assert result.uploaded[("pdf", 0)].name.startswith("2026-11-06_")

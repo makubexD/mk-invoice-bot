@@ -7,12 +7,13 @@ the configured file kinds. The drive is a port; nothing here talks to HTTP.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from invoicebot.config.models import GoogleDriveSink
-from invoicebot.sinks.base import DriveFile, FolderDrive
+from invoicebot.sinks.base import FolderDrive
 from invoicebot.sinks.expr import ExprError, render
 
 #: The file kinds ``sink.upload`` may name (R-6.1).
@@ -41,12 +42,44 @@ _REFUSED_PARTS = frozenset({"", ".", ".."})
 
 
 @dataclass(frozen=True)
+class KnownFile:
+    """A file an earlier delivery stored: its Drive id, the name it got and the hash of its bytes (D265)."""
+
+    file_id: str
+    name: str
+    sha256: str
+
+
+@dataclass(frozen=True)
+class UploadedFile:
+    """A file this call uploaded, as the later delivery needs to find it again (D265)."""
+
+    file_id: str
+    name: str
+    sha256: str
+    folder_id: str
+
+
+@dataclass(frozen=True)
 class DriveInput:
-    """The invoice's local files to upload: photos, and the PDF and XML when present (R-6.1)."""
+    """The invoice's local files to upload: photos, and the PDF and XML when present (R-6.1).
+
+    ``known`` holds what an earlier delivery stored, keyed by (kind, position); a file
+    that is still alive with the same name and bytes is not uploaded again (D265).
+    """
 
     photos: list[Path]
     pdf: bytes | None
     xml: bytes | None
+    known: Mapping[tuple[str, int], KnownFile] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class DriveResult:
+    """The links the sink returns and the files it uploaded, keyed by (kind, position) (D265)."""
+
+    links: dict[str, str]
+    uploaded: dict[tuple[str, int], UploadedFile]
 
 
 async def file_to_drive(
@@ -54,13 +87,14 @@ async def file_to_drive(
     drive: FolderDrive,
     files: DriveInput,
     values: Mapping[str, object],
-) -> dict[str, str]:
-    """File the invoice on the drive and return its links (R-6.1, R-5.9, D131).
+) -> DriveResult:
+    """File the invoice on the drive and return its links and what it uploaded (R-6.1, R-5.9, D131, D265).
 
     The folder path is rendered once and walked from ``sink.root_folder_id``;
     the file name is rendered once and shared by every uploaded kind. A kind the
     sink does not list in ``upload`` is skipped, and its link is empty when the
-    file is absent, so the caller can still render the completion message.
+    file is absent, so the caller can still render the completion message. A file
+    already known, alive, with the same name and bytes is linked, not uploaded.
     """
     folder_id = await _ensure_folders(sink, drive, values)
     name = render(sink.filename, values)
@@ -70,15 +104,36 @@ async def file_to_drive(
         LINK_PDF: "",
         LINK_XML: "",
     }
+    uploaded: dict[tuple[str, int], UploadedFile] = {}
+
+    async def file_one(kind: str, position: int, file_name: str, data: bytes, mime: str) -> str:
+        """Link the file, uploading it unless a live known copy has the same name and bytes."""
+        digest = hashlib.sha256(data).hexdigest()
+        known = files.known.get((kind, position))
+        if known is not None and known.name == file_name and known.sha256 == digest:
+            alive = await drive.get_file(known.file_id)
+            if alive is not None:
+                return alive.link
+        put = await drive.put_file(folder_id, file_name, data, mime)
+        uploaded[(kind, position)] = UploadedFile(put.id, file_name, digest, folder_id)
+        return put.link
+
     if PHOTO_KIND in sink.upload:
-        links[LINK_PHOTO] = await _upload_photos(drive, folder_id, name, files.photos)
+        for index, photo in enumerate(files.photos):
+            link = await file_one(
+                PHOTO_KIND,
+                index,
+                photo_file_name(name, index),
+                await asyncio.to_thread(photo.read_bytes),
+                PHOTO_MIME,
+            )
+            if index == 0:
+                links[LINK_PHOTO] = link
     if PDF_KIND in sink.upload and files.pdf is not None:
-        uploaded = await drive.put_file(folder_id, f"{name}.pdf", files.pdf, PDF_MIME)
-        links[LINK_PDF] = uploaded.link
+        links[LINK_PDF] = await file_one(PDF_KIND, 0, f"{name}.pdf", files.pdf, PDF_MIME)
     if XML_KIND in sink.upload and files.xml is not None:
-        uploaded = await drive.put_file(folder_id, f"{name}.xml", files.xml, XML_MIME)
-        links[LINK_XML] = uploaded.link
-    return links
+        links[LINK_XML] = await file_one(XML_KIND, 0, f"{name}.xml", files.xml, XML_MIME)
+    return DriveResult(links=links, uploaded=uploaded)
 
 
 async def _ensure_folders(sink: GoogleDriveSink, drive: FolderDrive, values: Mapping[str, object]) -> str:
@@ -95,15 +150,3 @@ async def _ensure_folders(sink: GoogleDriveSink, drive: FolderDrive, values: Map
 def photo_file_name(name: str, index: int) -> str:
     """Return photo number ``index``'s file name: ``<name>.jpg``, ``<name>_2.jpg``, … (R-6.1)."""
     return f"{name}{'' if index == 0 else f'_{index + 1}'}.jpg"
-
-
-async def _upload_photos(drive: FolderDrive, folder_id: str, name: str, photos: list[Path]) -> str:
-    """Upload the photos named by :func:`photo_file_name` and return the first link (R-6.1)."""
-    first_link = ""
-    for index, photo in enumerate(photos):
-        uploaded: DriveFile = await drive.put_file(
-            folder_id, photo_file_name(name, index), await asyncio.to_thread(photo.read_bytes), PHOTO_MIME
-        )
-        if index == 0:
-            first_link = uploaded.link
-    return first_link

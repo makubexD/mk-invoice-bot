@@ -222,9 +222,8 @@ async def run_sinks(
     values = dict(invoice.base)
     values["razon_social"] = _razon_social(values["ruc_emisor"], values["razon_social"])
     if sinks.drive is not None:
-        values.update(
-            await file_to_drive(sinks.drive, context.drives[sinks.drive.account], invoice.files, values)
-        )
+        result = await file_to_drive(sinks.drive, context.drives[sinks.drive.account], invoice.files, values)
+        values.update(result.links)
     values.update(cells or {})
     values.update(await upsert_row(sinks.sheets, context.sheets[sinks.sheets.account], key, values))
     return values
