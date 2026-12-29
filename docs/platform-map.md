@@ -162,6 +162,8 @@ A PDF with no quote, while receipts wait in `MANUAL_REQUIRED`, is queued as a ne
 (`pipeline/intake.py`). After extract the route step reads its natural key: a waiting receipt holding it takes the
 PDF as its file (`pipeline/bare_pdf.py`, an `attach_upload` job) and the copy is cancelled; another key routes as
 a new receipt; an unreadable key keeps D102 (one waiting takes it, several get BR-D14).
+BR-D14 carries one button per waiting receipt and "Es otro comprobante" (`pipeline/upload_choice.py`, D263): a tap
+links the upload to that receipt or starts a new one from the PDF.
 
 ### D. Adding a flow
 

@@ -73,6 +73,7 @@ from invoicebot.rules.messages_es import (
     MESSAGES,
     PENDING_BATCH_LINE,
     PENDING_BOUNCED_LINE,
+    PENDING_FILES_HINT,
     PENDING_HEADER,
     PENDING_LINE,
     PENDING_MORE,
@@ -1894,7 +1895,7 @@ async def test_pendientes_keeps_the_no_issuer_cell_for_a_manual_required_row(
         )
         replies = await _replies(conn, profile_id)
 
-    assert replies == [(f"{PENDING_HEADER}\n{line}", None)]
+    assert replies == [(f"{PENDING_HEADER}\n{line}\n{PENDING_FILES_HINT}", None)]
 
 
 async def test_pendientes_requeues_a_question_at_most_every_ten_minutes(
@@ -2771,3 +2772,21 @@ async def test_salud_is_for_admins_only(db_pool: AsyncConnectionPool[AsyncConnec
         replies = await _run_as(conn, profile_id, "/salud", is_admin=False, looping=never)
 
     assert replies == [(help_text(False), None)]
+
+
+async def test_pendientes_names_a_receipt_waiting_for_files_with_its_two_ways_out(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D263, S4.8: a MANUAL_REQUIRED receipt is listed and the reply says to send the file or cancel it."""
+    profile_id = _profile()
+    invoice_id = await _invoice_in(db_pool, profile_id, "MANUAL_REQUIRED", rule_id="BR-D02", flow=True)
+    msg = _message(profile_id, "/pendientes")
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        [(text, _rule)] = await _replies(conn, profile_id)
+
+    assert f"#{invoice_id}" in text
+    assert PENDING_FILES_HINT in text

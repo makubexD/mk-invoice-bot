@@ -3001,3 +3001,108 @@ async def test_bare_pdf_whose_invoice_moved_on_is_not_settled(
             )
     async with db_pool.connection() as conn:
         assert await _jobs(conn, waiting) == []
+
+
+def _tap(profile_id: str, button: str) -> InboundMessage:
+    """Build a press of a raw button id."""
+    return InboundMessage(
+        channel="whatsapp",
+        external_id=_external_id(),
+        profile_id=profile_id,
+        sender_role="owner",
+        button_id=button,
+        received_at=datetime.now(UTC),
+    )
+
+
+async def _ambiguous_pdf(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str, kind: AttachmentKind = "pdf"
+) -> tuple[InboundMessage, list[int]]:
+    """Send an unquoted upload while two key invoices wait, so BR-D14 asks (R-S12)."""
+    waiting = [
+        await _key_invoice_retrying(db_pool, profile_id),
+        await _key_invoice_retrying(db_pool, profile_id),
+    ]
+    msg = _message(profile_id, external_id=_external_id(), attachments=[_upload(kind)])
+    await _send(db_pool, msg)
+    return msg, waiting
+
+
+async def test_br_d14_offers_a_button_per_waiting_receipt_and_another_one_for_a_pdf(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D263, BR-D14: the ask has one button per waiting receipt, newest first, then "Es otro comprobante"."""
+    profile_id = _profile()
+    _, waiting = await _ambiguous_pdf(db_pool, profile_id)
+
+    async with db_pool.connection() as conn:
+        [buttons] = await _reply_buttons(conn, profile_id)
+
+    assert [button["id"] for button in buttons] == [f"w{waiting[1]}", f"w{waiting[0]}", "w0"]
+    assert buttons[-1]["title"] == "Es otro comprobante"
+
+
+async def test_br_d14_for_an_xml_has_no_other_receipt_button(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D263, R-1.5: an XML cannot start a receipt, so BR-D14 offers only the waiting ones."""
+    profile_id = _profile()
+    _, waiting = await _ambiguous_pdf(db_pool, profile_id, "xml")
+
+    async with db_pool.connection() as conn:
+        [buttons] = await _reply_buttons(conn, profile_id)
+
+    assert [button["id"] for button in buttons] == [f"w{waiting[1]}", f"w{waiting[0]}"]
+
+
+async def test_tapping_a_waiting_receipt_links_the_file_to_it(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D263, R-1.5: the tapped receipt takes the upload and gets an attach job."""
+    profile_id = _profile()
+    msg, waiting = await _ambiguous_pdf(db_pool, profile_id)
+    manual = await _invoice_in(db_pool, profile_id, "MANUAL_REQUIRED", None, rule_id="BR-F07")
+
+    await _send(db_pool, _tap(profile_id, f"w{manual}"))
+
+    async with db_pool.connection() as conn:
+        assert await _linked_invoice(conn, msg) == manual
+        assert await _jobs(conn, manual) == ["attach_upload"]
+        assert [await _jobs(conn, invoice_id) for invoice_id in waiting] == [[], []]
+
+
+async def test_tapping_another_receipt_starts_a_new_one_from_the_pdf(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D263: "Es otro comprobante" makes a new receipt of the PDF, read as any dropped PDF."""
+    profile_id = _profile()
+    msg, _ = await _ambiguous_pdf(db_pool, profile_id)
+
+    await _send(db_pool, _tap(profile_id, "w0"))
+
+    async with db_pool.connection() as conn:
+        created = await _linked_invoice(conn, msg)
+        assert created is not None
+        assert await _jobs(conn, created) == [DOWNLOAD_STEP]
+        cur = await conn.execute("SELECT flow_data_json->>'bare_pdf' FROM invoices WHERE id = %s", (created,))
+        assert await cur.fetchone() == (None,)
+
+
+async def test_a_second_tap_is_answered_that_the_file_is_gone(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D263, BR-D32: once the upload is placed, another tap changes nothing."""
+    profile_id = _profile()
+    await _ambiguous_pdf(db_pool, profile_id)
+    await _send(db_pool, _tap(profile_id, "w0"))
+
+    await _send(db_pool, _tap(profile_id, "w0"))
+
+    async with db_pool.connection() as conn:
+        replies = await _replies(conn, profile_id)
+        cur = await conn.execute(
+            "SELECT count(*) FROM invoices WHERE profile_id = %s AND state = 'RECEIVED'", (profile_id,)
+        )
+        received = await cur.fetchone()
+    assert [rule for _, rule in replies][-1] == "BR-D32"
+    assert received == (3,)

@@ -10,6 +10,7 @@ import asyncio
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Literal
 
 from psycopg import AsyncConnection
@@ -69,6 +70,8 @@ from invoicebot.pipeline.teach import (
     handle_press as handle_teach_press,
 )
 from invoicebot.pipeline.unreadable import RULE_UNREADABLE
+from invoicebot.pipeline.upload_choice import handle_upload_choice_press
+from invoicebot.pipeline.upload_choice_buttons import is_upload_choice_button, upload_choice_buttons
 from invoicebot.queue.jobs import enqueue
 from invoicebot.queue.outbox import newest_id
 from invoicebot.rules.messages_es import KEY_RUC_CHECK, KEY_RUC_LENGTH, MESSAGES, REJECTION_DESC
@@ -221,7 +224,7 @@ async def handle_inbound(
             return IntakeResult(status="duplicate", invoice_id=None)
         await touch_window(conn, msg.channel, msg.profile_id, msg.received_at)
         if msg.button_id is not None:
-            pressed = await _handle_press(conn, msg, msg.button_id, roles, timezone)
+            pressed = await _handle_press(conn, msg, msg.button_id, roles, timezone, max_queued_per_sender)
             if pressed is None:
                 return IntakeResult(status="stored", invoice_id=None)
         else:
@@ -237,6 +240,7 @@ async def _handle_press(
     button_id: str,
     roles: IntakeRoles,
     timezone: str,
+    max_queued_per_sender: int,
 ) -> PressResult | None:
     """Run one button press, or return None when a special prefix's press is already answered (D189).
 
@@ -253,7 +257,7 @@ async def _handle_press(
             else:
                 logger.info("ignored command button", extra={"profile_id": msg.profile_id})
         return None
-    if await _handle_own_flow_press(conn, msg, button_id, roles):
+    if await _handle_own_flow_press(conn, msg, button_id, roles, max_queued_per_sender):
         return None
     if button_id.startswith(TEACH_BUTTON_PREFIX) and roles.teach is not None:
         await handle_teach_press(conn, msg, roles.teach)
@@ -270,15 +274,22 @@ async def _handle_press(
 
 
 async def _handle_own_flow_press(
-    conn: AsyncConnection[Any], msg: InboundMessage, button_id: str, roles: IntakeRoles
+    conn: AsyncConnection[Any],
+    msg: InboundMessage,
+    button_id: str,
+    roles: IntakeRoles,
+    max_queued_per_sender: int,
 ) -> bool:
-    """Run a payment, Perunio admin or key flow press; return False for any other button."""
+    """Run a payment, Perunio admin, key flow or BR-D14 press; return False for any other button."""
     if button_id.startswith(PAYMENT_BUTTON_PREFIX):
         await handle_payment_press(conn, msg)
     elif is_perunio_button(button_id):
         await handle_perunio_press(conn, msg, button_id, roles.admins)
     elif is_key_button(button_id):
         await handle_key_press(conn, msg, button_id)
+    elif is_upload_choice_button(button_id):
+        start_receipt = partial(_queue_or_back_pressure, max_queued_per_sender=max_queued_per_sender)
+        await handle_upload_choice_press(conn, msg, button_id, start_receipt)
     else:
         return False
     return True
@@ -604,9 +615,15 @@ async def _link_upload(conn: AsyncConnection[Any], msg: InboundMessage) -> int |
 
 async def _ask_which_invoice(conn: AsyncConnection[Any], msg: InboundMessage) -> None:
     """Queue BR-D14 when the sender has more than one open invoice to choose from (D102)."""
-    text = ambiguous_upload_text(await list_open_invoices(conn, msg.profile_id))
-    if text is not None:
-        await _add_outbox(conn, msg, RULE_AMBIGUOUS_UPLOAD, text)
+    open_invoices = await list_open_invoices(conn, msg.profile_id)
+    text = ambiguous_upload_text(open_invoices)
+    if text is None:
+        return
+    kinds = {attachment.kind for attachment in msg.attachments}
+    buttons = upload_choice_buttons(open_invoices, can_start_new=PDF_KIND in kinds and XML_KIND not in kinds)
+    await queue_message(
+        conn, Addressee(msg.channel, msg.profile_id), text, rule_id=RULE_AMBIGUOUS_UPLOAD, buttons=buttons
+    )
 
 
 async def _add_outbox(
