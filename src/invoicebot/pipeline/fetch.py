@@ -985,7 +985,7 @@ async def _exhausted(inputs: _Inputs, reading: Reading) -> _Outcome:
                 own_company,
             ),
             gap_line=_gap_line(gap),
-            # shortcut: Gastos also needs a kept photo and a factura or boleta; only the buyer is checked here.
+            # shortcut: Gastos also needs a kept photo and a factura or boleta; only the buyer is checked.
             registered=own_company and await _registered_with_photo(conn, inputs.job.invoice_id),
         )
         await set_state(
