@@ -601,10 +601,6 @@ ADMIN_CATALOG = Catalog(
         "AD-897": "Administración, en el ajuste de SUNAT",
         "AD-898": "Administración, esperando tu confirmación para quitar a una persona",
         "AD-899": "Administración, esperando el correo",
-        "AD-900": "Administración, esperando el nombre del socio nuevo",
-        "AD-901": "Administración, esperando el nombre nuevo del socio",
-        "AD-902": "Administración, esperando la nota de la cotización",
-        "AD-903": "Administración, esperando el porcentaje",
     },
     title=AREA_TITLES["admin"],
     kinds={
@@ -728,10 +724,6 @@ ADMIN_CATALOG = Catalog(
         "AD-897": SUMMARY_LINE,
         "AD-898": SUMMARY_LINE,
         "AD-899": SUMMARY_LINE,
-        "AD-900": SUMMARY_LINE,
-        "AD-901": SUMMARY_LINE,
-        "AD-902": SUMMARY_LINE,
-        "AD-903": SUMMARY_LINE,
     },
     samples={
         "code": ("el código del mensaje", "AD-012"),

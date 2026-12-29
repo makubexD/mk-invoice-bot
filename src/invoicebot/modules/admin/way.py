@@ -34,10 +34,6 @@ PLACES: dict[str, str] = {
     "sunat_orig": "AD-897",
     "rm_confirm": "AD-898",
     "mail_ask": "AD-899",
-    "partner_owner_new_name": "AD-900",
-    "partner_owner_rename": "AD-901",
-    "partner_owner_note": "AD-902",
-    "partner_owner_rate": "AD-903",
 }
 DEFAULT = "AD-893"
 WAY_BACK = by_step(PLACES, DEFAULT, "admin")

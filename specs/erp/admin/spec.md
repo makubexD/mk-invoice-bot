@@ -403,10 +403,6 @@ account's row name and refusal are `BA-015` and `BA-016` (mvp4a), the anexos' ar
 | AD-897 | Administración, en el ajuste de SUNAT                                                                                                                                                                                          |
 | AD-898 | Administración, esperando tu confirmación para quitar a una persona                                                                                                                                                            |
 | AD-899 | Administración, esperando el correo                                                                                                                                                                                            |
-| AD-900 | Administración, esperando el nombre del socio nuevo                                                                                                                                                                            |
-| AD-901 | Administración, esperando el nombre nuevo del socio                                                                                                                                                                            |
-| AD-902 | Administración, esperando la nota de la cotización                                                                                                                                                                             |
-| AD-903 | Administración, esperando el porcentaje                                                                                                                                                                                        |
 
 ## 5. Decisions
 
