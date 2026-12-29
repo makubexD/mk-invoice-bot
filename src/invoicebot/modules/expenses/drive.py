@@ -11,11 +11,12 @@ import time
 from collections.abc import Collection
 from pathlib import Path
 
-from invoicebot.kernel.capture_lookup import CAPTURED_DIRECTORY
+from invoicebot.kernel.capture_lookup import CAPTURED_DIRECTORY, CapturedDriveFile
 from invoicebot.kernel.log import error_where
 from invoicebot.kernel.storage import PURCHASES_FOLDER, DriveItem, Folders, StorageUnavailable
 from invoicebot.modules.expenses import changes, expenses, names
 from invoicebot.modules.expenses.records import Expense, ExpensesEnv, StagedFile, Tx
+from invoicebot.modules.expenses.settings import ExpenseSettings
 
 #: The expenses folder of a month, under ``<YYYY>/<MM>``.
 MONTH_FOLDER = PURCHASES_FOLDER
@@ -243,6 +244,11 @@ async def _kind_folder(folders: Folders, expense_folder_id: str, kind: str) -> s
 def _numbered(name: str, place: int) -> str:
     """Return ``name`` as its ``place``-th copy: ``Factura_F001-7_02.pdf`` for the second (E-D122)."""
     return f"{Path(name).stem}_{names.nn_text(place)}{Path(name).suffix}"
+
+
+def may_move(settings: ExpenseSettings, file: CapturedDriveFile) -> bool:
+    """Say whether Gastos may move the reader's file: only one its own account uploaded (E-D882)."""
+    return file.account == settings.account
 
 
 async def move_saved(

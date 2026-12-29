@@ -3,8 +3,8 @@
 The work is three transactions, so a failure between them is finished by the next call and never makes
 a second expense, book row or message: the opening (expense, payment, book row and, unless it was paid
 in cash, the bank link, or nothing), the PDF on Drive, and the message once the row is in the sheet.
-After the opening only the expenses tables, the receipt's row and Gastos's own copy of the PDF are read,
-never capture's.
+After the opening only the expenses tables, the receipt's row, Gastos's own copy of the PDF and the list
+of Drive files the reader uploaded (``kernel/capture_lookup``, E-D882) are read, never capture's invoice.
 """
 
 from __future__ import annotations
@@ -19,7 +19,8 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Link
-from invoicebot.kernel import drive_links
+from invoicebot.kernel import capture_lookup, drive_links
+from invoicebot.kernel.capture_lookup import CapturedDriveFile
 from invoicebot.kernel.registry import TaskContext
 from invoicebot.kernel.report_format import shown_date
 from invoicebot.modules.bank import api as bank_api
@@ -413,7 +414,10 @@ async def _back_to_waiting(
 
 
 async def _file_invoice(env: ExpensesEnv, task: TaskContext, invoice_id: int) -> Captured | None:
-    """Transaction B: Gastos's copy of the PDF becomes the expense's invoice; return the opened row.
+    """Transaction B: the receipt's PDF becomes the expense's invoice; return the opened row.
+
+    The Drive file the reader uploaded is moved into the expense's folder (E-D882); Gastos's copy of the
+    PDF is uploaded only when that file cannot be moved. With neither, the photo stands in (D260).
 
     None when the receipt is not opened. The caller holds ``env.lock``, as ``api.file_document`` asks.
     """
@@ -421,11 +425,12 @@ async def _file_invoice(env: ExpensesEnv, task: TaskContext, invoice_id: int) ->
         row = await capture_store.get(conn, invoice_id, lock=True)
         if row is None or row.state != "opened" or row.expense_id is None:
             return None
-        data = await asyncio.to_thread(drive.read_captured, env.data_dir, invoice_id)
         expense = await expenses.get(conn, row.expense_id)
         if expense is None or not drive.lacks_invoice(expense):
             return row
-        if data is None:
+        data = await asyncio.to_thread(drive.read_captured, env.data_dir, invoice_id)
+        source = await _reader_pdf(env, conn, invoice_id)
+        if data is None and source is None:
             await _file_photo(env, task, conn, row, expense)
             return row
         try:
@@ -442,11 +447,28 @@ async def _file_invoice(env: ExpensesEnv, task: TaskContext, invoice_id: int) ->
                 mime="application/pdf",
                 invoice=(row.kind, row.doc, row.total, row.currency),
                 now=task.now(),
+                move_from=source,
             )
         except api.InvoiceAlreadyFiled:
             # Another path filed it since the opening: the expense keeps that one (R-G40).
             return row
+        except api.NoFileToSave:
+            # The reader's PDF is gone from Drive and Gastos has no copy: as a receipt with no PDF (D260).
+            await _file_photo(env, task, conn, row, expense)
         return row
+
+
+async def _reader_pdf(env: ExpensesEnv, conn: Conn, invoice_id: int) -> CapturedDriveFile | None:
+    """Return the Drive file the reader uploaded for the receipt's PDF, when Gastos may move it (E-D882)."""
+    files = await capture_lookup.drive_files(conn, invoice_id)
+    return next(
+        (
+            file
+            for file in files
+            if file.kind == capture_lookup.PDF_KIND and drive.may_move(env.settings, file)
+        ),
+        None,
+    )
 
 
 async def _file_photo(

@@ -508,7 +508,7 @@ def _own_file(
     Raises:
         ValueError: there is neither such a file nor bytes to upload.
     """
-    source = move_from if move_from is not None and move_from.account == env.settings.account else None
+    source = move_from if move_from is not None and drive.may_move(env.settings, move_from) else None
     if source is None and data is None:
         raise ValueError("a document needs its bytes, or a Drive file of Gastos' own account to move")
     return source
