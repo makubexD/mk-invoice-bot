@@ -5,8 +5,9 @@ expense, book row or payment is already there. A row a person said is no expense
 ``expenses_captured_dropped`` holds the vendors none of whose receipts is one (R-G68). A row that
 becomes ``dropped`` or ``known`` is marked ``pending_move``, and so is one whose expense has its invoice
 from elsewhere (``mark_move``): its Drive files left in the tray wait to go to ``00_No es gasto``, or
-to the bin when an expense already holds the same invoice file (E-D882). No function commits: the
-caller owns the transaction.
+to the bin when an expense already holds the same invoice file (E-D882). A receipt of another buyer
+has no row here: ``expenses_foreign_moved`` remembers that its files were moved. No function commits:
+the caller owns the transaction.
 """
 
 from __future__ import annotations
@@ -345,6 +346,18 @@ async def invoice_files(conn: Conn, row: Captured) -> dict[str, frozenset[str]]:
     for folder_id, file_id in await cur.fetchall():
         found.setdefault(folder_id, set()).add(file_id)
     return {folder_id: frozenset(file_ids) for folder_id, file_ids in found.items()}
+
+
+async def record_foreign_moved(conn: Conn, invoice_id: int) -> None:
+    """Remember that the files of that receipt of another buyer are out of the tray (E-D882).
+
+    ``capture_lookup.foreign_receipts`` leaves it out from then on, so none is moved twice.
+    """
+    await conn.execute(
+        "INSERT INTO expenses_foreign_moved (capture_id, moved_at) VALUES (%s, now()) "
+        "ON CONFLICT (capture_id) DO NOTHING",
+        (invoice_id,),
+    )
 
 
 async def ids(conn: Conn) -> list[int]:

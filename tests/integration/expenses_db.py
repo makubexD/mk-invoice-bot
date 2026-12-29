@@ -29,6 +29,7 @@ _EXPENSES_TABLES = (
     "bank_closed_months",
     "expenses_captured_start",
     "expenses_captured_dropped",
+    "expenses_foreign_moved",
 )
 
 

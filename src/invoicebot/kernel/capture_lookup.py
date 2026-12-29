@@ -1,8 +1,9 @@
 """A read-only lookup of the invoices capture delivered, for a module that needs one (R-G20, R-G57).
 
 Only ``SELECT``: no module writes capture's tables or keys to them. It also reads the documents capture
-kept for an invoice, the Drive files its sink stored for one (D265), and the module table
-``receipts_claims``, as ``store/forget.py`` already names it.
+kept for an invoice, the Drive files its sink stored for one (D265), the module table
+``receipts_claims``, as ``store/forget.py`` already names it, and Gastos' ledger of the receipts of
+another buyer whose files it moved, ``expenses_foreign_moved`` (E-D882).
 """
 
 from __future__ import annotations
@@ -72,6 +73,20 @@ _COMPANY_SQL = """
           WHERE c.invoice_id = i.id
              OR (c.state <> 'rejected' AND c.ruc = i.ruc_emisor::text AND c.tipo = i.tipo
                  AND upper(c.serie) = upper(i.serie) AND ltrim(c.numero, '0') = ltrim(i.numero, '0')))
+    ORDER BY i.id
+"""
+
+#: A buyer's document that is a RUC: 11 digits. A DNI, or the dash of a boleta with no buyer, is none.
+_RUC_SHAPE = "^[0-9]{11}$"
+#: The delivered invoices made out to another RUC than the company's that have Drive files Gastos has
+#: not moved yet (E-D882). One with no buyer RUC is left out: such a boleta may be the company's.
+_FOREIGN_SQL = """
+    SELECT i.id, i.fecha
+    FROM invoices i
+    WHERE i.state = %s AND i.created_at >= %s AND i.fecha IS NOT NULL
+      AND i.ruc_adq ~ %s AND i.ruc_adq <> %s
+      AND EXISTS (SELECT 1 FROM capture_drive_files f WHERE f.invoice_id = i.id)
+      AND NOT EXISTS (SELECT 1 FROM expenses_foreign_moved m WHERE m.capture_id = i.id)
     ORDER BY i.id
 """
 
@@ -200,6 +215,27 @@ async def company_receipts(conn: AsyncConnection[Any], query: CompanyQuery) -> t
 def _has_its_file(receipt: CompanyReceipt) -> bool:
     """Say whether a receipt that is not delivered still has its photo on disk (D260)."""
     return receipt.photo_path is None or receipt.photo_path.is_file()
+
+
+@dataclass(frozen=True)
+class ForeignReceipt:
+    """One delivered invoice made out to a buyer that is not the company (R-G57, E-D882)."""
+
+    invoice_id: int
+    issued_on: date
+
+
+async def foreign_receipts(
+    conn: AsyncConnection[Any], company_ruc: str, since: datetime
+) -> tuple[ForeignReceipt, ...]:
+    """Return the delivered invoices of another buyer whose Drive files wait to be moved (E-D882).
+
+    Those received ``since``, made out to a RUC that is not ``company_ruc``, that have a stored Drive
+    file and are not in ``expenses_foreign_moved``, oldest first. An invoice with no buyer RUC is not
+    one: it may be the company's. Does not commit.
+    """
+    cur = await conn.execute(_FOREIGN_SQL, (DONE, since, _RUC_SHAPE, company_ruc))
+    return tuple(ForeignReceipt(invoice_id, issued_on) for invoice_id, issued_on in await cur.fetchall())
 
 
 @dataclass(frozen=True)
