@@ -536,8 +536,8 @@ book row that paid it. While a month has an amount and no payment, the 08:00 sum
 export IGV refund requests until the bank inflow is marked. A mail with those files can be filed from `/correo` with
 "Un mes de impuestos". The bot never declares, pays or works out a tax.
 
-**The accountant's mail:** in "Ajustes" set the accountant's addresses ("Direcciones del contador") and, if needed, the
-subject words (default "Impuesto"). The bot then files a verified tax mail's guide by itself, reads the amount, saves
+**The accountant's mail:** in "Ajustes" set the accountant's addresses ("Remitentes del correo de impuestos") and, if needed, the
+subject words ("Palabras del asunto de impuestos", default "Impuesto"). The bot then files a verified tax mail's guide by itself, reads the amount, saves
 the file you send back on that thread as the proof, and proposes the SUNAT bank line that matches a month (one tap
 writes it). For a mail that came before the watch began, the month's card has "Buscar en el correo" (last 90 days);
 the same search runs once by itself for a SUNAT line that fits no month.
