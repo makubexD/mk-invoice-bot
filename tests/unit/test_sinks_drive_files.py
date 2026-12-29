@@ -113,10 +113,10 @@ def _expected_name(values: dict[str, object]) -> str:
     return f"2026-11-05_{values['ruc_emisor']}_{SERIE}-{NUMERO}"
 
 
-async def test_example_sink_files_under_the_year_and_month(
+async def test_example_sink_files_under_the_months_tray(
     example_sink: GoogleDriveSink, values: dict[str, object], tmp_path: Path
 ) -> None:
-    """R-6.1: the example sink files the photo, PDF and XML under 2026/11 with the invoice's name."""
+    """R-6.1, D265: the example sink files the three files in the month's `Compras - Pagos/00_Por registrar`."""
     photo = _photo(tmp_path, "photo.jpg", b"synthetic-photo")
     drive = FakeDrive()
 
@@ -126,9 +126,9 @@ async def test_example_sink_files_under_the_year_and_month(
 
     name = _expected_name(values)
     folder_id = drive.ensured[-1][2]
-    assert [folder for _, folder, _ in drive.ensured] == ["2026", "11"]
+    assert [folder for _, folder, _ in drive.ensured] == ["2026", "11", "Compras - Pagos", "00_Por registrar"]
     assert drive.ensured[0][0] == example_sink.root_folder_id
-    assert drive.ensured[1][0] == drive.ensured[0][2]
+    assert all(drive.ensured[i][0] == drive.ensured[i - 1][2] for i in range(1, 4))
     assert [(upload.name, upload.data, upload.mime) for upload in drive.uploads] == [
         (f"{name}.jpg", b"synthetic-photo", PHOTO_MIME),
         (f"{name}.pdf", b"synthetic-pdf", PDF_MIME),
