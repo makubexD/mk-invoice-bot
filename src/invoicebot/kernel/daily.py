@@ -143,8 +143,9 @@ class KernelTaskContext:
         ctx = await context_for(conn, msg, self.module, focus, self.texts, self.services)
         if focus is not None:
             # A later message may have touched the focus: a job's write never moves the stamp back.
+            ctx.now = max(ctx.now, focus.last_activity_at)
             # R-K47: the answer of a job is the moment the person's clock starts, not the press.
-            ctx.now = max(ctx.now, focus.last_activity_at, await store.db_now(conn))
+            ctx.stamp_now = max(ctx.now, await store.db_now(conn))
         return ctx
 
 

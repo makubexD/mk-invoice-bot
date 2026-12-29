@@ -459,6 +459,7 @@ class FrontDoor:
         if held_row is None:
             return await self._capture_or_db_person(conn, msg, close_focus=close_focus)
         row_id, marker = held_row
+        # No ``person``: a held-file check marks no step as working and starts no clock (R-G54).
         after.start(
             module,
             [held_files.check_job(module, msg, row_id, self.held_file_minutes, self.services, self.texts)],

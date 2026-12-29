@@ -89,6 +89,8 @@ class AfterCommit:
         Call it at start-up, before any message is taken: every marker found then is a leftover. A
         cut-off job may have done its work, so K-033 claims no loss (E-D123).
         """
+        async with self._pool.connection() as conn, conn.transaction():
+            await store.clear_working(conn)  # R-K47: a cut-off job leaves its step marked
         for module in modules:
             context = self._context(module)
             try:
@@ -147,8 +149,10 @@ class AfterCommit:
         """The work ended: the person's step, if still open, is idle from now (R-K47)."""
         try:
             async with context.transaction() as conn:
-                await store.restart_after_work(conn, person, module.name)
-        # D5: the jobs ran; a step left marked as working ends at the focus timeout (R-K8).
+                await store.restart_after_work(
+                    conn, person, module.name, int(self._settings.focus_timeout.total_seconds() // 60)
+                )
+        # D5: the jobs ran; a step left marked as working ends at the focus timeout (R-K8) or at start-up.
         except Exception as exc:
             logger.error(
                 "ERP module %s idle clock restart failed",

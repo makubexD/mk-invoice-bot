@@ -145,19 +145,29 @@ RESTART_CLOCK_SQL = """
     WHERE profile_id = %(profile)s
 """
 
-#: R-K47: the person's step has work of the bot running; the idle sweep leaves it until the work ends.
+#: R-K47: the person's step has one more batch of the bot's jobs running (``k_working`` counts them); the idle
+#: sweep leaves the step until the last batch ends.
 MARK_WORKING_SQL = """
     UPDATE k_focus
-    SET state = state || '{"k_working": true}'::jsonb
+    SET state = jsonb_set(state, '{k_working}', to_jsonb(coalesce((state ->> 'k_working')::int, 0) + 1))
     WHERE profile_id = %s AND module = %s
 """
 
-#: R-K47: the work ended and the step is still the one that waited for it: the clock starts at this answer.
+#: R-K47: a batch ended. The last one starts the clock from now, unless the focus is already past the
+#: focus timeout (R-K8): a dead step is not brought back.
 RESTART_AFTER_WORK_SQL = """
     UPDATE k_focus
-    SET state = state - 'k_working' - 'k_warned' - 'k_hold', last_activity_at = now()
-    WHERE profile_id = %s AND module = %s AND state ? 'k_working'
+    SET state = CASE WHEN (state ->> 'k_working')::int <= 1
+            THEN state - 'k_working' - 'k_warned' - 'k_hold'
+            ELSE jsonb_set(state, '{k_working}', to_jsonb((state ->> 'k_working')::int - 1)) END,
+        last_activity_at = CASE WHEN (state ->> 'k_working')::int <= 1
+                AND last_activity_at > now() - make_interval(mins => %(focus)s)
+            THEN now() ELSE last_activity_at END
+    WHERE profile_id = %(profile)s AND module = %(module)s AND state ? 'k_working'
 """
+
+#: R-K47: at start-up no job is running, so no step is waiting for the bot's work.
+CLEAR_WORKING_SQL = "UPDATE k_focus SET state = state - 'k_working' WHERE state ? 'k_working'"
 
 MARK_IDLE_WARNED_SQL = """
     UPDATE k_focus
@@ -687,9 +697,18 @@ async def mark_working(conn: AsyncConnection[Any], profile_id: str, module: str)
     await conn.execute(MARK_WORKING_SQL, (profile_id, module))
 
 
-async def restart_after_work(conn: AsyncConnection[Any], profile_id: str, module: str) -> None:
-    """Start the clock of the step that waited for ``module``'s work, if still open (R-K47). No commit."""
-    await conn.execute(RESTART_AFTER_WORK_SQL, (profile_id, module))
+async def restart_after_work(
+    conn: AsyncConnection[Any], profile_id: str, module: str, focus_minutes: int
+) -> None:
+    """End one batch of ``module``'s work on the step; the last one starts its clock (R-K47). No commit."""
+    await conn.execute(
+        RESTART_AFTER_WORK_SQL, {"profile": profile_id, "module": module, "focus": focus_minutes}
+    )
+
+
+async def clear_working(conn: AsyncConnection[Any]) -> None:
+    """Drop every work mark: called at start-up, when no job runs (R-K47). No commit."""
+    await conn.execute(CLEAR_WORKING_SQL)
 
 
 @dataclass(frozen=True)

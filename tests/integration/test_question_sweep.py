@@ -745,3 +745,54 @@ async def test_a_step_still_marked_working_is_left_by_the_sweep(
     await rig.age(5)
 
     assert await rig.sweep() == []
+
+
+async def test_overlapping_work_keeps_the_mark_until_the_last_batch_ends(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47: with two batches of jobs on a step, the first to end leaves it working; the last starts it."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, STEP)
+    async with db_pool.connection() as conn:
+        await store.mark_working(conn, rig.person, admin.NAME)
+        await store.mark_working(conn, rig.person, admin.NAME)
+        await store.restart_after_work(conn, rig.person, admin.NAME, 120)
+    await rig.age(5)
+    during = await rig.sweep()
+    async with db_pool.connection() as conn:
+        await store.restart_after_work(conn, rig.person, admin.NAME, 120)
+
+    focus = await rig.focus()
+
+    assert during == []
+    assert focus is not None
+    assert "k_working" not in focus.state
+    assert await _seconds_idle(db_pool, rig.person) < 60
+
+
+async def test_work_that_ends_past_the_focus_timeout_does_not_bring_the_step_back(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K8, R-K47: the end of work never makes a step older than the focus timeout live again."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, STEP)
+    async with db_pool.connection() as conn:
+        await store.mark_working(conn, rig.person, admin.NAME)
+    await rig.age(130)
+    async with db_pool.connection() as conn:
+        await store.restart_after_work(conn, rig.person, admin.NAME, 120)
+
+    assert await _seconds_idle(db_pool, rig.person) > 120 * 60
+
+
+async def test_start_up_clears_every_work_mark(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47: a job cut off by a restart leaves no step marked as working."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, STEP)
+    async with db_pool.connection() as conn:
+        await store.mark_working(conn, rig.person, admin.NAME)
+        await store.clear_working(conn)
+
+    focus = await rig.focus()
+
+    assert focus is not None
+    assert "k_working" not in focus.state
