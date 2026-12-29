@@ -71,7 +71,7 @@ def test_the_amount(text: str, expected: Decimal | None) -> None:
 
 
 def test_a_long_run_of_blanks_after_a_label_is_read_quickly() -> None:
-    """R-TX14 (R-I5): hostile PDF text with 200k blanks after a label gives no amount, in well under a second."""
+    """R-TX14 (R-I5): 200k blanks after a label give no amount, fast."""
     start = time.monotonic()
     assert amount_of_text("total" + " " * 200_000 + "x") is None
     assert time.monotonic() - start < 1

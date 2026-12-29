@@ -449,3 +449,22 @@ async def test_a_file_that_is_not_a_pdf_saves_nothing_and_counts_an_attempt(db_p
     assert (month.guides, month.amount) == ((), None)
     row = (await _rows(db_pool))[0]
     assert (row.attempts, row.done_at) == (1, None)
+
+
+async def test_a_month_that_changed_while_filing_forgets_the_old_answers(db_pool: Pool) -> None:
+    """R-TX14: an amount typed during the upload is not overwritten: the answers go and it asks again."""
+    rig = _Rig(db_pool, "octubre 2026\nTotal a pagar 200.00")
+    async with db_pool.connection() as conn:
+        await records.set_amount(conn, 2026, 10, Decimal("150.00"))
+    await rig.take()
+    await rig.run()
+    await _answer(db_pool, mail.ASK_AMOUNT, mail.USE_GUIDE)
+    row = (await _rows(db_pool))[0]
+    seen = await rig.month()
+    async with db_pool.connection() as conn:
+        await records.set_amount(conn, 2026, 10, Decimal("175.00"))  # typed after the pass read the month
+    await mail._record(rig.task, row, (2026, 10), [], Decimal("200.00"), seen)
+
+    month = await rig.month()
+    after = (await _rows(db_pool))[0]
+    assert (month.amount, after.done_at, after.answers) == (Decimal("175.00"), None, ())

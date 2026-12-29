@@ -32,9 +32,9 @@ class MailFile:
     done_at: datetime | None
 
     @property
-    def answers(self) -> frozenset[str]:
-        """Every answer the admin gave so far."""
-        return frozenset(self.decision.split(",")) if self.decision else frozenset()
+    def answers(self) -> tuple[str, ...]:
+        """Every answer the admin gave so far, oldest first."""
+        return tuple(self.decision.split(",")) if self.decision else ()
 
     @property
     def subject_on(self) -> tuple[int, int] | None:
@@ -117,6 +117,18 @@ async def answer(conn: Conn, row_id: int, asked: str, decision: str) -> bool:
         (decision, decision, row_id, asked),
     )
     return cur.rowcount == 1
+
+
+async def forget(conn: Conn, row_id: int, answers: frozenset[str]) -> None:
+    """Drop the given answers: what they were given for has changed, so the question is asked again."""
+    cur = await conn.execute("SELECT decision FROM tax_mail_files WHERE id = %s", (row_id,))
+    row = await cur.fetchone()
+    if row is None or row[0] is None:
+        return
+    kept = [one for one in str(row[0]).split(",") if one not in answers]
+    await conn.execute(
+        "UPDATE tax_mail_files SET decision = %s WHERE id = %s", (",".join(kept) or None, row_id)
+    )
 
 
 async def finish(conn: Conn, row_id: int, filed_on: tuple[int, int] | None) -> None:

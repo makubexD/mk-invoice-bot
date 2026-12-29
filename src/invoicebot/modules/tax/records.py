@@ -58,6 +58,12 @@ async def month_id(conn: Conn, year: int, month: int) -> int:
     return int(row[0])
 
 
+async def lock_month(conn: Conn, year: int, month: int) -> None:
+    """Take the month's row lock for the rest of the transaction, creating the month if needed."""
+    mid = await month_id(conn, year, month)
+    await conn.execute("SELECT 1 FROM tax_months WHERE id = %s FOR UPDATE", (mid,))
+
+
 async def set_amount(conn: Conn, year: int, month: int, amount: Decimal) -> None:
     """Store the guide's amount for the month, creating the month if needed."""
     await conn.execute(

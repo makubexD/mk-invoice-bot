@@ -157,7 +157,7 @@ async def _failed(task: TaskContext, row: mail_store.MailFile) -> None:
 
 def _choice(row: mail_store.MailFile) -> tuple[int, int] | None:
     """The month the admin chose, when they did."""
-    for one in row.answers:
+    for one in reversed(row.answers):  # the last month answer wins
         if one.startswith(MONTH_PREFIX):
             arg = one[len(MONTH_PREFIX) :]
             return int(arg[:4]), int(arg[4:])
@@ -213,7 +213,7 @@ async def _file_one(task: TaskContext, seams: MailSeams, row: mail_store.MailFil
     async with task.transaction() as conn:
         month = await records.get_month(conn, *target)
         recorded = await api.recorded_ids(conn)
-    if month.guides and not row.answers & {REPLACE, KEEP}:
+    if month.guides and not set(row.answers) & {REPLACE, KEEP}:
         await _ask(task, row, ASK_REPLACE, texts_es.MAIL_REPLACE, target, buttons=_replace_buttons(task, row))
         return
     if KEEP in row.answers:
@@ -224,7 +224,7 @@ async def _file_one(task: TaskContext, seams: MailSeams, row: mail_store.MailFil
         amount is not None
         and month.amount is not None
         and month.amount != amount
-        and not row.answers & {USE_GUIDE, KEEP_TYPED}
+        and not set(row.answers) & {USE_GUIDE, KEEP_TYPED}
     ):
         await _ask(
             task,
@@ -259,12 +259,22 @@ async def _record(
 ) -> None:
     """Record the file, the allowed amount and the row's end, and tell the admin, in one transaction."""
     async with task.transaction() as conn:
+        await records.lock_month(conn, *target)
         now = await records.get_month(conn, *target)
         if (now.amount, now.guides) != (seen.amount, seen.guides):
-            return  # the admin typed or attached something meanwhile: file again from what is there now
-        typed = now.amount
+            # The admin typed or attached something meanwhile: the answers given for the old state no
+            # longer hold, so forget them and ask again on the next pass.
+            stale = {USE_GUIDE, KEEP_TYPED} if now.amount != seen.amount else set()
+            stale |= {REPLACE, KEEP} if now.guides != seen.guides else set()
+            await mail_store.forget(conn, row.id, frozenset(stale))
+            logger.info("tax mail %s: the month changed while filing, asking again", row.id)
+            return
+        replacing = REPLACE in row.answers
+        typed = (
+            None if replacing and amount is None else now.amount
+        )  # the replaced guide's amount is not typed
         keep_typed = typed is not None and (amount is None or KEEP_TYPED in row.answers or typed == amount)
-        if REPLACE in row.answers:
+        if replacing:
             await records.drop_files(conn, *target, api.GUIDE)
         names = await api.record_mail_files(conn, uploaded, api.Target(*target, api.GUIDE), task.owner)
         write = amount if amount is not None and not keep_typed else None
