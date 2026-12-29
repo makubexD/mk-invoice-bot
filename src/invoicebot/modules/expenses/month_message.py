@@ -157,7 +157,12 @@ def item_lines(found: month_check.Findings, texts: Mapping[str, str]) -> list[st
     """Return one line per thing that does not agree, the bank's included."""
     items = [texts[PIECES["item_unpaid"]].format(name=name) for name in found.unpaid]
     items += [texts[PIECES["item_no_folder"]].format(concept=c) for c in found.rows_without_folder]
-    items += [texts[PIECES["item_invoice"]].format(number=n, vendor=v) for n, v in found.missing_invoices]
+    items += [
+        texts[PIECES["item_invoice_photo" if n in found.photo_numbers else "item_invoice"]].format(
+            number=n, vendor=v
+        )
+        for n, v in found.missing_invoices
+    ]
     items += _other_findings(found, texts)
     items += [line.render(texts).strip().removeprefix("✗ ") for line in found.bank if not line.ok]
     return [cut(f"✗ {item}", _ITEM_MAX) for item in items]

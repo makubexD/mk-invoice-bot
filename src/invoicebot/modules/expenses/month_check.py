@@ -48,10 +48,8 @@ class Findings:
     #: Numbers of the expenses paid above their invoice's total.
     overpaid: tuple[str, ...]
     bank: tuple[bank_api.BankLine, ...]
-
-
-#: What the check says of an expense whose invoice is missing but whose receipt's photo is filed (D260).
-PHOTO_NOTE = "con foto, sin PDF"
+    #: Numbers of the ``missing_invoices`` whose receipt's photo is filed in their place (D260).
+    photo_numbers: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -83,11 +81,12 @@ async def run(
     counted = {k: i for k, i in own.items() if i.expense is None or i.expense.state != "cancelled"}
     paid = {key for key, item in counted.items() if _has_row(key, item, (year, month), rows)}
     live = [i.expense for i in counted.values() if i.expense is not None]
+    missing, photo_numbers = await _missing(conn, live)
     return Findings(
         ok=len(paid),
         unpaid=tuple(sorted(item.name for key, item in counted.items() if key not in paid)),
         rows_without_folder=_without_folder(rows, items, (year, month)),
-        missing_invoices=await _missing(conn, live),
+        missing_invoices=missing,
         shared_numbers=_shared(counted.keys(), counted),
         pending_with_pdf=await _pending_with_pdf(folders_children, counted.values()),
         overpaid=await _overpaid(conn, live),
@@ -96,6 +95,7 @@ async def run(
         )
         if banked
         else (),
+        photo_numbers=photo_numbers,
     )
 
 
@@ -186,18 +186,22 @@ async def _carries_photo(conn: Conn, expense_id: int) -> bool:
     return await cur.fetchone() is not None
 
 
-async def _missing(conn: Conn, live: Sequence[Expense]) -> tuple[tuple[str, str], ...]:
+async def _missing(
+    conn: Conn, live: Sequence[Expense]
+) -> tuple[tuple[tuple[str, str], ...], tuple[str, ...]]:
+    """Return ``(number, vendor)`` of each missing invoice, and the numbers among them that carry a photo."""
     found = []
+    with_photo = []
     for expense in sorted(live, key=lambda e: e.number):
         if expense.invoice_state == "missing":
             cur = await conn.execute(
                 "SELECT short_name FROM catalog_parties WHERE id = %s", (expense.party_id,)
             )
             row = await cur.fetchone()
-            vendor = "" if row is None else str(row[0])
-            photo = await _carries_photo(conn, expense.id)
-            found.append((expense.number, f"{vendor} ({PHOTO_NOTE})" if photo else vendor))
-    return tuple(found)
+            found.append((expense.number, "" if row is None else str(row[0])))
+            if await _carries_photo(conn, expense.id):
+                with_photo.append(expense.number)
+    return tuple(found), tuple(with_photo)
 
 
 def _shared(keys: Iterable[Key], items: dict[Key, _Item]) -> tuple[tuple[int, tuple[str, ...]], ...]:
