@@ -38,6 +38,9 @@ FOLDER_MIME = "application/vnd.google-apps.folder"
 #: The fields a lookup needs: the id to reuse and the link to report.
 _LOOKUP_FIELDS = "files(id,webViewLink)"
 
+#: The HTTP status of a file that does not exist.
+_NOT_FOUND = 404
+
 #: The number of random bytes in a multipart boundary.
 _BOUNDARY_BYTES = 16
 
@@ -198,6 +201,25 @@ class GoogleDrive:
             timeout=self._timeout_s,
         )
         raise_google_error(response, self._account)
+
+    async def get_file(self, file_id: str) -> DriveFile | None:
+        """Return the file ``file_id``, or None when it is gone (404) or in the bin (D265).
+
+        Any other failure raises as the client does.
+        """
+        response = await self._http.get(
+            f"{DRIVE_URL}/files/{quote(file_id, safe='')}",
+            params={"fields": "id,webViewLink,trashed"},
+            headers=await self._headers(),
+            timeout=self._timeout_s,
+        )
+        if response.status_code == _NOT_FOUND:
+            return None
+        raise_google_error(response, self._account)
+        item = json_object(response)
+        if item.get("trashed") is True:
+            return None
+        return _read_file(item)
 
     def folder_link(self, folder_id: str) -> str:
         """Return the browser link of a Drive folder (R-6.1)."""

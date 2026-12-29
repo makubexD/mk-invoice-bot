@@ -244,3 +244,51 @@ async def test_a_quote_in_the_parent_id_cannot_widen_the_lookup(method: str) -> 
             await drive.copy_file(FOLDER_ID, parent, "a.pdf")
 
     assert "'x\\' or \\'a\\' in parents or \\\\\\'' in parents" in queries[0]
+
+
+async def test_get_file_returns_a_live_file_with_its_link() -> None:
+    """D265: a live file comes back with its id and link; the lookup asks for the trashed flag."""
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={"id": FILE_ID, "webViewLink": LINK, "trashed": False})
+
+    async with _make_drive(handler) as drive:
+        found = await drive.get_file(FILE_ID)
+
+    assert found == DriveFile(id=FILE_ID, link=LINK)
+    assert requests[0].method == "GET"
+    assert requests[0].url.path.endswith(f"/files/{FILE_ID}")
+    assert requests[0].url.params["fields"] == "id,webViewLink,trashed"
+
+
+async def test_get_file_gives_none_for_a_trashed_file() -> None:
+    """D265: a file in the bin is as good as gone."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"id": FILE_ID, "webViewLink": LINK, "trashed": True})
+
+    async with _make_drive(handler) as drive:
+        assert await drive.get_file(FILE_ID) is None
+
+
+async def test_get_file_gives_none_on_404() -> None:
+    """D265: a deleted file gives None, not an error."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"error": {"code": 404}})
+
+    async with _make_drive(handler) as drive:
+        assert await drive.get_file(FILE_ID) is None
+
+
+async def test_get_file_raises_google_error_on_500() -> None:
+    """D265: any other failure raises as the client does."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500)
+
+    async with _make_drive(handler) as drive:
+        with pytest.raises(GoogleError):
+            await drive.get_file(FILE_ID)

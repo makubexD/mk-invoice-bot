@@ -129,6 +129,10 @@ class FolderDrive(Protocol):
         """Upload ``data`` as ``name`` under ``folder_id`` and return its file."""
         ...
 
+    async def get_file(self, file_id: str) -> DriveFile | None:
+        """Return the file ``file_id``, or None when it is gone or in the bin (D265)."""
+        ...
+
     def folder_link(self, folder_id: str) -> str:
         """Return the browser link of the folder ``folder_id``."""
         ...
