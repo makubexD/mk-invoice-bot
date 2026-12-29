@@ -69,7 +69,7 @@ async def add(
 ) -> bool:
     """Add a mail to the waiting list; the same message twice leaves one row and returns False.
 
-    A ``proof`` row carries the month it is the proof of in ``subject_on``.
+    A ``proof`` row carries no month: it is worked out when the proof is filed (R-TX15).
     """
     year, month = subject_on if subject_on is not None else (None, None)
     cur = await conn.execute(
@@ -158,11 +158,11 @@ async def finish(conn: Conn, row_id: int, filed_on: tuple[int, int] | None) -> N
 async def proof_month(conn: Conn, thread_id: str, received_at: datetime) -> tuple[int, int] | None:
     """The month of the thread's latest guide mail received at or before ``received_at``, or None (R-TX15).
 
-    It is the month the guide was filed into, or the month its subject named when it was kept as it was.
+    It is the month the guide was filed into, or the month chosen for it when it was kept as it was.
     The newest guide decides: when it has no month the answer is None, never an older guide's month.
     """
     cur = await conn.execute(
-        "SELECT coalesce(filed_year, subject_year), coalesce(filed_month, subject_month) FROM tax_mail_files "
+        "SELECT filed_year, filed_month FROM tax_mail_files "
         "WHERE thread_id = %s AND kind = %s AND received_at <= %s "
         "ORDER BY received_at DESC, id DESC LIMIT 1",
         (thread_id, GUIDE, received_at),

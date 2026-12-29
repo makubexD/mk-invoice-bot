@@ -284,7 +284,8 @@ async def test_keeping_the_current_guide_finishes_the_mail(db_pool: Pool) -> Non
     await second.run()
 
     assert len((await second.month()).guides) == 1
-    assert (await _rows(db_pool))[-1].done_at is not None
+    kept = (await _rows(db_pool))[-1]
+    assert (kept.done_at is not None, kept.filed_on) == (True, (2026, 10))
 
 
 async def test_a_different_typed_amount_asks_which_stays(db_pool: Pool) -> None:
@@ -574,7 +575,7 @@ async def test_the_proof_goes_to_the_latest_guide_before_it(db_pool: Pool) -> No
 
 
 async def test_our_reply_with_no_file_is_not_taken(db_pool: Pool) -> None:
-    """R-TX15: a reply with no PDF, JPG or PNG goes on to the inbox."""
+    """R-TX15: a reply with no PDF, JPG or PNG is not taken (nothing files it)."""
     rig = _Rig(db_pool, "Periodo octubre 2026\nTotal a pagar 100.00")
     async with db_pool.connection() as conn:
         assert await _deliver(rig, conn, _reply(attachment_names=("nota.txt",))) is False
@@ -582,7 +583,7 @@ async def test_our_reply_with_no_file_is_not_taken(db_pool: Pool) -> None:
 
 
 async def test_a_received_mail_from_an_outsider_is_not_taken(db_pool: Pool) -> None:
-    """R-TX15: a received mail on a taken thread from someone else goes on to the inbox."""
+    """R-TX15: a received mail on a taken thread from someone else is not taken (nothing files it)."""
     rig = _Rig(db_pool, "Periodo octubre 2026\nTotal a pagar 100.00")
     await rig.take()
     outsider = _mail(id="o-1", sender="otro@example.test", attachment_names=("x.pdf",))
@@ -629,3 +630,34 @@ async def test_the_proof_month_is_none_when_the_newest_guide_has_no_month(db_poo
         assert await mail_store.proof_month(conn, "t-1", later) is None
         before = datetime(2026, 12, 20, 10, tzinfo=UTC)
         assert await mail_store.proof_month(conn, "t-1", before) == (2026, 10)
+
+
+async def test_a_proof_after_a_given_up_newest_guide_is_given_up_too(db_pool: Pool) -> None:
+    """R-TX15: the newest guide has no month, so the proof is not filed into an older guide's month."""
+    rig = _Rig(db_pool, "Periodo octubre 2026\nTotal a pagar 100.00")
+    await rig.take(id="g-oct", received=datetime(2026, 12, 20, 9, tzinfo=UTC))
+    await rig.run()
+    await rig.take(id="g-none", subject="Impuesto", received=datetime(2026, 12, 20, 12, tzinfo=UTC))
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE tax_mail_files SET done_at = now() WHERE message_id = 'g-none'")
+        await _deliver(rig, conn, _reply(), (MediaFile(PNG, "image/png", "constancia.png"),))
+    await rig.run()
+
+    assert (await rig.month()).proofs == ()
+    proof = (await _rows(db_pool))[-1]
+    assert (proof.done_at is not None, proof.filed_on) == (True, None)
+
+
+async def test_a_proof_with_no_usable_file_is_given_up_after_five_tries(db_pool: Pool) -> None:
+    """R-TX15: a proof whose files cannot be saved counts attempts and ends with no month filed."""
+    rig = _Rig(db_pool, "Periodo octubre 2026\nTotal a pagar 100.00")
+    await rig.take()
+    await rig.run()
+    async with db_pool.connection() as conn:
+        await _deliver(rig, conn, _reply(), ())
+    for _ in range(5):
+        await rig.run()
+
+    assert (await rig.month()).proofs == ()
+    proof = (await _rows(db_pool))[-1]
+    assert (proof.done_at is not None, proof.filed_on) == (True, None)

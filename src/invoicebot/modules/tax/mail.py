@@ -1,4 +1,4 @@
-"""Taking the accountant's tax mails and filing their guides (R-TX13, R-TX14).
+"""Taking the accountant's tax mails and filing their guides and the proofs we send back (R-TX13 to R-TX15).
 
 The claim only writes a row and registers the thread, in the watch's transaction. The guide is read,
 uploaded and recorded later by a periodic pass, so a restart loses nothing and no network work holds a
@@ -75,7 +75,7 @@ def is_tax_mail(settings: TaxSettings, mail: ReadMail) -> bool:
 
 @dataclass(frozen=True)
 class TaxMail:
-    """Takes the accountant's tax mails for the tax module; its sends and replies are not its concern."""
+    """Takes the accountant's tax mails, and our own replies with a file on their threads."""
 
     live: LiveSection[TaxSettings]
 
@@ -251,7 +251,7 @@ async def _file_one(task: TaskContext, seams: MailSeams, row: mail_store.MailFil
         return
     if KEEP in row.answers:
         async with task.transaction() as conn:
-            await mail_store.finish(conn, row.id, None)
+            await mail_store.finish(conn, row.id, target)
         return
     if (
         amount is not None
@@ -279,7 +279,7 @@ async def _file_one(task: TaskContext, seams: MailSeams, row: mail_store.MailFil
 
 
 async def _file_proof(task: TaskContext, seams: MailSeams, row: mail_store.MailFile) -> None:
-    """Save the files of a mail we sent as the proof of the month ``row`` names (R-TX15)."""
+    """Save the files of a mail we sent as the proof of the month of the thread's latest guide (R-TX15)."""
     async with task.transaction() as conn:
         if await mail_store.guides_pending(conn, row.thread_id, row.received_at):
             return  # a guide before it is still waiting for its month or an answer: look again later
