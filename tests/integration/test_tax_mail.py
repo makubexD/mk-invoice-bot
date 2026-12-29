@@ -201,6 +201,13 @@ class _Rig:
         async with self.pool.connection() as conn:
             assert await mail.TaxMail(self.live).claim(cast(TaskContext, None), conn, sent)
 
+    async def take_raw(self, **fields: Any) -> None:
+        """Offer a mail to the watch with the rig's task, as the kernel does."""
+        sent = _mail(**fields)
+        self.mailbox.files[sent.id] = (MediaFile(PDF, "application/pdf", self.name),)
+        async with self.pool.connection() as conn:
+            await mail.TaxMail(self.live).claim(self.task, conn, sent)
+
     async def run(self) -> None:
         await mail.file_mails(self.task, self.seams)
 
@@ -345,6 +352,11 @@ async def test_a_given_up_mail_is_logged_with_its_id_only(
 
 
 async def _chat_with_row(db_pool: Pool, tmp_path: Path, asked: str) -> tuple[CatalogChat, int]:
+    return await _chat_for(db_pool, tmp_path, asked)
+
+
+async def _chat_for(db_pool: Pool, tmp_path: Path, asked: str | None) -> tuple[CatalogChat, int]:
+    """A chat on the tax module and the id of the row: the one waiting, or the first row when ``asked`` is None."""
     deps = ModuleDeps(
         sunat=catalog_fake_sunat(),
         company_ruc=COMPANY_RUC,
@@ -356,6 +368,8 @@ async def _chat_with_row(db_pool: Pool, tmp_path: Path, asked: str) -> tuple[Cat
     chat = CatalogChat(db_pool, tmp_path, CHANNELS[0], factories=_FACTORIES, deps=deps, sender=OWNER)
     chat.erp_modules = {"expenses": EXPENSE_SETTINGS, "tax": {"folder_id": "root"}}
     async with db_pool.connection() as conn:
+        if asked is None:
+            return chat, (await _rows(db_pool))[0].id
         await mail_store.add(conn, "m-1", "t-1", NOW, None)
         row = (await mail_store.waiting(conn))[0]
         await mail_store.ask(conn, row.id, asked)
@@ -661,3 +675,103 @@ async def test_a_proof_with_no_usable_file_is_given_up_after_five_tries(db_pool:
     assert (await rig.month()).proofs == ()
     proof = (await _rows(db_pool))[-1]
     assert (proof.done_at is not None, proof.filed_on) == (True, None)
+
+
+async def _proposed(rig: _Rig, **fields: Any) -> mail_store.MailFile:
+    """Offer the rig an unverified mail of the sender and return its parked row."""
+    sent = _mail(verified=False, unproven="no_dmarc", **fields)
+    async with rig.pool.connection() as conn:
+        assert await mail.TaxMail(rig.live).claim(rig.task, conn, sent)
+    return (await _rows(rig.pool))[-1]
+
+
+async def _outbox_texts(db_pool: Pool) -> list[str]:
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT payload_json->>'text' FROM outbox ORDER BY id")
+        return [row[0] for row in await cur.fetchall()]
+
+
+async def test_an_unverified_mail_is_proposed_once_and_parked(db_pool: Pool) -> None:
+    """R-TX13: an unverified mail of the sender is parked on the sender question, asked once, thread not tied."""
+    rig = _Rig(db_pool, "Periodo octubre 2026\nTotal a pagar: S/ 1,723.00")
+    await rig.take_raw(verified=False, unproven="no_dmarc")
+    await rig.take_raw(verified=False, unproven="no_dmarc")
+    await rig.run()
+
+    rows = await _rows(db_pool)
+    assert [(one.asked, one.done_at) for one in rows] == [(mail.ASK_SENDER, None)]
+    assert (await rig.month()).guides == ()
+    asked = [text for text in await _outbox_texts(db_pool) if "no pude comprobar" in text]
+    assert len(asked) == 1
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_mail_threads WHERE thread_id = 't-1'")
+        assert await cur.fetchone() == (0,)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"sender": "otro@example.com"}, {"subject": "Factura"}, {"attachment_names": ()}, {"unproven": ""}],
+    ids=["sender not listed", "no subject word", "no PDF", "verdict against the sender"],
+)
+async def test_an_unverified_mail_that_does_not_fit_is_never_proposed(
+    db_pool: Pool, fields: dict[str, Any]
+) -> None:
+    """R-TX13: a forged or foreign mail stays with the inbox and nothing is asked."""
+    values = {"verified": False, "unproven": "no_dmarc", **fields}
+    async with db_pool.connection() as conn:
+        assert await _taker().claim(cast(TaskContext, None), conn, _mail(**values)) is False
+    assert await _rows(db_pool) == []
+
+
+async def test_yes_files_the_proposed_mail_like_a_verified_one(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX13: "Sí" ties the thread and sends the mail to the filing pass, which saves guide and amount."""
+    rig = _Rig(db_pool, "Periodo octubre 2026\nTotal a pagar: S/ 1,723.00")
+    await rig.take_raw(verified=False, unproven="no_dmarc")
+    chat, row_id = await _chat_for(db_pool, tmp_path, None)
+    chat.at(NOW)
+    await chat.press(f"imp_mailsender_{row_id}_y")
+
+    assert await _decision(db_pool, row_id) == (None, mail.VOUCHED)
+    await rig.run()
+    assert len((await rig.month()).guides) == 1
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT module FROM k_mail_threads WHERE thread_id = 't-1'")
+        assert await cur.fetchone() == ("tax",)
+
+
+async def test_no_drops_the_mail_and_its_queued_proof_and_is_not_asked_again(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-TX13: "No es eso" finishes the mail and the proofs waiting on its thread; it is never proposed again."""
+    rig = _Rig(db_pool, "Periodo octubre 2026")
+    await rig.take_raw(verified=False, unproven="no_dmarc")
+    async with db_pool.connection() as conn:
+        await mail_store.add(conn, "p-1", "t-1", NOW, None, mail_store.PROOF)
+    chat, row_id = await _chat_for(db_pool, tmp_path, None)
+    chat.at(NOW)
+    await chat.press(f"imp_mailsender_{row_id}_n")
+    await chat.press(f"imp_mailsender_{row_id}_n")  # a second press is stale
+
+    assert all(one.done_at is not None for one in await _rows(db_pool))
+    await rig.run()
+    assert (await rig.month()).guides == ()
+    await rig.take_raw(verified=False, unproven="no_dmarc")  # the watch sees it again
+    assert len(await _rows(db_pool)) == 2
+    assert not [text for text in await _outbox_texts(db_pool) if "IM-136" in text or "constancia" in text]
+    assert len([text for text in await _outbox_texts(db_pool) if "no pude comprobar" in text]) == 1
+
+
+async def test_a_stale_or_forged_sender_button_changes_nothing(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX13: a button of a row that is not parked on the sender question is refused."""
+    rig = _Rig(db_pool, "Periodo octubre 2026")
+    await rig.take()
+    chat, row_id = await _chat_for(db_pool, tmp_path, None)
+    chat.at(NOW)
+    for button_id in (
+        f"imp_mailsender_{row_id}_y",
+        f"imp_mailsender_{row_id}_n",
+        f"imp_mailsender_{row_id}_x",
+    ):
+        await chat.press(button_id)
+    row = (await _rows(db_pool))[0]
+    assert (row.asked, row.decision, row.done_at) == (None, None, None)

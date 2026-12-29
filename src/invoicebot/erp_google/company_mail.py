@@ -335,14 +335,19 @@ def _dmarc_pass(results: list[list[str]], domain: str) -> bool:
     return words[:1] == ["dmarc=pass"] and f"header.from={domain}" in words
 
 
-def _dkim_pass(results: list[list[str]], domain: str) -> bool:
-    """Whether a signature of exactly ``domain`` passed."""
+def _dkim_signed_by(results: list[list[str]], domain: str, outcome: str) -> bool:
+    """Whether a signature of exactly ``domain`` has the DKIM ``outcome`` ("pass" or "fail")."""
     return any(
         word.startswith(("header.i=", "header.d=")) and word.partition("=")[2].rpartition("@")[2] == domain
         for words in results
-        if words[0] == "dkim=pass"
+        if words[0] == f"dkim={outcome}"
         for word in words[1:]
     )
+
+
+def _dkim_pass(results: list[list[str]], domain: str) -> bool:
+    """Whether a signature of exactly ``domain`` passed."""
+    return _dkim_signed_by(results, domain, "pass")
 
 
 def _verified(message: Message, sender: str) -> bool:
@@ -359,6 +364,27 @@ def _verified(message: Message, sender: str) -> bool:
     if len(dmarc_results) > 1 or any(words[0] == "dmarc=fail" for words in dmarc_results):
         return False
     return _dmarc_pass(results, domain) or _dkim_pass(results, domain)
+
+
+def _unproven(message: Message, sender: str) -> str:
+    """Why an unverified mail may be shown to the admin to vouch for, or "" when it must not be (R-TX13).
+
+    A mail may be proposed only when the mailbox's own verdict is there and holds no evidence against the
+    sender: one From, no DMARC fail and at most one DMARC result, no failed signature of the sender's own
+    domain. The reason is a short code for the log: it never holds an address or a domain.
+    """
+    domain = sender.rpartition("@")[2]
+    if not domain or len(_raw_headers(message, "from")) != 1 or _verified(message, sender):
+        return ""
+    results = _verdict(message)
+    dmarc_results = _dmarc_results(results)
+    if not results or len(dmarc_results) > 1 or any(words[0] == "dmarc=fail" for words in dmarc_results):
+        return ""
+    if _dkim_signed_by(results, domain, "fail"):
+        return ""
+    if dmarc_results:
+        return dmarc_results[0][0].replace("=", "_")
+    return "dkim_other_domain" if any(words[0] == "dkim=pass" for words in results) else "no_dmarc"
 
 
 def headers_verified(lines: Sequence[tuple[str, str]]) -> bool:
@@ -399,6 +425,7 @@ def _of_headers(meta: _Meta) -> ReadMail:
         report=_is_report(message),
         recipients=_addressed_to(message),
         verified=not meta.sent and _verified(message, sender),
+        unproven="" if meta.sent else _unproven(message, sender),
     )
 
 
@@ -432,6 +459,7 @@ def _parsed(meta: _Meta, raw: bytes) -> ReadMail:
         html_text=_html_text(message),
         recipients=_addressed_to(message),
         verified=not meta.sent and _verified(message, sender),
+        unproven="" if meta.sent else _unproven(message, sender),
     )
 
 

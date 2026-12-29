@@ -18,7 +18,7 @@ from integration.test_tax_mail import (  # noqa: F401  _no_data is autouse once 
     _rows,
 )
 from invoicebot.kernel.files import MediaFile
-from invoicebot.modules.tax import mail_store
+from invoicebot.modules.tax import mail, mail_store
 from invoicebot.modules.tax.mail import MailSeams
 from invoicebot.modules.tax.search import MailSearcher
 
@@ -112,7 +112,7 @@ async def test_a_mail_of_another_month_is_left_when_a_month_is_asked(db_pool: Po
     "fields",
     [
         {"sender": "otro@example.org"},
-        {"verified": False},
+        {"verified": False, "unproven": ""},
         {"attachment_names": ("nota.txt",)},
         {"received": NOW - timedelta(days=120)},
     ],
@@ -162,3 +162,33 @@ async def test_a_mail_with_no_month_in_its_subject_is_queued_for_the_filing_pass
 
     assert await _search(rig) == []
     assert len(await _rows(db_pool)) == 1
+
+
+async def test_an_unverified_mail_is_proposed_not_filed_and_the_search_does_not_say_nothing(
+    db_pool: Pool,
+) -> None:
+    """R-TX18, R-TX13: the same rule as the watch: parked and asked once, its proof queued, no IM-124."""
+    rig = _Rig(db_pool, "Periodo octubre 2026\nTotal a pagar: S/ 1,723.00")
+    _guide(rig, verified=False, unproven="no_dmarc")
+
+    first = await _search(rig)
+    second = await _search(rig)
+
+    assert [one.asked for one in await _rows(db_pool)] == [mail.ASK_SENDER]
+    assert len([text for text in first if "no pude comprobar" in text]) == 1
+    assert not [text for text in [*first, *second] if "No encontré" in text]
+    assert not [text for text in second if "no pude comprobar" in text]
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_mail_threads WHERE module = 'tax'")
+        assert await cur.fetchone() == (0,)
+
+
+async def test_an_unverified_mail_with_a_forged_verdict_is_not_proposed_by_the_search(db_pool: Pool) -> None:
+    """R-TX18, R-TX13: a mail the verdict is against is left, and the search says it found nothing."""
+    rig = _Rig(db_pool, "")
+    _guide(rig, verified=False, unproven="")
+
+    sent = await _search(rig)
+
+    assert [text for text in sent if "no pude comprobar" in text] == []
+    assert await _rows(db_pool) == []

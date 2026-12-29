@@ -7,6 +7,7 @@ transaction. Sender, subject, file names and PDF text are untrusted (R-I5).
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from dataclasses import dataclass
 from datetime import timedelta
@@ -37,10 +38,12 @@ _MAX_ATTEMPTS = 5
 ASK_MONTH = "month"
 ASK_REPLACE = "replace"
 ASK_AMOUNT = "amount"
+ASK_SENDER = "sender"
 #: The answers kept in ``tax_mail_files.decision``.
 REPLACE = "replace"
 KEEP = "keep"
 USE_GUIDE = "guide"
+VOUCHED = "vouched"
 KEEP_TYPED = "typed"
 MONTH_PREFIX = "month:"
 _SUBJECT_MAX_CHARS = 300
@@ -61,16 +64,68 @@ def is_proof_mail(mail: ReadMail) -> bool:
     return any(name.lower().endswith(_PROOF_SUFFIXES) for name in mail.attachment_names)
 
 
-def is_tax_mail(settings: TaxSettings, mail: ReadMail) -> bool:
-    """Whether ``mail`` is a tax mail by R-TX13: sender, verified, received, a PDF and a subject word."""
-    if not settings.sender_ok(mail.sender) or not mail.verified or mail.sent or mail.oversized:
-        return False
-    if mail.labels & _IGNORED_LABELS:
-        return False
+#: What R-TX13 does with a mail: file it, show it to the admin to vouch for, or leave it to the inbox.
+TAKE = "take"
+PROPOSE = "propose"
+SKIP = "skip"
+
+
+def tax_mail_verdict(settings: TaxSettings, mail: ReadMail) -> str:
+    """Whether ``mail`` is a tax mail by R-TX13: ``TAKE``, ``PROPOSE`` or ``SKIP``.
+
+    Sender, received, a PDF and a subject word must fit. Then a verified mail is taken; one the mailbox
+    could not verify but holds nothing against is proposed to the admin; any other is left alone.
+    """
+    if not settings.sender_ok(mail.sender) or mail.sent or mail.oversized or mail.labels & _IGNORED_LABELS:
+        return SKIP
     if not any(name.lower().endswith(".pdf") for name in mail.attachment_names):
-        return False
+        return SKIP
     subject = mail.subject[:_SUBJECT_MAX_CHARS].lower()
-    return any(word in subject for word in settings.subject_words)
+    if not any(word in subject for word in settings.subject_words):
+        return SKIP
+    if mail.verified:
+        return TAKE
+    if not mail.unproven:
+        logger.info(
+            "tax mail %s: sender not verified and the verdict is against it, left to the inbox", mail.id
+        )
+    return PROPOSE if mail.unproven else SKIP
+
+
+async def propose(
+    task: TaskContext, conn: AsyncConnection[Any], mail: ReadMail, subject_on: tuple[int, int] | None
+) -> bool:
+    """Park an unverified tax mail and ask the admin whether it is the accountant's, once (R-TX13).
+
+    Returns False when the mail was proposed before. The admin's answer stands in for the verification
+    of that one mail. The thread is registered only on the answer "yes".
+    """
+    row_id = await mail_store.propose(conn, mail.id, mail.thread_id, mail.received, subject_on, ASK_SENDER)
+    if row_id is None:
+        return False
+    logger.info(
+        "tax mail %s: sender not verified (%s), asked the admin; sender %s",
+        mail.id,
+        mail.unproven,
+        hashlib.sha256(mail.sender.encode()).hexdigest()[:8],
+    )
+    guide = next((name for name in mail.attachment_names if name.lower().endswith(".pdf")), "")
+    when = mail.received.astimezone(ZoneInfo(task.timezone))
+    await task.notify(
+        conn,
+        task.owner,
+        texts_es.MAIL_UNPROVEN,
+        record=ids.NAME,
+        buttons=(
+            button("mailsender", task.texts[texts_es.SENDER_YES], f"{row_id}_y"),
+            button("mailsender", task.texts[texts_es.SENDER_NO], f"{row_id}_n"),
+        ),
+        sender=mail.sender[:_FILE_MAX_CHARS],
+        date=f"{when:%d/%m/%Y}",
+        subject=mail.subject[:_FILE_MAX_CHARS],
+        file=guide[:_FILE_MAX_CHARS],
+    )
+    return True
 
 
 @dataclass(frozen=True)
@@ -79,12 +134,21 @@ class TaxMail:
 
     live: LiveSection[TaxSettings]
 
-    async def claim(self, _task: TaskContext, conn: AsyncConnection[Any], mail: ReadMail) -> bool:
-        """Take a tax mail: one waiting row and a registered thread, nothing else is done here (R-TX13)."""
-        if not is_tax_mail(self.live.current, mail):
-            return False
-        await self._take(conn, mail)
-        return True
+    async def claim(self, task: TaskContext, conn: AsyncConnection[Any], mail: ReadMail) -> bool:
+        """Take a tax mail: one waiting row and a registered thread, nothing else is done here (R-TX13).
+
+        A mail the mailbox could not verify is parked and proposed to the admin instead.
+        """
+        return await self._claim(task, conn, mail)
+
+    async def _claim(self, task: TaskContext, conn: AsyncConnection[Any], mail: ReadMail) -> bool:
+        verdict = tax_mail_verdict(self.live.current, mail)
+        if verdict == TAKE:
+            await self._take(conn, mail)
+        elif verdict == PROPOSE:
+            subject_on = guide_read.month_of_subject(mail.subject[:_SUBJECT_MAX_CHARS])
+            await propose(task, conn, mail, subject_on)
+        return verdict != SKIP
 
     async def _take(self, conn: AsyncConnection[Any], mail: ReadMail) -> None:
         subject_on = guide_read.month_of_subject(mail.subject[:_SUBJECT_MAX_CHARS])
@@ -98,7 +162,7 @@ class TaxMail:
         """Tax keeps no record of failed mail."""
 
     async def message(
-        self, _task: TaskContext, conn: AsyncConnection[Any], _record: str, mail: ReadMail
+        self, task: TaskContext, conn: AsyncConnection[Any], _record: str, mail: ReadMail
     ) -> bool:
         """A later message of a taken thread (R-TX15): our own file reply is a proof, a new guide is taken.
 
@@ -108,10 +172,7 @@ class TaxMail:
             # The month is worked out when it is filed, once the guides before it are settled.
             await mail_store.add(conn, mail.id, mail.thread_id, mail.received, None, mail_store.PROOF)
             return True
-        if is_tax_mail(self.live.current, mail):
-            await self._take(conn, mail)
-            return True
-        return False
+        return await self._claim(task, conn, mail)
 
     async def bounced(self, task: TaskContext, conn: AsyncConnection[Any], send: Any) -> None:
         """Tax keeps no record of bounced mail."""

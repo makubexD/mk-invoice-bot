@@ -949,3 +949,42 @@ async def test_a_from_too_long_or_too_deep_has_no_sender(
     read = await _read(gmail, mail, text)
 
     assert (read.sender, read.verified) == ("", False)
+
+
+@pytest.mark.parametrize(
+    ("verdicts", "froms", "reason"),
+    [
+        (("mx.google.com; spf=none; dkim=none",), 1, "no_dmarc"),
+        (("mx.google.com; dkim=pass header.i=@example-com.20230601.gappssmtp.com",), 1, "dkim_other_domain"),
+        (("mx.google.com; dkim=none; dmarc=none header.from=example.com",), 1, "dmarc_none"),
+        ((_REFUSED,), 1, ""),
+        (("mx.google.com; dkim=none; dmarc=none; dmarc=none",), 1, ""),
+        (("mx.google.com; dkim=fail header.i=@example.com",), 1, ""),
+        (("mail.example.com; dmarc=pass header.from=example.com",), 1, ""),
+        ((), 1, ""),
+        (("mx.google.com; dkim=none",), 2, ""),
+        ((_VOUCHED,), 1, ""),
+    ],
+    ids=[
+        "no authentication at all",
+        "dkim of another domain",
+        "dmarc none",
+        "dmarc fail",
+        "two dmarc results",
+        "own dkim fails",
+        "a verdict of another server",
+        "no verdict",
+        "two From headers",
+        "verified already",
+    ],
+)
+async def test_an_unverified_mail_is_proposable_only_without_evidence_against_it(
+    gmail: FakeGmail, mail: GmailCompanyMail, verdicts: tuple[str, ...], froms: int, reason: str
+) -> None:
+    """R-TX13: ReadMail.unproven names why an unverified mail may be shown to the admin, "" when it must not."""
+    stamped = "".join(f"Authentication-Results: {v}\n" for v in verdicts)
+    senders = "From: Ana <ana@example.com>\n" * froms
+
+    read = await _read(gmail, mail, f"{stamped}{senders}\nHola\n")
+
+    assert read.unproven == reason

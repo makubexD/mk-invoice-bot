@@ -27,6 +27,10 @@ PROPOSAL = "IM-123"
 SEARCH_NOTHING = "IM-124"
 SEARCHING = "IM-139"
 FIND_MAIL = "IM-140"
+MAIL_UNPROVEN = "IM-141"
+SENDER_YES = "IM-142"
+SENDER_NO = "IM-143"
+SENDER_DROPPED = "IM-144"
 PROPOSAL_YES = "IM-137"
 PROPOSAL_NO = "IM-138"
 MAIL_PROOF = "IM-135"
@@ -116,6 +120,13 @@ TAX = Catalog(
         "IM-122": "Guía de impuestos de {month} guardada ({file}). No pude leer el importe.",
         "IM-123": "Es el pago del impuesto de {month} (guía S/ {amount}). ¿Lo registro?",
         "IM-124": "No encontré en el correo una guía de impuestos de los últimos 90 días.",
+        "IM-141": (
+            "Encontré un correo de tu contador, pero no pude comprobar quién lo envió.\n"
+            "De: {sender}\nFecha: {date}\nAsunto: {subject}\nArchivo: {file}\n¿Es de tu contador?"
+        ),
+        "IM-142": "Sí, es de él",
+        "IM-143": "No es eso",
+        "IM-144": "Listo, no uso ese correo.",
         "IM-139": "Busco la guía en el correo. Si la encuentro, te aviso.",
         "IM-140": "Buscar en el correo",
         "IM-137": "Sí, registrar",
@@ -177,7 +188,7 @@ TAX = Catalog(
     kinds={
         "IM-040": SUMMARY_LINE,
         "IM-101": MENU_DESCRIPTION,
-        **{f"IM-{n}": LABEL for n in (*range(102, 116), 129, 130, 131, 132, 133, 137, 138, 140)},
+        **{f"IM-{n}": LABEL for n in (*range(102, 116), 129, 130, 131, 132, 133, 137, 138, 140, 142, 143)},
         "IM-100": VALUE_WORD,
         **{f"IM-{n}": SUMMARY_LINE for n in (501, 502, 503, 504, 505, 506, 507, 509, 510, 511, 512, 518)},
         **{f"IM-{n}": VALUE_WORD for n in (508, 513, 514, 515, 516, 517)},
@@ -199,6 +210,8 @@ TAX = Catalog(
         "guide": ("la guía", "Guia_11-2026.pdf · S/ 1,240.00"),
         "payment": ("el pago", "15/12 · S/ 1,240.00"),
         "proof": ("la constancia", "Constancia_11-2026.pdf"),
+        "sender": ("la dirección del remitente", "contador@ejemplo.pe"),
+        "subject": ("el asunto del correo", "Impuesto Octubre 2026"),
         "file": ("el archivo", "Guia_11-2026.pdf"),
         "files": ("los archivos", "Guia_11-2026.pdf"),
         "state": ("el estado", "presentada 10/11"),
