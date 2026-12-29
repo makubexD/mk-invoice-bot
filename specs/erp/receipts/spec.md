@@ -90,6 +90,8 @@ K-018 and K-019 are the kernel's. The `RC-` texts are the module's and are edite
 | RC-046 | Reembolsos                                                                                                                  |
 | RC-047 | Reembolsos, esperando para qué fue el gasto                                                                                 |
 | RC-048 | Reembolsos, esperando el motivo del rechazo                                                                              |
+| RC-050 | {step}, de {documento} |
+| RC-051 | Seguir con el recibo |
 
 Capture's own replies (`BR-`) are not editable in `/admin`, as for everyone.
 

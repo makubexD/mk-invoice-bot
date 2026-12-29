@@ -19,12 +19,14 @@ from invoicebot.modules.partner.store import (
     rename_company,
     set_person_company,
 )
+from invoicebot.modules.partner.way import OwnerWords, owner_way
 
 __all__ = [
     "OWNER_PREFIX",
     "Company",
     "EmailChecker",
     "OwnerSeams",
+    "OwnerWords",
     "add_email",
     "company_emails",
     "create_company",
@@ -33,6 +35,7 @@ __all__ = [
     "get_company",
     "list_companies",
     "owner_table",
+    "owner_way",
     "remove_email",
     "rename_company",
     "set_person_company",
