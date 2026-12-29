@@ -389,10 +389,10 @@ def _unproven(message: Message, sender: str) -> str:
     if _dkim_signed_by(results, domain, _DKIM_AGAINST) or any(words[0] in _SPF_AGAINST for words in results):
         return ""
     if dmarc_results:
-        # A DMARC result must be about the sender's own domain: Gmail may have judged another From.
-        if f"header.from={domain}" not in dmarc_results[0]:
-            return ""
-        return dmarc_results[0][0].replace("=", "_")
+        # Only "none", about the sender's own domain, is no evidence: Gmail may have judged another From, and
+        # temperror and permerror prove nothing for the sender either.
+        own = f"header.from={domain}" in dmarc_results[0] and dmarc_results[0][0] == "dmarc=none"
+        return "dmarc_none" if own else ""
     return "dkim_other_domain" if any(words[0] == "dkim=pass" for words in results) else "no_dmarc"
 
 

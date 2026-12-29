@@ -107,6 +107,16 @@ async def is_open_proposal(conn: Conn, message_id: str) -> bool:
     return row is not None and bool(row[0])
 
 
+async def is_declined(conn: Conn, message_id: str) -> bool:
+    """Whether the admin refused this mail as not the accountant's."""
+    cur = await conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM tax_mail_files WHERE message_id = %s AND decision = 'declined')",
+        (message_id,),
+    )
+    row = await cur.fetchone()
+    return row is not None and bool(row[0])
+
+
 async def propose(
     conn: Conn,
     message_id: str,

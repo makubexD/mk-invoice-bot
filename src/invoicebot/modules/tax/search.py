@@ -22,6 +22,7 @@ from invoicebot.kernel.registry import TaskContext
 from invoicebot.modules.tax import guide_read, ids, mail_store, texts_es
 from invoicebot.modules.tax.mail import (
     ANSWERED,
+    CAPPED,
     PROPOSE,
     SKIP,
     MailSeams,
@@ -103,11 +104,12 @@ async def _queue(
 ) -> bool:
     """Queue the guide and its proofs, and say whether it counts as found (R-TX13, R-TX18).
 
-    An unverified guide waits for the admin's word first; it counts unless the admin already answered it.
-    A mail not asked about for want of room is found again by the next search.
+    An unverified guide waits for the admin's word first; it counts unless the admin refused it. A mail
+    not asked about for want of room counts for nothing and queues nothing: the next search finds it again.
     """
     if unproven:
-        if await propose(task, conn, guide, subject_on) == ANSWERED:  # its thread is tied on a "yes"
+        outcome = await propose(task, conn, guide, subject_on)
+        if outcome == CAPPED or (outcome == ANSWERED and await mail_store.is_declined(conn, guide.id)):
             return False
     else:
         await mail_store.add(conn, guide.id, guide.thread_id, guide.received, subject_on)

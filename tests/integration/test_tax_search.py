@@ -218,3 +218,49 @@ async def test_a_mail_still_waiting_for_the_admin_counts_as_found(db_pool: Pool)
     again = await _search(rig)
 
     assert [text for text in again if "No encontré" in text] == []
+
+
+async def test_searching_again_after_a_yes_still_counts_the_mail_and_queues_its_proof(db_pool: Pool) -> None:
+    """R-TX18: a vouched mail is found, not "nothing"; a proof sent before the tap is queued then."""
+    rig = _Rig(db_pool, "")
+    _guide(rig, verified=False, unproven="no_dmarc")
+    await _search(rig)
+    row = (await _rows(db_pool))[0]
+    async with db_pool.connection() as conn:
+        assert await mail_store.answer(conn, row.id, mail.ASK_SENDER, mail.VOUCHED)
+    proof = rig.mailbox.add(
+        "t-1",
+        "SENT",
+        received=OLD + timedelta(days=4),
+        attachment_names=("pago.png",),
+        sender="yo@example.com",
+    )
+    rig.mailbox.files[proof.id] = (MediaFile(b"\x89PNG\r\n\x1a\n0000", "image/png", "pago.png"),)
+
+    again = await _search(rig)
+
+    assert [text for text in again if "No encontré" in text] == []
+    assert any(each.kind == mail_store.PROOF for each in await _rows(db_pool))
+
+
+async def test_a_capped_mail_queues_no_proofs_and_is_found_by_the_next_search(db_pool: Pool) -> None:
+    """R-TX13, R-TX18: with three questions open a fourth mail, and its thread's proofs, wait for room."""
+    rig = _Rig(db_pool, "")
+    for number in range(mail.MAX_OPEN_PROPOSALS):
+        _guide(
+            rig, thread=f"t-{number}", verified=False, unproven="no_dmarc", received=NOW - timedelta(days=1)
+        )
+    await _search(rig, None)
+    late = _guide(rig, thread="t-9", verified=False, unproven="no_dmarc")
+    proof = rig.mailbox.add(
+        "t-9",
+        "SENT",
+        received=OLD + timedelta(days=4),
+        attachment_names=("pago.png",),
+        sender="yo@example.com",
+    )
+    rig.mailbox.files[proof.id] = (MediaFile(b"\x89PNG\r\n\x1a\n0000", "image/png", "pago.png"),)
+
+    await _search(rig, None)
+
+    assert all(each.message_id not in {late, proof.id} for each in await _rows(db_pool))
