@@ -136,6 +136,8 @@ class ExtractInputs:
     data_dir: Path | None
     #: The owner's DNI, trusted as the buyer of a boleta (D248).
     owner_dni: str | None = None
+    #: Flows whose ``manual_uploads`` lists ``pdf``: a bare PDF may fold into their waiting receipts (D262).
+    pdf_flows: frozenset[str] = frozenset()
 
 
 def flows_by_profile(profiles: Mapping[str, Profile]) -> dict[str, frozenset[str]]:
@@ -196,13 +198,15 @@ def make_extract_handler(
     reason raises, so the queue retries and, after its limit, fails the invoice with BR-S03.
     """
 
+    ctx = _FailureContext(gaps, inputs.pdf_flows)
+
     async def handle(job: Job) -> None:
         started = time.perf_counter()
         async with pool.connection() as conn:
             invoice = await load_invoice_head(conn, job.invoice_id)
             if invoice is None or invoice.state not in ACTIVE_STATES:
                 return
-        file_to_read = await _file_or_reject(pool, job.invoice_id, invoice, gaps, started)
+        file_to_read = await _file_or_reject(pool, job.invoice_id, invoice, ctx, started)
         if file_to_read is None:
             return
         path, kind = file_to_read
@@ -224,7 +228,7 @@ def make_extract_handler(
                 job.invoice_id,
                 invoice,
                 _Failure(RULE_UNREADABLE, None),
-                gaps,
+                ctx,
                 expected=EXTRACTING,
             )
             _log_outcome(job.invoice_id, None, RULE_UNREADABLE, started)
@@ -274,7 +278,7 @@ def make_extract_handler(
                 job.invoice_id,
                 invoice,
                 _Failure(rule_id, reading, _doubtful(reading, inputs.extraction)),
-                gaps,
+                ctx,
                 expected=EXTRACTING,
             )
             _log_outcome(job.invoice_id, result, rule_id, started)
@@ -292,13 +296,26 @@ def make_extract_handler(
     return handle
 
 
+@dataclass(frozen=True)
+class _FailureContext:
+    """What ending an invoice with a failure rule needs besides the invoice itself."""
+
+    gaps: GapContext
+    pdf_flows: frozenset[str]
+
+
 def _has_key(reading: Reading) -> bool:
     """Return whether the reading holds all four parts of the invoice's key (D93, D262)."""
     return all(reading.value(name) for name in ("ruc_emisor", "tipo", "serie", "numero"))
 
 
 async def _settled_bare_pdf(
-    pool: Pool, invoice_id: int, invoice: InvoiceHead, reading: Reading | None, expected: str
+    pool: Pool,
+    invoice_id: int,
+    invoice: InvoiceHead,
+    reading: Reading | None,
+    pdf_flows: frozenset[str],
+    expected: str,
 ) -> bool:
     """Settle a bare PDF whose key could not be read with D102's matching (D262).
 
@@ -311,7 +328,9 @@ async def _settled_bare_pdf(
             return False
         addressee = Addressee(invoice.origin_channel, invoice.profile_id)
         try:
-            return await settle_unreadable(conn, invoice_id, invoice.profile_id, addressee, expected=expected)
+            return await settle_unreadable(
+                conn, invoice_id, invoice.profile_id, addressee, pdf_flows, expected=expected
+            )
         except StateMoved:
             return True  # D95: a /cancelar meanwhile wins; nothing is moved
 
@@ -331,7 +350,7 @@ async def _file_or_reject(
     pool: Pool,
     invoice_id: int,
     invoice: InvoiceHead,
-    gaps: GapContext,
+    ctx: _FailureContext,
     started: float,
 ) -> tuple[str, AttachmentKind] | None:
     """Return the photo or PDF to read, or None when the invoice is ended here (R-2.15).
@@ -343,7 +362,12 @@ async def _file_or_reject(
         file_to_read = await _file_to_read(conn, invoice_id)
     if file_to_read is None:
         await _finish(
-            pool, invoice_id, invoice, _Failure(RULE_UNREADABLE, None), gaps, expected=invoice.state
+            pool,
+            invoice_id,
+            invoice,
+            _Failure(RULE_UNREADABLE, None),
+            ctx,
+            expected=invoice.state,
         )
         _log_outcome(invoice_id, None, RULE_UNREADABLE, started)
         return None
@@ -581,7 +605,7 @@ async def _finish(
     invoice_id: int,
     invoice: InvoiceHead,
     failure: _Failure,
-    gaps: GapContext,
+    ctx: _FailureContext,
     *,
     expected: str,
 ) -> None:
@@ -594,7 +618,7 @@ async def _finish(
     A BR-E01 reading that still carries the issuer's RUC counts one PARSER_MISS sighting
     there. A bare PDF whose key is unreadable is settled by D102's matching instead (D262).
     """
-    if await _settled_bare_pdf(pool, invoice_id, invoice, failure.reading, expected):
+    if await _settled_bare_pdf(pool, invoice_id, invoice, failure.reading, ctx.pdf_flows, expected):
         return
     rule_id = failure.rule_id
     text, buttons = _failure_reply(invoice_id, failure)
@@ -614,7 +638,7 @@ async def _finish(
             rule_id == RULE_UNREADABLE
             and (sighting := _parser_miss_sighting(invoice_id, failure.reading)) is not None
         ):
-            await raise_gap(conn, gaps, sighting)
+            await raise_gap(conn, ctx.gaps, sighting)
 
 
 async def _close_parser_gap(conn: AsyncConnection[Any], reading: Reading, gaps: GapContext) -> None:

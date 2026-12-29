@@ -1391,6 +1391,7 @@ def _extract_handler(pool: Pool, cfg: Config, settings: Settings, prefixes: Help
             flows_by_profile(cfg.profiles),
             data_dir=settings.data_dir,
             owner_dni=cfg.owner.dni,
+            pdf_flows=frozenset(name for name, flow in cfg.flows.items() if "pdf" in flow.manual_uploads),
         ),
         GapContext(profiles=cfg.profiles, gaps_cfg=cfg.gaps),
         helper_prefix=prefixes.image,

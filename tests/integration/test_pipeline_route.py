@@ -2300,9 +2300,11 @@ async def test_bare_pdf_of_another_invoice_is_a_new_receipt_and_leaves_the_waiti
     async with db_pool.connection() as conn:
         bare_row = await _invoice(conn, bare)
         waiting_row = await _invoice(conn, waiting)
-    assert bare_row[0] != "CANCELLED"
+        outbox = await _outbox(conn, profile_id)
+    assert bare_row[:2] == ("VALIDATING", "BR-R02")
     assert waiting_row[0] == "MANUAL_REQUIRED"
     assert await _jobs_of(db_pool, waiting) == jobs_before
+    assert [rule for _, rule, _ in outbox if rule == "BR-E04"] == []
 
 
 async def _jobs_of(pool: AsyncConnectionPool[AsyncConnection[Any]], invoice_id: int) -> list[str]:

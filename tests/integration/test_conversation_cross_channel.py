@@ -59,6 +59,7 @@ NUMERO = "15160"
 TOTAL = "51.61"
 PDF_MIME = "application/pdf"
 PDF_BYTES = b"%PDF-1.4 synthetic invoice\n"
+XML_MIME = "application/xml"
 #: One id per Telegram update, so no two updates of a chat share one (R-1.8).
 _NEXT_MESSAGE_ID = itertools.count(1)
 
@@ -139,6 +140,7 @@ def _telegram_update(
     text: str = "",
     document: str | None = None,
     reply_to_message_id: int | None = None,
+    mime: str = PDF_MIME,
 ) -> dict[str, Any]:
     """Return a Bot API update carrying one private document or text (R-1.7)."""
     message_id = next(_NEXT_MESSAGE_ID)
@@ -151,7 +153,7 @@ def _telegram_update(
     if document is None:
         message["text"] = text
     else:
-        message["document"] = {"file_id": document, "mime_type": PDF_MIME, "file_size": len(PDF_BYTES)}
+        message["document"] = {"file_id": document, "mime_type": mime, "file_size": len(PDF_BYTES)}
         if text:
             message["caption"] = text
     if reply_to_message_id is not None:
@@ -310,6 +312,45 @@ async def test_telegram_bare_pdf_is_read_first_and_not_attached_unread(
     assert result.status == "queued"
     assert result.invoice_id not in (None, invoice_id)
     assert await _attach_jobs(db_pool, invoice_id) == 0
+
+
+async def test_telegram_xml_matches_the_whatsapp_invoice_and_answers_on_whatsapp(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """S14.2, D176, R-1.9, D102: a Telegram XML attaches to the WhatsApp invoice, as before D262."""
+    identity = _identity()
+    async with db_pool.connection() as conn:
+        await _clear_outbox(conn)
+    invoice_id = await _stuck_invoice(db_pool, identity.profile_id)
+
+    msg = _parse(identity, _telegram_update(identity, document=f"doc{uuid4().hex}", mime=XML_MIME))
+    result = await _intake(db_pool, msg)
+
+    assert result.status == "stored"
+    assert result.invoice_id == invoice_id
+    assert await _attach_jobs(db_pool, invoice_id) == 1
+
+
+async def test_telegram_xml_with_two_stuck_invoices_asks_on_telegram(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """S14.2, D176, R-1.9, BR-D14: an unquoted XML with several stuck invoices is asked about on Telegram."""
+    identity = _identity()
+    async with db_pool.connection() as conn:
+        await _clear_outbox(conn)
+    first = await _stuck_invoice(db_pool, identity.profile_id)
+    second = await _stuck_invoice(db_pool, identity.profile_id)
+
+    msg = _parse(identity, _telegram_update(identity, document=f"doc{uuid4().hex}", mime=XML_MIME))
+    result = await _intake(db_pool, msg)
+
+    assert result.invoice_id is None
+    assert await _attach_jobs(db_pool, first) == 0
+    assert await _attach_jobs(db_pool, second) == 0
+    fake = FakeChannel()
+    assert await _sender(db_pool, fake).send_pending() == 1
+    assert fake.rule_ids() == ["BR-D14"]
+    assert [message.channel for message in fake.sent] == ["telegram"]
 
 
 async def test_estado_from_telegram_lists_the_whatsapp_invoice_on_telegram(
