@@ -109,6 +109,8 @@ RESULTS = Catalog(
         "RS-529": "y {n} más",
         "RS-530": "Resultados",
         "RS-531": "Resultados, esperando el tipo de cambio de la cotización",
+        "RS-532": "Resultados, esperando el tipo de cambio de la cotización {number}",
+        "RS-533": "Ver {number}",
     },
     title="Resultados",
     kinds={
@@ -154,9 +156,12 @@ RESULTS = Catalog(
         "RS-529": SUMMARY_LINE,
         "RS-530": SUMMARY_LINE,
         "RS-531": SUMMARY_LINE,
+        "RS-532": SUMMARY_LINE,
+        "RS-533": LABEL,
     },
     samples={
         "loaded": ("cuántos embarques", "2"),
+        "number": ("el número de la cotización", "COT-2027-007"),
         "numbers": ("los embarques", " (RK-2026-012, RK-2026-013)"),
         "RS-020.sales": ("las ventas", "S/ 101,660.00"),
         "RS-020.gastos": ("los gastos sin embarque", "S/ 2,190.00"),

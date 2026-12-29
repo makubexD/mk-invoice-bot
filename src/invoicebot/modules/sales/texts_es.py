@@ -337,6 +337,8 @@ SALES = Catalog(
         ),
         "VE-546": "Ventas",
         "VE-547": "Ventas, esperando el archivo de una venta",
+        "VE-548": "{step}, en la cotización {number}",
+        "VE-549": "Abrir {number}",
     },
     title="Ventas",
     kinds={
@@ -496,6 +498,8 @@ SALES = Catalog(
         ),
         "VE-546": SUMMARY_LINE,
         "VE-547": SUMMARY_LINE,
+        "VE-548": SUMMARY_LINE,
+        "VE-549": LABEL,
     },
     samples={
         "name": ("nombre de la persona", "Daniel"),
@@ -556,6 +560,7 @@ SALES = Catalog(
         "tab": ("pestaña de Gastos", "2027"),
         "row": ("fila de Gastos", "BANCOA · 14/01/2027 · Transferencia de Cliente Uno SL"),
         "number": ("número de cotización", "COT-2027-007"),
+        "step": ("dónde estaba la conversación", "Ventas, esperando el archivo de una venta"),
         "other": ("otra cotización", "COT-2027-009"),
         "other_owed": ("su saldo", "USD 600.00"),
         "split": ("reparto", "USD 600.00 a COT-2027-009 y USD 400.00 a COT-2027-007"),
