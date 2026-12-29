@@ -615,3 +615,17 @@ async def test_a_proof_waits_while_a_guide_before_it_is_parked(db_pool: Pool) ->
     await rig.run()
 
     assert len((await rig.month(2026, 9)).proofs) == 1
+
+
+async def test_the_proof_month_is_none_when_the_newest_guide_has_no_month(db_pool: Pool) -> None:
+    """R-TX15: a given-up newest guide with no month never sends the proof to an older guide's month."""
+    rig = _Rig(db_pool, "Periodo octubre 2026\nTotal a pagar 100.00")
+    await rig.take(id="g-oct", received=datetime(2026, 12, 20, 9, tzinfo=UTC))
+    await rig.run()
+    await rig.take(id="g-none", subject="Impuesto", received=datetime(2026, 12, 20, 12, tzinfo=UTC))
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE tax_mail_files SET done_at = now() WHERE message_id = %s", ("g-none",))
+        later = datetime(2026, 12, 21, 9, tzinfo=UTC)
+        assert await mail_store.proof_month(conn, "t-1", later) is None
+        before = datetime(2026, 12, 20, 10, tzinfo=UTC)
+        assert await mail_store.proof_month(conn, "t-1", before) == (2026, 10)
