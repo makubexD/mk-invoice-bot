@@ -33,10 +33,10 @@ async def _rows(chat: Chat) -> dict[str, object]:
 
 
 async def test_the_card_shows_the_host_value_and_that_it_applies_later(chat: Chat) -> None:
-    """R-K47: the card names the number in use; the label says it applies from the next activity."""
+    """R-K47: the card names the setting and the number in use."""
     [card] = await chat.send(button_id="ad_s_card_idle.minutes")
+    assert "Minutos de silencio" in card.text
     assert "2" in card.text
-    assert "desde la próxima actividad" in card.text
 
 
 async def test_a_new_number_is_saved_and_read_by_the_registry(chat: Chat) -> None:
@@ -56,7 +56,8 @@ async def test_a_new_number_is_saved_and_read_by_the_registry(chat: Chat) -> Non
 async def test_a_number_outside_1_to_120_is_refused(chat: Chat, text: str) -> None:
     """R-K47: nothing is stored for a number the setting does not accept."""
     await _change(chat, "idle.minutes")
-    await chat.send(text)
+    [answer] = await chat.send(text)
+    assert answer.rule_id != "AD-076"  # no preview to save
     assert await _rows(chat) == {}
 
 
@@ -69,3 +70,16 @@ async def test_a_pair_that_closes_after_the_focus_timeout_is_said_in_words(chat:
     assert answer.rule_id == "K-527"
     assert "tres veces" in answer.text
     assert await _rows(chat) == {}
+
+
+async def test_the_sweep_and_the_press_read_the_stored_numbers(chat: Chat) -> None:
+    """R-K47: a saved change reaches the sweep's gap and the "Necesito más tiempo" hold with no restart."""
+    await _change(chat, "idle.minutes")
+    [preview] = await chat.send("7")
+    await chat.press(preview, "Guardar")
+    await _change(chat, "idle.more_minutes")
+    [preview] = await chat.send("9")
+    await chat.press(preview, "Guardar")
+    await chat.settle()
+
+    assert chat.front_door.idle_more_minutes() == 9

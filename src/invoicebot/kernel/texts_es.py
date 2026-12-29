@@ -249,11 +249,11 @@ KERNEL = Catalog(
         **_ROUTE_WORDS,
         SUMMARY_AT_LABEL: "Hora del resumen",
         REPLY_GAP_LABEL: "Minutos entre avisos",
-        IDLE_MINUTES_LABEL: "Minutos de silencio antes de avisar (rige desde la próxima actividad)",
-        IDLE_MORE_LABEL: "Minutos extra de «Necesito más tiempo» (rige desde la próxima actividad)",
+        IDLE_MINUTES_LABEL: "Minutos de silencio",
+        IDLE_MORE_LABEL: "Minutos extra",
         IDLE_REFUSED: (
-            "Cada número va de 1 a 120 minutos, y tres veces el tiempo de silencio más el tiempo extra "
-            "no puede pasar del tiempo en que se cierra toda conversación (en el servidor, 120 por defecto)."
+            "Cada número va de 1 a 120. Además, tres veces los minutos de silencio más los minutos extra "
+            "no pueden pasar del tiempo máximo de una conversación."
         ),
         IGV_LABEL: "IGV",
         IGV_REFUSED: "El IGV va de 0 a 99 %.",

@@ -378,7 +378,7 @@ only canonical messages (`channels/base.py`); wiring is in `src/invoicebot/wirin
   is dropped for a database person; any other step closes saying what was kept and that what was typed unconfirmed
   was not saved (K-039). Each warning has the buttons "Sigo aquí" and "Necesito más tiempo" (`idle_more_minutes`, 2;
   `kernel/idle_press.py`); both numbers are /admin → Ajustes → Horarios settings (`kernel/idle_settings.py`, the host
-  file is the default), read live at each sweep and press, names the place and the close gives the way back, both from the module's `way_back` port
+  file is the default), read live at each sweep and press. A warning names the place and the close gives the way back, both from the module's `way_back` port
   (`kernel/way_back.py`; the fallback is the module's title and first command). Every module implements the port
   with `by_step` (its `way.py`: a place text per step, a default for any other; the way back is its command). The place
   names the screen, not the record, and no module gives record buttons yet (follow-up).

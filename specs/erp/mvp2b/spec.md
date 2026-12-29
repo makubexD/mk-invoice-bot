@@ -282,9 +282,9 @@ COT-2027-007 v2`, `Compras · COT-2027-007 · Bebidas Alfa`, `Admin · Avisos`, 
 | K-522  | Formato de fecha                                                                                                      |
 | K-523  | Elige uno de los formatos de la lista.                                                                                |
 | K-524  | La pestaña «{tab}» ya tiene datos y la copia los borraría. Crea una pestaña vacía y pega el enlace otra vez.          |
-| K-525  | Minutos de silencio antes de avisar (rige desde la próxima actividad) |
-| K-526  | Minutos extra de «Necesito más tiempo» (rige desde la próxima actividad) |
-| K-527  | Cada número va de 1 a 120 minutos, y tres veces el tiempo de silencio más el tiempo extra no puede pasar del tiempo en que se cierra toda conversación (en el servidor, 120 por defecto). |
+| K-525  | Minutos de silencio |
+| K-526  | Minutos extra |
+| K-527  | Cada número va de 1 a 120. Además, tres veces los minutos de silencio más los minutos extra no pueden pasar del tiempo máximo de una conversación. |
 | AD-030 | ¿Qué aviso cambio?                                                                                                    |
 | AD-031 | {type}: {route}. ¿Cómo lo quieres?                                                                                    |
 | AD-032 | Listo: {type}, {route}.                                                                                               |
