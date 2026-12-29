@@ -17,10 +17,11 @@ type LineKey = tuple[str, int, int, int]
 
 
 async def hold(conn: Conn, key: LineKey, holder: str) -> bool:
-    """Hold the line for ``holder``; False when something already holds it."""
+    """Hold the line for ``holder``; False while a hold under a day old has it."""
     cur = await conn.execute(
         "INSERT INTO k_line_holds (account_code, year, month, nn, holder) VALUES (%s, %s, %s, %s, %s) "
-        "ON CONFLICT DO NOTHING",
+        "ON CONFLICT (account_code, year, month, nn) DO UPDATE SET holder = EXCLUDED.holder, held_at = now() "
+        "WHERE k_line_holds.held_at <= now() - interval '1 day'",
         (*key, holder),
     )
     return cur.rowcount == 1
