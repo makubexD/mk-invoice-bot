@@ -150,8 +150,11 @@ def _plan_files(data_dir: Path, target: ForgetTarget) -> _Files:
         data_dir / MAIL_DIRECTORY / f"{target.invoice_id}.eml",
         data_dir / DOCS_DIRECTORY / str(target.invoice_id),
         data_dir / LEARNING_DIRECTORY / str(target.invoice_id),
-        data_dir / CAPTURED_DIRECTORY / f"{target.invoice_id}.pdf",
-        data_dir / CAPTURED_DIRECTORY / f"{target.invoice_id}.pdf.part",
+        *(
+            data_dir / CAPTURED_DIRECTORY / f"{target.invoice_id}.{extension}{part}"
+            for extension in ("pdf", "jpg", "png")
+            for part in ("", ".part")
+        ),
     )
     candidates = [data_dir / p for p in target.local_paths]
     derived = tuple(p for p in derived_candidates if _is_inside(data_dir, p))

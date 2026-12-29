@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 import pytest_asyncio
 from psycopg import AsyncConnection
+from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.channels.base import Document
@@ -16,14 +17,16 @@ from invoicebot.extract.fields import Field, Reading
 from invoicebot.kernel import capture_lookup
 from invoicebot.kernel.capture_lookup import (
     CapturedInvoice,
+    CaptureState,
     CompanyQuery,
     CompanyReceipt,
     company_receipts,
     delivered,
     existing,
+    state_of,
 )
 from invoicebot.pipeline.chat_docs import keep_documents, kept_documents
-from invoicebot.states import DELIVERING, DONE
+from invoicebot.states import DELIVERING, DONE, MANUAL_REQUIRED
 from invoicebot.store.invoices import create_invoice, save_reading, set_state
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -337,3 +340,101 @@ async def test_existing_leaves_out_a_deleted_invoice(conn: AsyncConnection[Any])
     await conn.execute("DELETE FROM invoices WHERE id = %s", (gone,))
 
     assert await existing(conn, [here, gone]) == frozenset({here})
+
+
+async def _parked(
+    conn: AsyncConnection[Any],
+    photo: Path | None,
+    *,
+    code: int | None = 1,
+    rule_id: str = "BR-F07",
+    pdf: bool = False,
+    **changes: str | None,
+) -> int:
+    """Create a receipt whose chain ended in MANUAL_REQUIRED, with its SUNAT answer and photo."""
+    invoice_id = await _receipt(conn, DONE, **changes)
+    await conn.execute(
+        "UPDATE invoices SET state = %s, rule_id = %s, sunat_status_json = %s WHERE id = %s",
+        (MANUAL_REQUIRED, rule_id, None if code is None else Jsonb({"estado_cp": code}), invoice_id),
+    )
+    for kind, path in (("photo", photo), ("pdf", Path("/x.pdf") if pdf else None)):
+        if path is not None:
+            await conn.execute(
+                "INSERT INTO files (invoice_id, kind, local_path, sha256, size) VALUES (%s, %s, %s, 'x', 1)",
+                (invoice_id, kind, str(path)),
+            )
+    return invoice_id
+
+
+async def test_a_confirmed_receipt_with_no_pdf_and_a_photo_is_found_with_it(
+    conn: AsyncConnection[Any], tmp_path: Path
+) -> None:
+    """R-G57, D260: SUNAT code 1, BR-F07 and a photo on disk give a receipt with a photo and no PDF."""
+    photo = tmp_path / "a.jpg"
+    photo.write_bytes(b"photo")
+    parked = await _parked(conn, photo)
+
+    found = await company_receipts(conn, CompanyQuery(_COMPANY, _RECEIVED_SINCE, tmp_path))
+
+    assert [(r.invoice_id, r.pdf_path, r.photo_path) for r in found] == [(parked, None, photo)]
+
+
+async def test_a_delivered_receipt_has_no_photo_path(conn: AsyncConnection[Any], tmp_path: Path) -> None:
+    """R-G57: a delivered receipt is unchanged, even when capture still lists a photo for it."""
+    photo = tmp_path / "a.jpg"
+    photo.write_bytes(b"photo")
+    done = await _receipt(conn)
+    await conn.execute(
+        "INSERT INTO files (invoice_id, kind, local_path, sha256, size) VALUES (%s, 'photo', %s, 'x', 1)",
+        (done, str(photo)),
+    )
+
+    found = await company_receipts(conn, CompanyQuery(_COMPANY, _RECEIVED_SINCE, tmp_path))
+
+    assert [(r.invoice_id, r.photo_path) for r in found] == [(done, None)]
+
+
+async def test_a_parked_receipt_that_does_not_qualify_is_left_out(
+    conn: AsyncConnection[Any], tmp_path: Path
+) -> None:
+    """D260: code 0, no answer, another rule, a pdf row, no photo and a photo gone from disk are left out."""
+    photo = tmp_path / "a.jpg"
+    photo.write_bytes(b"photo")
+    await _parked(conn, photo, code=0, numero="1")
+    await _parked(conn, photo, code=None, numero="2")
+    await _parked(conn, photo, rule_id="BR-V07", numero="3")
+    await _parked(conn, photo, pdf=True, numero="4")
+    await _parked(conn, None, numero="5")
+    await _parked(conn, tmp_path / "gone.jpg", numero="6")
+
+    assert await _found(conn, tmp_path) == []
+
+
+async def test_a_parked_receipt_with_a_claim_is_left_out(conn: AsyncConnection[Any], tmp_path: Path) -> None:
+    """R-G57, D260: a claim of the receipt holds it as for a delivered one."""
+    photo = tmp_path / "a.jpg"
+    photo.write_bytes(b"photo")
+    parked = await _parked(conn, photo)
+    await _claim(conn, parked, "pending")
+
+    assert await _found(conn, tmp_path) == []
+
+
+async def test_state_of_reads_capture_s_state_of_an_invoice(
+    conn: AsyncConnection[Any], tmp_path: Path
+) -> None:
+    """D260: delivered with a kept PDF, parked with a photo, cancelled and deleted."""
+    photo = tmp_path / "a.jpg"
+    photo.write_bytes(b"photo")
+    done = await _receipt(conn)
+    keep_documents(tmp_path, done, [("a.pdf", _PDF)])
+    parked = await _parked(conn, photo, numero="9")
+    cancelled = await _receipt(conn, numero="8")
+    await conn.execute("UPDATE invoices SET state = 'CANCELLED' WHERE id = %s", (cancelled,))
+    gone = await create_invoice(conn, _PROFILE, "telegram")
+    await conn.execute("DELETE FROM invoices WHERE id = %s", (gone,))
+
+    assert await state_of(conn, done, tmp_path) == CaptureState(DONE, True, False)
+    assert await state_of(conn, parked, tmp_path) == CaptureState(MANUAL_REQUIRED, False, True)
+    assert await state_of(conn, cancelled, tmp_path) == CaptureState("CANCELLED", False, False)
+    assert await state_of(conn, gone, tmp_path) is None

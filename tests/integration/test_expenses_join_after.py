@@ -15,7 +15,7 @@ from integration.expenses_fakes import FakeFolders, FakeSheet
 from integration.test_expenses_after import FIRST_ROW, NOW, Pool, _file_invoice, _paid_expense, _World
 from integration.test_expenses_sync import _second_expense, _Synced, _synced
 from invoicebot.modules.expenses import api, expenses
-from invoicebot.modules.expenses.names import PENDING_MARK
+from invoicebot.modules.expenses.names import PENDING_MARK, PHOTO_LABEL
 from invoicebot.ops.reconcile_month_done import month_done
 from invoicebot.store.ops_state import claim
 
@@ -130,7 +130,12 @@ async def test_the_month_check_stops_counting_the_moved_row_once_the_kept_expens
             (row_id,),
         )
         before = await month_done(
-            conn, "2026-11", open_answers=(), pending_mark=PENDING_MARK, account_firsts={}
+            conn,
+            "2026-11",
+            open_answers=(),
+            pending_mark=PENDING_MARK,
+            photo_label=PHOTO_LABEL,
+            account_firsts={},
         )
     assert before.without_document.count == 1
 
@@ -138,6 +143,11 @@ async def test_the_month_check_stops_counting_the_moved_row_once_the_kept_expens
 
     async with world.pool.connection() as conn:
         after = await month_done(
-            conn, "2026-11", open_answers=(), pending_mark=PENDING_MARK, account_firsts={}
+            conn,
+            "2026-11",
+            open_answers=(),
+            pending_mark=PENDING_MARK,
+            photo_label=PHOTO_LABEL,
+            account_firsts={},
         )
     assert after.without_document.count == 0

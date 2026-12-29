@@ -166,6 +166,20 @@ def test_br_f01_is_absent_on_the_owners_own_company_invoice() -> None:
     assert MESSAGES["BR-F01"] not in text
 
 
+def test_a_registered_receipt_gets_the_photo_text_that_asks_for_nothing() -> None:
+    """BR-F07, D260: a receipt capture registered with its photo says so and offers the PDF, no task."""
+    attempts = [Attempt(PORTAL_FETCHER, FetchReason.NOT_FOUND)]
+    facts = StoreFacts(_with_store(), taught_portal=False)
+
+    plain = manual_message(_reading(), _flow(), attempts, facts)
+    registered = manual_message(_reading(), _flow(), attempts, facts, registered=True)
+
+    assert "lo registré con su foto" in registered
+    assert "lo registré con su foto" not in plain
+    assert "aún puedes enviarme" in registered
+    assert "Portal del comercio: no encontré el comprobante" in registered
+
+
 def test_br_f01_is_absent_when_the_flow_has_sunat_sol() -> None:
     """BR-F07 (S7.4): a flow with sunat_sol does not add BR-F01's bullet."""
     bullets = _bullets(FetchReason.NOT_FOUND)

@@ -54,6 +54,7 @@ _AWAITED = capture_store.ATTACH_BY_HAND
 _OPENED = "GA-617"
 _OPENED_NO_INVOICE = "GA-618"
 _OPENED_OTHER = "GA-652"
+_OPENED_WITH_PHOTO = "GA-713"
 #: An expense opened from a receipt belongs to the month of its payment (E-D839); noon keeps the day
 #: in every time zone.
 _PAID_AT = time(12)
@@ -255,6 +256,8 @@ async def _already_there(env: ExpensesEnv, task: TaskContext, conn: Conn, row: C
         if row.tapped:
             await task.notify(conn, _person(task, row), _ALREADY, kind=row.kind, doc=row.doc)
         return True
+    if await asyncio.to_thread(drive.photo_only, env.data_dir, row.invoice_id):
+        return False
     awaited = await capture_store.awaiting_invoice(conn, row, ceiling)
     if awaited is None:
         return False
@@ -426,7 +429,10 @@ async def _file_invoice(env: ExpensesEnv, task: TaskContext, invoice_id: int) ->
             return None
         data = await asyncio.to_thread(drive.read_captured, env.data_dir, invoice_id)
         expense = await expenses.get(conn, row.expense_id)
-        if data is None or expense is None or not drive.lacks_invoice(expense):
+        if expense is None or not drive.lacks_invoice(expense):
+            return row
+        if data is None:
+            await _file_photo(env, task, conn, row, expense)
             return row
         try:
             await api.file_document(
@@ -447,6 +453,39 @@ async def _file_invoice(env: ExpensesEnv, task: TaskContext, invoice_id: int) ->
             # Another path filed it since the opening: the expense keeps that one (R-G40).
             return row
         return row
+
+
+async def _file_photo(
+    env: ExpensesEnv, task: TaskContext, conn: Conn, row: Captured, expense: Expense
+) -> None:
+    """File Gastos's copy of the receipt's photo as the document that stands in for its PDF, once (D260).
+
+    Nothing when there is no photo copy or the expense carries the photo already, so a re-run adds none.
+    The invoice stays missing: a PDF that comes later is filed over it. The caller holds ``env.lock``.
+    """
+    photo = await asyncio.to_thread(drive.read_captured_photo, env.data_dir, row.invoice_id)
+    if photo is None or await _has_photo(conn, expense.id):
+        return
+    data, ext = photo
+    await api.file_document(
+        conn,
+        rights.OWNER_AREAS,
+        env,
+        person=_person(task, row),
+        expense_id=expense.id,
+        kind="other",
+        label=names.PHOTO_LABEL,
+        data=data,
+        ext=ext,
+        mime=drive.mime_of(ext),
+        invoice=None,
+        now=task.now(),
+    )
+
+
+async def _has_photo(conn: Conn, expense_id: int) -> bool:
+    """Say whether the expense carries the photo that stands in for its PDF (D260)."""
+    return any(d.label == names.PHOTO_LABEL for d in await expenses.documents(conn, expense_id))
 
 
 async def _tell(env: ExpensesEnv, task: TaskContext, invoice_id: int) -> None:
@@ -495,7 +534,7 @@ async def _told(
     await task.notify_links(
         conn,
         _person(task, row),
-        _closing(row, expense, payment),
+        _closing(row, expense, payment, photo=await _has_photo(conn, expense.id)),
         links,
         record=expense.number,
         kind=row.kind,
@@ -516,14 +555,15 @@ async def _told(
     return True
 
 
-def _closing(row: Captured, expense: Expense, payment: Payment) -> str:
+def _closing(row: Captured, expense: Expense, payment: Payment, *, photo: bool) -> str:
     """Return the text that closes an opening.
 
-    GA-618 when no invoice was filed. GA-652, which also names the invoice's total, when the payment is
+    GA-713 when the receipt's photo stands in for its PDF (D260). GA-618 when no invoice was filed.
+    GA-652, which also names the invoice's total, when the payment is
     in another currency than the receipt's (R-G67). Else GA-617.
     """
     if expense.invoice_state == "missing":
-        return _OPENED_NO_INVOICE
+        return _OPENED_WITH_PHOTO if photo else _OPENED_NO_INVOICE
     if row.currency is not None and payment.currency != row.currency:
         return _OPENED_OTHER
     return _OPENED

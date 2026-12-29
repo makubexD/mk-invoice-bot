@@ -32,6 +32,7 @@ from invoicebot.modules.bank import store as bank_store
 from invoicebot.modules.bank.lines import Line, Read
 from invoicebot.modules.expenses import (
     book_owner,
+    capture_late,
     capture_open,
     capture_pick,
     capture_store,
@@ -43,6 +44,8 @@ from invoicebot.modules.expenses import (
 from invoicebot.modules.expenses.capture_store import Captured
 from invoicebot.modules.expenses.records import BookRow, Expense, ExpensesEnv, NewPayment, Payment
 from invoicebot.modules.expenses.settings import CASH_CODE, Account, ExpenseSettings
+from invoicebot.pipeline.chat_docs import keep_documents
+from invoicebot.store.invoices import create_invoice, set_state
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -111,6 +114,7 @@ class _World:
     sheet: FakeSheet
     env: ExpensesEnv
     task: TaskContext
+    late_id: int = 0
 
     async def open(self) -> list[OutboundMessage]:
         """Call ``open_ready`` for the receipt and return what it queued."""
@@ -436,6 +440,139 @@ async def test_without_a_copy_of_the_pdf_the_invoice_stays_missing(world: _World
     )
     assert _links(told) == _two_links(expense)
     assert (await world.receipt()).state == "done"
+
+
+async def _photo_documents(world: _World) -> list[tuple[str, str | None, str | None]]:
+    """Return the kind, label and file name of each filed document of the one expense, the invoice aside."""
+    async with world.pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT kind, label, file_name FROM expenses_documents "
+            "WHERE kind <> 'invoice' AND file_id IS NOT NULL ORDER BY id"
+        )
+        return [(row[0], row[1], row[2]) for row in await cur.fetchall()]
+
+
+async def _ready_with_photo_only(world: _World) -> None:
+    """A ready receipt whose only copy is its photo (D260)."""
+    await _ready(world, copy=False)
+    source = world.env.data_dir / "capture.jpg"
+    source.write_bytes(b"\xff\xd8\xff photo")
+    assert drive.keep_captured(world.env.data_dir, INVOICE_ID, source)
+
+
+async def test_a_photo_only_receipt_opens_one_expense_with_its_photo_and_says_so(world: _World) -> None:
+    """R-G57, D260: no PDF but a photo: one expense, invoice missing, the photo filed once, GA-713 sent."""
+    await _ready_with_photo_only(world)
+
+    sent = await world.open()
+
+    [expense] = await world.expenses()
+    assert expense.invoice_state == "missing"
+    assert [(kind, label) for kind, label, _ in await _photo_documents(world)] == [
+        ("other", "Foto del comprobante")
+    ]
+    [row] = await world.bot_rows()
+    assert (row.concept, row.state) == (PENDING, "present")
+    assert _rules(sent) == ["GA-713", "GA-664"]
+    assert (await world.receipt()).state == "done"
+
+
+async def test_a_photo_only_opening_run_again_adds_nothing(world: _World) -> None:
+    """R-G57, D260: a second call adds no second photo, expense, book row or message."""
+    await _ready_with_photo_only(world)
+    await world.open()
+    photos = await _photo_documents(world)
+    writes = len(world.sheet.writes)
+
+    sent = await world.open()
+
+    assert sent == []
+    assert await _photo_documents(world) == photos
+    assert len(await world.expenses()) == 1
+    assert len(await world.bot_rows()) == 1
+    assert len(world.sheet.writes) == writes
+
+
+async def test_a_receipt_with_its_pdf_files_no_photo(world: _World) -> None:
+    """R-G57, D260: a receipt that has its PDF is opened as before: GA-617 and no photo document."""
+    await _ready(world)
+
+    sent = await world.open()
+
+    assert _rules(sent)[0] == "GA-617"
+    assert await _photo_documents(world) == []
+
+
+async def _capture_invoice(world: _World, state: str, *, pdf: bool) -> None:
+    """Make the receipt's capture invoice a real one in ``state``, with the PDF capture kept when ``pdf``."""
+    async with world.pool.connection() as conn:
+        late_id = await create_invoice(conn, OWNER, "telegram")
+        await set_state(conn, late_id, state, rule_id="BR-F07" if state == "MANUAL_REQUIRED" else None)
+        await conn.execute(
+            "UPDATE expenses_captured SET capture_id = %s WHERE capture_id = %s", (late_id, INVOICE_ID)
+        )
+        await conn.commit()
+    if pdf:
+        keep_documents(world.env.data_dir, late_id, [("factura.pdf", PDF)])
+    world.late_id = late_id
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def late(world: _World) -> AsyncIterator[_World]:
+    """The world of a test that makes a real capture invoice; its invoice is deleted afterwards."""
+    yield world
+    if world.late_id:
+        async with world.pool.connection() as conn:
+            await conn.execute("DELETE FROM expenses_captured WHERE capture_id = %s", (world.late_id,))
+            await conn.execute("DELETE FROM invoices WHERE id = %s", (world.late_id,))
+            await conn.commit()
+
+
+async def _attach_late(world: _World) -> list[OutboundMessage]:
+    """Run the late PDF's filing for the receipt and return what it queued."""
+    before = await world._max_outbox()
+    for invoice_id in await capture_late.waiting(world.task):
+        await capture_late.attach(world.env, world.task, invoice_id)
+    return await world._sent(before)
+
+
+async def test_a_pdf_that_arrives_later_is_filed_on_the_same_expense(late: _World) -> None:
+    """R-G57, D260: the capture invoice finishing with its PDF files it on the photo's expense, once."""
+    world = late
+    await _ready_with_photo_only(world)
+    await world.open()
+    await _capture_invoice(world, "DONE", pdf=True)
+
+    sent = await _attach_late(world)
+
+    [expense] = await world.expenses()
+    assert (expense.invoice_state, sent) == ("filed", [])
+    [row] = await world.bot_rows()
+    assert row.concept == FILED
+    assert [label for _, label, _ in await _photo_documents(world)] == ["Foto del comprobante"]
+    writes = len(world.sheet.writes)
+    assert await _attach_late(world) == []
+    assert (len(await world.expenses()), len(await world.bot_rows()), len(world.sheet.writes)) == (
+        1,
+        1,
+        writes,
+    )
+
+
+@pytest.mark.parametrize(("state", "pdf"), [("MANUAL_REQUIRED", True), ("DONE", False)])
+async def test_a_pdf_not_yet_there_changes_nothing(late: _World, state: str, pdf: bool) -> None:
+    """R-G57, D260: a capture invoice still parked, or done with no PDF, leaves the expense as it was."""
+    world = late
+    await _ready_with_photo_only(world)
+    await world.open()
+    await _capture_invoice(world, state, pdf=pdf)
+
+    assert await _attach_late(world) == []
+
+    [expense] = await world.expenses()
+    assert expense.invoice_state == "missing"
+    [row] = await world.bot_rows()
+    assert row.concept == PENDING
 
 
 @pytest.mark.parametrize(("tapped", "told"), [(False, []), (True, ["GA-625"])])

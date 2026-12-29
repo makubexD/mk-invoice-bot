@@ -30,7 +30,7 @@ from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.bank import store as bank_store
 from invoicebot.modules.bank.lines import Line, Read
-from invoicebot.modules.expenses import capture_pick, capture_store, capture_task, drive, module
+from invoicebot.modules.expenses import capture_pick, capture_store, capture_task, drive, module, names
 from invoicebot.modules.expenses.audit import audit_change
 from invoicebot.modules.expenses.capture_store import Captured
 from invoicebot.modules.expenses.records import ExpensesEnv
@@ -815,6 +815,44 @@ async def test_a_vendor_with_an_expense_awaiting_its_invoice_is_told_once(world:
     assert (row.state, row.line, row.told) == ("waiting", None, "GA-616")
     assert row.asked_expense == expense_id
     assert await world.expenses() == 0
+
+
+def _keep_photo_copy(world: _World, invoice_id: int) -> None:
+    """Give the receipt Gastos's own copy of its photo and none of a PDF, as taking a parked receipt does."""
+    source = world.env.data_dir / "capture.jpg"
+    source.write_bytes(b"jpeg of a ticket")
+    assert drive.keep_captured(world.env.data_dir, invoice_id, source)
+
+
+async def test_a_receipt_with_only_its_photo_is_not_held_behind_an_awaiting_expense(world: _World) -> None:
+    """R-G63, D260: a photo cannot be an invoice, so the awaiting expense is not named; the line is asked."""
+    await world.statement([_line(WITH_TIP)])
+    await _awaiting_expense(world)
+    invoice_id = await world.receipt()
+    _keep_photo_copy(world, invoice_id)
+
+    sent = await world.run()
+
+    assert _rules(sent) == ["GA-613"]
+    assert await world.state(invoice_id) == "asked"
+
+
+async def test_an_expense_with_the_photo_of_its_receipt_does_not_await_another_receipt(world: _World) -> None:
+    """R-G63, D260: the photo-backed expense waits only for its own capture invoice's PDF."""
+    await world.statement([_line(WITH_TIP)])
+    expense_id = await _awaiting_expense(world)
+    async with world.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO expenses_documents (expense_id, kind, expected, label, created_by, created_at) "
+            "VALUES (%s, 'other', false, %s, %s, %s)",
+            (expense_id, names.PHOTO_LABEL, OWNER, NOW),
+        )
+    invoice_id = await _receipt_with_copy(world)
+
+    sent = await world.run()
+
+    assert _rules(sent) == ["GA-613"]
+    assert await world.state(invoice_id) == "asked"
 
 
 async def test_an_awaiting_expense_paid_another_amount_does_not_block(world: _World) -> None:

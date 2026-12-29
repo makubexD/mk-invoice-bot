@@ -1112,6 +1112,38 @@ async def test_not_found_yet_past_the_last_retry_ends_manual_required(
     assert "Puedes enviarme el PDF y el XML aquí" in text
 
 
+@pytest.mark.parametrize(
+    ("code", "own_buyer", "registered"),
+    [(1, True, True), (1, False, False), (0, True, False), (None, True, False)],
+)
+async def test_chain_end_text_says_registered_only_for_a_confirmed_receipt(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    code: int | None,
+    own_buyer: bool,
+    registered: bool,
+) -> None:
+    """BR-F07, D260: SUNAT code 1 on a receipt of the company gives the photo text; else the plain BR-F07."""
+    fields = dict(_reading().fields)
+    fields["num_doc_adq"] = _field(load_config(EXAMPLE).owner.ruc if own_buyer else "20999999991")
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(
+        db_pool, profile_id, reading=Reading(fields=fields, document_url=None)
+    )
+    await _seed_attempts(db_pool, invoice_id, "not_found_yet", 3)
+    if code is not None:
+        await _sunat_says(db_pool, invoice_id, code)
+
+    await _run(db_pool, FakeFetcher(FetchReason.NOT_FOUND_YET), invoice_id, tmp_path)
+
+    async with db_pool.connection() as conn:
+        outbox = await _outbox(conn, profile_id)
+        invoice = await _invoice(conn, invoice_id)
+    assert invoice == ("MANUAL_REQUIRED", "BR-F07", FLOW)
+    assert [rule_id for _text, rule_id in outbox] == ["BR-F07"]
+    assert ("lo registré con su foto" in outbox[0][0]) is registered
+
+
 async def test_chain_end_manual_required_carries_retry_and_cancel_buttons(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:

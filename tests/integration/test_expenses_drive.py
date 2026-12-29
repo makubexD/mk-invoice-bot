@@ -414,6 +414,62 @@ async def test_keep_captured_without_its_source_writes_nothing(tmp_path: Path) -
     assert not (tmp_path / "expenses").exists()
 
 
+async def test_a_photo_is_kept_by_its_own_extension_and_read_back(tmp_path: Path) -> None:
+    """R-G61, D260: a photo's copy is named by its type; a PDF read finds none, a photo read finds it."""
+    jpeg = tmp_path / "ticket.jpeg"
+    jpeg.write_bytes(b"jpeg-bytes")
+    png = tmp_path / "other.png"
+    png.write_bytes(b"png-bytes")
+
+    assert drive.keep_captured(tmp_path, 7, jpeg)
+    assert drive.keep_captured(tmp_path, 8, png)
+
+    assert drive.read_captured(tmp_path, 7) is None
+    assert drive.read_captured_photo(tmp_path, 7) == (b"jpeg-bytes", "jpg")
+    assert drive.read_captured_photo(tmp_path, 8) == (b"png-bytes", "png")
+    assert drive.read_captured_photo(tmp_path, 9) is None
+
+
+async def test_keeping_a_pdf_removes_the_photo_copy(tmp_path: Path) -> None:
+    """R-G61, D260: once the PDF is kept the PDF is the copy and the photo's goes."""
+    photo = tmp_path / "ticket.jpg"
+    photo.write_bytes(b"photo")
+    pdf = tmp_path / "doc.pdf"
+    pdf.write_bytes(b"%PDF-late")
+    assert drive.keep_captured(tmp_path, 7, photo)
+
+    assert drive.keep_captured(tmp_path, 7, pdf)
+
+    assert drive.read_captured_photo(tmp_path, 7) is None
+    assert [path.name for path in (tmp_path / _CAPTURED).iterdir()] == ["7.pdf"]
+
+
+async def test_sweep_captured_removes_photo_copies_not_kept(tmp_path: Path) -> None:
+    """R-G61, D260: the sweep treats a photo copy and its half-written file like a PDF's."""
+    photo = tmp_path / "ticket.jpg"
+    photo.write_bytes(b"photo")
+    assert drive.keep_captured(tmp_path, 1, photo)
+    assert drive.keep_captured(tmp_path, 2, photo)
+    (tmp_path / _CAPTURED / "2.jpg.part").write_bytes(b"half")
+
+    drive.sweep_captured(tmp_path, [1])
+
+    assert [path.name for path in (tmp_path / _CAPTURED).iterdir()] == ["1.jpg"]
+
+
+async def test_a_symlinked_folder_keeps_no_photo(tmp_path: Path) -> None:
+    """R-G61: a link standing in the copies' folder is never followed, for a photo either."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (tmp_path / "expenses").mkdir()
+    (tmp_path / _CAPTURED).symlink_to(elsewhere, target_is_directory=True)
+    photo = tmp_path / "ticket.jpg"
+    photo.write_bytes(b"photo")
+
+    assert not drive.keep_captured(tmp_path, 7, photo)
+    assert list(elsewhere.iterdir()) == []
+
+
 async def test_sweep_captured_removes_the_copies_not_kept(tmp_path: Path) -> None:
     """R-G61: a copy whose receipt is done or forgotten goes, with its half-written file."""
     source = tmp_path / "source.pdf"
@@ -475,3 +531,14 @@ async def test_folder_invoices_offers_at_most_six() -> None:
         await folders.put_file(folder, f"{n}.pdf", b"%PDF-", "application/pdf")
 
     assert len(await drive.folder_invoices(folders, folder)) == drive.FOLDER_INVOICES_MAX
+
+
+def test_a_photo_with_no_suffix_is_kept_as_a_photo_and_never_as_a_pdf(tmp_path: Path) -> None:
+    """R-G61, D260: capture saves a download as ``file``: told it is a photo, it is kept as one."""
+    source = tmp_path / "file"
+    source.write_bytes(b"jpeg of a ticket")
+
+    assert drive.keep_captured(tmp_path, 7, source, photo=True)
+
+    assert drive.photo_only(tmp_path, 7)
+    assert drive.read_captured(tmp_path, 7) is None

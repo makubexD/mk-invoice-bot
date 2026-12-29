@@ -102,6 +102,27 @@ async def test_missing_invoices_name_their_vendor(db_pool: Pool, folders: FakeFo
     assert found.unpaid == (expense.folder_name,)
 
 
+async def test_a_missing_invoice_with_the_receipts_photo_is_named_so(
+    db_pool: Pool, folders: FakeFolders
+) -> None:
+    """R-G19, D260: an expense whose photo stands in for its PDF is named with that note; others are not."""
+    photo = await _expense(db_pool)
+    plain = await _expense(db_pool, nn_before=1)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO expenses_documents (expense_id, kind, expected, label, created_by, created_at) "
+            "VALUES (%s, 'other', false, %s, %s, %s)",
+            (photo.id, names.PHOTO_LABEL, OWNER, photo.created_at),
+        )
+
+    found = await _check(db_pool, folders)
+
+    assert set(found.missing_invoices) == {
+        (photo.number, f"Grifo Sur ({month_check.PHOTO_NOTE})"),
+        (plain.number, "Grifo Sur"),
+    }
+
+
 async def test_one_number_with_two_names_is_reported(db_pool: Pool, folders: FakeFolders) -> None:
     """R-G19: one NN used by two names."""
     folders.mkdir(f"{_MONTH}/14_Taller")

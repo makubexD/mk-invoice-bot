@@ -50,6 +50,10 @@ class Findings:
     bank: tuple[bank_api.BankLine, ...]
 
 
+#: What the check says of an expense whose invoice is missing but whose receipt's photo is filed (D260).
+PHOTO_NOTE = "con foto, sin PDF"
+
+
 @dataclass(frozen=True)
 class _Item:
     """One expense or folder of a month; ``expense`` is None for a folder made by hand."""
@@ -173,6 +177,15 @@ def _without_folder(
     )
 
 
+async def _carries_photo(conn: Conn, expense_id: int) -> bool:
+    """Say whether the photo of the receipt stands in for the expense's missing invoice (D260)."""
+    cur = await conn.execute(
+        "SELECT 1 FROM expenses_documents WHERE expense_id = %s AND label = %s LIMIT 1",
+        (expense_id, names.PHOTO_LABEL),
+    )
+    return await cur.fetchone() is not None
+
+
 async def _missing(conn: Conn, live: Sequence[Expense]) -> tuple[tuple[str, str], ...]:
     found = []
     for expense in sorted(live, key=lambda e: e.number):
@@ -181,7 +194,9 @@ async def _missing(conn: Conn, live: Sequence[Expense]) -> tuple[tuple[str, str]
                 "SELECT short_name FROM catalog_parties WHERE id = %s", (expense.party_id,)
             )
             row = await cur.fetchone()
-            found.append((expense.number, "" if row is None else str(row[0])))
+            vendor = "" if row is None else str(row[0])
+            photo = await _carries_photo(conn, expense.id)
+            found.append((expense.number, f"{vendor} ({PHOTO_NOTE})" if photo else vendor))
     return tuple(found)
 
 

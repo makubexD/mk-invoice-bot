@@ -753,6 +753,7 @@ async def _run_reconcile_month_done(
                 open_answers=OPEN_ANSWERS,
                 account_firsts=account_firsts,
                 pending_mark=names.HAND_PENDING_MARK,
+                photo_label=names.PHOTO_LABEL,
             )
             await conn.rollback()
     finally:

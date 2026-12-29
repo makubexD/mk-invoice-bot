@@ -55,6 +55,7 @@ def _pdf_text(total_line: str = "Importe Total: S/ 112.80", number: str = "FF02-
     return FileText(f"FACTURA ELECTRÓNICA {number}\nRUC {ISSUER}\nCliente RUC {BUYER}\n{total_line}")
 
 
+PHOTO = b"jpeg of a ticket"
 PDF_SOLES = b"%PDF-1.4 in soles"
 PDF_DOLLARS = b"%PDF-1.4 in dollars"
 PDF_UNREADABLE = b"%PDF-1.4 a scan"
@@ -129,6 +130,24 @@ class _World:
             await set_state(conn, invoice_id, DONE)
         if pdf is not None:
             keep_documents(self.env.data_dir, invoice_id, [("factura.pdf", pdf)])
+        return invoice_id
+
+    async def parked(self, numero: str = "2830") -> int:
+        """Create a receipt SUNAT confirmed whose chain ended with no PDF, with its photo kept on disk."""
+        invoice_id = await self.receipt(numero)
+        photo = self.env.data_dir / f"ticket-{invoice_id}.jpg"
+        photo.write_bytes(PHOTO)
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE invoices SET state = 'MANUAL_REQUIRED', rule_id = 'BR-F07', "
+                "sunat_status_json = '{\"estado_cp\": 1}' WHERE id = %s",
+                (invoice_id,),
+            )
+            await conn.execute(
+                "INSERT INTO files (invoice_id, kind, local_path, sha256, size)"
+                " VALUES (%s, 'photo', %s, 'x', 1)",
+                (invoice_id, str(photo)),
+            )
         return invoice_id
 
     async def forget(self, invoice_id: int) -> None:
@@ -254,6 +273,99 @@ async def test_a_new_receipt_waits_with_its_facts_its_currency_and_a_copy(world:
         issued_on=ISSUED,
     )
     assert world.copy(invoice_id) == PDF_SOLES
+
+
+async def test_a_confirmed_receipt_with_no_pdf_waits_with_a_copy_of_its_photo(world: _World) -> None:
+    """R-G57, R-G61, D260: a receipt parked with a photo and no PDF waits, with its photo's copy."""
+    await world.started()
+    invoice_id = await world.parked()
+
+    await world.take()
+
+    row = await world.row(invoice_id)
+    assert row is not None
+    assert (row.state, row.currency) == ("waiting", None)
+    assert world.copy(invoice_id) is None
+    assert drive.read_captured_photo(world.env.data_dir, invoice_id) == (PHOTO, "jpg")
+    assert world.reads() == 0
+
+
+async def test_the_photo_copy_of_a_dropped_vendor_s_receipt_is_not_kept(world: _World) -> None:
+    """R-G68, D260: a receipt of a remembered vendor is dropped with no copy of its photo either."""
+    await world.started()
+    await world.remember()
+    invoice_id = await world.parked()
+
+    await world.take()
+
+    assert await world.state(invoice_id) == "dropped"
+    assert drive.read_captured_photo(world.env.data_dir, invoice_id) is None
+
+
+async def _set_capture_state(world: _World, invoice_id: int, state: str) -> None:
+    async with world.pool.connection() as conn:
+        await conn.execute("UPDATE invoices SET state = %s WHERE id = %s", (state, invoice_id))
+
+
+async def test_a_photo_receipt_whose_invoice_was_voided_goes_with_its_copy(world: _World) -> None:
+    """R-G57, D260: [Anular] on the capture invoice forgets the waiting receipt and its photo's copy."""
+    await world.started()
+    invoice_id = await world.parked()
+    await world.take()
+    await _set_capture_state(world, invoice_id, "CANCELLED")
+
+    await world.take()
+
+    assert await world.row(invoice_id) is None
+    assert drive.read_captured_photo(world.env.data_dir, invoice_id) is None
+
+
+async def test_a_voided_photo_receipt_releases_the_copies_it_held_back(world: _World) -> None:
+    """R-G57, D260: a same-document copy saved ``known`` behind the photo row is taken again when it goes."""
+    await world.started()
+    invoice_id = await world.parked()
+    await world.take()
+    row = await world.row(invoice_id)
+    assert row is not None
+    async with world.pool.connection() as conn:
+        copy_id = await create_invoice(conn, SENDER, "telegram")
+        await capture_store.save(conn, replace(row, invoice_id=copy_id, state="known"))
+    await _set_capture_state(world, invoice_id, "CANCELLED")
+
+    await world.take()
+
+    assert await world.row(invoice_id) is None
+    assert await world.row(copy_id) is None
+
+
+async def test_a_photo_receipt_sent_back_to_fetching_stays_as_it_is(world: _World) -> None:
+    """D260: [Reintentar] puts the capture invoice back to fetching; the waiting receipt is left alone."""
+    await world.started()
+    invoice_id = await world.parked()
+    await world.take()
+    await _set_capture_state(world, invoice_id, "FETCHING_DOCS")
+
+    await world.take()
+
+    assert await world.state(invoice_id) == "waiting"
+    assert drive.read_captured_photo(world.env.data_dir, invoice_id) is not None
+
+
+async def test_a_photo_receipt_whose_pdf_arrived_is_taken_again_with_the_pdf(world: _World) -> None:
+    """R-G61, D260: the invoice finishing DONE with its PDF swaps the photo's copy for the PDF's."""
+    await world.started()
+    invoice_id = await world.parked()
+    await world.take()
+    await _set_capture_state(world, invoice_id, DONE)
+    keep_documents(world.env.data_dir, invoice_id, [("factura.pdf", PDF_SOLES)])
+
+    await world.take()
+
+    row = await world.row(invoice_id)
+    assert row is not None
+    assert (row.state, row.currency) == ("waiting", "PEN")
+    assert world.copy(invoice_id) == PDF_SOLES
+    assert drive.read_captured_photo(world.env.data_dir, invoice_id) is None
 
 
 async def test_the_issuer_s_name_is_saved_as_one_short_line(world: _World) -> None:

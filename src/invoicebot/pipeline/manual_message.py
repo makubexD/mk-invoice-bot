@@ -39,6 +39,8 @@ from invoicebot.sunat_origins import SUNAT_SOL
 
 #: BR-F07: the rule that reports an invoice nobody could fetch.
 RULE_EXHAUSTED = "BR-F07"
+#: BR-F07's text for a receipt SUNAT confirmed, which Gastos registers with its photo (D260).
+TEXT_REGISTERED = "BR-F07_photo"
 
 #: The fetcher whose retry schedule comes from the store's portal (D65); BR-F03 names it.
 PORTAL_FETCHER = "portal_registry"
@@ -70,8 +72,12 @@ def manual_message(
     attempts: Sequence[Attempt],
     facts: StoreFacts,
     gap_line: str = "",
+    registered: bool = False,
 ) -> str:
     """Return BR-F07's message for an invoice no fetcher could complete (BR-F07).
+
+    With ``registered`` (SUNAT confirmed a receipt of the company, which Gastos registers with its photo)
+    the text says so and no longer asks for the document as a task (D260).
 
     With ``facts.portal_broken``, the portal fetcher's technical failure bullet is
     BR-F03's line instead of the plain technical one (BR-F03). With
@@ -83,7 +89,7 @@ def manual_message(
     if SUNAT_SOL not in flow.fetchers and not facts.own_company:
         lines = "\n".join(line for line in (lines, MESSAGES["BR-F01"]) if line)
     return (
-        MESSAGES[RULE_EXHAUSTED]
+        MESSAGES[TEXT_REGISTERED if registered else RULE_EXHAUSTED]
         .format(
             serie=reading.value("serie") or "",
             numero=reading.value("numero") or "",

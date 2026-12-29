@@ -37,6 +37,7 @@ async def take(env: ExpensesEnv, task: TaskContext) -> None:
     async with task.transaction() as conn:
         since = await capture_store.since(conn)
         await _forget_gone(conn)
+        await _refresh_photo_rows(env, conn)
         open_ids = [row.invoice_id for row in await capture_store.open_rows(conn)]
     await asyncio.to_thread(drive.sweep_captured, env.data_dir, open_ids)
     async with task.transaction() as conn:
@@ -65,6 +66,29 @@ async def _forget_gone(conn: Conn) -> None:
         await capture_store.delete(conn, invoice_id)
         if row.state not in _RELEASES_NOTHING:
             await capture_store.release_document(conn, row.ruc, row.kind, row.doc)
+
+
+async def _refresh_photo_rows(env: ExpensesEnv, conn: Conn) -> None:
+    """Forget a photo-only receipt whose capture invoice was voided, or now holds its PDF (D260).
+
+    A voided invoice's receipt is gone; one that reached ``DONE`` is taken again by this same call as an
+    ordinary receipt, with its PDF. Any other state leaves the row as it is. Only a row with no expense yet.
+    """
+    # shortcut: an asked or ready row whose invoice got its PDF is forgotten and taken again, so its question
+    # is asked once more; carrying the answer over would need the PDF's path here.
+    # A dropped row whose invoice got its PDF is taken again the same way.
+    for row in await capture_store.open_rows(conn):
+        if row.state == "opened" or not await asyncio.to_thread(
+            drive.photo_only, env.data_dir, row.invoice_id
+        ):
+            continue
+        now = await capture_lookup.state_of(conn, row.invoice_id, env.data_dir)
+        if now is None or now.gone or (now.done and now.has_pdf):
+            locked = await capture_store.get(conn, row.invoice_id, lock=True)
+            if locked is not None and locked.state in _FORGOTTEN_WITH_ITS_INVOICE:
+                await capture_store.delete(conn, row.invoice_id)
+                if locked.state not in _RELEASES_NOTHING:
+                    await capture_store.release_document(conn, row.ruc, row.kind, row.doc)
 
 
 async def _take_one(env: ExpensesEnv, task: TaskContext, receipt: CompanyReceipt) -> None:
@@ -99,9 +123,13 @@ async def _has_document(env: ExpensesEnv, conn: Conn, receipt: CompanyReceipt) -
 
 
 async def _keep_and_read_currency(env: ExpensesEnv, task: TaskContext, receipt: CompanyReceipt) -> str | None:
-    """Keep Gastos's copy of the receipt's PDF and return its currency: capture's, else the PDF's own."""
-    kept = receipt.pdf_path is not None and await asyncio.to_thread(
-        drive.keep_captured, env.data_dir, receipt.invoice_id, receipt.pdf_path
+    """Keep Gastos's copy of the receipt's PDF, or its photo when it has none (D260); return its currency.
+
+    The currency is capture's, else the PDF's own; a photo names none.
+    """
+    source = receipt.pdf_path or receipt.photo_path
+    kept = source is not None and await asyncio.to_thread(
+        drive.keep_captured, env.data_dir, receipt.invoice_id, source, photo=receipt.pdf_path is None
     )
     if receipt.currency is not None or not kept:
         return receipt.currency

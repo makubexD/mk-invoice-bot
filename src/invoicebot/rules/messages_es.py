@@ -236,6 +236,12 @@ MESSAGES: dict[str, str] = {
         "{fetcher_lines}\n"
         "Puedes enviarme {manual_docs_desc} aquí y lo completo. {gap_line}"
     ),
+    "BR-F07_photo": (
+        "✅ SUNAT confirma {serie}-{numero} y lo registré con su foto. No pude obtener {manual_docs_desc}; "
+        "intenté:\n"
+        "{fetcher_lines}\n"
+        "Si quieres, aún puedes enviarme {manual_docs_desc} aquí y lo completo. {gap_line}"
+    ),
     "BR-F11": "• {comercio}: no tiene portal; pídele los archivos al comercio",
     "BR-D01": (
         "Tu comprobante quedó en cola; hay un problema de conexión con {provider}. Te aviso al terminar."

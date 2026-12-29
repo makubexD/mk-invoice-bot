@@ -90,6 +90,8 @@ _AWAITING = """
         LEFT JOIN expenses_payments pay ON pay.expense_id = e.id AND pay.direction = 'out'
         WHERE p.ruc = %(ruc)s AND e.state <> 'cancelled' AND e.invoice_state = 'missing'
           AND e.id <> ALL (%(skip)s::bigint[])
+          AND NOT EXISTS (SELECT 1 FROM expenses_documents d
+                          WHERE d.expense_id = e.id AND d.label = %(photo_label)s)
         GROUP BY e.id
     ) w
     WHERE w.payments = 0
@@ -270,6 +272,21 @@ async def open_rows(conn: Conn) -> list[Captured]:
     return [_captured(row) for row in await cur.fetchall()]
 
 
+async def photo_backed(conn: Conn) -> list[int]:
+    """Return the invoice ids of the opened receipts whose expense still has only the photo for an invoice.
+
+    The expense is not cancelled, awaits its invoice and carries the photo that stands in for it (D260).
+    """
+    cur = await conn.execute(
+        "SELECT c.capture_id FROM expenses_captured c WHERE c.state = 'done' AND c.expense_id IS NOT NULL "
+        "AND EXISTS (SELECT 1 FROM expenses_expenses e JOIN expenses_documents d ON d.expense_id = e.id "
+        "WHERE e.id = c.expense_id AND e.state <> 'cancelled' AND e.invoice_state = 'missing' "
+        "AND d.label = %s) ORDER BY c.capture_id",
+        (names.PHOTO_LABEL,),
+    )
+    return [int(row[0]) for row in await cur.fetchall()]
+
+
 async def same_document(conn: Conn, ruc: str, kind: str, doc: str) -> bool:
     """Say whether that document was already taken, under any invoice and in any state (R-G57)."""
     cur = await conn.execute(
@@ -330,6 +347,7 @@ async def awaiting_invoice(conn: Conn, row: Captured, ceiling: Decimal) -> Await
         "issued_on": row.issued_on,
         "days": capture_pick.HAND_DAYS,
         "invoice_id": row.invoice_id,
+        "photo_label": names.PHOTO_LABEL,
     }
     async with conn.cursor(row_factory=class_row(Awaited)) as cur:
         await cur.execute(_AWAITING, values)
