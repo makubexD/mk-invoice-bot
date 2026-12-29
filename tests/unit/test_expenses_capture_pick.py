@@ -270,7 +270,7 @@ def test_open_answers_are_picked(answer: str | None) -> None:
 
 
 def test_fits_ignores_the_unknown_line_question() -> None:
-    """R-G58, E-D874: a line asked and not yet answered fits like any other; its question is no obstacle."""
+    """R-G58, E-D877: a line asked and not yet answered fits like any other; its question is no obstacle."""
     assert fits(_line(asked=True), WANTED, LIMIT) == 0
 
 

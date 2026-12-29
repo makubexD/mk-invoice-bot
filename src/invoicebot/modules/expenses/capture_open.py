@@ -151,7 +151,7 @@ def candidates_of(
     """Return the lines of ``unwritten`` that may be proposed as the payment of ``row`` (R-G58, R-G64).
 
     Those that pay it among the lines no receipt holds (``held``), not refused by the receipt. A line
-    under its own unanswered unknown-line question may still be proposed: the receipt wins (E-D874).
+    under its own unanswered unknown-line question may still be proposed: the receipt wins (E-D877).
     """
     usable = [line for line in unwritten if _usable(line, held, row.refused)]
     return capture_pick.candidates(wanted_of(env, row), usable, env.settings.tip_limit_percent)
@@ -166,7 +166,7 @@ def hand_lines_of(
     """Return the lines of ``unwritten`` a person may name as the payment of ``row`` (R-G65).
 
     The nearest amount first, among the lines no receipt holds (``held``), not refused by
-    the receipt, whatever its own unknown-line question (E-D874).
+    the receipt, whatever its own unknown-line question (E-D877).
     """
     usable = [line for line in unwritten if _usable(line, held, row.refused)]
     return capture_pick.hand_order(usable, wanted_of(env, row))
@@ -181,7 +181,7 @@ def other_lines_of(
     """Return the lines of another currency's accounts a person may name as the payment of ``row`` (R-G67).
 
     The nearest day first, among the lines no receipt holds (``held``), not refused by the receipt. A line
-    under its own unanswered unknown-line question may still be proposed: the receipt wins (E-D874).
+    under its own unanswered unknown-line question may still be proposed: the receipt wins (E-D877).
     """
     usable = [line for line in unwritten if _usable(line, held, row.refused)]
     return capture_pick.day_order(usable, other_wanted_of(env, row))
@@ -217,7 +217,7 @@ def _could_pay(env: ExpensesEnv, row: Captured, line: bank_api.OpenLine) -> bool
 
 
 def _usable(line: bank_api.OpenLine, held: Collection[bank_api.LineKey], refused: Collection[str]) -> bool:
-    """Say whether ``line`` may be proposed: no receipt holds it, nobody refused it (E-D874)."""
+    """Say whether ``line`` may be proposed: no receipt holds it, nobody refused it (E-D877)."""
     key = capture_pick.key_of(line)
     return key not in held and reconcile.line_key(*key) not in refused
 

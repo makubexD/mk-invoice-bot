@@ -604,7 +604,7 @@ async def test_a_line_that_may_not_be_named_is_not_listed_and_its_buttons_are_ol
 ) -> None:
     """R-G65, R-G60: a line the receipt refused, one another receipt holds, one 40 days away and one of 0.00
     are not listed; a row or a "Registrar" that names one answers with the home. A line whose unknown-line
-    question is open is listed (E-D874)."""
+    question is open is listed (E-D877)."""
     company = _Company(db_pool, tmp_path)
     await company.statement(9, Line(ISSUED - timedelta(days=40), "COMPRA POS", "out", Decimal("133.00")))
     lines = [

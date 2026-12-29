@@ -399,7 +399,7 @@ async def _hold(db_pool: Pool, nn: int) -> None:
 async def test_an_old_button_of_a_line_a_receipt_took_replies_ga_571(
     db_pool: Pool, tmp_path: Path, choice: str
 ) -> None:
-    """R-G45, E-D874: a receipt that holds the line while its question stands wins: every old button
+    """R-G45, E-D877: a receipt that holds the line while its question stands wins: every old button
     answers GA-571 at once and stores nothing."""
     chat = _chat(db_pool, tmp_path, sheet=FakeSheet(), folders=FakeFolders("root"))
     await _matched(db_pool, (Line(DAY, "TRANSFERENCIA EJEMPLO", "out", Decimal("100.00")),))
@@ -414,7 +414,7 @@ async def test_an_old_button_of_a_line_a_receipt_took_replies_ga_571(
 async def test_the_pending_list_sends_no_second_question_while_a_receipt_holds_the_asked_line(
     db_pool: Pool, tmp_path: Path
 ) -> None:
-    """R-G45, E-D736, E-D874: line 1 was asked and a receipt took it; a never-asked line 2 is not asked."""
+    """R-G45, E-D736, E-D877: line 1 was asked and a receipt took it; a never-asked line 2 is not asked."""
     chat = _chat(db_pool, tmp_path, sheet=FakeSheet(), folders=FakeFolders("root"))
     await _matched(
         db_pool,

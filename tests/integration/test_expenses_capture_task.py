@@ -553,7 +553,7 @@ async def test_a_line_that_is_not_free_is_never_proposed(world: _World, taken: A
 
 
 async def test_a_line_under_its_own_unanswered_question_is_proposed_to_the_receipt(world: _World) -> None:
-    """R-G58, E-D874: the receipt wins over an unanswered unknown-line question: GA-612 names the line."""
+    """R-G58, E-D877: the receipt wins over an unanswered unknown-line question: GA-612 names the line."""
     await world.statement([_line()])
     await _under_question(world)
     invoice_id = await world.receipt()
@@ -566,7 +566,7 @@ async def test_a_line_under_its_own_unanswered_question_is_proposed_to_the_recei
 
 
 async def test_taking_a_line_under_question_closes_that_question(world: _World) -> None:
-    """R-G58, E-D874: the opened expense links the line, so its question leaves the open lines and its old
+    """R-G58, E-D877: the opened expense links the line, so its question leaves the open lines and its old
     buttons are answered as stale."""
     await world.statement([_line()])
     await _vendor(world)

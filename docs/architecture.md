@@ -500,7 +500,7 @@ flowchart TD
     F3 -- no PDF --> F4{"email_inbox: one look at once,<br/>then Perunio, then 5 min, 1 h, 6 h, 24 h (D260)"}
     F4 -. "first miss, unknown store" .-> T["BR-F13: says what was tried and offers<br/>[🔗] to teach the store's link<br/>(after Perunio's miss when it is in the chain)"]
     F5 -. "unknown store: at once" .-> T2["BR-F02: asks to teach, and the<br/>store's gap opens (D259)"]
-    F4 -- no PDF --> F5{"perunio: paid, code 1 only<br/>(not in the live chain)"}
+    F4 -- no PDF --> F5{"perunio: paid, code 1 only<br/>(in the live flow A chain)"}
     F5 -- no PDF --> M["BR-F07: MANUAL_REQUIRED,<br/>says the receipt has its photo registered<br/>when SUNAT said 1; the PDF can still be sent"]
     M -- "code 1, photo kept (D260)" --> Z["Gastos: expense with the photo,<br/>invoice marked missing (R-G57, GA-713)"]
     Z -- "the PDF arrives later" --> Q
@@ -523,8 +523,8 @@ receipt is not valid and try again later. Where the code differs today:
 | Read, then validate with apiperu                          | as expected                                                                                                                                                                                                                                | built, live  |
 | Store link the bot knows, or the invoice's own link       | `qr_url`, then `portal_registry`, then `qr_link` (which learns the store's link)                                                                                                                                                           | built, live  |
 | The question to teach the store                           | BR-F13 with a [🔗] button to teach, at the mailbox fetcher's first miss, when the store is unknown and chat teaching is on (held until Perunio's miss when `perunio` is in the chain, D260); BR-F02 asks it outright for D259's early case | built, live  |
-| Perunio as the last layer, not held by the teach question | built (R-S5, D250), not in the live flow A chain. Where it runs: after the mailbox's first look, before its long wait (D260), or for an unknown store (no taught link, no QR link) right after `portal_registry` (D259)                    | built, off   |
-| The store's issue stays open until its link is known      | unknown store, with `perunio` in the flow's chain: gap and BR-F02 question at once, open after Perunio brings the file (D259); otherwise, and in live today, at BR-F07                                                                     | built, off   |
+| Perunio as the last layer, not held by the teach question | built (R-S5, D250), in the live flow A chain since 2026-12-28. Where it runs: after the mailbox's first look, before its long wait (D260), or for an unknown store (no taught link, no QR link) right after `portal_registry` (D259)       | built, live  |
+| The store's issue stays open until its link is known      | unknown store, with `perunio` in the flow's chain: gap and BR-F02 question at once, open after Perunio brings the file (D259), as live flow A does; otherwise at BR-F07                                                                    | built, live  |
 | On no: say so and try again later                         | BR-V01 says so, nothing downloads and a re-check later starts the chain; after the third BR-V07 offers [Reintentar]                                                                                                                        | built (D260) |
 | Always end with the digital PDF                           | with no PDF anywhere the receipt waits in `MANUAL_REQUIRED`; with SUNAT code 1 and a photo, Gastos makes its expense with the photo and the invoice marked missing, and a later PDF attaches to it (D260)                                  | built (D260) |
 

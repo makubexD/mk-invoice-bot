@@ -90,7 +90,7 @@ async def ask_next(env: ExpensesEnv, task: TaskContext) -> None:
 
     A line a captured receipt holds is left to that receipt's own question (R-G58). A line on a
     receipt's standing list of payments is not picked either, though an open question on one still
-    counts as the open question (R-G64), and so does one a receipt took while its question stood (E-D874).
+    counts as the open question (R-G64), and so does one a receipt took while its question stood (E-D877).
     """
     accounts = {account.code: account for account in env.settings.accounts}
     async with task.transaction() as conn:
@@ -117,7 +117,7 @@ async def ask_next(env: ExpensesEnv, task: TaskContext) -> None:
 def has_open_question(lines: Sequence[bank_api.OpenLine], codes: Collection[str]) -> bool:
     """Say whether a line of ``codes`` has an unknown-line question sent and not answered (R-G45, E-D736).
 
-    It counts even when a captured receipt took the line meanwhile (E-D874).
+    It counts even when a captured receipt took the line meanwhile (E-D877).
     """
     return any(
         line.asked and _unanswered(line) and _kind_of(line) == "other" and line.code in codes
