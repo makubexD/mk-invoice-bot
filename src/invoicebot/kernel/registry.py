@@ -87,6 +87,8 @@ _KERNEL_PREFIX = "k_"
 K_FILE = "k_file"
 #: R-K47: the focus state key counting the warnings sent to an idle step; any activity drops it.
 K_WARNED = "k_warned"
+#: R-K47: marks a focus the bot opened itself (a reminder); the sweep leaves it until the person acts.
+K_BOT = "k_bot"
 #: The text a person gets when a module fails (R-K14).
 K_MODULE_FAILED = "K-001"
 

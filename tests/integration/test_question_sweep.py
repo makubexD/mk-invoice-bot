@@ -398,13 +398,79 @@ async def test_the_idle_gap_is_the_configured_number(
     """R-K47: with a gap of 5, 3 minutes of silence warns nobody and the first warning says 10 minutes."""
     rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, STEP)
     front = await rig.chat.front_door()
+    windows = QuestionWindows(focus=120, idle=5)
     await rig.age(3)
-    await sweep(rig.pool, front.services, front.texts, QuestionWindows(focus=120, idle=5))
-    await rig.age(6)
-    await sweep(rig.pool, front.services, front.texts, QuestionWindows(focus=120, idle=5))
-    async with rig.pool.connection() as conn:
+    await sweep(rig.pool, front.services, front.texts, windows)
+    assert await _outbox_ids(db_pool, "K-038") == []
+    await rig.age(5)
+    await sweep(rig.pool, front.services, front.texts, windows)
+    (text,) = await _outbox_ids(db_pool, "K-038")
+    assert "10 minutos" in text
+
+
+async def _outbox_ids(pool: AsyncConnectionPool[AsyncConnection[Any]], rule_id: str) -> list[str]:
+    async with pool.connection() as conn:
         cur = await conn.execute(
-            "SELECT payload_json->>'text' FROM outbox WHERE payload_json->>'rule_id' = 'K-038'"
+            "SELECT payload_json->>'text' FROM outbox WHERE payload_json->>'rule_id' = %s", (rule_id,)
         )
-        texts = [r[0] for r in await cur.fetchall()]
-    assert any("10 minutos" in t for t in texts)
+        return [r[0] for r in await cur.fetchall()]
+
+
+async def test_activity_at_a_file_question_restarts_its_warnings(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47: a typed message while a file question is open restarts the count: K-034 again, not K-040."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, STEP)
+    await rig.ask()
+    await rig.age(3)
+    assert _ids(await rig.sweep()) == ["K-034"]
+    await rig.chat.send("42")
+    await rig.age(3)
+    assert _ids(await rig.sweep()) == ["K-034"]
+
+
+async def test_a_parked_focus_is_not_warned(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47: the parked focus that keeps a button alive is left to R-K8: no warning, no close at 6."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, "k_parked")
+    await rig.age(8)
+    assert await rig.sweep() == []
+    assert await rig.focus() is not None
+
+
+async def test_a_focus_the_bot_opened_is_left_until_the_person_acts(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47: a focus opened by a reminder (k_bot) is not warned; once the person acts it is."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, STEP)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE k_focus SET state = state || '{\"k_bot\": true}'")
+    await rig.age(8)
+    assert await rig.sweep() == []
+    await rig.chat.send("42")
+    focus = await rig.focus()
+    assert focus is not None
+    assert "k_bot" not in focus.state
+    await rig.age(3)
+    assert _ids(await rig.sweep()) == ["K-038"]
+
+
+async def test_a_file_kept_for_a_button_goes_to_capture_at_the_close(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47: a kept file with no record question is not lost at the idle close: capture gets it."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, STEP)
+    await rig.ask()
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE k_focus SET state = jsonb_set(state, '{k_file}', (state->'k_file') - 'record')"
+        )
+    before = await rig.invoices()
+    await rig.age(8)
+
+    sent = [m for m in await rig.sweep() if not (m.rule_id or "").startswith("BR-")]
+
+    assert _ids(sent) == ["K-035"]
+    assert await rig.focus() is None
+    assert await rig.invoices() == before + 1

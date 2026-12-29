@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from functools import partial
+from math import ceil
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -17,7 +18,7 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel import file_question, store
 from invoicebot.kernel.context import KernelServices, capture_copy, fit, fit_buttons, heading
-from invoicebot.kernel.registry import K_FILE
+from invoicebot.kernel.registry import K_FILE, Focus
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.kernel.texts_es import (
     FILE_OTHER,
@@ -56,9 +57,9 @@ def _gaps(elapsed_seconds: float, windows: QuestionWindows) -> int:
     return int(elapsed_seconds // (windows.idle * 60))
 
 
-def _wait(windows: QuestionWindows, warning: int) -> str:
-    """The time left, in words, after warning number ``warning`` (1 or 2)."""
-    minutes = windows.idle * (_CLOSE_GAPS - warning)
+def _wait(windows: QuestionWindows, elapsed_seconds: float) -> str:
+    """The time left before the close, in words, rounded up to a whole minute (at least one)."""
+    minutes = max(1, ceil((windows.idle * _CLOSE_GAPS * 60 - elapsed_seconds) / 60))
     return f"{minutes} minuto" if minutes == 1 else f"{minutes} minutos"
 
 
@@ -123,31 +124,39 @@ async def _settle(
     focus = await store.get_focus(conn, profile_id)
     if focus is None or not services.registry.has(focus.module):
         return
-    pending = focus.state[K_FILE]
-    message = await file_question.stored_message(conn, pending)
-    photo = message is not None and bool(message.attachments) and message.attachments[0].kind == "photo"
-    question = _Question(
-        to=Addressee(pending["channel"], profile_id),  # the channel the question was asked on
-        area=heading(services.registry.by_name(focus.module).area),
-        message=message,
-        word=texts[FILE_PHOTO if photo else FILE_OTHER],
-        has_record=pending["record"] is not None,
-        is_db=services.db_senders.is_db(profile_id),
-    )
-    gaps = _gaps((await store.db_now(conn) - focus.last_activity_at).total_seconds(), windows)
+    question = await _question(conn, services, texts, focus, profile_id)
+    elapsed = (await store.db_now(conn) - focus.last_activity_at).total_seconds()
+    gaps = _gaps(elapsed, windows)
     if gaps >= _CLOSE_GAPS:
         await _close(conn, services, texts, question)
         return
-    warning = min(gaps, 2)
+    warning = min(gaps, _CLOSE_GAPS - 1)
     rule = QUESTION_REMINDER if warning == 1 else QUESTION_LAST
     buttons = fit_buttons(
         file_question.answer_buttons(texts, has_record=question.has_record, is_db=question.is_db)
     )
-    text = texts[rule].format(file=question.word, wait=_wait(windows, warning))
+    text = texts[rule].format(file=question.word, wait=_wait(windows, elapsed))
     await queue_message(
         conn, question.to, fit(f"{question.area}\n{text}", buttons), rule_id=rule, buttons=buttons
     )
     await store.mark_warned(conn, profile_id, warning)
+
+
+async def _question(
+    conn: AsyncConnection[Any], services: KernelServices, texts: LiveTexts, focus: Focus, profile_id: str
+) -> _Question:
+    """The person's pending file, as the warning and the close need it."""
+    pending = focus.state[K_FILE]
+    message = await file_question.stored_message(conn, pending)
+    photo = message is not None and bool(message.attachments) and message.attachments[0].kind == "photo"
+    return _Question(
+        to=Addressee(pending["channel"], profile_id),  # the channel the question was asked on
+        area=heading(services.registry.by_name(focus.module).area),
+        message=message,
+        word=texts[FILE_PHOTO if photo else FILE_OTHER],
+        has_record=pending.get("record") is not None,
+        is_db=services.db_senders.is_db(profile_id),
+    )
 
 
 async def _close(
@@ -190,14 +199,18 @@ async def _settle_idle(
     channel = await store.last_inbound_channel(conn, profile_id) or services.recipient_channel(profile_id)
     to = Addressee(channel, profile_id)
     area = heading(module.area)
-    gaps = _gaps((await store.db_now(conn) - focus.last_activity_at).total_seconds(), windows)
+    elapsed = (await store.db_now(conn) - focus.last_activity_at).total_seconds()
+    gaps = _gaps(elapsed, windows)
     if gaps >= _CLOSE_GAPS:
+        if K_FILE in focus.state:  # a file kept for a button: it goes on as at a file question's close
+            await _close(conn, services, texts, await _question(conn, services, texts, focus, profile_id))
+            return
         text = texts[QUESTION_CLOSED].format(outcome=texts[STEP_DROPPED])
         await queue_message(conn, to, fit(f"{area}\n{text}", ()), rule_id=QUESTION_CLOSED)
         await store.close_focus(conn, profile_id)
         return
-    warning = min(gaps, 2)
+    warning = min(gaps, _CLOSE_GAPS - 1)
     rule = STEP_REMINDER if warning == 1 else STEP_LAST
-    text = texts[rule].format(wait=_wait(windows, warning))
+    text = texts[rule].format(wait=_wait(windows, elapsed))
     await queue_message(conn, to, fit(f"{area}\n{text}", ()), rule_id=rule)
     await store.mark_idle_warned(conn, profile_id, warning)

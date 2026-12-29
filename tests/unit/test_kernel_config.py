@@ -291,3 +291,10 @@ def test_idle_minutes_is_read(tmp_path: Path) -> None:
     """R-K47: the host sets the gap in erp.yaml."""
     (tmp_path / "erp.yaml").write_text("idle_minutes: 5\n")
     assert load_erp_config(tmp_path).idle_minutes == 5
+
+
+def test_idle_close_past_the_focus_timeout_is_invalid(tmp_path: Path) -> None:
+    """R-K47: 3 gaps of 41 minutes would end after the 120-minute focus timeout: refused."""
+    (tmp_path / "erp.yaml").write_text("idle_minutes: 41\n")
+    with pytest.raises(ValidationError):
+        load_erp_config(tmp_path)

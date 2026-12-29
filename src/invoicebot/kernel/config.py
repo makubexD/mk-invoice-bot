@@ -15,6 +15,7 @@ from pydantic import (
     StringConstraints,
     ValidationError,
     field_validator,
+    model_validator,
 )
 
 from invoicebot.config.models import GOOGLE_DRIVE_ROOT_ID, GOOGLE_ID_PATTERN
@@ -119,6 +120,13 @@ class ErpConfig(BaseModel):
     operations_folder_id: FolderId | None = None
     notices: NoticesConfig = Field(default_factory=NoticesConfig)
     _rejected: tuple[str, ...] = PrivateAttr(default=())
+
+    @model_validator(mode="after")
+    def _close_fits_the_focus(self) -> ErpConfig:
+        """The close (3 gaps) must come before the focus timeout, or the warnings never all fire (R-K47)."""
+        if 3 * self.idle_minutes > self.focus_timeout_minutes:
+            raise ValueError("3 * idle_minutes must not exceed focus_timeout_minutes")
+        return self
 
     @property
     def rejected(self) -> tuple[str, ...]:

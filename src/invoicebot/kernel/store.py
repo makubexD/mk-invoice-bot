@@ -118,7 +118,7 @@ QUESTIONS_DUE_SQL = """
     WHERE (state -> 'k_file') ? 'record'
       AND last_activity_at > now() - make_interval(mins => %(focus)s)
       AND last_activity_at <= now() - make_interval(
-          mins => %(idle)s * (coalesce((state -> 'k_file' ->> 'warned')::int, 0) + 1))
+          mins => %(idle)s * (coalesce((state ->> 'k_warned')::int, 0) + 1))
     ORDER BY last_activity_at
 """
 
@@ -128,6 +128,7 @@ IDLE_DUE_SQL = """
     SELECT profile_id, module, step
     FROM k_focus
     WHERE NOT coalesce((state -> 'k_file') ? 'record', false)
+      AND step <> 'k_parked' AND NOT state ? 'k_bot'
       AND last_activity_at > now() - make_interval(mins => %(focus)s)
       AND last_activity_at <= now() - make_interval(
           mins => %(idle)s * (coalesce((state ->> 'k_warned')::int, 0) + 1))
@@ -142,7 +143,7 @@ MARK_IDLE_WARNED_SQL = """
 
 MARK_WARNED_SQL = """
     UPDATE k_focus
-    SET state = jsonb_set(state, '{k_file,warned}', to_jsonb(%s::int))
+    SET state = jsonb_set(state, '{k_warned}', to_jsonb(%s::int))
     WHERE profile_id = %s AND (state -> 'k_file') ? 'record'
 """
 

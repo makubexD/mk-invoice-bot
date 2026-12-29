@@ -92,14 +92,12 @@ KERNEL = Catalog(
         "Si no me dices nada, cierro esta conversación en {wait}.",
         QUESTION_LAST: "⏰ Último aviso: sigo esperando tu respuesta sobre {file}. "
         "Si no me dices nada, cierro esta conversación en {wait}.",
-        QUESTION_CLOSED: "Cerré esta conversación porque no me respondiste. {outcome} "
+        QUESTION_CLOSED: "Cerré esta conversación por inactividad. {outcome} "
         "Escribe o manda lo que necesites y empezamos de nuevo.",
         QUESTION_SENT_ON: "Mandé {file} a revisión como una factura nueva.",
         QUESTION_DROPPED: "No guardé {file}.",
-        STEP_REMINDER: "⏰ ¿Sigues ahí? Sigo esperando tu respuesta. "
-        "Si no me dices nada, cierro esta conversación en {wait}.",
-        STEP_LAST: "⏰ Último aviso: sigo esperando tu respuesta. "
-        "Si no me dices nada, cierro esta conversación en {wait}.",
+        STEP_REMINDER: "⏰ ¿Sigues ahí? Si no me escribes, cierro esta conversación en {wait}.",
+        STEP_LAST: "⏰ Último aviso: si no me escribes, cierro esta conversación en {wait}.",
         STEP_DROPPED: "Si algo quedó a medias, no lo guardé.",
         "K-017": "Gracias. Pedí permiso al administrador; si lo aprueba, te escribiré.",
         "K-020": "Ya no tienes acceso. Escríbeme si quieres pedirlo de nuevo.",
@@ -284,5 +282,6 @@ KERNEL = Catalog(
         "parts": ("lo pendiente del área", "2 gastos sin documento."),
         "n": ("la cantidad", "3"),
         "module": ("el módulo del trabajo", "Gastos"),
+        "wait": ("el tiempo que falta para cerrar la conversación", "4 minutos"),
     },
 )

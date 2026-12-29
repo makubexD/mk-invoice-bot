@@ -382,7 +382,7 @@ async def test_an_email_is_set_kept_by_the_config_sync_and_removed(
 
 async def _question(conn: AsyncConnection[Any], profile: str, age_minutes: int, **extra: Any) -> None:
     """Open a focus holding a pending file, last active ``age_minutes`` ago by the database clock."""
-    state = {"k_file": {"channel": "telegram", "external_id": "x", "record": None, **extra}}
+    state = {"k_file": {"channel": "telegram", "external_id": "x", "record": None}, **extra}
     await set_focus(conn, profile, "admin", "one", state, NOW)
     await conn.execute(
         "UPDATE k_focus SET last_activity_at = now() - make_interval(mins => %s) WHERE profile_id = %s",
@@ -395,10 +395,10 @@ async def _question(conn: AsyncConnection[Any], profile: str, age_minutes: int, 
     [
         (1, {}, False),
         (3, {}, True),
-        (3, {"warned": 1}, False),
-        (5, {"warned": 1}, True),
-        (5, {"warned": 2}, False),
-        (7, {"warned": 2}, True),
+        (3, {"k_warned": 1}, False),
+        (5, {"k_warned": 1}, True),
+        (5, {"k_warned": 2}, False),
+        (7, {"k_warned": 2}, True),
         (121, {}, False),
     ],
 )
@@ -445,11 +445,11 @@ async def test_mark_warned_keeps_the_stamp_and_state(
         assert before is not None
         assert after is not None
         assert after.last_activity_at == before.last_activity_at
-        assert after.state["k_file"] == {**before.state["k_file"], "warned": 1}
+        assert after.state == {**before.state, "k_warned": 1}
         assert await questions_due(conn, 120, 2) == []
         await set_focus(
             conn, "a", "admin", "one", {"k_file": {"channel": "telegram", "external_id": "y"}}, NOW
         )
         fresh = await get_focus(conn, "a")
         assert fresh is not None
-        assert "warned" not in fresh.state["k_file"]
+        assert "k_warned" not in fresh.state
