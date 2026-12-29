@@ -620,10 +620,8 @@ CATALOG = Catalog(
         "CA-583": "Catálogo, viendo los precios",
         "CA-584": "Catálogo, eligiendo el proveedor de un precio",
         "CA-585": "Catálogo, corrigiendo un precio",
-        "CA-586": "{step}, en el cliente {name}",
-        "CA-587": "{step}, en el proveedor {name}",
-        "CA-588": "{step}, en el producto {name}",
-        "CA-589": "Abrir {name}",
+        "CA-586": "{step}: {name}",
+        "CA-587": "{name}",
     },
     title=AREA_TITLES["catalogo"],
     kinds={
@@ -752,9 +750,7 @@ CATALOG = Catalog(
         "CA-584": SUMMARY_LINE,
         "CA-585": SUMMARY_LINE,
         "CA-586": SUMMARY_LINE,
-        "CA-587": SUMMARY_LINE,
-        "CA-588": SUMMARY_LINE,
-        "CA-589": LABEL,
+        "CA-587": LABEL,
     },
     samples={
         "a": ("el primer nombre", "Gaseosa Ejemplo 2 L"),

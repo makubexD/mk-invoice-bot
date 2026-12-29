@@ -53,7 +53,7 @@ async def test_a_sales_step_names_the_quotation_and_gives_its_card_button(db_poo
     async with db_pool.connection() as conn:
         quote = await sale(conn, "COT-2027-007", "100")
     way = await _way(db_pool, SALES_WAY, SALES, "sales", "attach", {"quote": quote, "kind": "x"})
-    assert way.place == "Ventas, esperando el archivo de una venta, en la cotización COT-2027-007"
+    assert way.place == "Ventas, esperando el archivo de una venta: COT-2027-007"
     assert [(b.id, b.title) for b in way.buttons] == [(f"ven_open_{quote}", "Abrir COT-2027-007")]
     assert way.back == "escribe /ventas"
 
@@ -74,11 +74,13 @@ async def test_an_exports_step_names_the_shipment_and_gives_its_card_button(
         operation = await embarque(conn, await sale(conn, "COT-2027-007", "100"), "RK-2027-001", None)
     state = {"operation": operation} if keeps == "operation" else {"arg": f"{operation}_x"}
     way = await _way(db_pool, EXPORTS_WAY, EXPORTS, "exports", "file", state)
-    assert way.place == "Embarques, esperando un archivo del embarque, en el embarque RK-2027-001"
+    assert way.place == "Embarques, esperando un archivo del embarque: RK-2027-001"
     assert [(b.id, b.title) for b in way.buttons] == [(f"emb_open_{operation}", "Abrir RK-2027-001")]
 
 
-@pytest.mark.parametrize("state", [{}, {"operation": STALE}, {"arg": f"{STALE}_x"}, {"operation": "x"}])
+@pytest.mark.parametrize(
+    "state", [{}, {"operation": STALE}, {"arg": f"{STALE}_x"}, {"operation": "x"}, {"operation": True}]
+)
 async def test_an_exports_step_without_a_record_keeps_the_table(db_pool: Pool, state: dict[str, Any]) -> None:
     """E-D879: no record, a gone one or a forged one gives the table's place and no button."""
     way = await _way(db_pool, EXPORTS_WAY, EXPORTS, "exports", "file", state)
@@ -107,10 +109,18 @@ async def test_the_results_rate_step_without_a_record_keeps_the_table(
 async def _catalog_ids(pool: Pool) -> dict[str, int]:
     async with pool.connection() as conn:
         customer = await add_party(conn, "Hostelería Ejemplo", kind="customer")
-        supplier = await add_party(conn, "Bebidas Ejemplo", kind="vendor")
+        cur = await conn.execute(
+            "INSERT INTO catalog_parties (kind, short_name, ruc, verification) "
+            "VALUES ('supplier', 'Bebidas Ejemplo', '20999999991', 'verified') RETURNING id"
+        )
+        row = await cur.fetchone()
+        assert row is not None
+        supplier = int(row[0])
+        vendor = await add_party(conn, "Proveedor Gasto", kind="vendor")
     return {
         "customer": customer,
         "supplier": supplier,
+        "vendor": vendor,
         "product": await add_product(pool, "Gaseosa Ejemplo 2 L", await add_category(pool)),
     }
 
@@ -121,15 +131,15 @@ async def _catalog_ids(pool: Pool) -> dict[str, int]:
         (
             "cus_edit",
             "customer",
-            "Catálogo, editando un cliente, en el cliente Hostelería Ejemplo",
-            "Abrir Hostelería Ej…",
+            "Catálogo, editando un cliente: Hostelería Ejemplo",
+            "Hostelería Ejemplo",
         ),
-        ("sup_card", "supplier", "Catálogo, en el proveedor Bebidas Ejemplo", "Abrir Bebidas Ejemp…"),
+        ("sup_card", "supplier", "Catálogo: Bebidas Ejemplo", "Bebidas Ejemplo"),
         (
             "price_list",
             "product",
-            "Catálogo, viendo los precios, en el producto Gaseosa Ejemplo 2 L",
-            "Abrir Gaseosa Ejemp…",
+            "Catálogo, viendo los precios: Gaseosa Ejemplo 2 L",
+            "Gaseosa Ejemplo 2 L",
         ),
     ],
 )
@@ -153,6 +163,7 @@ async def test_a_catalog_step_names_the_record_and_gives_its_card_button(
         ("cus_edit", True),
         ("cus_edit", "supplier"),  # a supplier's id on a customer step
         ("sup_card", "customer"),
+        ("sup_card", "vendor"),  # an expense vendor is not a catalog supplier
         ("price_list", STALE),
         ("customers", "customer"),  # a step that keeps no record of its own
     ],
@@ -164,3 +175,25 @@ async def test_a_catalog_step_without_a_record_keeps_the_table(db_pool: Pool, st
     way = await _way(db_pool, CATALOG_WAY, CATALOG, "catalog", step, {"record": kept})
     assert way.buttons == ()
     assert ", en el " not in way.place
+
+
+async def test_a_merged_product_step_names_the_product_the_card_shows(db_pool: Pool) -> None:
+    """E-D879: the card follows a merge (R-C16), so the place names the surviving product."""
+    found = await _catalog_ids(db_pool)
+    kept = await add_product(db_pool, "Gaseosa Nueva 2 L", await add_category(db_pool, "Otra"))
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE catalog_products SET merged_into = %s WHERE id = %s", (kept, found["product"])
+        )
+    way = await _way(db_pool, CATALOG_WAY, CATALOG, "catalog", "prod_card", {"record": found["product"]})
+    assert way.place == "Catálogo: Gaseosa Nueva 2 L"
+    assert [b.id for b in way.buttons] == [f"cat_product_{found['product']}"]
+
+
+async def test_an_exports_step_with_an_empty_operation_reads_the_arg(db_pool: Pool) -> None:
+    """E-D879: the same read as the card's Volver: an empty ``operation`` falls to ``arg``."""
+    async with db_pool.connection() as conn:
+        operation = await embarque(conn, await sale(conn, "COT-2027-007", "100"), "RK-2027-001", None)
+    state = {"operation": None, "arg": f"{operation}_x"}
+    way = await _way(db_pool, EXPORTS_WAY, EXPORTS, "exports", "file", state)
+    assert [b.id for b in way.buttons] == [f"emb_open_{operation}"]
