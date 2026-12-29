@@ -303,6 +303,8 @@ KERNEL = Catalog(
         "n": ("la cantidad", "3"),
         "module": ("el módulo del trabajo", "Gastos"),
         "wait": ("el tiempo que falta para cerrar la conversación", "4 minutos"),
+        "command": ("la orden que reabre el trabajo", "compras"),
+        "more": ("el tiempo extra que se espera", "2 minutos"),
         "place": ("dónde espera el bot", "la lista de compras"),
         "back": ("cómo volver a donde estaba", "escribe /compras"),
     },
