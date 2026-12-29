@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -62,5 +62,25 @@ def by_step(places: Mapping[str, str], default: str, command: str | None) -> Way
         place = texts[places.get(focus.step, default)]
         back = texts[BACK_COMMAND].format(command=command) if command else texts[BACK_MENU]
         return WayBack(place=place, back=back)
+
+    return give
+
+
+#: What a module adds to a step's table way back when the step has a record: None keeps the table's.
+type RecordFn = Callable[[AsyncConnection[Any], Focus, Mapping[str, str], WayBack], Awaitable[WayBack | None]]
+
+
+def with_record(table: WayBackFn, record: RecordFn) -> WayBackFn:
+    """A module's port: ``table``'s way back, replaced by ``record``'s when the focus names a record (R-K47).
+
+    ``record`` is read only and gets the table's answer to build on; a record that is gone, or a step
+    with none, gives None and the table stands.
+    """
+
+    async def give(conn: AsyncConnection[Any], focus: Focus, texts: Mapping[str, str]) -> WayBack | None:
+        plain = await table(conn, focus, texts)
+        if plain is None:
+            return None
+        return await record(conn, focus, texts, plain) or plain
 
     return give

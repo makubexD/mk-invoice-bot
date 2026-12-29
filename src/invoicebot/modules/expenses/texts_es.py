@@ -449,6 +449,8 @@ EXPENSES = Catalog(
         "GA-127": "Ya no falta",
         "GA-715": "Gastos",
         "GA-716": "Gastos, esperando el total de la factura",
+        "GA-717": "{step}, en el gasto {number}",
+        "GA-718": "Abrir {number}",
     },
     title=AREA_TITLES["gastos"],
     kinds={
@@ -531,6 +533,8 @@ EXPENSES = Catalog(
         **dict.fromkeys(("GA-689", "GA-695"), LABEL),
         "GA-715": SUMMARY_LINE,
         "GA-716": SUMMARY_LINE,
+        "GA-717": SUMMARY_LINE,
+        "GA-718": LABEL,
     },
     samples={
         "length": ("cuántos dígitos tiene", "10"),
@@ -569,6 +573,7 @@ EXPENSES = Catalog(
         "missing": ("los documentos que faltan", "\nFalta: constancia"),
         "n": ("cuántos son", "3"),
         "number": ("el número del gasto", "12"),
+        "step": ("dónde estaba la conversación", "Gastos, esperando el total de la factura"),
         "ok": ("los gastos que cuadran", "8 gastos con su fila"),
         "other_lines": ("otras observaciones", "\n✗ Pendiente con PDF: 14_Grifo"),
         "paid": ("lo que se pagó", "S/ 250.00"),

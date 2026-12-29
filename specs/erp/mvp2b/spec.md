@@ -832,6 +832,8 @@ Cliente Uno SL · COT-2027-007 · Ingresos Dólares 1,000.00`. VE-177 is the "M�
 | CP-546 | Compras, armando un pedido                                                                                                                                                                                                                                                                                                               |
 | CP-547 | Compras, esperando la fecha de entrega                                                                                                                                                                                                                                                                                                   |
 | CP-548 | Compras, guardando un pedido                                                                                                                                                                                                                                                                                                             |
+| CP-550 | {step}, en el pedido {number} |
+| CP-551 | Abrir {number} |
 
 Values. `{contact}` is the supplier's contact with the role Ventas, else none, and then `Hola {contact},` reads
 `Hola,`. CP-202 `{table}` is an HTML table with the columns of CP-203 (split at `;`) and one row per line; `{anexo}` is
