@@ -100,5 +100,9 @@ texts are the `IM-` catalog in `src/invoicebot/modules/tax/texts_es.py`, their o
   clean) and extends R-TX10: the mail path in `/correo` stays for mail the rule does not take. The bot still never
   works out a tax amount and writes nothing without the tap.
 - **E-D875** Tax stays behind its module switch: with `tax` off, the mail rule, the proposal and the search do not
-  run and the bank question is unchanged. The proposal is a port the expenses question calls (open/closed); `tax`
-  registers it, expenses never imports `tax`.
+  run and the bank question is unchanged. A proposal holds its bank line in the kernel's
+  `k_line_holds` (a hold lapses after one day, so a proposal left open when `tax` is turned off frees the line); the
+  expenses question skips held lines and counts an open proposal as the open question, and expenses never imports
+  `tax`. `tax` looks at the open SUNAT lines every minute, so a proposal comes within a minute of the guide or the
+  line (R-TX16, R-TX17). "Sí" checks again, in its own turn, that the month is still unpaid and its amount still
+  equals the line's; if not, it is refused as stale and the plain question is asked.

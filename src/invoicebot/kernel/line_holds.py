@@ -34,6 +34,8 @@ async def release(conn: Conn, key: LineKey) -> None:
 
 
 async def held(conn: Conn) -> frozenset[LineKey]:
-    """Every line held now."""
-    cur = await conn.execute("SELECT account_code, year, month, nn FROM k_line_holds")
+    """Every line held now; a hold lapses after a day, so one left behind never blocks a line for good."""
+    cur = await conn.execute(
+        "SELECT account_code, year, month, nn FROM k_line_holds WHERE held_at > now() - interval '1 day'"
+    )
     return frozenset((str(row[0]), int(row[1]), int(row[2]), int(row[3])) for row in await cur.fetchall())

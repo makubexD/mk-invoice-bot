@@ -25,6 +25,7 @@ from invoicebot.kernel.wiring import SeamSlot
 from invoicebot.modules.expenses import (
     book,
     candidates,
+    capture_store,
     changes,
     container_question,
     containers,
@@ -128,6 +129,7 @@ __all__ = [
     "open_expenses",
     "present_moves",
     "proof_extension",
+    "receipt_held_lines",
     "refuse_copy_tab",
     "repayment",
     "save_once",
@@ -393,6 +395,11 @@ def _expenses_seams(slot: SeamSlot) -> screens.Seams:
     if not isinstance(seams, screens.Seams):
         raise RuntimeError("expenses is not built")
     return seams
+
+
+async def receipt_held_lines(conn: Conn) -> frozenset[tuple[str, int, int, int]]:
+    """Return the bank lines an asked or ready receipt holds as its payment (R-G58)."""
+    return await capture_store.held_lines(conn)
 
 
 def sol_accounts(slot: SeamSlot) -> frozenset[str]:

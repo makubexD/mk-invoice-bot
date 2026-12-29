@@ -77,6 +77,10 @@ async def month_fitting(conn: Conn, timezone: str, day: date, amount: Decimal) -
         SELECT m.year, m.month FROM tax_months m
         WHERE m.amount = %s
           AND NOT EXISTS (SELECT 1 FROM tax_links l WHERE l.month_id = m.id)
+          AND NOT EXISTS (
+              SELECT 1 FROM tax_proposals p
+              WHERE p.state = 'open' AND p.tax_year = m.year AND p.tax_month = m.month
+          )
           AND EXISTS (
               SELECT 1 FROM tax_mail_files f
               WHERE f.kind = 'guide' AND f.done_at IS NOT NULL
@@ -110,14 +114,25 @@ async def open_one(conn: Conn, key: LineKey) -> Proposal | None:
     return None if row is None else Proposal(key, int(row[0]), int(row[1]))
 
 
-async def close(conn: Conn, key: LineKey, state: State) -> None:
-    """Set the state of the line's proposal and let the line go."""
-    await conn.execute(
+async def close(conn: Conn, key: LineKey, state: State) -> bool:
+    """Set the state of the line's open proposal and let the line go; False when it was not open."""
+    cur = await conn.execute(
         "UPDATE tax_proposals SET state = %s "
-        "WHERE account_code = %s AND line_year = %s AND line_month = %s AND nn = %s",
+        "WHERE account_code = %s AND line_year = %s AND line_month = %s AND nn = %s AND state = 'open'",
         (state, *key),
     )
     await line_holds.release(conn, key)
+    return cur.rowcount == 1
+
+
+async def still_fits(conn: Conn, proposed: Proposal, amount: Decimal) -> bool:
+    """Whether the proposed month is still unpaid and still reads ``amount`` (checked again at the tap)."""
+    cur = await conn.execute(
+        "SELECT 1 FROM tax_months m WHERE m.year = %s AND m.month = %s AND m.amount = %s "
+        "AND NOT EXISTS (SELECT 1 FROM tax_links l WHERE l.month_id = m.id) FOR UPDATE",
+        (proposed.year, proposed.month, amount),
+    )
+    return await cur.fetchone() is not None
 
 
 def buttons(task: TaskContext, key: LineKey) -> tuple[Button, ...]:
@@ -128,10 +143,12 @@ def buttons(task: TaskContext, key: LineKey) -> tuple[Button, ...]:
     )
 
 
-async def propose(task: TaskContext, conn: Conn, line: bank_api.OpenLine) -> bool:
+async def propose(
+    task: TaskContext, conn: Conn, line: bank_api.OpenLine, receipt_held: frozenset[LineKey] = frozenset()
+) -> bool:
     """Propose ``line`` when it fits exactly one unpaid month; True when it was proposed (R-TX16)."""
     key = (line.code, line.year, line.month, line.line.nn)
-    if await _known(conn, key):
+    if key in receipt_held or await _known(conn, key):
         return False
     fit = await month_fitting(conn, task.timezone, line.line.day, line.line.amount)
     if fit is None or not await line_holds.hold(conn, key, HOLDER):
@@ -157,6 +174,7 @@ async def offer(task: TaskContext, slot: SeamSlot) -> None:
     """Propose every open SUNAT line that fits a month; the periodic pass (R-TX16, R-TX17)."""
     sol_codes = expenses_api.sol_accounts(slot)
     async with task.transaction() as conn:
+        receipt_held = await expenses_api.receipt_held_lines(conn)
         for line in await bank_api.open_lines(conn):
             if is_sunat_payment(line, sol_codes):
-                await propose(task, conn, line)
+                await propose(task, conn, line, receipt_held)

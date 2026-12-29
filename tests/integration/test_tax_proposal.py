@@ -358,3 +358,39 @@ async def test_a_proposal_replaces_the_question_already_asked(db_pool: Pool, tmp
 
     assert replies.texts_with("GA-571")
     assert await _scalars(db_pool, "SELECT answer FROM bank_lines") == [None]
+
+
+async def test_yes_after_the_month_was_paid_writes_nothing(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX16: a month paid since the proposal makes "Sí" stale: no row, and the plain question follows."""
+    chat = _chat(db_pool, tmp_path)
+    await _statement(db_pool, (_sunat(),))
+    await _month(db_pool, 10, AMOUNT)
+    await _offer(chat, db_pool)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE tax_months SET amount = amount + 1")
+    chat.at(NOW)
+
+    replies = await chat.press(YES)
+
+    assert await _book(db_pool) == []
+    assert await _scalars(db_pool, "SELECT state FROM tax_proposals") == ["refused"]
+    assert any(button.id.startswith("gas_lin_") for sent in replies for button in sent.buttons)
+
+
+async def test_two_lines_of_one_amount_propose_the_month_once(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX16: a month with an open proposal fits no second line."""
+    chat = _chat(db_pool, tmp_path)
+    await _statement(db_pool, (_sunat(), _sunat()))
+    await _month(db_pool, 10, AMOUNT)
+
+    assert len(await _offer(chat, db_pool)) == 1
+
+
+async def test_a_hold_older_than_a_day_lapses(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D875: a hold left behind frees its line after a day."""
+    async with db_pool.connection() as conn:
+        assert await line_holds.hold(conn, ("BA-PEN", 2026, 11, 1), "tax")
+        assert len(await line_holds.held(conn)) == 1
+        await conn.execute("UPDATE k_line_holds SET held_at = now() - interval '2 days'")
+        assert await line_holds.held(conn) == frozenset()
+        await conn.execute("DELETE FROM k_line_holds")
