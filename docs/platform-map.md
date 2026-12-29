@@ -375,9 +375,12 @@ only canonical messages (`channels/base.py`); wiring is in `src/invoicebot/wirin
 - **Idle conversations (R-K47, E-D873).** Every open focus of every module is warned after `idle_minutes` (2) of
   silence, warned again as the last time after two gaps and closed after three, by `kernel/question_sweep.py` (a loop
   run every minute). A pending file (K-010, K-011) goes to capture as "Es una factura" would send it at the close, or
-  is dropped for a database person; any other step closes saying that what was half done was not saved (K-039). Not
-  built yet: the buttons "Sigo aquí" and "Necesito más tiempo", warnings that name the step, and a closing message
-  with the way back per module (brief `1229-idle-session-buttons-and-way-back`).
+  is dropped for a database person; any other step closes saying what was kept and that what was typed unconfirmed
+  was not saved (K-039). Each warning has the buttons "Sigo aquí" and "Necesito más tiempo" (`idle_more_minutes`, 2;
+  `kernel/idle_press.py`), names the place and the close gives the way back, both from the module's `way_back` port
+  (`kernel/way_back.py`; the fallback is the module's title and first command). Every module implements the port
+  with `by_step` (its `way.py`: a place text per step, a default for any other; the way back is its command). The place
+  names the screen, not the record, and no module gives record buttons yet (follow-up).
 - **Places that still need an XML (D242).** Purchases' SUNAT download (`purchases/screens_invoice.py` `_pair`) asks
   for PDF and XML, because the XML is the only source of the invoice's lines; a PDF sent by hand is filed without one
   (E-D297). The `/admin` docs screen can also set any flow with fetchers to require XML.

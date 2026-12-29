@@ -93,6 +93,8 @@ Gastos asks and offers in its own texts (`GA-`, in the expenses spec's table). T
 | RS-527 | Sin resultado, fuera de los totales: {numbers}                                                                                                                                                                                                                                                                       |
 | RS-528 | En otra moneda, no restados: {gastos}                                                                                                                                                                                                                                                                                |
 | RS-529 | y {n} más                                                                                                                                                                                                                                                                                                            |
+| RS-530 | Resultados                                                                                                                                                                                                                                                                                                          |
+| RS-531 | Resultados, esperando el tipo de cambio de la cotización                                                                                                                                                                                                                                                            |
 
 ## 4. Decisions
 

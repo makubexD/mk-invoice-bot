@@ -87,6 +87,11 @@ _KERNEL_PREFIX = "k_"
 K_FILE = "k_file"
 #: R-K47: the focus state key counting the warnings sent to an idle step; any activity drops it.
 K_WARNED = "k_warned"
+#: R-K47: the minutes "Necesito más tiempo" holds the clock for; the due test adds them to the activity stamp.
+K_HOLD = "k_hold"
+#: R-K47: the ids of the two buttons of every warning.
+PRESS_IDLE_HERE = "k_idle_here"
+PRESS_IDLE_MORE = "k_idle_more"
 #: R-K47: marks a focus the bot opened itself (a reminder); the sweep leaves it until the person acts.
 K_BOT = "k_bot"
 #: The text a person gets when a module fails (R-K14).
@@ -536,6 +541,25 @@ class MailClaimer(Protocol):
 
 
 @dataclass(frozen=True)
+class WayBack:
+    """What a module says about a focus that went idle (R-K47).
+
+    ``place`` completes "Sigo en ..." and "Estabas en ...": the module and, when the step has one, the record
+    and what is missing ("Gastos, en el gasto G-2026-11-01: falta la constancia"). ``back`` completes "para
+    seguir, ..." ("escribe /gastos"). ``buttons`` (at most 3, each a press of the module that opens a record
+    on its own) go with the closing message.
+    """
+
+    place: str
+    back: str
+    buttons: tuple[Button, ...] = ()
+
+
+#: A module's way back for a focus, read only; None leaves it to the kernel's fallback.
+type WayBackFn = Callable[[AsyncConnection[Any], Focus, Mapping[str, str]], Awaitable[WayBack | None]]
+
+
+@dataclass(frozen=True)
 class Module:
     """An ERP module as the kernel sees it: identity, area, Menú, button prefix, handler, texts, tasks."""
 
@@ -570,6 +594,8 @@ class Module:
     take_claim: Callable[[AsyncConnection[Any], ReadReceipt], Awaitable[None]] | None = None
     #: Asks about a file sent with no step open and files it if the person says so (R-G54).
     offer: FileOffer | None = None
+    #: Says where an idle focus of the module was and how to pick it up (R-K47); None: the fallback.
+    way_back: WayBackFn | None = None
 
 
 #: Why a module did not start: a key is missing, unknown or has a bad value, another module is

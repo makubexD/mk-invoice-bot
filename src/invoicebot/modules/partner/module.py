@@ -17,6 +17,7 @@ from invoicebot.modules.partner import ids, screens, texts_es
 from invoicebot.modules.partner.mail import PartnerMail
 from invoicebot.modules.partner.mail_files import FilesSeams
 from invoicebot.modules.partner.mail_reply import run_mail_job
+from invoicebot.modules.partner.way import WAY_BACK
 
 NAME = ids.NAME
 #: How often waiting partner mail is filed and drafted (R-PD11).
@@ -88,6 +89,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         button_prefix=ids.PREFIX,
         handle=Handler(seams, files),
         catalog=texts_es.PARTNER,
+        way_back=WAY_BACK,
         text_steps=frozenset(screens.TABLE.steps),
         mail=partner_mail,
         periodic=_mail_tasks(files, roles, erp),

@@ -169,6 +169,7 @@ async def _give_up(task: TaskContext, row: mail_store.MailFile) -> None:
     async with task.transaction() as conn:
         await task.notify(conn, task.owner, _gave_up_text(row), record=ids.NAME)
         await mail_store.finish(conn, row.id, None)
+    logger.warning("tax mail %s: gave up, no closed month to file it in", row.id)
 
 
 def _gave_up_text(row: mail_store.MailFile) -> str:
@@ -181,6 +182,7 @@ async def _failed(task: TaskContext, row: mail_store.MailFile) -> None:
         if attempts >= _MAX_ATTEMPTS:
             await task.notify(conn, task.owner, _gave_up_text(row), record=ids.NAME)
             await mail_store.finish(conn, row.id, None)
+            logger.warning("tax mail %s: gave up after %s attempts", row.id, attempts)
 
 
 def _choice(row: mail_store.MailFile) -> tuple[int, int] | None:

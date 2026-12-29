@@ -104,6 +104,7 @@ from invoicebot.modules.catalog.texts_es import (
     PIECES,
     RECHECK_AT_LABEL,
 )
+from invoicebot.modules.catalog.way import WAY_BACK
 from invoicebot.sunat.port import SunatPort
 
 #: A heavier export unit is a typing mistake (R-E22).
@@ -212,6 +213,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         button_prefix=ids.PREFIX,
         handle=CatalogHandler(deps, live, dictionary, roles),
         catalog=CATALOG,
+        way_back=WAY_BACK,
         daily=(recheck_task(deps.sunat, lambda: live.current.recheck_at),),
         settings=live,
     )

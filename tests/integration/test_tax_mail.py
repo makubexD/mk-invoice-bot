@@ -326,6 +326,23 @@ async def test_five_failures_end_the_mail(db_pool: Pool) -> None:
     assert (await _rows(db_pool))[0].done_at is not None
 
 
+async def test_a_given_up_mail_is_logged_with_its_id_only(
+    db_pool: Pool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-TX14: giving up leaves a warning with the row id and no mail text."""
+    rig = _Rig(db_pool, "octubre 2026")
+    await rig.take()
+    rig.mailbox.fail["attachments"] = [RuntimeError("secret-detail")] * 5
+    with caplog.at_level("WARNING", logger=mail.logger.name):
+        for _ in range(5):
+            await rig.run()
+
+    gave_up = [r.getMessage() for r in caplog.records if "gave up" in r.getMessage()]
+    assert len(gave_up) == 1
+    assert "after 5 attempts" in gave_up[0]
+    assert "secret-detail" not in caplog.text
+
+
 async def _chat_with_row(db_pool: Pool, tmp_path: Path, asked: str) -> tuple[CatalogChat, int]:
     deps = ModuleDeps(
         sunat=catalog_fake_sunat(),

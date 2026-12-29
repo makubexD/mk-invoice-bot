@@ -59,6 +59,7 @@ from invoicebot.modules.exports.settings import (
     exports_section,
 )
 from invoicebot.modules.exports.texts_es import EXPORTS as CATALOG
+from invoicebot.modules.exports.way import WAY_BACK
 
 NAME = ids.NAME
 
@@ -226,6 +227,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         files=FileSteps(frozenset({screens_files.FILE_STEP}), lambda _focus: None, screens_files.FILE_STEP),
         handle=guides.WithGuide(handler.ExportsHandler(seams), guides.EXPORTS),
         catalog=CATALOG,
+        way_back=WAY_BACK,
         settings=settings,
         guest=gate.GUEST,
         mail=mail_in.ExportsMail(settings),

@@ -293,6 +293,21 @@ def test_idle_minutes_is_read(tmp_path: Path) -> None:
     assert load_erp_config(tmp_path).idle_minutes == 5
 
 
+def test_idle_more_minutes_default_range_and_fit(tmp_path: Path) -> None:
+    """R-K47: the hold defaults to 2, is 1 to 120, and 3 gaps plus it must fit the focus timeout."""
+    assert load_erp_config(tmp_path).idle_more_minutes == 2
+    for text in (
+        "idle_more_minutes: 0\n",
+        "idle_more_minutes: 121\n",
+        "idle_minutes: 39\nidle_more_minutes: 4\n",
+    ):
+        (tmp_path / "erp.yaml").write_text(text)
+        with pytest.raises(ValidationError):
+            load_erp_config(tmp_path)
+    (tmp_path / "erp.yaml").write_text("idle_minutes: 39\nidle_more_minutes: 3\n")
+    assert load_erp_config(tmp_path).idle_more_minutes == 3
+
+
 def test_idle_close_past_the_focus_timeout_is_invalid(tmp_path: Path) -> None:
     """R-K47: 3 gaps of 41 minutes would end after the 120-minute focus timeout: refused."""
     (tmp_path / "erp.yaml").write_text("idle_minutes: 41\n")

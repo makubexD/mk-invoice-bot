@@ -16,6 +16,7 @@ from invoicebot.modules.results import (
     screens_month,  # noqa: F401  registers its screens
     texts_es,
 )
+from invoicebot.modules.results.way import WAY_BACK
 
 NAME = ids.NAME
 
@@ -45,4 +46,5 @@ def build(erp: ErpConfig, _roles: Roles, _deps: ModuleDeps | None) -> Module:
         button_prefix=ids.PREFIX,
         handle=handle,
         catalog=texts_es.RESULTS,
+        way_back=WAY_BACK,
     )

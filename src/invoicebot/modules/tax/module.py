@@ -31,6 +31,7 @@ from invoicebot.modules.tax import (  # noqa: F401  imports register their scree
 from invoicebot.modules.tax import mail as tax_mail
 from invoicebot.modules.tax.settings import NAME_MAX_CHARS, TaxSettings
 from invoicebot.modules.tax.summary import TaxSummary
+from invoicebot.modules.tax.way import WAY_BACK
 
 NAME = ids.NAME
 
@@ -101,6 +102,7 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
         button_prefix=ids.PREFIX,
         handle=Handler(screens.Seams(settings, folders, media)),
         catalog=texts_es.TAX,
+        way_back=WAY_BACK,
         settings=settings,
         mail=taker,
         periodic=periodic,

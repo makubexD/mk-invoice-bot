@@ -243,6 +243,7 @@ async def erp_wiring(
         cfg.limits.held_notices,
         held_file_minutes=erp.held_file_minutes,
         held_file_check_minutes=erp.held_file_check_minutes,
+        idle_more_minutes=erp.idle_more_minutes,
     )
     daily_tasks = module_daily_tasks(registry, pool, services, texts, settings)
     on_stuck = stuck_alert(pool, cfg.profiles, timedelta(hours=cfg.ops.self_alerts.realert_hours))

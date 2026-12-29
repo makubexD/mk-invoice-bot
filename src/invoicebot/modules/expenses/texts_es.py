@@ -1,7 +1,7 @@
 """The expenses module's Spanish texts: its ``GA-`` catalog and its titles and pieces (R-K5, spec §4)."""
 
 from invoicebot.kernel.registry import AREA_TITLES
-from invoicebot.kernel.text_check import LABEL, MENU_DESCRIPTION, VALUE_WORD
+from invoicebot.kernel.text_check import LABEL, MENU_DESCRIPTION, SUMMARY_LINE, VALUE_WORD
 from invoicebot.kernel.texts import Catalog
 
 EXPENSES = Catalog(
@@ -447,6 +447,8 @@ EXPENSES = Catalog(
         "GA-125": "No",
         "GA-126": "Falta un documento",
         "GA-127": "Ya no falta",
+        "GA-715": "Gastos",
+        "GA-716": "Gastos, esperando el total de la factura",
     },
     title=AREA_TITLES["gastos"],
     kinds={
@@ -527,6 +529,8 @@ EXPENSES = Catalog(
         "GA-534": VALUE_WORD,
         "GA-535": VALUE_WORD,
         **dict.fromkeys(("GA-689", "GA-695"), LABEL),
+        "GA-715": SUMMARY_LINE,
+        "GA-716": SUMMARY_LINE,
     },
     samples={
         "length": ("cuántos dígitos tiene", "10"),

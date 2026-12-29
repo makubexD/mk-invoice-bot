@@ -9,6 +9,7 @@ from invoicebot.modules.admin import NAME, join, messages, module_screens, setti
 from invoicebot.modules.admin import texts_es as texts
 from invoicebot.modules.admin.handler import COMMAND, PREFIX, TEXT_STEPS, AdminHandler
 from invoicebot.modules.admin.settings import live_section, paid_templates_on
+from invoicebot.modules.admin.way import WAY_BACK
 
 __all__ = ["NAME", "build", "paid_templates_on"]
 
@@ -35,6 +36,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
             guides.ADMIN,
         ),
         catalog=texts.ADMIN_CATALOG,
+        way_back=WAY_BACK,
         text_steps=messages.TEXT_STEPS | settings_change.TEXT_STEPS | module_screens.TEXT_STEPS | TEXT_STEPS,
         files=FileSteps(
             frozenset({settings_change.IMAGE_STEP}),

@@ -80,3 +80,17 @@ def test_a_long_run_of_blanks_after_a_label_is_read_quickly() -> None:
 def test_an_amount_too_large_for_the_column_is_not_taken() -> None:
     """R-TX14: a value above numeric(14,2) is no amount the bot can store; the admin is asked."""
     assert amount_of_text("Total a pagar 99999999999999999999.00") is None
+
+
+@pytest.mark.parametrize(
+    "subject",
+    ["IGV Octubre y Noviembre 2026", "Impuesto Octubre/Noviembre 2026", "Impuesto enero marzo 2026"],
+)
+def test_a_subject_naming_two_months_with_one_year_names_none(subject: str) -> None:
+    """R-TX14: a range of months in the subject is not one month; the admin is asked."""
+    assert month_of_subject(subject) is None
+
+
+def test_a_subject_with_one_month_and_year_still_names_it() -> None:
+    """R-TX14: one month with its year is read as before."""
+    assert month_of_subject("Impuesto Septiembre del 2026") == (2026, 9)
