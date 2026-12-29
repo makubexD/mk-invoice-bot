@@ -183,6 +183,9 @@ plain words. Task failure lines hold only the error class and place (`where`). A
   class, never its text) and `works again` after the first good run. A run over 15 minutes is stopped. The third failure
   in a row also sends the admins BR-O08 with the task's name, once per self-alert window for each task; fewer than
   three in a row are log only. Look here when mail stops arriving.
+- **A tax mail was not filed.** Grep `tax mail`: each failure logs the mail's row id, the error class and place, and
+  `gave up` when it stops trying (five failures, or no closed month to file it in); the owner also gets the "no pude"
+  message then. A mail parked with a question logs nothing: the owner has the question in the chat.
 - **Jobs wait and nothing moves.** The admins get BR-O07 "trabajos atrasados": jobs due for longer than
   `ops.self_alerts.outbox_backlog.max_age_min` while no worker holds any job (the self-check runs every five minutes,
   the first one five minutes after a start). Grep `raised` and `background task` for the cause.
