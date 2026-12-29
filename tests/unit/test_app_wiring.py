@@ -77,6 +77,7 @@ from invoicebot.kernel.wiring import ErpWiring
 from invoicebot.ops.daily import DailyTask
 from invoicebot.ops.padron_refresh import PadronRefreshError
 from invoicebot.pipeline.steps import (
+    CORRECT_ROW_STEP,
     DELIVER_STEP,
     FILE_PENDING_STEP,
     PORTAL_CHECK_STEP,
@@ -547,6 +548,7 @@ def test_sheets_only_google_flow_gets_a_deliverer(tmp_path: Path) -> None:
 
     assert DELIVER_STEP in handlers
     assert FILE_PENDING_STEP in handlers
+    assert CORRECT_ROW_STEP in handlers
 
 
 def test_config_without_google_sinks_builds_no_google_handler(tmp_path: Path) -> None:

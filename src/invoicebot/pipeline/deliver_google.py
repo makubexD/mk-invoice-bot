@@ -150,8 +150,13 @@ def make_google_deliver_handler(context: GoogleDeliverContext) -> Handler:
     return handle
 
 
-async def load_inputs(context: GoogleDeliverContext, job: Job, states: Collection[str]) -> _Invoice | None:
+async def load_inputs(
+    context: GoogleDeliverContext, job: Job, states: Collection[str], files_of: int | None = None
+) -> _Invoice | None:
     """Read the invoice's filing inputs, or return None when it is in none of ``states`` (R-9.4).
+
+    ``files_of`` names another invoice whose photos, PDF and XML are filed in this one's place:
+    a resend that corrects a receipt already delivered brings the files (D264).
 
     All database reads happen in one short connection; the file bytes are read off the event
     loop afterwards, so no connection is held while Google is called.
@@ -162,9 +167,10 @@ async def load_inputs(context: GoogleDeliverContext, job: Job, states: Collectio
             return None
         reading = await load_reading(conn, job.invoice_id)
         flow_name = await load_flow(conn, job.invoice_id)
-        photos = await photo_paths(conn, job.invoice_id)
-        pdf_path = await get_file_path(conn, job.invoice_id, "pdf")
-        xml_path = await get_file_path(conn, job.invoice_id, "xml")
+        files_id = job.invoice_id if files_of is None else files_of
+        photos = await photo_paths(conn, files_id)
+        pdf_path = await get_file_path(conn, files_id, "pdf")
+        xml_path = await get_file_path(conn, files_id, "xml")
         sunat_status = await load_sunat_status(conn, job.invoice_id)
         flow_data = await load_flow_data(conn, job.invoice_id)
     if reading is None or flow_name is None:

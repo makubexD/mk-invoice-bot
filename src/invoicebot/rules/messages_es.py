@@ -83,6 +83,7 @@ MESSAGES: dict[str, str] = {
     "BR-E02": "El RUC {ruc} no es válido (dígito verificador). Corrígelo con ruc=…",
     "BR-E03": "La fecha {fecha} parece incorrecta. ¿La corrijo? fecha=dd/mm/aaaa",
     "BR-E04": "Este comprobante ya lo registré el {created_at:%d/%m} (#{id}): {issuer}, S/ {total}.",
+    "BR-E04_fix": "Ya lo tenía (#{id}). Corregí {changes}.",
     "BR-E05": "Solo proceso facturas y boletas electrónicas. Esto parece {tipo_desc}.",
     "BR-E07": (
         "No puedo procesar este archivo ({reason_desc}). Envíame una foto (JPG o PNG, "
@@ -613,6 +614,18 @@ SUMMARY_DATE_FORMAT = "%d/%m/%Y"
 #: ``{issuer}`` when the padrón or the reading named the issuer, and when it did not (D188).
 ISSUER_NAMED = "{name} (RUC {ruc})"
 ISSUER_RUC = "RUC {ruc}"
+#: What BR-E04_fix calls each amount it corrected, with its new value (D264).
+RESEND_FIX_LABELS = {
+    "base": "la base",
+    "igv": "el IGV",
+    "icbper": "el ICBPER",
+    "service_charge": "el servicio",
+    "discounts": "los descuentos",
+}
+#: One corrected amount in BR-E04_fix's ``{changes}``.
+RESEND_FIX_ITEM = "{label}: S/ {value}"
+
+
 #: How BR-E01 shows a total it read (D188).
 AMOUNT_SHOWN = "S/ {total}"
 

@@ -31,7 +31,7 @@ from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import handle_inbound
 from invoicebot.pipeline.park import park_stale_questions
 from invoicebot.pipeline.route import make_route_handler
-from invoicebot.pipeline.steps import FETCH_PROGRESS_STEP
+from invoicebot.pipeline.steps import CORRECT_ROW_STEP, FETCH_PROGRESS_STEP
 from invoicebot.pipeline.summary_post import post_summary
 from invoicebot.pipeline.validate import VALIDATE_STEP, make_validate_handler
 from invoicebot.queue.jobs import Job, enqueue
@@ -1443,6 +1443,212 @@ async def test_second_invoice_with_a_done_key_is_cancelled(
     assert f"(#{first})" in text
     assert f"RUC {OWNER_RUC}, S/ 49.90" in text
     assert buttons == [{"id": button_id(first, "status"), "title": f"Ver #{first}"}]
+
+
+def _with_amounts(reading: Reading, **amounts: str) -> Reading:
+    """Return ``reading`` with amount fields read from a PDF (D264)."""
+    fields = dict(reading.fields)
+    fields.update({name: _field(value, source="pdf") for name, value in amounts.items()})
+    return Reading(fields=fields, document_url=None)
+
+
+async def _done_receipt(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str, cfg: Config, reading: Reading
+) -> int:
+    """Route ``reading`` to flow A, mark it DONE and return its id."""
+    receipt = await _routing_invoice(pool, profile_id, reading)
+    await _run(pool, cfg, receipt)
+    async with pool.connection() as conn, conn.transaction():
+        await set_state(conn, receipt, "DONE")
+    return receipt
+
+
+async def _resend(
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    cfg: Config,
+    profile_id: str,
+    reading: Reading,
+    *,
+    pdf: bool = True,
+) -> int:
+    """Send ``reading`` again, as a PDF unless ``pdf`` is false, and route it."""
+    resent = await _routing_invoice(pool, profile_id, reading)
+    if pdf:
+        async with pool.connection() as conn, conn.transaction():
+            await add_file(conn, resent, FileRecord("pdf", "resent.pdf", None, uuid4().hex, 10))
+    await _run(pool, cfg, resent)
+    return resent
+
+
+async def test_resent_pdf_with_a_missing_amount_corrects_the_receipt(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D264, BR-E04: a resent PDF that reads a base the filed receipt lacks fills it in."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    reading = _reading(await _today(db_pool), buyer=OWNER_RUC)
+    first = await _done_receipt(db_pool, profile_id, cfg, reading)
+
+    second = await _resend(db_pool, cfg, profile_id, _with_amounts(reading, base="40.29"))
+
+    async with db_pool.connection() as conn:
+        row = await _invoice(conn, second)
+        stored = await load_reading(conn, first)
+        texts = await _texts(conn, profile_id, "BR-E04")
+        jobs = await _jobs(conn, second)
+        first_state = await _invoice(conn, first)
+    assert row == ("CANCELLED", "BR-E04", None)
+    assert first_state[0] == "DONE"
+    assert stored is not None
+    assert stored.value("base") == "40.29"
+    assert stored.value("igv") == "7.61"
+    assert texts == [f"Ya lo tenía (#{first}). Corregí la base: S/ 40.29."]
+    assert jobs == [CORRECT_ROW_STEP]
+
+
+async def test_resent_pdf_with_a_changed_amount_names_it_in_the_reply(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D264: an amount held differently is replaced and the reply names every change."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    reading = _with_amounts(_reading(await _today(db_pool), buyer=OWNER_RUC), icbper="1.00")
+    first = await _done_receipt(db_pool, profile_id, cfg, reading)
+
+    await _resend(db_pool, cfg, profile_id, _with_amounts(reading, icbper="0.00", base="40.29"))
+
+    async with db_pool.connection() as conn:
+        stored = await load_reading(conn, first)
+        texts = await _texts(conn, profile_id, "BR-E04")
+    assert stored is not None
+    assert (stored.value("icbper"), stored.value("base")) == ("0.00", "40.29")
+    assert texts == [f"Ya lo tenía (#{first}). Corregí la base: S/ 40.29 y el ICBPER: S/ 0.00."]
+
+
+async def test_resent_pdf_that_differs_nowhere_is_a_plain_duplicate(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D264, BR-E04: the same amounts leave BR-E04 as before, nothing queued."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    reading = _with_amounts(_reading(await _today(db_pool), buyer=OWNER_RUC), base="40.29")
+    first = await _done_receipt(db_pool, profile_id, cfg, reading)
+
+    second = await _resend(db_pool, cfg, profile_id, reading)
+
+    async with db_pool.connection() as conn:
+        texts = await _texts(conn, profile_id, "BR-E04")
+        jobs = await _jobs(conn, second)
+    assert len(texts) == 1
+    assert texts[0].startswith("Este comprobante ya lo registré")
+    assert f"(#{first})" in texts[0]
+    assert jobs == []
+
+
+async def test_resent_pdf_with_another_total_changes_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D264, BR-E04: a differing total is another document; the receipt keeps its values."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    reading = _reading(await _today(db_pool), buyer=OWNER_RUC)
+    first = await _done_receipt(db_pool, profile_id, cfg, reading)
+
+    second = await _resend(db_pool, cfg, profile_id, _with_amounts(reading, base="1.00", total="99.00"))
+
+    async with db_pool.connection() as conn:
+        stored = await load_reading(conn, first)
+        texts = await _texts(conn, profile_id, "BR-E04")
+        jobs = await _jobs(conn, second)
+    assert stored is not None
+    assert stored.value("base") is None
+    assert texts[0].startswith("Este comprobante ya lo registré")
+    assert jobs == []
+
+
+async def test_resent_pdf_with_another_key_field_is_not_a_correction(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D264, D222: the same file under another número is a plain duplicate, nothing overwritten."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    reading = _reading(await _today(db_pool), buyer=OWNER_RUC)
+    first = await _done_receipt(db_pool, profile_id, cfg, reading)
+    digest = hashlib.sha256(uuid4().bytes).hexdigest()
+    async with db_pool.connection() as conn, conn.transaction():
+        await add_file(conn, first, FileRecord("pdf", None, None, digest, 10))
+    other = _with_amounts(_reading(await _today(db_pool), buyer=OWNER_RUC), base="40.29")
+    second = await _routing_invoice(db_pool, profile_id, other)
+    async with db_pool.connection() as conn, conn.transaction():
+        await add_file(conn, second, FileRecord("pdf", None, None, digest, 10))
+    await _run(db_pool, cfg, second)
+
+    async with db_pool.connection() as conn:
+        stored = await load_reading(conn, first)
+        texts = await _texts(conn, profile_id, "BR-E04")
+        jobs = await _jobs(conn, second)
+    assert stored is not None
+    assert stored.value("base") is None
+    assert texts[0].startswith("Este comprobante ya lo registré")
+    assert jobs == []
+
+
+async def test_resent_photo_does_not_correct_the_receipt(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D264: only a PDF corrects; a resend with no PDF is a plain BR-E04."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    reading = _reading(await _today(db_pool), buyer=OWNER_RUC)
+    first = await _done_receipt(db_pool, profile_id, cfg, reading)
+
+    second = await _resend(db_pool, cfg, profile_id, _with_amounts(reading, base="40.29"), pdf=False)
+
+    async with db_pool.connection() as conn:
+        stored = await load_reading(conn, first)
+        jobs = await _jobs(conn, second)
+    assert stored is not None
+    assert stored.value("base") is None
+    assert jobs == []
+
+
+async def test_resend_of_a_receipt_still_in_progress_is_not_a_correction(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D264: a receipt that is not DONE keeps its reading; the copy is a plain duplicate."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    reading = _reading(await _today(db_pool), buyer=OWNER_RUC)
+    first = await _routing_invoice(db_pool, profile_id, reading)
+    await _run(db_pool, cfg, first)
+
+    second = await _resend(db_pool, cfg, profile_id, _with_amounts(reading, base="40.29"))
+
+    async with db_pool.connection() as conn:
+        stored = await load_reading(conn, first)
+        jobs = await _jobs(conn, second)
+    assert stored is not None
+    assert stored.value("base") is None
+    assert jobs == []
+
+
+async def test_resend_of_a_flow_b_receipt_is_not_a_correction(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D264: a flow with no Sheets sink (OneDrive) has no row to rewrite, so BR-E04 stands."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    reading = _reading(await _today(db_pool))
+    first = await _done_receipt(db_pool, profile_id, cfg, reading)
+
+    second = await _resend(db_pool, cfg, profile_id, _with_amounts(reading, base="40.29"))
+
+    async with db_pool.connection() as conn:
+        stored = await load_reading(conn, first)
+        jobs = await _jobs(conn, second)
+    assert stored is not None
+    assert stored.value("base") is None
+    assert jobs == []
 
 
 async def test_duplicate_names_the_issuer_when_the_padron_gave_it(
