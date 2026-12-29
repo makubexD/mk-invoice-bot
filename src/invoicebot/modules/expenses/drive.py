@@ -3,17 +3,26 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import logging
 import os
 import re
 import time
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
+from datetime import date
 from pathlib import Path
 
 from invoicebot.kernel.capture_lookup import CAPTURED_DIRECTORY, CapturedDriveFile
 from invoicebot.kernel.log import error_where
-from invoicebot.kernel.storage import PURCHASES_FOLDER, DriveItem, Folders, StorageUnavailable
+from invoicebot.kernel.storage import (
+    NO_EXPENSE_FOLDER,
+    PURCHASES_FOLDER,
+    DriveItem,
+    FileGone,
+    Folders,
+    StorageUnavailable,
+)
 from invoicebot.modules.expenses import changes, expenses, names
 from invoicebot.modules.expenses.records import Expense, ExpensesEnv, StagedFile, Tx
 from invoicebot.modules.expenses.settings import ExpenseSettings
@@ -264,11 +273,37 @@ async def move_saved(
         FileGone: the file does not exist or is in the bin.
     """
     folder_id = await _kind_folder(folders, expense_folder_id, kind)
+    return await _move_under_free_name(folders, folder_id, file_id, wanted_name)
+
+
+async def _move_under_free_name(folders: Folders, folder_id: str, file_id: str, wanted_name: str) -> str:
+    """Move the file into the folder under ``wanted_name``, or its next free copy name (E-D122)."""
     free, place = wanted_name, 1
     while (existing := await folders.child(folder_id, free)) is not None and existing.id != file_id:
         place += 1
         free = _numbered(wanted_name, place)
     return await folders.move_file(file_id, folder_id, free)
+
+
+async def move_no_expense(
+    folders: Folders, root_id: str, issued_on: date, files: Sequence[CapturedDriveFile]
+) -> None:
+    """Move the reader's files of a receipt that is no expense to ``00_No es gasto`` (E-D882).
+
+    The folder is the one of the month of ``issued_on``, the receipt's date, made when missing. Each file
+    keeps the name the reader gave it, or takes its next free copy name when another file holds it
+    (E-D122). A file that is gone is passed over: nothing of it is left to move. A file already there is
+    left as it is, so a repeated call moves only the rest.
+
+    Raises:
+        StorageUnavailable: a file was not moved, and neither were the ones after it.
+    """
+    folder_id = root_id
+    for name in (*month_path(issued_on.year, issued_on.month), NO_EXPENSE_FOLDER):
+        folder_id = await folders.ensure_folder(folder_id, name)
+    for file in files:
+        with contextlib.suppress(FileGone):
+            await _move_under_free_name(folders, folder_id, file.file_id, file.name)
 
 
 def _staging_dir(data_dir: Path) -> Path:

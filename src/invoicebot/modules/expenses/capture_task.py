@@ -3,7 +3,8 @@
 One run takes the new receipts, decides every open one while it holds the env lock, so the sync task
 cannot link a bank line in between, and then opens the ready ones and files the ones that are certainly
 the invoice of an expense that waits. A receipt that waits is told why, once. Every question and
-waiting text ends with "No es un gasto", the button that drops the receipt (R-G68).
+waiting text ends with "No es un gasto", the button that drops the receipt (R-G68). Last, the files of
+the receipts that are no expense go to ``00_No es gasto`` (E-D882).
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from typing import Any, Final, TypedDict, Unpack
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import BUTTON_DESCRIPTION_MAX, Button
+from invoicebot.kernel import capture_lookup
 from invoicebot.kernel.live_settings import LiveSettings
 from invoicebot.kernel.log import error_where
 from invoicebot.kernel.registry import TaskContext, TaskDegraded
@@ -137,7 +139,7 @@ async def run(env: ExpensesEnv, task: TaskContext) -> None:
     """Take the new receipts, decide every open one, then open or file what was decided (R-G57 to R-G63).
 
     Nothing is read while the company's RUC is not configured. One receipt that cannot be opened or
-    filed never stops the others.
+    filed never stops the others. Last, the files of the receipts that are no expense are moved (E-D882).
 
     Raises:
         TaskDegraded: at the end, when a receipt was left for the next run: by Drive, the sheet, a
@@ -163,9 +165,50 @@ async def run(env: ExpensesEnv, task: TaskContext) -> None:
             await capture_late.attach(env, task, invoice_id)
         except Exception as err:  # as above: one failure leaves the PDF for the next run
             left.append(f"{invoice_id} ({type(err).__name__} at {error_where(err)})")
+    left += await _move_no_expense(env, task)
     if left:
         logger.warning("captured receipts left for the next run: %s", ", ".join(left))
         raise TaskDegraded(f"{len(left)} captured receipt(s) left for the next run")
+
+
+async def _move_no_expense(env: ExpensesEnv, task: TaskContext) -> list[str]:
+    """Move the files of every receipt marked as no expense to ``00_No es gasto`` (E-D882, R-G68).
+
+    Returns the receipts left for the next run, each with why. The mark is the retry: it stays while
+    Drive fails. The receipt's answer is never changed.
+    """
+    async with task.transaction() as conn:
+        invoice_ids = await capture_store.to_move(conn)
+    left: list[str] = []
+    for invoice_id in invoice_ids:
+        try:
+            async with task.transaction() as conn:
+                await _move_files(env, conn, invoice_id)
+        except Exception as err:  # as in ``run``: one receipt that fails must not starve the next
+            left.append(f"{invoice_id} ({type(err).__name__} at {error_where(err)})")
+    return left
+
+
+async def _move_files(env: ExpensesEnv, conn: Conn, invoice_id: int) -> None:
+    """Move one marked receipt's files with its row held, then clear its mark (E-D882).
+
+    Only the files Gastos' own account uploaded, and none that an expense's document holds: that file
+    is the expense's now. With nothing to move, Drive is not called. The row is held meanwhile, so the
+    receipt is not registered, and its file moved to an expense, between the read and the move.
+    """
+    issued_on = await capture_store.lock_move(conn, invoice_id)
+    if issued_on is None:
+        return
+    own = [
+        file
+        for file in await capture_lookup.drive_files(conn, invoice_id)
+        if drive.may_move(env.settings, file)
+    ]
+    filed = await capture_store.expense_files(conn, [file.file_id for file in own])
+    files = [file for file in own if file.file_id not in filed]
+    if files:
+        await drive.move_no_expense(env.folders, env.settings.facturas_folder_id, issued_on, files)
+    await capture_store.clear_move(conn, invoice_id)
 
 
 async def _decide_each(env: ExpensesEnv, task: TaskContext) -> list[_Todo]:

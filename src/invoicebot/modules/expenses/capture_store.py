@@ -2,14 +2,15 @@
 
 One row of ``expenses_captured`` per capture invoice id; the readers below it say whether a receipt's
 expense, book row or payment is already there. A row a person said is no expense is ``dropped``, and
-``expenses_captured_dropped`` holds the vendors none of whose receipts is one (R-G68). No function
-commits: the caller owns the transaction.
+``expenses_captured_dropped`` holds the vendors none of whose receipts is one (R-G68). A row that
+becomes ``dropped`` is marked ``pending_move``: its Drive files wait to go to ``00_No es gasto``
+(E-D882). No function commits: the caller owns the transaction.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -45,14 +46,16 @@ _COLUMNS = (
 )
 #: The states in which a receipt has its payment, so "cash" and "by hand" stand (R-G62, R-G65).
 _PAID_STATES = frozenset({"ready", "opened", "done"})
+#: The state of a receipt a person said is no expense (R-G68).
+_DROPPED = "dropped"
 _SELECT = "SELECT " + _COLUMNS + " FROM expenses_captured"  # noqa: S608  # nosec B608  # fixed text above
 _SAVE = """
     INSERT INTO expenses_captured (
         capture_id, state, sender, ruc, issuer_name, kind, doc, total, currency, issued_on, person,
         account_code, year, month, nn, refused, category_id, expense_id, tapped, told,
-        cash, refused_expenses, asked_expense, offered, by_hand)
+        cash, refused_expenses, asked_expense, offered, by_hand, pending_move)
     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-        %s, %s)
+        %s, %s, %s)
     ON CONFLICT (capture_id) DO UPDATE SET
         state = EXCLUDED.state, sender = EXCLUDED.sender, ruc = EXCLUDED.ruc,
         issuer_name = EXCLUDED.issuer_name, kind = EXCLUDED.kind, doc = EXCLUDED.doc,
@@ -61,7 +64,13 @@ _SAVE = """
         month = EXCLUDED.month, nn = EXCLUDED.nn, refused = EXCLUDED.refused,
         category_id = EXCLUDED.category_id, expense_id = EXCLUDED.expense_id, tapped = EXCLUDED.tapped,
         told = EXCLUDED.told, cash = EXCLUDED.cash, refused_expenses = EXCLUDED.refused_expenses,
-        asked_expense = EXCLUDED.asked_expense, offered = EXCLUDED.offered, by_hand = EXCLUDED.by_hand
+        asked_expense = EXCLUDED.asked_expense, offered = EXCLUDED.offered, by_hand = EXCLUDED.by_hand,
+        -- Set when the row becomes dropped and cleared when it stops being so; else left as it is: a
+        -- row saved again in its state keeps a move that is still owed, or already made (E-D882).
+        pending_move = CASE
+            WHEN (EXCLUDED.state = 'dropped') = (expenses_captured.state = 'dropped')
+                THEN expenses_captured.pending_move
+            ELSE EXCLUDED.pending_move END
 """
 #: Deletes the ``known`` rows of a document unless a row of it made, or is making, an expense.
 _RELEASE = """
@@ -114,9 +123,10 @@ _ASKED_DOCS = """
         OR %(expense_id)s = ANY (refused_expenses))
 """
 #: Drops the receipts of a vendor that still wait for a payment or an answer: no line, no tap (R-G68).
+#: Each is marked for the move of its files, as ``save`` marks a row that becomes dropped (E-D882).
 _DROP_OPEN = """
     UPDATE expenses_captured
-    SET state = 'dropped', person = %(person)s,
+    SET state = 'dropped', person = %(person)s, pending_move = true,
         account_code = NULL, year = NULL, month = NULL, nn = NULL, tapped = false
     WHERE ruc = %(ruc)s AND state IN ('waiting', 'asked')
 """
@@ -219,7 +229,8 @@ async def save(conn: Conn, row: Captured) -> None:
 
     ``cash`` and ``by_hand`` are kept only on a row that is ``ready``, ``opened`` or ``done``: a receipt
     that waits or is asked again has no payment yet, and a bank line may still be found for it (R-G62,
-    R-G65).
+    R-G65). A row that becomes ``dropped`` is marked for the move of its files, and one that stops being
+    dropped loses the mark (E-D882).
     """
     account_code, year, month, nn = row.line or (None, None, None, None)
     await conn.execute(
@@ -250,6 +261,7 @@ async def save(conn: Conn, row: Captured) -> None:
             row.asked_expense,
             list(row.offered),
             row.by_hand and row.state in _PAID_STATES,
+            row.state == _DROPPED,
         ),
     )
 
@@ -257,6 +269,45 @@ async def save(conn: Conn, row: Captured) -> None:
 async def delete(conn: Conn, invoice_id: int) -> None:
     """Remove the receipt of that capture invoice, if there is one."""
     await conn.execute("DELETE FROM expenses_captured WHERE capture_id = %s", (invoice_id,))
+
+
+async def to_move(conn: Conn) -> list[int]:
+    """Return the invoice ids of the receipts whose files wait to go to ``00_No es gasto`` (E-D882)."""
+    cur = await conn.execute(
+        "SELECT capture_id FROM expenses_captured WHERE pending_move ORDER BY capture_id"
+    )
+    return [int(row[0]) for row in await cur.fetchall()]
+
+
+async def lock_move(conn: Conn, invoice_id: int) -> date | None:
+    """Hold the receipt's row for the transaction and return its date, while its files wait to be moved.
+
+    None when the receipt is gone or its mark was cleared meanwhile (E-D882).
+    """
+    cur = await conn.execute(
+        "SELECT issued_on FROM expenses_captured WHERE capture_id = %s AND pending_move FOR UPDATE",
+        (invoice_id,),
+    )
+    row = await cur.fetchone()
+    return row[0] if row else None
+
+
+async def clear_move(conn: Conn, invoice_id: int) -> None:
+    """Say that nothing of the receipt is left to move (E-D882)."""
+    await conn.execute(
+        "UPDATE expenses_captured SET pending_move = false WHERE capture_id = %s", (invoice_id,)
+    )
+
+
+async def expense_files(conn: Conn, file_ids: Sequence[str]) -> frozenset[str]:
+    """Return those of the Drive ids that are the file of an expense's document (E-D882).
+
+    A move keeps a file's id, so the reader's file an expense filed is that expense's file now.
+    """
+    cur = await conn.execute(
+        "SELECT file_id FROM expenses_documents WHERE file_id = ANY (%s)", (list(file_ids),)
+    )
+    return frozenset(row[0] for row in await cur.fetchall())
 
 
 async def ids(conn: Conn) -> list[int]:
