@@ -7,7 +7,7 @@ with capture's per-message guarantees (R-K7, R-K12, R-K14).
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Literal
@@ -47,6 +47,7 @@ from invoicebot.kernel.registry import (
     Handler,
     Module,
     Registry,
+    TaskContext,
     area_list,
     command_word,
 )
@@ -333,6 +334,8 @@ class FrontDoor:
         if self.after is None:
             return {}
         owners = {owner.name: owner for owner, _ in ctx.after_jobs}
+        for name in owners:
+            await store.mark_working(conn, ctx.person, name)  # R-K47: no clock while the bot works
         return {name: await self.after.mark(conn, owner) for name, owner in owners.items()}
 
     def _start_after_commit(self, ctx: KernelContext, markers: dict[str, str]) -> None:
@@ -348,11 +351,18 @@ class FrontDoor:
             return
         # A hand-over (E-D283) can leave jobs of two modules; each runs as its own.
         for module in {owner.name: owner for owner, _ in ctx.after_jobs}.values():
-            self.after.start(
-                module,
-                [job for owner, job in ctx.after_jobs if owner.name == module.name],
-                markers[module.name],
-            )
+            jobs = [job for owner, job in ctx.after_jobs if owner.name == module.name]
+            self.after.start(module, [*jobs, self._work_ended(ctx.person, module.name)], markers[module.name])
+
+    def _work_ended(self, person: str, module: str) -> Callable[[TaskContext], Awaitable[None]]:
+        """The last job of a batch: the person's step, if still open, is idle from now (R-K47)."""
+        focus_minutes = int(self.focus_timeout.total_seconds() // 60)
+
+        async def restart(tctx: TaskContext) -> None:
+            async with tctx.transaction() as conn:
+                await store.restart_after_work(conn, person, module, focus_minutes)
+
+        return restart
 
     async def _refresh_menus(self, ctx: KernelContext) -> None:
         """After the commit, republish the Menú of the people the handler named (R-K24)."""
@@ -456,6 +466,7 @@ class FrontDoor:
         if held_row is None:
             return await self._capture_or_db_person(conn, msg, close_focus=close_focus)
         row_id, marker = held_row
+        # A held-file check marks no step as working and starts no clock (R-G54).
         after.start(
             module,
             [held_files.check_job(module, msg, row_id, self.held_file_minutes, self.services, self.texts)],

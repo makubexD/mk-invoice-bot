@@ -18,6 +18,7 @@ from uuid import uuid4
 
 from psycopg import AsyncConnection
 
+from invoicebot.kernel import store
 from invoicebot.kernel.context import KernelServices
 from invoicebot.kernel.daily import DailySettings, KernelTaskContext
 from invoicebot.kernel.registry import Module, TaskContext
@@ -81,6 +82,8 @@ class AfterCommit:
         Call it at start-up, before any message is taken: every marker found then is a leftover. A
         cut-off job may have done its work, so K-033 claims no loss (E-D123).
         """
+        async with self._pool.connection() as conn, conn.transaction():
+            await store.clear_working(conn)  # R-K47: a cut-off job leaves its step marked
         for module in modules:
             context = self._context(module)
             try:
@@ -103,7 +106,11 @@ class AfterCommit:
         )
 
     async def _run(
-        self, module: Module, context: KernelTaskContext, jobs: tuple[AfterJob, ...], marker: str | None
+        self,
+        module: Module,
+        context: KernelTaskContext,
+        jobs: tuple[AfterJob, ...],
+        marker: str | None,
     ) -> None:
         """Run each job; a failed one is logged and told to the admins (K-033).
 

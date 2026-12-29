@@ -35,6 +35,7 @@ from invoicebot.kernel.registry import (
     K_FILE,
     K_HOLD,
     K_WARNED,
+    K_WORKING,
     PRESS_CAPTURE,
     RECEIPTS_AREA,
     Focus,
@@ -218,6 +219,8 @@ class KernelContext:
     after_jobs: list[tuple[Module, Callable[[TaskContext], Awaitable[None]]]] = field(default_factory=list)
     text_changes: dict[str, StoredText | None] = field(default_factory=dict)
     setting_changes: dict[str, StoredSetting | None] = field(default_factory=dict)
+    #: The stamp of a focus it writes when not ``now``: a job's answer starts the clock then (R-K47).
+    stamp_now: datetime | None = None
 
     @property
     def timezone(self) -> str:
@@ -371,10 +374,11 @@ class KernelContext:
                 K_FILE: self.focus.state[K_FILE],
             }  # R-G26: a module cannot drop the pending file
         state = {
-            key: value for key, value in state.items() if key not in (K_WARNED, K_BOT, K_HOLD)
+            key: value for key, value in state.items() if key not in (K_WARNED, K_BOT, K_HOLD, K_WORKING)
         }  # activity: a new clock
-        await store.set_focus(self.conn, self.person, self.module.name, step, state, self.now)
-        self.focus = Focus(module=self.module.name, step=step, state=state, last_activity_at=self.now)
+        stamp = self.stamp_now or self.now
+        await store.set_focus(self.conn, self.person, self.module.name, step, state, stamp)
+        self.focus = Focus(module=self.module.name, step=step, state=state, last_activity_at=stamp)
 
     async def close_focus(self) -> None:
         """End the person's focus, when it is this module's: a press never ends another module's (R-K8)."""
