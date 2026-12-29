@@ -185,6 +185,8 @@ _RUN_TIME_IDS = frozenset(
         "modules.admin.notices: ctx.texts[notice.label]",
         "modules.admin.settings_screens: ctx.texts[label]",
         "modules.admin.sunat_screen: ctx.texts[label]",
+        # The idle button names the person in a catalog text, cut to a label (R-K47, AD-902).
+        "modules.admin.way: title",
         "modules.catalog.row_edit: kind.title(ctx.texts, row)",
         "modules.catalog.screens_contacts: texts_es.MARKED.format(name=line)",
         "modules.catalog.screens_customers: ctx.texts[title]",
@@ -203,6 +205,8 @@ _RUN_TIME_IDS = frozenset(
         "modules.exports.screens_load: ctx.texts[label]",
         # The text the caller read (exports' EM-565, "Resultado").
         "modules.results.api: title",
+        # The idle button's title is a catalog text the caller read, cut to a label (R-K47).
+        "modules.partner.way: title[:BUTTONS_LABEL_MAX_CHARS]",
         "modules.sales.screens_attach: ctx.texts[label]",
         "modules.sales.approval: texts[text_id]",
         "modules.sales.screens_send: ctx.texts[title]",

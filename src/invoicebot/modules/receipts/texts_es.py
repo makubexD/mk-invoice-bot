@@ -104,6 +104,8 @@ RECEIPTS = Catalog(
         "RC-046": "Reembolsos",
         "RC-047": "Reembolsos, esperando para qué fue el gasto",
         "RC-048": "Reembolsos, esperando el motivo del rechazo",
+        "RC-050": "{step}, de {documento}",
+        "RC-051": "Seguir con el recibo",
     },
     title="Recibos",
     kinds={
@@ -127,8 +129,11 @@ RECEIPTS = Catalog(
         "RC-046": SUMMARY_LINE,
         "RC-047": SUMMARY_LINE,
         "RC-048": SUMMARY_LINE,
+        "RC-050": SUMMARY_LINE,
+        "RC-051": LABEL,
     },
     samples={
+        "step": ("dónde estaba la conversación", "Reembolsos, esperando para qué fue el gasto"),
         "documento": ("el comprobante", "Factura F001-12"),
         "proveedor": ("quien lo emitió", "FERRETERIA DEMO SAC"),
         "total": ("el importe", "S/ 45.00"),

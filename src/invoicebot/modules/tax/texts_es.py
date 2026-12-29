@@ -170,6 +170,8 @@ TAX = Catalog(
         "IM-521": "Impuestos, esperando un archivo del mes",
         "IM-522": "Impuestos, esperando el monto pagado",
         "IM-523": "Impuestos, esperando el monto de la devolución",
+        "IM-524": "{step}: {month} {year}",
+        "IM-525": "Retomar {month}",
     },
     title="Impuestos",
     kinds={
@@ -183,8 +185,11 @@ TAX = Catalog(
         "IM-521": SUMMARY_LINE,
         "IM-522": SUMMARY_LINE,
         "IM-523": SUMMARY_LINE,
+        "IM-524": SUMMARY_LINE,
+        "IM-525": LABEL,
     },
     samples={
+        "step": ("dónde estaba la conversación", "Impuestos, esperando un archivo del mes"),
         "year": ("el año", "2026"),
         "month": ("el mes", "noviembre"),
         "lines": ("la lista", "Noviembre · completo"),

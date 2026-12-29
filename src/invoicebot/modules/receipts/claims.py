@@ -97,6 +97,12 @@ async def add(conn: Conn, receipt: ReadReceipt) -> None:
     )
 
 
+async def peek(conn: Conn, claim_id: int) -> Claim | None:
+    """Return the claim without locking it, for a read that decides nothing (R-K47)."""
+    rows = await _rows(conn, "SELECT * FROM receipts_claims WHERE id = %s", (claim_id,))
+    return rows[0] if rows else None
+
+
 async def get(conn: Conn, claim_id: int) -> Claim | None:
     """Return the claim, locked until the caller's transaction ends."""
     rows = await _rows(conn, "SELECT * FROM receipts_claims WHERE id = %s FOR UPDATE", (claim_id,))
