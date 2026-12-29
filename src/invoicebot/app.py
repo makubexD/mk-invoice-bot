@@ -1778,7 +1778,7 @@ def _google_deliver_handler(
 ) -> tuple[Handler, Handler, Handler] | None:
     """Build the Google flows' deliver, file_pending and correct_row handlers, or None with no Google sink.
 
-    Both run on one context (R-6.1, D129, D144, D251).
+    All three run on one context (R-6.1, D129, D144, D251, D264).
 
     Each sink calls Google with its own account's token provider. A Google sink without
     ``google`` config is a configuration mistake, so it fails at startup rather than on

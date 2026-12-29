@@ -642,8 +642,9 @@ async def _resend_fix(
     Only a receipt in ``DONE`` whose flow writes a Google Sheets row, sent again as a PDF
     (the file the row's Drive links name), is corrected; anything else is a plain BR-E04.
     The corrected reading is stored here and the job that rewrites the row is queued on the
-    cancelled copy, so both commit together.
+    cancelled copy, with the receipt's id and the amounts to rewrite, so all commit together.
     """
+    await lock_invoice(conn, duplicate.invoice_id)  # before the state is read: a release may be in flight
     state = await get_state(conn, duplicate.invoice_id)
     flow_id = await load_flow(conn, duplicate.invoice_id)
     flow = None if flow_id is None else cfg.flows.get(flow_id)
@@ -651,14 +652,24 @@ async def _resend_fix(
         return None
     if not any(isinstance(sink, GoogleSheetsSink) for sink in flow.sinks):
         return None
+    # The row's amounts may come from an XML this reading never saw, so such a receipt is left alone.
     if await get_file_path(conn, invoice_id, "pdf") is None:
         return None
-    await lock_invoice(conn, duplicate.invoice_id)
+    if await get_file_path(conn, duplicate.invoice_id, "xml") is not None:
+        return None
     stored = await load_reading(conn, duplicate.invoice_id)
-    fix = None if stored is None else correction(stored, reading)
+    extraction = cfg.extraction
+    fix = (
+        None
+        if stored is None
+        else correction(stored, reading, extraction.review_threshold, extraction.igv_rates)
+    )
     if fix is None:
         return None
     await save_reading(conn, duplicate.invoice_id, fix.reading)
+    await merge_flow_data(
+        conn, invoice_id, {"correct_row": {"receipt": duplicate.invoice_id, "changed": list(fix.changed)}}
+    )
     await enqueue(conn, invoice_id, CORRECT_ROW_STEP)
     return fix
 
@@ -671,10 +682,11 @@ async def _cancel_fixed(
     fix: Correction,
 ) -> None:
     """Cancel invoice_id with BR-E04 and say which amounts of the receipt it corrected (D264)."""
-    changes = " y ".join(
+    items = [
         RESEND_FIX_ITEM.format(label=RESEND_FIX_LABELS[name], value=fix.reading.value(name))
         for name in fix.changed
-    )
+    ]
+    changes = items[0] if len(items) == 1 else f"{', '.join(items[:-1])} y {items[-1]}"
     text = MESSAGES["BR-E04_fix"].format(id=duplicate.invoice_id, changes=changes)
     status = Button(
         id=button_id(duplicate.invoice_id, STATUS_ACTION),

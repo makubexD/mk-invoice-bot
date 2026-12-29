@@ -101,6 +101,9 @@ class _Sheet:
         self.updates += 1
         self.rows[row_number - 2] = row
 
+    async def read_row(self, spreadsheet_id: str, tab: str, row_number: int) -> list[str]:
+        return list(self.rows[row_number - 2])
+
     async def row_link(self, spreadsheet_id: str, tab: str, row_number: int) -> str:
         return f"https://sheets.example.test/{row_number}"
 
