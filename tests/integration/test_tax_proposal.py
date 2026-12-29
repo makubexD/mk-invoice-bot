@@ -398,6 +398,18 @@ async def test_a_hold_older_than_a_day_lapses(db_pool: Pool, tmp_path: Path) -> 
         await conn.execute("DELETE FROM k_line_holds")
 
 
+async def test_a_lapsed_hold_is_taken_again_and_a_fresh_one_is_not(db_pool: Pool) -> None:
+    """E-D875: a hold left behind for over a day does not block its line for good."""
+    key = ("BA-PEN", 2026, 11, 1)
+    async with db_pool.connection() as conn:
+        assert await line_holds.hold(conn, key, "tax")
+        assert not await line_holds.hold(conn, key, "other")
+        await conn.execute("UPDATE k_line_holds SET held_at = now() - interval '2 days'")
+        assert await line_holds.hold(conn, key, "other")
+        assert await line_holds.held(conn) == {key}
+        await conn.execute("DELETE FROM k_line_holds")
+
+
 class _Searcher:
     """A recording stand-in for the mailbox search (R-TX18)."""
 
