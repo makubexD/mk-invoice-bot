@@ -5,9 +5,9 @@ cannot link a bank line in between, and then opens the ready ones and files the 
 the invoice of an expense that waits. A receipt that waits is told why, once. Every question and
 waiting text ends with "No es un gasto", the button that drops the receipt (R-G68). Last, the files
 left in the tray leave it: those of a receipt that is no expense, and those of one whose expense has
-its invoice from elsewhere, go to ``00_No es gasto``, or to the bin when that expense holds the same
-bytes (E-D882). The files of a receipt made out to another buyer, which Gastos never takes, go to
-``00_No es gasto`` too.
+its invoice from elsewhere or carries Gastos's copy of its photo, go to ``00_No es gasto``, or to the
+bin when that expense holds the same bytes (E-D882). The files of a receipt made out to another buyer,
+which Gastos never takes, go to ``00_No es gasto`` too.
 """
 
 from __future__ import annotations
@@ -179,7 +179,8 @@ async def run(env: ExpensesEnv, task: TaskContext) -> None:
 async def _move_no_expense(env: ExpensesEnv, task: TaskContext) -> list[str]:
     """Clear the tray of the files of every marked receipt (E-D882, R-G57, R-G68).
 
-    Marked is a receipt that is no expense, and one whose expense has its invoice from elsewhere.
+    Marked is a receipt that is no expense, and one whose expense has its invoice from elsewhere or
+    carries Gastos's copy of its photo.
     Returns the receipts left for the next run, each with why. The mark is the retry: it stays while
     Drive fails. The receipt's answer is never changed.
     """
@@ -199,7 +200,7 @@ async def _move_files(env: ExpensesEnv, conn: Conn, invoice_id: int) -> None:
     """Take one marked receipt's files out of the tray with its row held, then clear its mark (E-D882).
 
     Only the files Gastos' own account uploaded, and none that an expense's document holds: that file
-    is the expense's now. A file whose bytes an expense's invoice file already holds goes to the bin,
+    is the expense's now. A file whose bytes a file of an expense already holds goes to the bin,
     every other one to ``00_No es gasto``. With nothing left over, Drive is not called. The row is held
     meanwhile, so the receipt is not registered, and its file moved to an expense, between the read and
     the move.
@@ -240,8 +241,8 @@ async def _held_copies(
     """
     if not files or row.state == "dropped":
         return []
-    invoice_files = await capture_store.invoice_files(conn, row)
-    return await drive.held_copies(env.folders, files, invoice_files)
+    held_files = await capture_store.held_files(conn, row)
+    return await drive.held_copies(env.folders, files, held_files)
 
 
 async def _move_foreign(env: ExpensesEnv, task: TaskContext) -> list[str]:

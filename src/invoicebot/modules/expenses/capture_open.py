@@ -15,17 +15,14 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time
 from decimal import Decimal
-from pathlib import PurePath
 from typing import Any
 
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Link
 from invoicebot.kernel import capture_lookup, drive_links
-from invoicebot.kernel.capture_lookup import CapturedDriveFile
 from invoicebot.kernel.registry import TaskContext
 from invoicebot.kernel.report_format import shown_date
-from invoicebot.kernel.storage import SignInNeeded, StorageRefused
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog
 from invoicebot.modules.expenses import (
@@ -35,6 +32,7 @@ from invoicebot.modules.expenses import (
     book_owner,
     capture_pick,
     capture_proof,
+    capture_rest,
     capture_store,
     capture_tip,
     changes,
@@ -61,9 +59,6 @@ _OPENED = "GA-617"
 _OPENED_NO_INVOICE = "GA-618"
 _OPENED_OTHER = "GA-652"
 _OPENED_WITH_PHOTO = "GA-713"
-#: The reader names every photo it uploads ``.jpg`` (``sinks/drive_files.py``).
-_READER_PHOTO_EXT = "jpg"
-_XML_EXT = "xml"
 #: An expense opened from a receipt belongs to the month of its payment (E-D839); noon keeps the day
 #: in every time zone.
 _PAID_AT = time(12)
@@ -440,7 +435,8 @@ async def _file_invoice(env: ExpensesEnv, task: TaskContext, invoice_id: int) ->
                 await capture_store.mark_move(conn, invoice_id)
             return row
         if await _file_pdf(env, task, conn, row, expense):
-            await _file_rest(env, task, conn, row, expense)
+            receipt = capture_rest.Receipt(invoice_id, row.doc, _person(task, row))
+            await capture_rest.file_rest(env, conn, receipt, expense.id, task.now())
         else:
             await capture_store.mark_move(conn, invoice_id)
         return row
@@ -453,7 +449,8 @@ async def _file_pdf(env: ExpensesEnv, task: TaskContext, conn: Conn, row: Captur
     PDF is uploaded only when that file cannot be moved. With neither, nothing is filed (D260).
     """
     data = await asyncio.to_thread(drive.read_captured, env.data_dir, row.invoice_id)
-    source = _first(await _reader_files(env, conn, row.invoice_id), capture_lookup.PDF_KIND)
+    files = await capture_rest.reader_files(env, conn, row.invoice_id)
+    source = capture_rest.first_of(files, capture_lookup.PDF_KIND)
     if data is None and source is None:
         return True
     try:
@@ -479,98 +476,6 @@ async def _file_pdf(env: ExpensesEnv, task: TaskContext, conn: Conn, row: Captur
         # The reader's PDF is gone from Drive and Gastos has no copy: as a receipt with no PDF (D260).
         pass
     return True
-
-
-async def _reader_files(env: ExpensesEnv, conn: Conn, invoice_id: int) -> list[CapturedDriveFile]:
-    """Return the Drive files the reader uploaded for the receipt that Gastos may move (E-D882)."""
-    files = await capture_lookup.drive_files(conn, invoice_id)
-    return [file for file in files if drive.may_move(env.settings, file)]
-
-
-def _first(files: Sequence[CapturedDriveFile], kind: str) -> CapturedDriveFile | None:
-    """Return the first of ``files`` of that kind, or None."""
-    return next((file for file in files if file.kind == kind), None)
-
-
-@dataclass(frozen=True)
-class _Extra:
-    """A file of the receipt that goes with its invoice: a photo or the XML (E-D882).
-
-    ``source`` is the reader's Drive file, to move; ``data`` is Gastos's own copy, to upload when there is
-    no such file or it cannot be moved. One of the two is always there.
-    """
-
-    label: str | None
-    name: str
-    ext: str
-    source: CapturedDriveFile | None
-    data: bytes | None = None
-
-
-async def _extras(env: ExpensesEnv, conn: Conn, row: Captured, expense: Expense) -> list[_Extra]:
-    """Return the receipt's photos and XML that the expense does not hold yet, photos first (E-D882).
-
-    A photo is named after its place among the receipt's photos, so a repeated run asks for the same
-    name. Gastos's copy of the photo, which only a receipt with no PDF has (D260), backs the first one,
-    and only while the expense carries no photo: it is never uploaded twice.
-    """
-    files = await _reader_files(env, conn, row.invoice_id)
-    documents = await expenses.documents(conn, expense.id)
-    copy = None
-    if not any(document.label == names.PHOTO_LABEL for document in documents):
-        copy = await asyncio.to_thread(drive.read_captured_photo, env.data_dir, row.invoice_id)
-    photos = {file.position: file for file in files if file.kind == capture_lookup.PHOTO_KIND}
-    extras = []
-    for position in sorted({0, *photos} if copy is not None else photos):
-        data, ext = copy if copy is not None and position == 0 else (None, _READER_PHOTO_EXT)
-        name = names.photo_file_name(row.doc, position + 1, ext)
-        extras.append(_Extra(names.PHOTO_LABEL, name, ext, photos.get(position), data))
-    xml = _first(files, capture_lookup.XML_KIND)
-    if xml is not None:
-        # Labelled by its own name, as a file that came by mail is.
-        extras.append(_Extra(names.clean_label(PurePath(xml.name).stem) or None, xml.name, _XML_EXT, xml))
-    held = {document.file_id for document in documents}
-    return [extra for extra in extras if extra.source is None or extra.source.file_id not in held]
-
-
-async def _file_rest(
-    env: ExpensesEnv, task: TaskContext, conn: Conn, row: Captured, expense: Expense
-) -> None:
-    """File the receipt's photos and XML on the expense, each once (E-D882, D260).
-
-    The reader's Drive file moves into the expense's folder, a photo as ``Foto_<document>.jpg``, the XML
-    under its own name; a photo keeps the label that says it stands in for a missing PDF. A file that is
-    gone, or that Drive refuses to move, is left out and nothing is raised: raised, it would undo the
-    invoice filed in the same transaction on every run. A failure a retry may fix is raised, as is a
-    sign-in the account needs. The caller holds ``env.lock``.
-    """
-    refused = []
-    for extra in await _extras(env, conn, row, expense):
-        try:
-            await api.file_document(
-                conn,
-                rights.OWNER_AREAS,
-                env,
-                person=_person(task, row),
-                expense_id=expense.id,
-                kind="other",
-                label=extra.label,
-                data=extra.data,
-                ext=extra.ext,
-                mime=drive.mime_of(extra.ext),
-                invoice=None,
-                now=task.now(),
-                move_from=extra.source,
-                file_name=extra.name,
-            )
-        except api.NoFileToSave:
-            logger.debug("receipt %s: %s is gone from Drive, not filed", row.invoice_id, extra.name)
-        except SignInNeeded:
-            raise
-        except StorageRefused:
-            refused.append(extra.name)
-    if refused:
-        logger.warning("receipt %s: Drive refused its files %s; not filed", row.invoice_id, refused)
 
 
 async def _has_photo(conn: Conn, expense_id: int) -> bool:

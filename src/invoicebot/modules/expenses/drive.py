@@ -322,26 +322,26 @@ async def move_no_expense(
 
 
 async def held_copies(
-    folders: Folders, files: Sequence[CapturedDriveFile], invoice_files: Mapping[str, Collection[str]]
+    folders: Folders, files: Sequence[CapturedDriveFile], held_files: Mapping[str, Collection[str]]
 ) -> list[CapturedDriveFile]:
-    """Return those of the reader's ``files`` whose bytes an expense's invoice file already holds (E-D882).
+    """Return those of the reader's ``files`` whose bytes a file of an expense already holds (E-D882).
 
-    ``invoice_files`` are the Drive ids of those invoice files, by the folder each sits in. Bytes are
+    ``held_files`` are the Drive ids of those expense files, by the folder each sits in. Bytes are
     compared by the md5 Drive lists: of a reader's file in the folder it was uploaded into, of an
-    invoice file in its own folder. A file that is no longer listed there, or that Drive gives no md5
-    for, equals nothing. An invoice file is never a copy of itself.
+    expense file in its own folder. A file that is no longer listed there, or that Drive gives no md5
+    for, equals nothing. An expense file is never a copy of itself.
 
     Raises:
         StorageUnavailable: a listing failed in a way a retry may fix.
         SignInNeeded: the account has to sign in again.
     """
     held: set[str] = set()
-    for folder_id, file_ids in invoice_files.items():
+    for folder_id, file_ids in held_files.items():
         listed = await _checksums(folders, folder_id)
         held |= {listed[file_id] for file_id in file_ids if file_id in listed}
     if not held:
         return []
-    originals = {file_id for file_ids in invoice_files.values() for file_id in file_ids}
+    originals = {file_id for file_ids in held_files.values() for file_id in file_ids}
     uploads: dict[str, dict[str, str]] = {}
     copies = []
     for file in files:

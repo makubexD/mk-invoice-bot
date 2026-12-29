@@ -325,8 +325,16 @@ company_ruc, since)` returns delivered invoices that have `capture_drive_files` 
 
 Files: `src/invoicebot/modules/expenses/capture_rest.py` (new), `src/invoicebot/modules/expenses/capture_open.py`,
 `src/invoicebot/modules/expenses/invoices.py`, `src/invoicebot/modules/expenses/capture_late.py`,
-`tests/integration/test_capture_join_rest_move.py`.
+`src/invoicebot/modules/expenses/capture_store.py`, `src/invoicebot/modules/expenses/capture_task.py`,
+`src/invoicebot/modules/expenses/drive.py`, `tests/integration/test_capture_join_rest_move.py`.
 
+- As built: confirmed in the code, and there is no other such path (`move_from=` has three callers: the opening,
+  `invoices.file_candidate`, `capture_late._file`). The wider comparison is step 16's query, so
+  `capture_store.invoice_files` became `held_files` (every file of the receipt's own expense, the invoice file of
+  the vendor's other expenses), with its caller in `capture_task.py` and its reader in `drive.py`: three files the
+  first list left out. The rule is in `capture_rest`, for every path: an expense that carries a photo which is
+  none of the reader's files holds Gastos' copy, so the reader's first photo is not filed and the receipt is
+  marked. The search's receipt may have no row in Gastos; then nothing is marked.
 - Added 2026-12-29 after step 15, from the code (no owner review): only `capture_open._file_rest` files a
   receipt's photos and XML. A receipt that joins a waiting expense (`capture_attach`, through
   `invoices.file_candidate`), the R-G20 search and the GA-020 pick of a captured PDF, and a late PDF
