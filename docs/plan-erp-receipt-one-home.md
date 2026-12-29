@@ -69,7 +69,7 @@ Files: `migrations/versions/0100_receipt_one_home.py`, `tests/integration/test_m
 - Table `capture_drive_files(invoice_id integer NOT NULL REFERENCES invoices(id), kind text, position integer,
 account text, file_id text, name text, sha256 text, folder_id text, PRIMARY KEY (invoice_id, kind, position))`;
   kinds `photo`, `pdf`, `xml`; `folder_id` is the folder at upload time and goes stale after a move. Table
-  `expenses_foreign_moved(invoice_id integer PRIMARY KEY, moved_at timestamptz NOT NULL)` (step 16's ledger). Column
+  `expenses_foreign_moved(invoice_id integer PRIMARY KEY, moved_at timestamptz NOT NULL)` (step 17's ledger). Column
   `expenses_documents.move_from_id text NULL` (dropped again at step 10, see the design note). Column `pending_move boolean NOT NULL DEFAULT false` on the captured
   row's table (find it in `capture_store.py`). Additive only. Match the style of `0099_tax_searched.py`.
 - `store/forget.py` `PURGED_TABLES` gets `capture_drive_files` (its guard test names every table that references
@@ -255,26 +255,56 @@ Files: `src/invoicebot/modules/expenses/capture_store.py`, `src/invoicebot/modul
 
 ## Step 15: every drop trigger, and the left-over files `[inline: R-G68 and R-G57 behaviour]`
 
-Files: `src/invoicebot/modules/expenses/screens_captured_drop.py`, `src/invoicebot/modules/expenses/capture_take.py`,
-`src/invoicebot/modules/expenses/capture_open.py`, `tests/integration/test_capture_drop_triggers.py`.
+Files: `src/invoicebot/modules/expenses/capture_store.py`, `src/invoicebot/modules/expenses/capture_open.py`,
+`src/invoicebot/modules/expenses/drive.py`, `tests/integration/test_capture_drop_triggers.py`.
 
-- All three drops (the "No es un gasto" tap, the admin's "Ninguno es un gasto", the automatic drop at take time for a
-  remembered RUC) end in `capture_store.save` with state `dropped`, so step 14's marker covers them; the test proves
-  each. A dropped receipt taken again later and then registered: its file moves out of `00_No es gasto` into the
-  expense folder (the move reads the file, wherever it is).
-- A receipt left over in the inbox (E-D881): the expense already had its invoice, `InvoiceAlreadyFiled`, or the
-  receipt is `known` (`capture_open._already_there`): bin the inbox file when its md5 equals the expense's invoice
-  file, otherwise set `pending_move` so step 14 files it under `00_No es gasto`.
-- Never bin or move a file whose Drive id is the `file_id` of any `expenses_documents` row: after a move the
-  expense's invoice IS the reader's file, so the md5s are equal by construction. Two ways there, both tested: the
-  receipt joined an expense in one transaction and the minute task marked it `known` before the second
-  (`capture_attach.py` lines 59 to 66); a rolled-back filing whose moved file a later upload of the same PDF reused
-  (`drive.save_file` reuses a file of that name and checksum).
-- Test every case: each of the three triggers; retaken then registered; same bytes: inbox file binned; other bytes:
-  moved to `00_No es gasto`; `known` receipt: same as the second; the inbox row's file is the expense's own
-  document (both ways above): neither binned nor moved, marker cleared.
+- Amended 2026-12-29 after step 14. The first draft said all three drops end in `capture_store.save`; the admin's
+  "Ninguno es un gasto" updates the rows itself (`capture_store.drop_open`), so step 14 marks there too. It also
+  binned a duplicate here, which needs a bin on the `Folders` port and the upload folder of a reader's file: that
+  is step 16 now, and this step only marks and moves.
+- The test proves each of the three drops (the "No es un gasto" tap, the admin's "Ninguno es un gasto", the
+  automatic drop at take time for a remembered RUC) through its real flow. A dropped receipt taken again later and
+  then registered: its file moves out of `00_No es gasto` into the expense folder (the move reads the file,
+  wherever it is).
+- A receipt left over in the inbox (E-D882). `capture_store.save` marks a row that becomes `known` as it marks one
+  that becomes `dropped`: one place for every path that closes a receipt as known (`capture_open._already_there`,
+  the minute task's `_now_known`, take time). `capture_open._file_invoice` marks, through a new
+  `capture_store.mark_move`, a receipt whose expense no longer lacks its invoice and one whose filing raised
+  `InvoiceAlreadyFiled`. Step 14's pass moves their files to `00_No es gasto`.
+- A file Drive refuses to move (a 403 that is no sign-in) is logged and left where it is, and the mark is cleared:
+  no retry fixes it, and a kept mark would degrade the task every minute (the upload fallback of step 10 leaves
+  such a file in the inbox). `SignInNeeded` keeps the mark, as a transient failure does.
+- Never move a file whose Drive id is the `file_id` of any `expenses_documents` row (step 14's pass). Two ways
+  there, both tested: the receipt joined an expense in one transaction and the minute task marked it `known` before
+  the second (`capture_attach.py` lines 59 to 66); a rolled-back filing whose moved file a later upload of the same
+  PDF reused (`drive.save_file` reuses a file of that name and checksum).
+- Test every case: each of the three triggers; retaken then registered; the expense already had its invoice:
+  moved to `00_No es gasto`; `InvoiceAlreadyFiled`: same; `known` receipt: same; a refused move: file left, mark
+  cleared, nothing raised; `SignInNeeded`: mark kept; the inbox row's file is the expense's own document (both
+  ways above): not moved, marker cleared.
 
-## Step 16: a buyer that is not the company `[inline: new source, ledger]`
+## Step 16: a left-over file the expense already holds goes to the bin `[inline: bins a Drive file]`
+
+Files: `src/invoicebot/kernel/storage.py`, `src/invoicebot/erp_google/drive.py`,
+`src/invoicebot/kernel/capture_lookup.py`, `src/invoicebot/modules/expenses/capture_store.py`,
+`src/invoicebot/modules/expenses/capture_task.py`, `src/invoicebot/modules/expenses/drive.py`,
+`tests/integration/test_capture_leftover_bin.py`, and the tests that build a `CapturedDriveFile`
+(`rtk grep -rn "CapturedDriveFile(" tests`).
+
+- `Folders` gets `trash_file(file_id)` (the Google class has it, for the filing tool's undo; its docstrings now
+  name this second use). `CapturedDriveFile` gets `folder_id`, the folder at upload time.
+- In the pass, for a marked receipt that is not `dropped`: a file of Gastos' own account that no expense's
+  document holds is binned when its Drive md5 (read from the listing of its upload folder) equals the md5 of an
+  invoice file of the receipt's own expense or of a standing expense of the vendor with the receipt's number
+  (read from the listing of that expense's folder). No md5 on either side, or none equal: moved to
+  `00_No es gasto`, as in step 15. A dropped receipt's files are never binned.
+- Test every case: same bytes as the own expense's invoice: binned, mark cleared; same bytes as the invoice of
+  the vendor's expense with that number (`known`): binned; other bytes: moved to `00_No es gasto`; a dropped
+  receipt with the same bytes as some invoice: moved, not binned; the file is no longer in its upload folder:
+  moved, not binned; the file is the expense's own document: neither; the bin fails once: mark kept, a later
+  pass bins it.
+
+## Step 17: a buyer that is not the company `[inline: new source, ledger]`
 
 Files: `src/invoicebot/kernel/capture_lookup.py`, `src/invoicebot/modules/expenses/capture_task.py`,
 `tests/integration/test_capture_foreign_move.py`.
@@ -287,7 +317,7 @@ company_ruc, since)` returns delivered invoices that have `capture_drive_files` 
 - Test every case: a foreign receipt is moved and recorded; a second pass moves nothing; the company's receipt is not
   touched; a boleta with no buyer RUC is not touched; the move fails once, a later pass completes it.
 
-## Step 17: docs `[inline: docs wording]`
+## Step 18: docs `[inline: docs wording]`
 
 Files: `docs/platform-map.md`, `docs/architecture.md`, `config/example.yaml`.
 
@@ -296,7 +326,7 @@ Files: `docs/platform-map.md`, `docs/architecture.md`, `config/example.yaml`.
   Formatter, then `rtk git diff --stat`.
 - Test: none (docs).
 
-## Step 18: finish `[inline: roadmap and memory]`
+## Step 19: finish `[inline: roadmap and memory]`
 
 Mark the brief done in the roadmap row if one exists, write the project memory note (`receipt-one-home`: merged, NOT
 deployed; the live config change and the old "Comprobantes" root clean-up are the recon lane's), then the finish of
