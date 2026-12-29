@@ -64,8 +64,16 @@ def _months_in(text: str) -> set[tuple[int, int]]:
 
 
 def month_of_subject(subject: str) -> tuple[int, int] | None:
-    """Return the one ``(year, month)`` a mail subject names, or None (none, or more than one)."""
+    """Return the one ``(year, month)`` a mail subject names, or None (none, or more than one).
+
+    A subject that names another month without a year of its own ("Octubre y Noviembre 2026") is a range
+    or a doubt, not one month: it returns None and the admin is asked.
+    """
+    plain = _plain(subject)
+    words = {_month_number(w) for w in re.findall(rf"({'|'.join((*_MONTHS, *_ALIASES))})(?![a-z])", plain)}
     found = _months_in(subject)
+    if len(words) > len({month for _, month in found}):
+        return None
     return next(iter(found)) if len(found) == 1 else None
 
 
