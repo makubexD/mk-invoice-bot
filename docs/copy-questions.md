@@ -245,3 +245,8 @@ library), BR-S06_decided, GA-047, RC-031. Left for the owner:
 40. **Impuestos, un importe sin guía (IM-519).** An amount typed with no guide file read "(guía recibida)", which was
     false. It now reads "Noviembre · por pagar S/ 1,240.00 (falta la guía)", the words IM-504 already uses. This one is
     built; change IM-519 in "Mensajes" if you want other words.
+
+41. **The month check's photo-backed line (Gastos, GA-714).** The check named an expense whose receipt's photo stands in
+    for its PDF with a note written in the code ("con foto, sin PDF"), glued to the vendor, so /admin could not change
+    it and the count line's vendor list carried it. It is now its own text, GA-714: "factura pendiente, con su foto y
+    sin PDF: {number} · {vendor}". Built; change GA-714 in "Mensajes" if you want other words.

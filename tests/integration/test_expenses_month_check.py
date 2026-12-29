@@ -117,10 +117,8 @@ async def test_a_missing_invoice_with_the_receipts_photo_is_named_so(
 
     found = await _check(db_pool, folders)
 
-    assert set(found.missing_invoices) == {
-        (photo.number, f"Grifo Sur ({month_check.PHOTO_NOTE})"),
-        (plain.number, "Grifo Sur"),
-    }
+    assert set(found.missing_invoices) == {(photo.number, "Grifo Sur"), (plain.number, "Grifo Sur")}
+    assert found.photo_numbers == (photo.number,)
 
 
 async def test_one_number_with_two_names_is_reported(db_pool: Pool, folders: FakeFolders) -> None:

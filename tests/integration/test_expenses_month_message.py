@@ -235,6 +235,7 @@ def _findings(**changed: Any) -> month_check.Findings:
             "pending_with_pdf",
             "overpaid",
             "bank",
+            "photo_numbers",
         ),
         (),
     )
@@ -254,6 +255,19 @@ async def test_the_counts_take_their_plural() -> None:
 
     assert values["ok"] == "1 gasto con su fila"
     assert values["count_lines"] == "\n✗ 2 pagos sin carpeta\n✗ 2 facturas pendientes (Grifo Sur)"
+
+
+async def test_a_missing_invoice_with_its_photo_has_its_own_line() -> None:
+    """R-G19, D260: GA-714 names the photo, and the vendor list of the count line stays plain."""
+    found = _findings(missing_invoices=(("G-1", "Grifo Sur"), ("G-2", "Grifo Sur")), photo_numbers=("G-2",))
+
+    lines = month_message.item_lines(found, _TEXTS)
+
+    assert lines == [
+        "✗ factura pendiente: G-1 · Grifo Sur",
+        "✗ factura pendiente, con su foto y sin PDF: G-2 · Grifo Sur",
+    ]
+    assert month_message.text_values(found, "cierre", _TEXTS)["count_lines"].endswith("(Grifo Sur)")
 
 
 async def test_a_long_message_gives_up_other_lines() -> None:
