@@ -95,6 +95,8 @@ Gastos asks and offers in its own texts (`GA-`, in the expenses spec's table). T
 | RS-529 | y {n} más                                                                                                                                                                                                                                                                                                            |
 | RS-530 | Resultados                                                                                                                                                                                                                                                                                                          |
 | RS-531 | Resultados, esperando el tipo de cambio de la cotización                                                                                                                                                                                                                                                            |
+| RS-532 | Resultados, esperando el tipo de cambio de la cotización {number} |
+| RS-533 | Ver {number} |
 
 ## 4. Decisions
 
