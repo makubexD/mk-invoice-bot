@@ -64,11 +64,6 @@ def key_of(line: bank_api.OpenLine) -> bank_api.LineKey:
     return (line.code, line.year, line.month, line.line.nn)
 
 
-def under_question(line: bank_api.OpenLine) -> bool:
-    """Say whether the unknown-line question of ``line`` was sent and has no answer yet (R-G45)."""
-    return line.asked and line.answer is None
-
-
 def fits(line: bank_api.OpenLine, wanted: Wanted, limit_percent: int) -> Decimal | None:
     """Return the tip with which ``line`` pays ``wanted``, 0 for the exact total, or None (R-G58).
 

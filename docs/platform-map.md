@@ -242,6 +242,10 @@ Sheet row are unchanged.
   currency (in the amount in words, a "moneda" line or the total's own symbol) and writes no other
   (`pdf_invoice.stated_currency`). With neither, the currency stays unknown and a line of any
   account may pay the receipt.
+- **A line under its own question (R-G58, E-D877, `capture_open._usable`).** The receipt wins: a bank line whose
+  unknown-line question is sent and unanswered is proposed to the receipt like a free line. Taking it links the
+  line (`bank_api.link_line`), which closes the question: it leaves the pending list and its buttons answer as stale.
+  Only a line another receipt holds still keeps a receipt waiting in silence.
 - **The questions (R-G60, `screens_captured.py`).** The category question names the receipt (GA-661). A new vendor's
   short name is proposed with "Usar ese nombre"; a name the person writes is repeated back first (GA-659) and saved
   only by "Sí, guardar", and writing another name changes it.
