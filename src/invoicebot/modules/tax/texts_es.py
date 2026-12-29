@@ -23,6 +23,9 @@ MAIL_MONTH = "IM-120"
 MAIL_SAVED = "IM-121"
 MAIL_NO_AMOUNT = "IM-122"
 MAIL_GAVE_UP = "IM-134"
+PROPOSAL = "IM-123"
+PROPOSAL_YES = "IM-137"
+PROPOSAL_NO = "IM-138"
 MAIL_PROOF = "IM-135"
 MAIL_PROOF_GAVE_UP = "IM-136"
 MAIL_REPLACE = "IM-125"
@@ -108,6 +111,9 @@ TAX = Catalog(
         "IM-120": "Llegó por correo una guía de impuestos y no pude confirmar de qué mes es. ¿De qué mes es?",
         "IM-121": "Guía de impuestos de {month} guardada ({file}). Importe leído: S/ {amount}.",
         "IM-122": "Guía de impuestos de {month} guardada ({file}). No pude leer el importe.",
+        "IM-123": "Es el pago del impuesto de {month} (guía S/ {amount}). ¿Lo registro?",
+        "IM-137": "Sí, registrar",
+        "IM-138": "No es eso",
         "IM-134": "No pude guardar una guía de impuestos que llegó por correo. Revísala en el correo.",
         "IM-136": "No pude guardar una constancia de pago que enviaste por correo. Revísala en el correo.",
         "IM-135": "Constancia de pago de {month} guardada ({file}).",

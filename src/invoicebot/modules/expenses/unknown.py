@@ -9,6 +9,7 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
+from invoicebot.kernel import line_holds
 from invoicebot.kernel.registry import TaskContext
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.expenses import capture_store, matching, names, reconcile
@@ -98,7 +99,7 @@ async def ask_next(env: ExpensesEnv, task: TaskContext) -> None:
         skipped = [_key(line) for line in lines if _unanswered(line) and _kind_of(line) != "other"]
         if skipped:
             await bank_api.skip_lines(conn, skipped)
-        if has_open_question(lines, accounts):
+        if has_open_question(lines, accounts) or await _proposal_open(conn, lines):
             return
         candidates = await unheld(
             conn, [line for line in lines if _unanswered(line) and _kind_of(line) == "other"]
@@ -114,6 +115,12 @@ async def ask_next(env: ExpensesEnv, task: TaskContext) -> None:
         await send_question(env, task, conn, found, people)
 
 
+async def _proposal_open(conn: Conn, lines: Sequence[bank_api.OpenLine]) -> bool:
+    """Say whether a proposal about an unanswered line is open: it takes the one-question slot (E-D876)."""
+    held = await line_holds.held(conn)
+    return any(_key(line) in held and _unanswered(line) for line in lines)
+
+
 def has_open_question(lines: Sequence[bank_api.OpenLine], codes: Collection[str]) -> bool:
     """Say whether a line of ``codes`` has an unknown-line question sent and not answered (R-G45, E-D736).
 
@@ -126,8 +133,8 @@ def has_open_question(lines: Sequence[bank_api.OpenLine], codes: Collection[str]
 
 
 async def unheld(conn: Conn, lines: Sequence[bank_api.OpenLine]) -> list[bank_api.OpenLine]:
-    """Return ``lines`` without those a captured receipt holds as its payment (R-G58)."""
-    held = await capture_store.held_lines(conn)
+    """Return ``lines`` without those a receipt holds as its payment or a proposal holds (R-G58, E-D876)."""
+    held = await capture_store.taken_lines(conn)
     return [line for line in lines if _key(line) not in held]
 
 

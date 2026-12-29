@@ -1,0 +1,39 @@
+"""Bank lines a module holds while it asks about them, so no other question takes them (R-TX16, E-D876).
+
+A hold names the line as the bank module does: account code, year, month and line number. Every function
+takes the caller's connection and never commits.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from psycopg import AsyncConnection
+
+Conn = AsyncConnection[Any]
+
+#: An account code, year, month and line number: the key of one bank line.
+type LineKey = tuple[str, int, int, int]
+
+
+async def hold(conn: Conn, key: LineKey, holder: str) -> bool:
+    """Hold the line for ``holder``; False when something already holds it."""
+    cur = await conn.execute(
+        "INSERT INTO k_line_holds (account_code, year, month, nn, holder) VALUES (%s, %s, %s, %s, %s) "
+        "ON CONFLICT DO NOTHING",
+        (*key, holder),
+    )
+    return cur.rowcount == 1
+
+
+async def release(conn: Conn, key: LineKey) -> None:
+    """Let the line go; a line nobody holds is left as it is."""
+    await conn.execute(
+        "DELETE FROM k_line_holds WHERE account_code = %s AND year = %s AND month = %s AND nn = %s", key
+    )
+
+
+async def held(conn: Conn) -> frozenset[LineKey]:
+    """Every line held now."""
+    cur = await conn.execute("SELECT account_code, year, month, nn FROM k_line_holds")
+    return frozenset((str(row[0]), int(row[1]), int(row[2]), int(row[3])) for row in await cur.fetchall())

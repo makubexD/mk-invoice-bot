@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timedelta
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.access import Roles
@@ -17,14 +18,16 @@ from invoicebot.kernel.registry import (
     ModuleOff,
     PeriodicTask,
 )
-from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.kernel.wiring import ModuleDeps, SeamSlot
 from invoicebot.modules.tax import (  # noqa: F401  imports register their screens
     api,
     ids,
+    proposal,
     screens,
     screens_files,
     screens_mail,
     screens_pay,
+    screens_proposal,
     screens_refunds,
     texts_es,
 )
@@ -34,6 +37,8 @@ from invoicebot.modules.tax.summary import TaxSummary
 from invoicebot.modules.tax.way import WAY_BACK
 
 NAME = ids.NAME
+#: How often the open SUNAT lines are looked at for a month they pay (R-TX16, R-TX17).
+_PROPOSAL_EVERY = timedelta(minutes=1)
 
 
 def _no_record(_focus: Focus) -> str | None:
@@ -87,20 +92,23 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
     if isinstance(deps, ModuleDeps):
         deps.tax_seams.held = api.Seams(settings, folders)
     taker: tax_mail.TaxMail | None = None
-    periodic: tuple[PeriodicTask, ...] = ()
+    expenses_slot = deps.expenses_seams if isinstance(deps, ModuleDeps) else SeamSlot()
+    periodic: tuple[PeriodicTask, ...] = (
+        PeriodicTask("tax_proposals", _PROPOSAL_EVERY, lambda task: proposal.offer(task, expenses_slot)),
+    )
     if erp.mail is not None and deps.company_mail is not None and deps.reader is not None:
         taker = tax_mail.TaxMail(settings)
         mail_seams = tax_mail.MailSeams(
             settings, folders, deps.company_mail, deps.reader, deps.mail_pdf_bytes
         )
-        periodic = (tax_mail.mail_task(mail_seams, erp.mail.poll_minutes),)
+        periodic = (*periodic, tax_mail.mail_task(mail_seams, erp.mail.poll_minutes))
     return Module(
         name=NAME,
         area=ids.AREA,
         title=texts_es.TAX.title,
         commands=(MenuEntry(ids.COMMAND, "IM-101"),),
         button_prefix=ids.PREFIX,
-        handle=Handler(screens.Seams(settings, folders, media)),
+        handle=Handler(screens.Seams(settings, folders, media, expenses_slot)),
         catalog=texts_es.TAX,
         way_back=WAY_BACK,
         settings=settings,

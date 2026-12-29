@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, Literal
 
@@ -84,6 +84,28 @@ class _Reply:
     answer: bank_api.Answer
     person: str
     counterpart: str | None = None
+    #: Runs in the answer's transaction with the id of the book row it wrote (E-D876).
+    on_row: RowHook | None = None
+
+
+#: What a caller of ``answer_by_name`` does in the same transaction as the book row.
+type RowHook = Callable[[AsyncConnection[Any], int], Awaitable[None]]
+
+
+def answer_by_name(
+    ctx: ModuleContext, seams: Seams, key: bank_api.LineKey, name: str, on_row: RowHook
+) -> None:
+    """Answer the line ``key`` as a movement called ``name`` once this turn commits (R-TX16, E-D876).
+
+    The book row, the line's answer, ``on_row`` and the next question follow the usual answer path.
+    """
+    env = seams.env(ctx.timezone)
+    ctx.after_commit(_answer_job(env, _Reply(key, "other", ctx.person, name, on_row)))
+
+
+def ask_again(ctx: ModuleContext, seams: Seams, key: bank_api.LineKey) -> None:
+    """Send the plain question of the line ``key`` once this turn commits (R-TX16, E-D876)."""
+    ctx.after_commit(_question_job(seams.env(ctx.timezone), key, ctx.person))
 
 
 @screen("pend")
@@ -368,7 +390,9 @@ async def _open_line(ctx: ModuleContext, seams: Seams, key: bank_api.LineKey) ->
         await ctx.reply("K-002", area=AREA_TITLES[bank_api.AREA])
         return None
     open_line = await bank_api.open_line(ctx.conn, key)
-    held = key in await capture_store.held_lines(ctx.conn)  # a receipt took it: its question is old (E-D877)
+    held = key in await capture_store.taken_lines(
+        ctx.conn
+    )  # a receipt or a proposal took it: the question is old (E-D877)
     if open_line is None or held or screens_difference.find_account(seams.settings, key[0]) is None:
         await ctx.reply(_STALE)
         return None
@@ -493,6 +517,8 @@ async def _record(
         stored = await bank_api.answer_line(
             conn, reply.key, reply.answer, counterpart=reply.counterpart, row_id=row_id
         )
+        if reply.on_row is not None:
+            await reply.on_row(conn, row_id)
         said = _RECORDED
     if not stored:
         raise RuntimeError("the unknown line was answered meanwhile")

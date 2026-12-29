@@ -36,6 +36,7 @@ from invoicebot.modules.expenses import (
     queries,
     rights,
     screens,
+    screens_unknown,
 )
 from invoicebot.modules.expenses.audit import audit_change
 from invoicebot.modules.expenses.book import Correction, NewIncome
@@ -97,6 +98,7 @@ __all__ = [
     "NewPayment",
     "Payment",
     "PaymentShown",
+    "RowHook",
     "StagedFile",
     "Standing",
     "StorageUnavailable",
@@ -106,7 +108,9 @@ __all__ = [
     "add_note",
     "add_payment",
     "add_refund",
+    "answer_line_by_name",
     "ask_container",
+    "ask_line_again",
     "book_moves",
     "containers",
     "correct_income",
@@ -130,6 +134,7 @@ __all__ = [
     "settle",
     "short_name",
     "shown",
+    "sol_accounts",
     "standings",
     "sync",
     "typed_amount",
@@ -377,6 +382,50 @@ async def ask_container(ctx: ModuleContext, slot: SeamSlot, expense: Expense) ->
     if not isinstance(seams, screens.Seams):
         raise RuntimeError("expenses is not built")
     await container_question.ask(ctx, seams, expense)
+
+
+#: What runs in the transaction that writes a book row for an answered bank line (E-D876).
+RowHook = screens_unknown.RowHook
+
+
+def _expenses_seams(slot: SeamSlot) -> screens.Seams:
+    seams = slot.held
+    if not isinstance(seams, screens.Seams):
+        raise RuntimeError("expenses is not built")
+    return seams
+
+
+def sol_accounts(slot: SeamSlot) -> frozenset[str]:
+    """Return the codes of the bank accounts in soles (R-TX16).
+
+    Raises:
+        RuntimeError: ``expenses`` is not built.
+    """
+    return frozenset(
+        account.code for account in _expenses_seams(slot).settings.accounts if account.currency == "PEN"
+    )
+
+
+def answer_line_by_name(
+    ctx: ModuleContext, slot: SeamSlot, key: tuple[str, int, int, int], name: str, on_row: RowHook
+) -> None:
+    """Answer the open bank line ``key`` as a movement called ``name`` once the turn commits (R-TX16, E-D876).
+
+    The book row, the line's answer and ``on_row`` share one transaction; the next question follows.
+
+    Raises:
+        RuntimeError: ``expenses`` is not built.
+    """
+    screens_unknown.answer_by_name(ctx, _expenses_seams(slot), key, name, on_row)
+
+
+def ask_line_again(ctx: ModuleContext, slot: SeamSlot, key: tuple[str, int, int, int]) -> None:
+    """Send the plain unknown-line question of ``key`` once the turn commits (R-TX16).
+
+    Raises:
+        RuntimeError: ``expenses`` is not built.
+    """
+    screens_unknown.ask_again(ctx, _expenses_seams(slot), key)
 
 
 async def _file_name(conn: Conn, expense_id: int, kind: str, ext: str, label: str | None) -> str:

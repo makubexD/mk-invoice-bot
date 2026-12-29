@@ -595,7 +595,7 @@ async def _still_picked(  # six arguments, the lint limit
     env = seams.env(ctx.timezone)
     key = reconcile.parse_difference(draft["pick"])
     unwritten = await capture_store.unwritten_lines(ctx.conn, capture_open.accounts_of(env))
-    held = await capture_store.held_lines(ctx.conn)
+    held = await capture_store.taken_lines(ctx.conn)
     if key is not None and pickable(env, row, unwritten, held, key, how=_how_picked(draft)):
         return row
     await wait(ctx, row, capture_store.TAKEN)
