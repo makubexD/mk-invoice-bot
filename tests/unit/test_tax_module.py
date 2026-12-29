@@ -65,7 +65,13 @@ def test_the_module_builds_with_its_seams() -> None:
     assert built.commands == (MenuEntry(ids.COMMAND, "IM-101"),)
     assert built.catalog is texts_es.TAX
     assert built.settings is not None
-    assert set(built.settings.items) == {"tax.folder_id", "tax.first_month"}
+    assert set(built.settings.items) == {
+        "tax.folder_id",
+        "tax.first_month",
+        "tax.mail_senders",
+        "tax.mail_subject_words",
+        "tax.payment_name",
+    }
     assert built.settings.current.first_month == "2026-01"
     assert built.settings.current.first == (2026, 1)
 

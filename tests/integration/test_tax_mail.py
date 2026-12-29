@@ -1,0 +1,387 @@
+"""R-TX13, R-TX14: the accountant's tax mail is taken, its guide filed and the admin told (real Postgres)."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
+
+import pytest
+import pytest_asyncio
+from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
+
+from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
+    CHANNELS,
+    OWNER,
+    CatalogChat,
+    clean_catalog_chat,
+)
+from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
+from integration.expenses_db import clear_expenses
+from integration.expenses_fakes import SETTINGS as EXPENSE_SETTINGS
+from integration.expenses_fakes import FakeFolders, FakeMedia, FakeSheet
+from integration.mail_rig import FakeMail
+from integration.task_context import CFG, task_context
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.files import FileText, MediaFile
+from invoicebot.kernel.live_settings import LiveSection
+from invoicebot.kernel.mail import ReadMail
+from invoicebot.kernel.registry import TaskContext
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules import AVAILABLE
+from invoicebot.modules.tax import mail, mail_store, module, records
+from invoicebot.modules.tax.settings import TaxSettings
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+Pool = AsyncConnectionPool[AsyncConnection[Any]]
+Conn = AsyncConnection[Any]
+
+NOW = datetime(2026, 12, 20, 15, tzinfo=UTC)
+_FACTORIES = {name: AVAILABLE[name] for name in ("admin", "expenses", "tax")}
+SENDER = "contador@example.com"
+PDF = b"%PDF-1.4 guia"
+_SETTINGS = {"folder_id": "tax-folder-1", "mail_senders": SENDER}
+
+
+class _Reader:
+    """A file reader that returns the text it is given for every file."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    async def read(self, file: MediaFile) -> FileText:
+        return FileText(self.text)
+
+
+def _mail(**fields: Any) -> ReadMail:
+    values: dict[str, Any] = {
+        "id": "m-1",
+        "thread_id": "t-1",
+        "labels": frozenset({"INBOX"}),
+        "received": NOW,
+        "sender": SENDER,
+        "verified": True,
+        "subject": "Impuesto Octubre 2026",
+        "attachment_names": ("guia.pdf",),
+    }
+    values.update(fields)
+    return ReadMail(**values)
+
+
+def _live(**extra: str) -> LiveSection[TaxSettings]:
+    return LiveSection({**_SETTINGS, **extra}, TaxSettings.model_validate, ())
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def _no_data(db_pool: Pool) -> AsyncIterator[None]:
+    """Empty the tax mail, tax and expenses tables before and after each test."""
+
+    async def clear(conn: Conn) -> None:
+        await clear_expenses(conn)
+        for table in ("tax_links", "tax_files", "tax_refunds", "tax_months", "tax_mail_files"):
+            await conn.execute(f"DELETE FROM {table}")  # noqa: S608  # fixed names
+        await conn.execute("DELETE FROM k_mail_threads WHERE module = 'tax'")
+
+    async with db_pool.connection() as conn:
+        await clear(conn)
+    yield
+    async with db_pool.connection() as conn:
+        await clear(conn)
+
+
+def _taker(**extra: str) -> mail.TaxMail:
+    return mail.TaxMail(_live(**extra))
+
+
+async def _claim(db_pool: Pool, mail_: ReadMail, **extra: str) -> bool:
+    async with db_pool.connection() as conn:
+        return await _taker(**extra).claim(cast(TaskContext, None), conn, mail_)
+
+
+async def _rows(db_pool: Pool) -> list[mail_store.MailFile]:
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT id FROM tax_mail_files ORDER BY id",
+        )
+        ids = [row[0] for row in await cur.fetchall()]
+        found = [await mail_store.get(conn, one) for one in ids]
+    return [one for one in found if one is not None]
+
+
+async def test_a_tax_mail_is_taken_and_its_thread_registered(db_pool: Pool) -> None:
+    """R-TX13: a verified PDF mail from the sender with a subject word waits; its thread is tied."""
+    assert await _claim(db_pool, _mail()) is True
+
+    rows = await _rows(db_pool)
+    assert [(one.message_id, one.subject_on) for one in rows] == [("m-1", (2026, 10))]
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT module FROM k_mail_threads WHERE thread_id = 't-1'")
+        assert await cur.fetchone() == ("tax",)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"sender": "otro@example.com"},
+        {"sender": f"Contador <{SENDER}>"},
+        {"verified": False},
+        {"labels": frozenset({"SENT"})},
+        {"labels": frozenset({"INBOX", "SPAM"})},
+        {"labels": frozenset({"INBOX", "TRASH"})},
+        {"attachment_names": ("guia.txt",)},
+        {"attachment_names": ()},
+        {"subject": "Factura octubre 2026"},
+        {"oversized": True, "attachment_names": ()},
+    ],
+    ids=[
+        "other sender",
+        "sender only contains the address",
+        "not verified",
+        "sent by us",
+        "SPAM",
+        "TRASH",
+        "no PDF",
+        "no attachments",
+        "no subject word",
+        "oversized",
+    ],
+)
+async def test_a_mail_that_is_not_a_tax_mail_is_left(db_pool: Pool, fields: dict[str, Any]) -> None:
+    """R-TX13: anything but a verified, clean PDF mail from the sender with a subject word is left."""
+    assert await _claim(db_pool, _mail(**fields)) is False
+    assert await _rows(db_pool) == []
+
+
+async def test_no_sender_set_takes_nothing(db_pool: Pool) -> None:
+    """R-TX19: with no sender set the rule finds nothing."""
+    assert await _claim(db_pool, _mail(), mail_senders="") is False
+
+
+async def test_the_same_mail_twice_leaves_one_row(db_pool: Pool) -> None:
+    """R-TX13: taking the same message twice records one row."""
+    await _claim(db_pool, _mail())
+    await _claim(db_pool, _mail())
+    assert len(await _rows(db_pool)) == 1
+
+
+class _Rig:
+    """A tax module, a fake mailbox and Drive, and the filing pass."""
+
+    def __init__(self, db_pool: Pool, text: str, name: str = "guia.pdf") -> None:
+        self.pool = db_pool
+        self.folders = FakeFolders("root")
+        self.folders.add_top_folder("tax-folder-1")
+        self.mailbox = FakeMail()
+        deps = cast(
+            ModuleDeps,
+            SimpleNamespace(
+                folders=self.folders,
+                media=SimpleNamespace(),
+                company_mail=None,
+                reader=None,
+                mail_pdf_bytes=0,
+            ),
+        )
+        erp = ErpConfig(enabled=("expenses", "tax"), modules={"tax": _SETTINGS})
+        self.module = module.build(erp, Roles(CFG.owner.profile, frozenset()), deps)
+        self.live = _live()
+        self.seams = mail.MailSeams(self.live, self.folders, self.mailbox, _Reader(text), 1_000_000)
+        self.task = task_context(db_pool, self.module, NOW)
+        self.name = name
+
+    async def take(self, **fields: Any) -> None:
+        sent = _mail(**fields)
+        self.mailbox.files[sent.id] = (MediaFile(PDF, "application/pdf", self.name),)
+        async with self.pool.connection() as conn:
+            assert await mail.TaxMail(self.live).claim(cast(TaskContext, None), conn, sent)
+
+    async def run(self) -> None:
+        await mail.file_mails(self.task, self.seams)
+
+    async def month(self, year: int = 2026, month: int = 10) -> records.Month:
+        async with self.pool.connection() as conn:
+            return await records.get_month(conn, year, month)
+
+
+async def test_a_clean_guide_is_saved_with_its_amount(db_pool: Pool) -> None:
+    """R-TX14: month from the subject, amount from the PDF; the guide is saved and the amount stored."""
+    rig = _Rig(db_pool, "Periodo octubre 2026\nTotal a pagar: S/ 1,723.00")
+    await rig.take()
+    await rig.run()
+
+    month = await rig.month()
+    assert len(month.guides) == 1
+    assert month.amount == Decimal("1723.00")
+    row = (await _rows(db_pool))[0]
+    assert row.done_at is not None
+    assert row.filed_on == (2026, 10)
+
+
+async def test_an_unreadable_amount_saves_the_guide_without_one(db_pool: Pool) -> None:
+    """R-TX14: with no readable amount the guide is saved and no amount is stored."""
+    rig = _Rig(db_pool, "Periodo octubre 2026")
+    await rig.take()
+    await rig.run()
+
+    month = await rig.month()
+    assert len(month.guides) == 1
+    assert month.amount is None
+
+
+async def test_a_month_that_disagrees_asks_and_saves_nothing(db_pool: Pool) -> None:
+    """R-TX14: the subject says October, the guide says September: the mail waits for the admin."""
+    rig = _Rig(db_pool, "Periodo setiembre 2026\nTotal a pagar 100.00")
+    await rig.take()
+    await rig.run()
+
+    assert (await rig.month()).guides == ()
+    row = (await _rows(db_pool))[0]
+    assert (row.asked, row.done_at) == (mail.ASK_MONTH, None)
+
+    async with db_pool.connection() as conn:
+        assert await mail_store.answer(conn, row.id, mail.ASK_MONTH, f"{mail.MONTH_PREFIX}202609")
+    await rig.run()
+    assert len((await rig.month(2026, 9)).guides) == 1
+
+
+async def test_a_second_guide_asks_to_replace(db_pool: Pool) -> None:
+    """R-TX14: a month that has a guide keeps it until the admin says to replace it."""
+    first = _Rig(db_pool, "octubre 2026\nTotal a pagar 100.00")
+    await first.take()
+    await first.run()
+    second = _Rig(db_pool, "octubre 2026\nTotal a pagar 100.00")
+    await second.take(id="m-2", thread_id="t-2")
+    await second.run()
+
+    assert len((await second.month()).guides) == 1
+    row = (await _rows(db_pool))[-1]
+    assert row.asked == mail.ASK_REPLACE
+
+    async with db_pool.connection() as conn:
+        assert await mail_store.answer(conn, row.id, mail.ASK_REPLACE, mail.REPLACE)
+    await second.run()
+    assert len((await second.month()).guides) == 2
+
+
+async def test_keeping_the_current_guide_finishes_the_mail(db_pool: Pool) -> None:
+    """R-TX14: "Dejar la actual" saves nothing and finishes the mail."""
+    first = _Rig(db_pool, "octubre 2026\nTotal a pagar 100.00")
+    await first.take()
+    await first.run()
+    second = _Rig(db_pool, "octubre 2026\nTotal a pagar 100.00")
+    await second.take(id="m-2", thread_id="t-2")
+    await second.run()
+    row = (await _rows(db_pool))[-1]
+    async with db_pool.connection() as conn:
+        await mail_store.answer(conn, row.id, mail.ASK_REPLACE, mail.KEEP)
+    await second.run()
+
+    assert len((await second.month()).guides) == 1
+    assert (await _rows(db_pool))[-1].done_at is not None
+
+
+async def test_a_different_typed_amount_asks_which_stays(db_pool: Pool) -> None:
+    """R-TX14: an amount typed before and a different one in the guide: the admin chooses."""
+    rig = _Rig(db_pool, "octubre 2026\nTotal a pagar 200.00")
+    async with db_pool.connection() as conn:
+        await records.set_amount(conn, 2026, 10, Decimal("150.00"))
+    await rig.take()
+    await rig.run()
+
+    assert (await rig.month()).guides == ()
+    row = (await _rows(db_pool))[0]
+    assert row.asked == mail.ASK_AMOUNT
+
+    async with db_pool.connection() as conn:
+        await mail_store.answer(conn, row.id, mail.ASK_AMOUNT, mail.USE_GUIDE)
+    await rig.run()
+    month = await rig.month()
+    assert (len(month.guides), month.amount) == (1, Decimal("200.00"))
+
+
+async def test_a_stale_answer_changes_nothing(db_pool: Pool) -> None:
+    """R-TX14: an answer to a question that is not open is refused."""
+    rig = _Rig(db_pool, "octubre 2026\nTotal a pagar 100.00")
+    await rig.take()
+    row = (await _rows(db_pool))[0]
+    async with db_pool.connection() as conn:
+        assert not await mail_store.answer(conn, row.id, mail.ASK_REPLACE, mail.REPLACE)
+
+
+async def test_five_failures_end_the_mail(db_pool: Pool) -> None:
+    """R-TX14: a mail that cannot be read five times is given up and finished."""
+    rig = _Rig(db_pool, "octubre 2026")
+    await rig.take()
+    rig.mailbox.fail["attachments"] = [RuntimeError("boom")] * 5
+    for _ in range(5):
+        await rig.run()
+
+    assert (await _rows(db_pool))[0].done_at is not None
+
+
+async def _chat_with_row(db_pool: Pool, tmp_path: Path, asked: str) -> tuple[CatalogChat, int]:
+    deps = ModuleDeps(
+        sunat=catalog_fake_sunat(),
+        company_ruc=COMPANY_RUC,
+        folders=FakeFolders("root"),
+        sheets=FakeSheet(),
+        media=FakeMedia(),
+        data_dir=tmp_path,
+    )
+    chat = CatalogChat(db_pool, tmp_path, CHANNELS[0], factories=_FACTORIES, deps=deps, sender=OWNER)
+    chat.erp_modules = {"expenses": EXPENSE_SETTINGS, "tax": {"folder_id": "root"}}
+    async with db_pool.connection() as conn:
+        await mail_store.add(conn, "m-1", "t-1", NOW, None)
+        row = (await mail_store.waiting(conn))[0]
+        await mail_store.ask(conn, row.id, asked)
+    return chat, row.id
+
+
+async def _decision(db_pool: Pool, row_id: int) -> tuple[str | None, str | None]:
+    async with db_pool.connection() as conn:
+        row = await mail_store.get(conn, row_id)
+    assert row is not None
+    return row.asked, row.decision
+
+
+@pytest.mark.parametrize(
+    ("asked", "press", "decision"),
+    [
+        (mail.ASK_MONTH, "mailmonth_{id}_202610", "month:202610"),
+        (mail.ASK_REPLACE, "mailrep_{id}_y", mail.REPLACE),
+        (mail.ASK_REPLACE, "mailrep_{id}_n", mail.KEEP),
+        (mail.ASK_AMOUNT, "mailamt_{id}_g", mail.USE_GUIDE),
+        (mail.ASK_AMOUNT, "mailamt_{id}_t", mail.KEEP_TYPED),
+    ],
+)
+async def test_the_buttons_answer_the_open_question(
+    db_pool: Pool, tmp_path: Path, asked: str, press: str, decision: str
+) -> None:
+    """R-TX14: each button answers the question its row asked and the mail goes back to filing."""
+    chat, row_id = await _chat_with_row(db_pool, tmp_path, asked)
+    chat.at(NOW)
+    await chat.press(f"imp_{press.format(id=row_id)}")
+    assert await _decision(db_pool, row_id) == (None, decision)
+
+
+async def test_a_button_of_a_closed_question_or_an_open_month_changes_nothing(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-TX14: a stale button, a malformed one and a month that is not closed are all refused."""
+    chat, row_id = await _chat_with_row(db_pool, tmp_path, mail.ASK_REPLACE)
+    chat.at(NOW)
+    for button_id in (
+        f"imp_mailamt_{row_id}_g",
+        f"imp_mailrep_{row_id}_x",
+        f"imp_mailrep_{row_id}",
+        f"imp_mailmonth_{row_id}_202612",
+        f"imp_mailmonth_{row_id}_202601",
+    ):
+        await chat.press(button_id)
+    assert await _decision(db_pool, row_id) == (mail.ASK_REPLACE, None)

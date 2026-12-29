@@ -20,6 +20,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 EXPECTED_TABLES = {
     "tax_files",
+    "tax_mail_files",
     "tax_links",
     "tax_months",
     "tax_refunds",
