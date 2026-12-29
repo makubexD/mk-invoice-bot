@@ -389,6 +389,8 @@ EXPORTS = Catalog(
         "EM-599": "Lee logo.png, header.png y signature.png de la carpeta «brand»",
         "EM-620": "Embarques",
         "EM-621": "Embarques, esperando un archivo del embarque",
+        "EM-622": "{step} ({number})",
+        "EM-623": "Abrir {number}",
     },
     kinds={
         **dict.fromkeys(
@@ -629,6 +631,8 @@ EXPORTS = Catalog(
         ),
         "EM-620": SUMMARY_LINE,
         "EM-621": SUMMARY_LINE,
+        "EM-622": SUMMARY_LINE,
+        "EM-623": LABEL,
     },
     samples={
         "typed": ("lo escrito a mano", "Nota de crédito E001-3: USD 500.00"),
@@ -648,6 +652,7 @@ EXPORTS = Catalog(
         "recipients": ("a quiénes va", "booking@agencia.example"),
         "note": ("la nota de crédito", "E001-3"),
         "number": ("el número del embarque", "COT-2027-001"),
+        "step": ("dónde estaba la conversación", "Embarques, esperando un archivo del embarque"),
         "sender": ("quién lo envió", "booking@agencia.example"),
         "branch": ("el local", "Almacén Lurín"),
         "cases": ("cuántas cajas", "1200"),
