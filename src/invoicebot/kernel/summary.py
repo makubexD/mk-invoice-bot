@@ -84,7 +84,8 @@ def _sources(registry: Registry, areas: frozenset[str]) -> Iterator[tuple[str, S
 
 def _sentence(part: str) -> str:
     """A summary part as a closed sentence, so the parts of one area never run together."""
-    return part if part.endswith((".", "!", "?")) else f"{part}."
+    part = part.rstrip()
+    return part if part.endswith((".", "!", "?", "…")) else f"{part}."
 
 
 async def _area_lines(

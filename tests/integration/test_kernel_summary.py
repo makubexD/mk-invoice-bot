@@ -160,6 +160,16 @@ async def test_summary_waits_for_the_hour_and_is_sent_once_a_day(db_pool: Pool) 
     assert message["rule_id"] == "K-012"
 
 
+async def test_summary_text_without_a_period_still_reads_as_a_sentence(db_pool: Pool) -> None:
+    """K-013: a part with no closing punctuation is closed, so parts of one area never run together."""
+    registry = _registry(Expenses(taller=OWNER), text="{n} gastos sin documento")
+
+    await _summary(db_pool, registry).tick()
+
+    [message] = await _sent(db_pool, OWNER)
+    assert message["text"] == "Resumen · miércoles 10/03\nGastos: 1 gastos sin documento."
+
+
 async def test_summary_the_next_day_waits_for_that_day_s_hour(db_pool: Pool) -> None:
     """R-Q7: yesterday's summary is never sent late."""
     registry = _registry(Expenses(taller=OWNER))
