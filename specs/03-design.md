@@ -123,6 +123,8 @@ portal_captchas(invoice_id, portal_key, form_json, image_path, answer, asked_at,
 google_signin(state_hash, account, scopes, verifier, channel, recipient, expires_at, used_at, created_at)
 whatsapp_user_ids(user_id PK, profile_id UNIQUE, number NULL, linked_at)
 portal_candidates(invoice_id PK FK ON DELETE CASCADE, url, updated_at) -- BR-F14's offered URL, D191
+capture_drive_files(invoice_id FK, kind, position, account, file_id, name, sha256, folder_id; PK invoice_id+kind+position) -- the Drive files the reader uploaded, D265
+expenses_foreign_moved(invoice_id PK, moved_at) -- a receipt that is no expense whose files Gastos moved, E-D882
 pending_actions(id PK, kind, invoice_id, requested_by /*token name or profile*/,
                 state /*pending|approved|rejected|expired*/, created_at, decided_at) -- R-12.8
 llm_usage(id PK, invoice_id, provider, model, tokens_in, tokens_out, cost_usd, at)  -- R-2.11

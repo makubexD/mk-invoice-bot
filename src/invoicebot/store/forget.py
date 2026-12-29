@@ -11,6 +11,7 @@ from invoicebot.store.invoices import live_key_holder, pending_row, set_state
 #: Tables whose ``invoice_id`` references ``invoices(id)``; purge deletes the invoice's rows from each.
 #: A new referencing table is one line here (a guard test fails until it is added).
 PURGED_TABLES = (
+    "capture_drive_files",
     "llm_usage",
     "files",
     "jobs",
