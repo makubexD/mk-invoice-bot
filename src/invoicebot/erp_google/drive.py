@@ -2,7 +2,8 @@
 
 Nothing here deletes; a move is only of a file the reader saved (R-G10, E-D882).
 The one rename is for a folder the bot created (R-G10, R-Q13).
-``trash_file`` exists for the mailbox filing tool's undo and only for files that tool made.
+``trash_file`` has two uses: the mailbox filing tool's undo, only for files that tool made, and the
+reader's file left in the tray whose bytes an expense's invoice file already holds (E-D882).
 """
 
 from __future__ import annotations
@@ -181,7 +182,11 @@ class GoogleFolders:
         return name
 
     async def trash_file(self, file_id: str) -> None:
-        """Move a file to the bin. Only for files the mailbox filing tool made (R-G10)."""
+        """Move a file to the bin (R-G10, E-D882).
+
+        Only for a file the mailbox filing tool made, or the reader's file an expense already holds a
+        copy of.
+        """
         async with storage_errors():
             await self._drive.trash(file_id)
 

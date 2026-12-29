@@ -72,7 +72,7 @@ async def _store(conn: AsyncConnection[Any], invoice_id: int, kind: str, positio
 
 
 async def test_drive_files_returns_rows_by_kind_then_position(db_pool: Db) -> None:
-    """E-D882: every stored file comes back with its account, id and name, in position order per kind."""
+    """E-D882: every stored file comes back with its account, id, name and upload folder, in order."""
     async with db_pool.connection() as conn:
         invoice_id = await _invoice(conn)
         await _store(conn, invoice_id, PHOTO_KIND, 1, _ACCOUNT)
@@ -83,10 +83,10 @@ async def test_drive_files_returns_rows_by_kind_then_position(db_pool: Db) -> No
         found = await drive_files(conn, invoice_id)
 
     assert found == (
-        CapturedDriveFile(PDF_KIND, 0, _ACCOUNT, "id-pdf-0", "pdf-0"),
-        CapturedDriveFile(PHOTO_KIND, 0, _ACCOUNT, "id-photo-0", "photo-0"),
-        CapturedDriveFile(PHOTO_KIND, 1, _ACCOUNT, "id-photo-1", "photo-1"),
-        CapturedDriveFile(XML_KIND, 0, "invoices_b", "id-xml-0", "xml-0"),
+        CapturedDriveFile(PDF_KIND, 0, _ACCOUNT, "id-pdf-0", "pdf-0", "inbox"),
+        CapturedDriveFile(PHOTO_KIND, 0, _ACCOUNT, "id-photo-0", "photo-0", "inbox"),
+        CapturedDriveFile(PHOTO_KIND, 1, _ACCOUNT, "id-photo-1", "photo-1", "inbox"),
+        CapturedDriveFile(XML_KIND, 0, "invoices_b", "id-xml-0", "xml-0", "inbox"),
     )
 
 

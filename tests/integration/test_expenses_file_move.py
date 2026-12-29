@@ -67,7 +67,7 @@ async def _waiting(
     inbox = world.folders.mkdir(_INBOX)
     file_id = await world.folders.put_file(inbox, _READER_NAME, _READER_BYTES, "application/pdf")
     world.folders.calls.clear()
-    return env, expense, CapturedDriveFile(PDF_KIND, 0, account, file_id, _READER_NAME)
+    return env, expense, CapturedDriveFile(PDF_KIND, 0, account, file_id, _READER_NAME, inbox)
 
 
 async def _file(

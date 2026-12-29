@@ -4,8 +4,9 @@ One row of ``expenses_captured`` per capture invoice id; the readers below it sa
 expense, book row or payment is already there. A row a person said is no expense is ``dropped``, and
 ``expenses_captured_dropped`` holds the vendors none of whose receipts is one (R-G68). A row that
 becomes ``dropped`` or ``known`` is marked ``pending_move``, and so is one whose expense has its invoice
-from elsewhere (``mark_move``): its Drive files left in the tray wait to go to ``00_No es gasto``
-(E-D882). No function commits: the caller owns the transaction.
+from elsewhere (``mark_move``): its Drive files left in the tray wait to go to ``00_No es gasto``, or
+to the bin when an expense already holds the same invoice file (E-D882). No function commits: the
+caller owns the transaction.
 """
 
 from __future__ import annotations
@@ -133,6 +134,17 @@ _DROP_OPEN = """
     SET state = 'dropped', person = %(person)s, pending_move = true,
         account_code = NULL, year = NULL, month = NULL, nn = NULL, tapped = false
     WHERE ruc = %(ruc)s AND state IN ('waiting', 'asked')
+"""
+#: The invoice files, each with its expense's folder, of a receipt's own expense and of the standing
+#: expenses of its vendor that carry its number (E-D882).
+_INVOICE_FILES = """
+    SELECT e.folder_id, d.file_id
+    FROM expenses_expenses e
+    JOIN catalog_parties p ON p.id = e.party_id
+    JOIN expenses_documents d ON d.expense_id = e.id
+    WHERE d.kind = 'invoice' AND d.file_id IS NOT NULL AND e.folder_id IS NOT NULL
+      AND (e.id = %(expense_id)s
+        OR (p.ruc = %(ruc)s AND e.invoice_doc = %(doc)s AND e.state <> 'cancelled'))
 """
 #: The standing book rows with the money out ``m.paid`` of each, in the receipt's currency when it is known.
 _ROWS_PAID = """
@@ -294,17 +306,14 @@ async def to_move(conn: Conn) -> list[int]:
     return [int(row[0]) for row in await cur.fetchall()]
 
 
-async def lock_move(conn: Conn, invoice_id: int) -> date | None:
-    """Hold the receipt's row for the transaction and return its date, while its files wait to be moved.
+async def lock_move(conn: Conn, invoice_id: int) -> Captured | None:
+    """Hold the receipt's row for the transaction and return it, while its files wait to be moved.
 
     None when the receipt is gone or its mark was cleared meanwhile (E-D882).
     """
-    cur = await conn.execute(
-        "SELECT issued_on FROM expenses_captured WHERE capture_id = %s AND pending_move FOR UPDATE",
-        (invoice_id,),
-    )
+    cur = await conn.execute(_SELECT + " WHERE capture_id = %s AND pending_move FOR UPDATE", (invoice_id,))
     row = await cur.fetchone()
-    return row[0] if row else None
+    return _captured(row) if row else None
 
 
 async def clear_move(conn: Conn, invoice_id: int) -> None:
@@ -323,6 +332,19 @@ async def expense_files(conn: Conn, file_ids: Sequence[str]) -> frozenset[str]:
         "SELECT file_id FROM expenses_documents WHERE file_id = ANY (%s)", (list(file_ids),)
     )
     return frozenset(row[0] for row in await cur.fetchall())
+
+
+async def invoice_files(conn: Conn, row: Captured) -> dict[str, frozenset[str]]:
+    """Return the Drive ids of the invoice files that hold the receipt's document, by their folder (E-D882).
+
+    Those of the receipt's own expense, and of every standing expense of its vendor with its number.
+    Each is keyed by its expense's folder, where an invoice file sits (R-G10).
+    """
+    cur = await conn.execute(_INVOICE_FILES, {"expense_id": row.expense_id, "ruc": row.ruc, "doc": row.doc})
+    found: dict[str, set[str]] = {}
+    for folder_id, file_id in await cur.fetchall():
+        found.setdefault(folder_id, set()).add(file_id)
+    return {folder_id: frozenset(file_ids) for folder_id, file_ids in found.items()}
 
 
 async def ids(conn: Conn) -> list[int]:

@@ -135,6 +135,13 @@ class Folders(Protocol):
         """
         ...
 
+    async def trash_file(self, file_id: str) -> None:
+        """Move the file to the bin, where Drive keeps it for a while (E-D882).
+
+        Pass only a file the bot saved, and only one whose bytes another file still holds (R-G10).
+        """
+        ...
+
 
 class SheetValues(Protocol):
     """Spreadsheet cells. Every failure a retry may fix raises ``StorageUnavailable``."""

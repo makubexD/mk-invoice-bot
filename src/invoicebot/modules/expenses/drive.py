@@ -1,4 +1,7 @@
-"""An expense's folders and files on Drive: it adds, and moves only the reader's files (R-G8 to R-G10)."""
+"""An expense's folders and files on Drive (R-G8 to R-G10).
+
+It adds; it moves only the reader's files, and bins only one of them whose bytes an expense holds.
+"""
 
 from __future__ import annotations
 
@@ -8,7 +11,7 @@ import logging
 import os
 import re
 import time
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import date
 from pathlib import Path
 
@@ -316,6 +319,81 @@ async def move_no_expense(
             refused.append(file.name)
     if refused:
         logger.warning("Drive refused to move %s to %s; left where they are", refused, NO_EXPENSE_FOLDER)
+
+
+async def held_copies(
+    folders: Folders, files: Sequence[CapturedDriveFile], invoice_files: Mapping[str, Collection[str]]
+) -> list[CapturedDriveFile]:
+    """Return those of the reader's ``files`` whose bytes an expense's invoice file already holds (E-D882).
+
+    ``invoice_files`` are the Drive ids of those invoice files, by the folder each sits in. Bytes are
+    compared by the md5 Drive lists: of a reader's file in the folder it was uploaded into, of an
+    invoice file in its own folder. A file that is no longer listed there, or that Drive gives no md5
+    for, equals nothing. An invoice file is never a copy of itself.
+
+    Raises:
+        StorageUnavailable: a listing failed in a way a retry may fix.
+        SignInNeeded: the account has to sign in again.
+    """
+    held: set[str] = set()
+    for folder_id, file_ids in invoice_files.items():
+        listed = await _checksums(folders, folder_id)
+        held |= {listed[file_id] for file_id in file_ids if file_id in listed}
+    if not held:
+        return []
+    originals = {file_id for file_ids in invoice_files.values() for file_id in file_ids}
+    uploads: dict[str, dict[str, str]] = {}
+    copies = []
+    for file in files:
+        if file.file_id in originals:
+            continue
+        if file.folder_id not in uploads:
+            uploads[file.folder_id] = await _checksums(folders, file.folder_id)
+        if uploads[file.folder_id].get(file.file_id) in held:
+            copies.append(file)
+    return copies
+
+
+async def _checksums(folders: Folders, folder_id: str) -> dict[str, str]:
+    """Return the md5 Drive lists for each file directly in the folder, by file id (E-D882).
+
+    Empty for a folder Drive refuses to list, such as one that is gone: no retry lists it, and nothing
+    in it can be compared.
+    """
+    try:
+        items = await folders.children(folder_id)
+    except SignInNeeded:
+        raise
+    except StorageRefused as err:
+        logger.warning("Drive refused to list a folder (%s); its files are compared with nothing", err)
+        return {}
+    return {item.id: item.md5 for item in items if item.md5 is not None}
+
+
+async def bin_copies(folders: Folders, files: Sequence[CapturedDriveFile]) -> None:
+    """Put the reader's files an expense already holds a copy of in the bin (E-D882).
+
+    Pass only what ``held_copies`` returned. A file Drive refuses to bin is logged and stays where it
+    is: no retry bins it.
+
+    Raises:
+        StorageUnavailable: a failure a retry may fix; that file was not binned, nor the ones after it.
+        SignInNeeded: the account has to sign in again; the same.
+    """
+    binned, refused = [], []
+    for file in files:
+        try:
+            await folders.trash_file(file.file_id)
+        except SignInNeeded:
+            raise
+        except StorageRefused:
+            refused.append(file.name)
+        else:
+            binned.append(file.name)
+    if binned:
+        logger.info("an expense already holds %s; the copies left in the tray went to the bin", binned)
+    if refused:
+        logger.warning("Drive refused to bin %s; left where they are", refused)
 
 
 def _staging_dir(data_dir: Path) -> Path:

@@ -256,6 +256,8 @@ class CapturedDriveFile:
     file_id: str
     #: The name it was uploaded under; a later move may have changed it.
     name: str
+    #: The folder it was uploaded into; a later move may have taken it out.
+    folder_id: str
 
 
 async def drive_files(conn: AsyncConnection[Any], invoice_id: int) -> tuple[CapturedDriveFile, ...]:
@@ -264,7 +266,7 @@ async def drive_files(conn: AsyncConnection[Any], invoice_id: int) -> tuple[Capt
     None for an invoice capture uploaded nothing for. Does not commit.
     """
     cur = await conn.execute(
-        "SELECT kind, position, account, file_id, name FROM capture_drive_files"
+        "SELECT kind, position, account, file_id, name, folder_id FROM capture_drive_files"
         " WHERE invoice_id = %s ORDER BY kind, position",
         (invoice_id,),
     )
