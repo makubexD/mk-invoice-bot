@@ -116,7 +116,7 @@ def _expected_name(values: dict[str, object]) -> str:
 async def test_example_sink_files_under_the_months_tray(
     example_sink: GoogleDriveSink, values: dict[str, object], tmp_path: Path
 ) -> None:
-    """R-6.1, D265: the example sink files the three files in the month's `Compras - Pagos/00_Por registrar`."""
+    """R-6.1, D265: the example sink files all three in the month's `00_Por registrar` tray."""
     photo = _photo(tmp_path, "photo.jpg", b"synthetic-photo")
     drive = FakeDrive()
 
