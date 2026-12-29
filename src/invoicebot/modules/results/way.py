@@ -23,6 +23,8 @@ async def _record(
     conn: AsyncConnection[Any], focus: Focus, texts: Mapping[str, str], plain: WayBack
 ) -> WayBack | None:
     """Name the quotation the rate is asked for and give the button that opens its result (E-D879)."""
+    if focus.step != "rate":
+        return None
     quote_id = number_in(str(focus.state.get("quote", "")))
     found = [] if quote_id is None else await sales_api.figures.sold(conn, [quote_id])
     if not found:

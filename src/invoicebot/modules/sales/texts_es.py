@@ -337,7 +337,7 @@ SALES = Catalog(
         ),
         "VE-546": "Ventas",
         "VE-547": "Ventas, esperando el archivo de una venta",
-        "VE-548": "{step}: {number}",
+        "VE-548": "{step} ({number})",
         "VE-549": "Abrir {number}",
     },
     title="Ventas",

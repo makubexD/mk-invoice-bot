@@ -14,6 +14,7 @@ from integration.results_db import clear_results, embarque, sale
 from integration.sales_chat import add_category, add_product
 from invoicebot.kernel.registry import Focus, WayBack, WayBackFn
 from invoicebot.kernel.texts_es import KERNEL
+from invoicebot.modules.catalog import way as catalog_way
 from invoicebot.modules.catalog.texts_es import CATALOG
 from invoicebot.modules.catalog.way import WAY_BACK as CATALOG_WAY
 from invoicebot.modules.exports.texts_es import EXPORTS
@@ -53,7 +54,7 @@ async def test_a_sales_step_names_the_quotation_and_gives_its_card_button(db_poo
     async with db_pool.connection() as conn:
         quote = await sale(conn, "COT-2027-007", "100")
     way = await _way(db_pool, SALES_WAY, SALES, "sales", "attach", {"quote": quote, "kind": "x"})
-    assert way.place == "Ventas, esperando el archivo de una venta: COT-2027-007"
+    assert way.place == "Ventas, esperando el archivo de una venta (COT-2027-007)"
     assert [(b.id, b.title) for b in way.buttons] == [(f"ven_open_{quote}", "Abrir COT-2027-007")]
     assert way.back == "escribe /ventas"
 
@@ -74,7 +75,7 @@ async def test_an_exports_step_names_the_shipment_and_gives_its_card_button(
         operation = await embarque(conn, await sale(conn, "COT-2027-007", "100"), "RK-2027-001", None)
     state = {"operation": operation} if keeps == "operation" else {"arg": f"{operation}_x"}
     way = await _way(db_pool, EXPORTS_WAY, EXPORTS, "exports", "file", state)
-    assert way.place == "Embarques, esperando un archivo del embarque: RK-2027-001"
+    assert way.place == "Embarques, esperando un archivo del embarque (RK-2027-001)"
     assert [(b.id, b.title) for b in way.buttons] == [(f"emb_open_{operation}", "Abrir RK-2027-001")]
 
 
@@ -131,14 +132,14 @@ async def _catalog_ids(pool: Pool) -> dict[str, int]:
         (
             "cus_edit",
             "customer",
-            "Catálogo, editando un cliente: Hostelería Ejemplo",
+            "Catálogo, editando un cliente (Hostelería Ejemplo)",
             "Hostelería Ejemplo",
         ),
-        ("sup_card", "supplier", "Catálogo: Bebidas Ejemplo", "Bebidas Ejemplo"),
+        ("sup_card", "supplier", "Catálogo (Bebidas Ejemplo)", "Bebidas Ejemplo"),
         (
             "price_list",
             "product",
-            "Catálogo, viendo los precios: Gaseosa Ejemplo 2 L",
+            "Catálogo, viendo los precios (Gaseosa Ejemplo 2 L)",
             "Gaseosa Ejemplo 2 L",
         ),
     ],
@@ -174,7 +175,7 @@ async def test_a_catalog_step_without_a_record_keeps_the_table(db_pool: Pool, st
     kept = found.get(record, record) if isinstance(record, str) else record
     way = await _way(db_pool, CATALOG_WAY, CATALOG, "catalog", step, {"record": kept})
     assert way.buttons == ()
-    assert ", en el " not in way.place
+    assert way.place == CATALOG.entries[catalog_way.PLACES.get(step, catalog_way.DEFAULT)]
 
 
 async def test_a_merged_product_step_names_the_product_the_card_shows(db_pool: Pool) -> None:
@@ -186,7 +187,7 @@ async def test_a_merged_product_step_names_the_product_the_card_shows(db_pool: P
             "UPDATE catalog_products SET merged_into = %s WHERE id = %s", (kept, found["product"])
         )
     way = await _way(db_pool, CATALOG_WAY, CATALOG, "catalog", "prod_card", {"record": found["product"]})
-    assert way.place == "Catálogo: Gaseosa Nueva 2 L"
+    assert way.place == "Catálogo (Gaseosa Nueva 2 L)"
     assert [b.id for b in way.buttons] == [f"cat_product_{found['product']}"]
 
 

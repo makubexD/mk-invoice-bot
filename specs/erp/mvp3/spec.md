@@ -460,7 +460,7 @@ empty by default, written as "-": the company's data is typed in /admin, never k
 | EM-523 | no lo pude leer          | EM-524 | faltan documentos por enviar |
 | EM-620 | Embarques               |
 | EM-621 | Embarques, esperando un archivo del embarque |
-| EM-622 | {step}: {number} |
+| EM-622 | {step} ({number}) |
 | EM-623 | Abrir {number} |
 
 The kind words of R-E10 are labels of the file list: EM-161 Booking, EM-162 Guía, EM-163 Ticket, EM-164 Factura,

@@ -259,7 +259,7 @@ A load cut short after its first file (R-C23) says so in place of CA-030, with t
 | CA-583 | Catálogo, viendo los precios                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | CA-584 | Catálogo, eligiendo el proveedor de un precio                                                                                                                                                                                                                                                                                                                                                                                                              |
 | CA-585 | Catálogo, corrigiendo un precio                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| CA-586 | {step}: {name} |
+| CA-586 | {step} ({name}) |
 | CA-587 | {name} |
 
 Field prompts, button labels and card layouts are the mock-up page's, part A; the plan's inline copy steps take them

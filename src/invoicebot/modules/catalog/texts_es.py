@@ -620,7 +620,7 @@ CATALOG = Catalog(
         "CA-583": "Catálogo, viendo los precios",
         "CA-584": "Catálogo, eligiendo el proveedor de un precio",
         "CA-585": "Catálogo, corrigiendo un precio",
-        "CA-586": "{step}: {name}",
+        "CA-586": "{step} ({name})",
         "CA-587": "{name}",
     },
     title=AREA_TITLES["catalogo"],
