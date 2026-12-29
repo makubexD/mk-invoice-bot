@@ -37,34 +37,45 @@ texts are the `IM-` catalog in `src/invoicebot/modules/tax/texts_es.py`, their o
 - **R-TX12** The expense categories "Impuestos" and "Bancos" replace "Impuestos y bancos" (mock-ups section 5). The
   old category is no longer offered. Expenses already in it keep it and show its name, and no book row is changed.
 - **R-TX13** The accountant's tax mail is found by itself while the module is on. A mail counts only when its sender
-  is one of the addresses (or domains) set in /admin, `mail.verified` is true (the inbox's check, R-E31), it is not
+  is one of the addresses (or `@domain`s) set in /admin, `mail.verified` is true (the inbox's check, R-E31), it is not
   spam, trash or sent by the company, it has at least one PDF and its subject has one of the subject words (default
   "Impuesto"). Sender, subject, names and the PDF are untrusted (R-I5): no link is followed and the size is capped
-  before a file is read. A mail that does not fit goes on to the inbox as today.
-- **R-TX14** The month and year come from the subject (a Spanish month name and a four-digit year). They are checked
-  against the guide's own text or file name when it can be read; if they disagree or none is found, the admin is
-  asked for the month (IM-120). The guide's PDF is saved as the month's guide (R-TX6, R-TX10). Its amount is read from
-  the PDF's text under one strict pattern (a number after the word "Total" or "Importe a pagar", never a sum). When
-  the read is clean the bot says in one message the month, the amount and the file saved, with a button to correct
-  the amount (IM-121); no question is asked. With no readable amount the file is saved and "Escribir importe"
-  (E-D775) is offered (IM-122). A month already holding a guide keeps it and the mail is offered as a replacement guide (IM-125, "Reemplazar" and "Dejar la actual"), never saved over it.
-- **R-TX15** A later message of the same thread, sent from the company's own mailbox with a PDF, JPG or PNG, is saved
-  as the month's proof, only for a thread tied to a tax month by R-TX14 (the thread is registered when the guide is
-  taken). Mail received on that thread from a sender of R-TX13 is taken again by R-TX14 (a corrected guide is offered as a replacement); any other received mail goes on to the inbox.
+  before a file is read. A mail that does not fit goes on to the inbox as today. A taken mail waits in a table until
+  it is filed, so a restart loses nothing (as R-G51).
+- **R-TX14** The month and year are taken from each mail's own subject (a Spanish month name and a four-digit year),
+  never from its thread. They are checked against the guide's own text or file name when it can be read; if they
+  disagree or none is found, the admin is asked for the month (IM-120). The guide's PDF is saved as the month's guide
+  (R-TX6, R-TX10). Its amount is read from the PDF's text under one strict pattern, never a sum. With a clean read
+  and no amount typed, the bot says in one message the month, the amount and the file saved, with a button to
+  correct the amount (IM-121). With no readable amount the file is saved and "Escribir importe" is offered (IM-122).
+  When an amount was already typed and differs, the admin chooses "Usar el de la guía" or "Dejar el escrito" (IM-126).
+  A month already holding a guide keeps it and the mail is offered as a replacement (IM-125, "Reemplazar" and "Dejar
+  la actual"), never saved over it. The mail's date and message id are stored with the file.
+- **R-TX15** The thread of a taken guide is registered with the module. A mail the company sent on it, with a PDF,
+  JPG or PNG, is saved as the proof of the month of the thread's latest guide mail received before it (the month of
+  that guide's subject, R-TX14). A received mail on a registered thread from a sender of R-TX13 is taken again by
+  R-TX14; any other received mail goes on to the inbox (the kernel passes it on when the module does not take it).
 - **R-TX16** A bank line that is open, names SUNAT, is in soles and goes out, whose amount equals to the cent the
-  amount of exactly one tax month with no payment, and is dated on or after that month's guide mail, is not asked
-  with "¿Qué es?". The admin is asked "Es el pago del impuesto de <month> (guía S/ <amount>)" with "Sí, registrar"
-  and "No es eso" (IM-123). "Sí" in one transaction writes the book row, named by the setting `tax.payment_name`
-  (default "Pago impuestos SUNAT"), marks it as the month's payment (R-TX5) and answers the line. "No es eso" gives
-  the plain question. When two months fit or the amount differs by a cent, the plain question is asked with the
-  tax months offered first. The line is held while the proposal is open. A line already asked and unanswered (E-D737) counts: the proposal replaces its question, whose old buttons answer as stale and which leaves the pending list (amends R-G45, E-D875).
-- **R-TX17** Either order: when a guide arrives and an open SUNAT line, or an unmarked book row, already fits R-TX16,
-  the same proposal is made then, also for a line whose plain question is already out and unanswered.
+  amount of exactly one tax month with no payment, and is dated on or after that month's guide mail, is proposed
+  instead of asked: "Es el pago del impuesto de <month> (guía S/ <amount>)" with "Sí, registrar" and "No es eso"
+  (IM-123). "Sí" in one transaction writes the book row, named by the setting `tax.payment_name` (default "Pago
+  impuestos SUNAT"), marks it as the month's payment (R-TX5) and answers the line. "No es eso" gives the line the
+  plain question and the line is never proposed again. When two months fit or the amount differs, nothing is
+  proposed and the plain question is asked as today. An open proposal takes the line's place in the one-question
+  slot (E-D737): the line is not asked, not picked by another question, and not a receipt's payment candidate
+  (R-G58) while it is open. A line already asked and unanswered counts: the proposal replaces its question, whose old
+  buttons answer as stale and which leaves the pending list (amends R-G45 and E-D737).
+- **R-TX17** Either order: when a guide is saved with an amount, and when the search of R-TX18 finds one, every open
+  line that fits R-TX16 (asked or not) is proposed then. A guide that arrives before the line is proposed when the
+  line is loaded. Book rows are not matched: only open bank lines.
 - **R-TX18** The month card has "Buscar en el correo": one search of the mailbox with the R-TX13 rule for that month
-  (a mail before the watch began is found this way). The same search runs by itself, once for each line, when a SUNAT
-  line fits no month, before the plain question. When the search finds a guide mail, the later messages of its thread are read too and a company-sent file there is saved as the proof (R-TX15). A search that finds nothing says so (IM-124).
-- **R-TX19** The settings of /admin: `tax.mail_senders`, `tax.mail_subject_words` and `tax.payment_name`
-  (R-TX11). With no sender set R-TX13 finds nothing and the module behaves as before. Every text is editable there.
+  (a mail before the watch began is found this way, up to 90 days back). The same search runs by itself, once for each
+  line, when a SUNAT line fits no month and the module has a sender set. It runs outside any transaction. When it
+  finds a guide mail, R-TX14 and R-TX17 follow, and the later messages of its thread are read too: a company-sent file
+  there is saved as the proof (R-TX15). A search that finds nothing says so (IM-124).
+- **R-TX19** The settings of /admin, owner only: `tax.mail_senders` (a comma-separated text of addresses and
+  `@domain`s), `tax.mail_subject_words` (a comma-separated text) and `tax.payment_name` (R-TX11). With no sender set
+  R-TX13 finds nothing and the module behaves as before. Every text is editable there.
 
 ## Decisions
 
