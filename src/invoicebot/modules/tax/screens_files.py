@@ -157,7 +157,7 @@ async def _file_job(msg: InboundMessage, seams: Seams, target: _Target, task: Ta
             await show_refund(ctx, target.refund_id)
         else:
             await ctx.close_focus()
-            await show_month(ctx, target.year, target.month)
+            await show_month(ctx, seams, target.year, target.month)
 
 
 @screen("refundattach")
@@ -188,7 +188,7 @@ async def _ask_amount(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, ar
 
 
 @step(AMOUNT_STEP)
-async def _typed_amount(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, text: str) -> None:
+async def _typed_amount(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
     """Store the typed guide amount and show the card; a non-amount asks again (R-TX2, E-D775)."""
     state = ctx.focus.state if ctx.focus is not None else {}
     year, month = state.get("year"), state.get("month")
@@ -202,4 +202,4 @@ async def _typed_amount(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage,
     await records.set_amount(ctx.conn, year, month, amount)
     await ctx.audit("tax_amount", month_key(year, month), {"amount": str(amount)})
     await ctx.close_focus()
-    await show_month(ctx, year, month)
+    await show_month(ctx, seams, year, month)

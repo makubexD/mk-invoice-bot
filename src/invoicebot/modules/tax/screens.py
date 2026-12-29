@@ -7,12 +7,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
+from typing import Protocol
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel import screens as kernel_screens
 from invoicebot.kernel.files import Media
 from invoicebot.kernel.live_settings import LiveSection
-from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import Folders
 from invoicebot.kernel.wiring import SeamSlot
 from invoicebot.modules.bank import api as bank_api
@@ -27,6 +28,19 @@ _PAGE = 8
 _OPEN_REFUNDS = frozenset({"filed", "approved"})
 
 
+class Searcher(Protocol):
+    """The mailbox search of R-TX18; ``search.MailSearcher`` implements it."""
+
+    @property
+    def ready(self) -> bool:
+        """Whether a sender is set, so a search can find anything."""
+        ...
+
+    async def run(self, task: TaskContext, target: tuple[int, int] | None) -> None:
+        """Queue the tax mails of the last 90 days, those of ``target`` only when given."""
+        ...
+
+
 @dataclass(frozen=True)
 class Seams:
     """What the tax screens need beyond the kernel: its live settings, Drive and the media seam."""
@@ -36,6 +50,8 @@ class Seams:
     media: Media
     #: The expenses module's seams, for the bank line a proposal answers (R-TX16).
     expenses: SeamSlot = field(default_factory=SeamSlot)
+    #: The mailbox search, None while the module has no company mailbox (R-TX18).
+    search: Searcher | None = None
 
     @property
     def settings(self) -> TaxSettings:
@@ -175,7 +191,7 @@ async def _month(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: st
     if found is None:
         await ctx.reply("IM-030")
         return
-    await show_month(ctx, *found)
+    await show_month(ctx, seams, *found)
 
 
 def _guide(ctx: ModuleContext, month: records.Month) -> str:
@@ -199,18 +215,20 @@ def _payment(ctx: ModuleContext, moves: Sequence[expenses_api.BookMove]) -> str:
     )
 
 
-async def show_month(ctx: ModuleContext, year: int, month: int) -> None:
+async def show_month(ctx: ModuleContext, seams: Seams, year: int, month: int) -> None:
     """The month's card: its guide, its present payments and its proof (R-TX3, R-TX4, E-D771)."""
     found = await records.get_month(ctx.conn, year, month)
     moves = await expenses_api.present_moves(ctx.conn, found.row_ids)
     proof = found.proofs[-1] if found.proofs else ctx.texts[texts_es.NOTHING]
     key = month_key(year, month)
-    buttons = (
+    buttons: tuple[Button, ...] = (
         button("pay", ctx.texts[texts_es.MARK], key),
         button("attach", ctx.texts[texts_es.ATTACH], key),
         button("amount", ctx.texts[texts_es.TYPE_AMOUNT], key),
-        button("home", ctx.texts[texts_es.BACK]),
     )
+    if seams.search is not None and seams.search.ready:
+        buttons = (*buttons, button("find", ctx.texts[texts_es.FIND_MAIL], key))
+    buttons = (*buttons, button("home", ctx.texts[texts_es.BACK]))
     await ctx.reply(
         "IM-010",
         month=bank_api.month_name(month),
