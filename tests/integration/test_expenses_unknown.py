@@ -735,6 +735,22 @@ async def test_a_line_held_by_a_receipt_is_not_asked_and_the_next_one_is(
     assert await _stored(db_pool, ("BA-PEN", 2026, 11, 2)) == (None, True, None, None)
 
 
+async def test_a_line_asked_then_held_by_a_receipt_still_counts_as_the_open_question(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """R-G45, E-D736, E-D874: a receipt took a line while its question stood; no second question is sent."""
+    await _matched(db_pool, "BA-PEN", 2026, 11, _TWO_LINES)
+    async with db_pool.connection() as conn:
+        await bank_api.mark_asked(conn, ("BA-PEN", 2026, 11, 1))
+    await _capture_row(db_pool, ("BA-PEN", 2026, 11, 1), "asked")
+    before = await _max_outbox(db_pool)
+
+    await unknown.ask_next(env, task)
+
+    assert await _sent(db_pool, before) == []
+    assert await _stored(db_pool, ("BA-PEN", 2026, 11, 2)) == (None, False, None, None)
+
+
 @pytest.mark.parametrize("state", ["waiting", "done"])
 async def test_a_waiting_or_done_receipt_holds_no_line(
     db_pool: Any, env: ExpensesEnv, task: TaskContext, state: str

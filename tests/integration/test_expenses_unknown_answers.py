@@ -31,7 +31,7 @@ from invoicebot.modules import AVAILABLE
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.bank import store as bank_store
 from invoicebot.modules.bank.lines import Line, Read
-from invoicebot.modules.expenses import unknown
+from invoicebot.modules.expenses import capture_store, unknown
 from invoicebot.modules.expenses.records import BookRow
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -372,6 +372,35 @@ async def test_expense_and_sale_store_the_answer_without_a_row(
     assert await _line(db_pool) == (answer, None, None, False)
     assert await _rows(db_pool) == []
     assert sheet.writes == []
+
+
+async def test_an_old_button_of_a_line_a_receipt_took_replies_ga_571(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G45, E-D874: a receipt that holds the line while its question stands wins: the old button answers
+    GA-571 and stores nothing."""
+    chat = _chat(db_pool, tmp_path, sheet=FakeSheet(), folders=FakeFolders("root"))
+    await _matched(db_pool, (Line(DAY, "TRANSFERENCIA EJEMPLO", "out", Decimal("100.00")),))
+    held = capture_store.Captured(
+        invoice_id=1,
+        state="asked",
+        sender=OWNER,
+        ruc="20000000001",
+        issuer_name="Restaurante Ejemplo S.A.C.",
+        kind="factura",
+        doc="F001-45",
+        total=Decimal("100.00"),
+        currency="PEN",
+        issued_on=DAY,
+        person=OWNER,
+        line=("BA-PEN", 2026, 11, 1),
+    )
+    async with db_pool.connection() as conn:
+        await capture_store.save(conn, held)
+        await conn.commit()
+
+    replies = await chat.press(_id("exp"))
+
+    assert _texts(replies) == [("GA-571", "Gastos\nEsa pregunta ya no está abierta.")]
+    assert await _line(db_pool) == (None, None, None, False)
 
 
 async def test_later_stores_the_answer_without_a_row(db_pool: Pool, tmp_path: Path) -> None:

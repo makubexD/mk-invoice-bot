@@ -15,7 +15,15 @@ from invoicebot.kernel.registry import AREA_TITLES, ModuleContext, TaskContext
 from invoicebot.kernel.screens import HOME
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.bank import api as bank_api
-from invoicebot.modules.expenses import book, matching, names, reconcile, screens_difference, unknown
+from invoicebot.modules.expenses import (
+    book,
+    capture_store,
+    matching,
+    names,
+    reconcile,
+    screens_difference,
+    unknown,
+)
 from invoicebot.modules.expenses.after import Job
 from invoicebot.modules.expenses.format import cut
 from invoicebot.modules.expenses.records import ExpensesEnv
@@ -206,6 +214,8 @@ async def _send_pending(task: TaskContext, env: ExpensesEnv, person: str) -> Non
                 record, body, buttons = question
                 await task.notify(conn, person, _BODY, record=record, lines=body, buttons=buttons)
         found = unknown.pending_question(await unknown.unheld(conn, lines), accounts)
+        if found is not None and found[1] and unknown.has_open_question(lines, accounts):
+            return  # a receipt took the line whose question stands: no second question (E-D874)
         if found is not None:
             open_line, mark = found
             await unknown.send_question(env, task, conn, open_line, [person], mark=mark)
@@ -435,7 +445,8 @@ async def _answer(task: TaskContext, env: ExpensesEnv, reply: _Reply) -> None:
     async with task.transaction() as conn:
         open_line = await bank_api.open_line(conn, reply.key)
         account = None if open_line is None else screens_difference.find_account(env.settings, reply.key[0])
-        if open_line is None or account is None:
+        held = reply.key in await capture_store.held_lines(conn)
+        if open_line is None or account is None or held:
             await task.notify(conn, reply.person, _STALE)
             return
         await _record(task, conn, account, open_line, reply, env.settings.sale_offer_days)

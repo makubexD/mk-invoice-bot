@@ -626,7 +626,7 @@ async def test_a_line_that_may_not_be_named_is_not_listed_and_its_buttons_are_ol
         for screen in ("capline", "caphand")
     ]
 
-    assert sorted(_titles(listed)) == ["29/10 S/ 132.00", "29/10 S/ 90.00"]
+    assert _titles(listed) == ["29/10 S/ 132.00", "29/10 S/ 90.00"]
     assert [_rules(tap) for tap in taps] == [HOME] * 8
     assert await company.captured(invoice_id) == before
     assert await company.expenses() == []

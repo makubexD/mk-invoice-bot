@@ -187,7 +187,7 @@ def other_lines_of(
     return capture_pick.day_order(usable, other_wanted_of(env, row))
 
 
-def payment_in_question(
+def payment_held_elsewhere(
     env: ExpensesEnv,
     row: Captured,
     unwritten: Sequence[bank_api.OpenLine],

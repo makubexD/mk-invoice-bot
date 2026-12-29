@@ -326,7 +326,7 @@ async def test_a_soles_line_that_may_not_be_named_is_not_listed(db_pool: Pool, t
     listed = await company.chat.press(_other(invoice_id))
 
     assert _rules(listed) == ["GA-649"]
-    assert sorted(_titles(listed)) == sorted(["29/10 S/ 30.00", "29/10 S/ 60.00", BACK])
+    assert _titles(listed) == ["29/10 S/ 30.00", "29/10 S/ 60.00", BACK]
 
 
 # --- Who may use it, and when ---
