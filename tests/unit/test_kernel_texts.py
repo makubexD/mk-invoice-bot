@@ -155,7 +155,10 @@ def test_live_texts_reject_a_duplicate_id() -> None:
 
 def test_question_reminder_and_close_texts_format() -> None:
     """R-K47: K-034 to K-037 exist and format with their placeholders."""
-    assert "la foto" in KERNEL.text("K-034", file="la foto")
-    assert KERNEL.text("K-035", outcome="Listo.").startswith("Cerré esta conversación")
+    assert "en 4 minutos" in KERNEL.text("K-034", file="la foto", wait="4 minutos")
+    assert KERNEL.text("K-040", file="la foto", wait="2 minutos").startswith("⏰ Último aviso")
+    assert "en 2 minutos" in KERNEL.text("K-038", wait="2 minutos")
+    assert KERNEL.text("K-041", wait="1 minuto").startswith("⏰ Último aviso")
+    assert KERNEL.text("K-035", outcome="Listo.").startswith("Cerré esta conversación por inactividad")
     assert KERNEL.text("K-036", file="la foto") == "Mandé la foto a revisión como una factura nueva."
     assert KERNEL.text("K-037", file="la foto") == "No guardé la foto."

@@ -368,10 +368,8 @@ async def test_wiring_alerts_a_job_an_earlier_run_never_finished(
 async def test_question_sweep_loop_takes_the_configured_windows(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
-    """R-K47: the sweep loop runs with the focus, close and reminder minutes of erp.yaml."""
-    (tmp_path / "erp.yaml").write_text(
-        "enabled: [admin]\nquestion_remind_minutes: 4\nquestion_close_minutes: 9\n", encoding="utf-8"
-    )
+    """R-K47: the sweep loop runs with the focus and idle minutes of erp.yaml."""
+    (tmp_path / "erp.yaml").write_text("enabled: [admin]\nidle_minutes: 4\n", encoding="utf-8")
     deps = ModuleDeps(FakeSunat({}, {}), "20999999990")
 
     erp = await erp_wiring(
@@ -380,4 +378,4 @@ async def test_question_sweep_loop_takes_the_configured_windows(
 
     assert erp is not None
     (loop,) = (cast(partial[Any], p) for p in erp.periodic if p.args[0] == "question_sweep")
-    assert loop.args[2].args[3] == QuestionWindows(focus=120, close=9, remind=4)
+    assert loop.args[2].args[3] == QuestionWindows(focus=120, idle=4)

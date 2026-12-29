@@ -15,11 +15,10 @@ enabled:
 # Minutes of inactivity before a person's module focus ends (1 to 1440).
 focus_timeout_minutes: 120
 
-# An unanswered question is reminded once after question_remind_minutes, then closed after
-# question_close_minutes (R-K47). These are the defaults: 1 <= remind < close <= 1440. A close time past
+# The idle gap of every conversation (R-K47), 1 to 120 minutes: a warning after one gap of silence, the last
+# warning after two, the close after three (2, 4 and 6 minutes by default). A close past
 # focus_timeout_minutes never fires (R-K8 ends the focus first).
-# question_remind_minutes: 10
-# question_close_minutes: 30
+# idle_minutes: 2
 
 # The bot's own WhatsApp number, digits with the country code, no `+` (R-K27). With it, a WhatsApp
 # invite or link code is answered as a wa.me link; without it, as a code to type. Invented number.

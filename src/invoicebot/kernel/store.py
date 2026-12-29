@@ -109,40 +109,41 @@ CLOSE_FOCUS_SQL = """
     WHERE profile_id = %s
 """
 
-#: Who has a file question open (one `ask` wrote: it names a `record`, even none) that is due a reminder or a
-#: close and is not past the focus timeout (R-K47).
+#: Who has a file question open (one `ask` wrote: it names a `record`, even none) that is due its next
+#: warning or the close and is not past the focus timeout (R-K47). Warning n is due n idle gaps after the
+#: last activity, the close three; `warned` counts the warnings sent.
 QUESTIONS_DUE_SQL = """
     SELECT profile_id
     FROM k_focus
     WHERE (state -> 'k_file') ? 'record'
-      AND last_activity_at > now() - make_interval(mins => %s)
-      AND (last_activity_at <= now() - make_interval(mins => %s)
-           OR (NOT (state -> 'k_file') ? 'reminded'
-               AND last_activity_at <= now() - make_interval(mins => %s)))
+      AND last_activity_at > now() - make_interval(mins => %(focus)s)
+      AND last_activity_at <= now() - make_interval(
+          mins => %(idle)s * (coalesce((state ->> 'k_warned')::int, 0) + 1))
     ORDER BY last_activity_at
 """
 
-#: Who has a module step open (no pending file) that is due a reminder or a close, not past the focus
-#: timeout (R-K47). The module and step are filtered by the caller, who knows which steps ask.
+#: Who has a module step open (no pending file) that is due its next warning or the close, not past the focus
+#: timeout (R-K47). Every module is covered: no step is left out.
 IDLE_DUE_SQL = """
-    SELECT profile_id, module, step, state ? 'k_reminded'
+    SELECT profile_id, module, step
     FROM k_focus
     WHERE NOT coalesce((state -> 'k_file') ? 'record', false)
-      AND last_activity_at > now() - make_interval(mins => %s)
-      AND (last_activity_at <= now() - make_interval(mins => %s)
-           OR (NOT state ? 'k_reminded' AND last_activity_at <= now() - make_interval(mins => %s)))
+      AND step <> 'k_parked' AND NOT state ? 'k_bot'
+      AND last_activity_at > now() - make_interval(mins => %(focus)s)
+      AND last_activity_at <= now() - make_interval(
+          mins => %(idle)s * (coalesce((state ->> 'k_warned')::int, 0) + 1))
     ORDER BY last_activity_at
 """
 
-MARK_IDLE_REMINDED_SQL = """
+MARK_IDLE_WARNED_SQL = """
     UPDATE k_focus
-    SET state = jsonb_set(state, '{k_reminded}', 'true')
+    SET state = jsonb_set(state, '{k_warned}', to_jsonb(%s::int))
     WHERE profile_id = %s AND NOT coalesce((state -> 'k_file') ? 'record', false)
 """
 
-MARK_REMINDED_SQL = """
+MARK_WARNED_SQL = """
     UPDATE k_focus
-    SET state = jsonb_set(state, '{k_file,reminded}', 'true')
+    SET state = jsonb_set(state, '{k_warned}', to_jsonb(%s::int))
     WHERE profile_id = %s AND (state -> 'k_file') ? 'record'
 """
 
@@ -643,36 +644,35 @@ async def set_focus(
     await conn.execute(SET_FOCUS_SQL, (profile_id, module, step, Jsonb(state), now))
 
 
-async def questions_due(conn: AsyncConnection[Any], focus: int, close: int, remind: int) -> list[str]:
-    """Return who has a file question to remind or close, by the database clock (R-K47). Does not commit.
+async def questions_due(conn: AsyncConnection[Any], focus: int, idle: int) -> list[str]:
+    """Return who has a file question to warn or close, by the database clock (R-K47). Does not commit.
 
     The arguments are minutes. A focus older than ``focus`` is not listed: R-K8 has already ended it.
     """
-    cur = await conn.execute(QUESTIONS_DUE_SQL, (focus, close, remind))
+    cur = await conn.execute(QUESTIONS_DUE_SQL, {"focus": focus, "idle": idle})
     return [row[0] for row in await cur.fetchall()]
 
 
-async def mark_reminded(conn: AsyncConnection[Any], profile_id: str) -> None:
-    """Note on the pending file that its reminder went out; the activity stamp stays (R-K47). No commit."""
-    await conn.execute(MARK_REMINDED_SQL, (profile_id,))
+async def mark_warned(conn: AsyncConnection[Any], profile_id: str, warned: int) -> None:
+    """Note on the pending file how many warnings went out; the activity stamp stays (R-K47). No commit."""
+    await conn.execute(MARK_WARNED_SQL, (warned, profile_id))
 
 
 @dataclass(frozen=True)
 class IdleFocus:
-    """A module step due a reminder or a close: whose, where, and whether it was reminded (R-K47)."""
+    """A module step due a warning or the close: whose and where (R-K47)."""
 
     profile_id: str
     module: str
     step: str
-    reminded: bool
 
 
-async def idle_due(conn: AsyncConnection[Any], focus: int, close: int, remind: int) -> list[IdleFocus]:
-    """Return the module steps to remind or close, by the database clock (R-K47). Does not commit.
+async def idle_due(conn: AsyncConnection[Any], focus: int, idle: int) -> list[IdleFocus]:
+    """Return the module steps to warn or close, by the database clock (R-K47). Does not commit.
 
     The arguments are minutes. A focus older than ``focus`` is not listed: R-K8 has already ended it.
     """
-    cur = await conn.execute(IDLE_DUE_SQL, (focus, close, remind))
+    cur = await conn.execute(IDLE_DUE_SQL, {"focus": focus, "idle": idle})
     return [IdleFocus(*row) for row in await cur.fetchall()]
 
 
@@ -686,9 +686,9 @@ async def last_inbound_channel(conn: AsyncConnection[Any], profile_id: str) -> C
     return None if row is None else row[0]
 
 
-async def mark_idle_reminded(conn: AsyncConnection[Any], profile_id: str) -> None:
-    """Note on the focus that its reminder went out; the activity stamp stays (R-K47). No commit."""
-    await conn.execute(MARK_IDLE_REMINDED_SQL, (profile_id,))
+async def mark_idle_warned(conn: AsyncConnection[Any], profile_id: str, warned: int) -> None:
+    """Note on the focus how many warnings went out; the activity stamp stays (R-K47). No commit."""
+    await conn.execute(MARK_IDLE_WARNED_SQL, (warned, profile_id))
 
 
 async def close_focus(conn: AsyncConnection[Any], profile_id: str) -> None:
