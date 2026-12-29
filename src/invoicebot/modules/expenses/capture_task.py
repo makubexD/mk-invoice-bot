@@ -268,7 +268,7 @@ async def _decide_waiting(env: ExpensesEnv, task: TaskContext, conn: Conn, row: 
         await _offer_lines(env, task, conn, row, person, found)
         return None
     if not found:
-        # While a line that pays it is in another question, the receipt may still get it: nothing is said.
+        # While a line that pays it is held by another receipt, the receipt may still get it: nothing is said.
         if not capture_open.payment_held_elsewhere(env, row, unwritten, taken):
             await _tell_no_payment(env, task, conn, row, person)
         return None

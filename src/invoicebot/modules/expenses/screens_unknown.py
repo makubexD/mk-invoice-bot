@@ -368,7 +368,8 @@ async def _open_line(ctx: ModuleContext, seams: Seams, key: bank_api.LineKey) ->
         await ctx.reply("K-002", area=AREA_TITLES[bank_api.AREA])
         return None
     open_line = await bank_api.open_line(ctx.conn, key)
-    if open_line is None or screens_difference.find_account(seams.settings, key[0]) is None:
+    held = key in await capture_store.held_lines(ctx.conn)  # a receipt took it: its question is old (E-D874)
+    if open_line is None or held or screens_difference.find_account(seams.settings, key[0]) is None:
         await ctx.reply(_STALE)
         return None
     return open_line
