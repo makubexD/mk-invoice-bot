@@ -63,7 +63,8 @@ texts are the `IM-` catalog in `src/invoicebot/modules/tax/texts_es.py`, their o
   proof is filed, and the proof waits while a guide before it is still waiting for its month or an answer. With no
   month at all the admin is told to look at the mail (IM-136). A received mail on a registered thread from a sender of R-TX13 is taken again by
   R-TX14; any other received mail goes on to the inbox (the kernel passes it on when the module does not take it).
-- **R-TX16** A bank line that is open, names SUNAT, is in soles and goes out, whose amount equals to the cent the
+- **R-TX16** A bank line that is open, names SUNAT (the word, not inside another word, or BCP's "SUNA" and a 12-digit
+  number at the start of the text), is in soles and goes out, whose amount equals to the cent the
   amount of exactly one tax month with no payment, and is dated on or after that month's guide mail, is proposed
   instead of asked: "Es el pago del impuesto de <month> (guía S/ <amount>)" with "Sí, registrar" and "No es eso"
   (IM-123). "Sí" in one transaction writes the book row, named by the setting `tax.payment_name` (default "Pago

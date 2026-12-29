@@ -33,7 +33,9 @@ LineKey = line_holds.LineKey
 
 HOLDER = "tax"
 KEY_ARG = re.compile(r"([A-Z0-9-]{1,12}):([0-9]{4})-([0-9]{2}):([0-9]{1,4})")
-_SUNAT = "SUNAT"
+#: How a SUNAT payment reads in a statement: the word SUNAT, or BCP's "SUNA" glued to a 12-digit payment
+#: number at the start ("SUNA005082261348 BPI ..."). Only letters around the word rule it out ("SUNATOURS").
+SUNAT_TEXT = re.compile(r"(?<![A-Z])SUNAT(?![A-Z])|^\s*SUNA\d{12}")
 _OUT = "out"
 type State = Literal["open", "done", "refused"]
 
@@ -66,7 +68,7 @@ def is_sunat_payment(line: bank_api.OpenLine, sol_codes: frozenset[str]) -> bool
         and line.answer is None
         and line.difference_row is None
         and stored.direction == _OUT
-        and _SUNAT in stored.description.upper()
+        and SUNAT_TEXT.search(stored.description.upper()) is not None
     )
 
 
