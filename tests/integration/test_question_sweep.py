@@ -42,7 +42,7 @@ async def _handle(ctx: ModuleContext, msg: Any) -> None:
 
 def _toy(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
     files = FileSteps(frozenset({"archivo"}), lambda focus: "el gasto G-1", "archivo")
-    return replace(admin.build(erp, roles, deps), area="gastos", handle=_handle, files=files)
+    return replace(admin.build(erp, roles, deps), area="gastos", handle=_handle, files=files, way_back=None)
 
 
 class _Rig:

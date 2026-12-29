@@ -2,7 +2,7 @@
 
 from invoicebot.kernel.invites import INVITE_USED, TELEGRAM_LINKED, WHATSAPP_LINKED
 from invoicebot.kernel.registry import AREA_TITLES
-from invoicebot.kernel.text_check import LABEL, MENU_DESCRIPTION, VALUE_WORD
+from invoicebot.kernel.text_check import LABEL, MENU_DESCRIPTION, SUMMARY_LINE, VALUE_WORD
 from invoicebot.kernel.texts import Catalog
 
 #: What the Menú says beside ``/admin``.
@@ -594,6 +594,17 @@ ADMIN_CATALOG = Catalog(
         "AD-832": "Ver PDF",
         "AD-833": "Cargar ahora",
         "AD-834": "se hace al tocar",
+        "AD-893": "Administración",
+        "AD-894": "Administración, en los módulos",
+        "AD-895": "Administración, en los ajustes",
+        "AD-896": "Administración, en los textos de los mensajes",
+        "AD-897": "Administración, en el ajuste de SUNAT",
+        "AD-898": "Administración, esperando tu confirmación para quitar a una persona",
+        "AD-899": "Administración, esperando el correo",
+        "AD-900": "Administración, esperando el nombre del socio nuevo",
+        "AD-901": "Administración, esperando el nombre nuevo del socio",
+        "AD-902": "Administración, esperando la nota de la cotización",
+        "AD-903": "Administración, esperando el porcentaje",
     },
     title=AREA_TITLES["admin"],
     kinds={
@@ -710,6 +721,17 @@ ADMIN_CATALOG = Catalog(
         **dict.fromkeys(("AD-808", "AD-809", "AD-813", CAPTURE, DOCS_PDF, DOCS_XML, DOCS_BOTH), LABEL),
         DOCS_UNSET: VALUE_WORD,
         MENU_TITLE: MENU_DESCRIPTION,
+        "AD-893": SUMMARY_LINE,
+        "AD-894": SUMMARY_LINE,
+        "AD-895": SUMMARY_LINE,
+        "AD-896": SUMMARY_LINE,
+        "AD-897": SUMMARY_LINE,
+        "AD-898": SUMMARY_LINE,
+        "AD-899": SUMMARY_LINE,
+        "AD-900": SUMMARY_LINE,
+        "AD-901": SUMMARY_LINE,
+        "AD-902": SUMMARY_LINE,
+        "AD-903": SUMMARY_LINE,
     },
     samples={
         "code": ("el código del mensaje", "AD-012"),

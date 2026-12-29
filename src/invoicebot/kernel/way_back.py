@@ -8,7 +8,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from invoicebot.kernel.registry import AREA_TITLES, Focus, Module, WayBack
+from invoicebot.kernel.registry import AREA_TITLES, Focus, Module, WayBack, WayBackFn
 from invoicebot.kernel.texts_es import BACK_COMMAND, BACK_MENU
 from invoicebot.logging import error_where
 
@@ -49,3 +49,18 @@ async def way_back(
     if given is None:
         return fallback(module, texts)
     return WayBack(given.place, given.back, given.buttons[:MAX_BUTTONS])
+
+
+def by_step(places: Mapping[str, str], default: str, command: str | None) -> WayBackFn:
+    """A module's port from a table: the text id of the place for each step, ``default`` for any other.
+
+    ``command`` reopens the module's home; None (a module with no command) says to open the Menú.
+    Texts are the module's catalog ids, so the owner can reword them (R-A6).
+    """
+
+    async def give(_conn: AsyncConnection[Any], focus: Focus, texts: Mapping[str, str]) -> WayBack | None:
+        place = texts[places.get(focus.step, default)]
+        back = texts[BACK_COMMAND].format(command=command) if command else texts[BACK_MENU]
+        return WayBack(place=place, back=back)
+
+    return give

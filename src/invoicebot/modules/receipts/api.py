@@ -26,6 +26,7 @@ from invoicebot.kernel.registry import (
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.receipts import approval, claims, listing, screens
 from invoicebot.modules.receipts.texts_es import COMMAND_LIST, RECEIPTS
+from invoicebot.modules.receipts.way import WAY_BACK
 
 NAME = "receipts"
 #: The Menú command, which the screens take as "open the list".
@@ -64,6 +65,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         button_prefix=screens.PREFIX,
         handle=guides.WithGuide(handle, guides.RECEIPTS),
         catalog=RECEIPTS,
+        way_back=WAY_BACK,
         text_steps=frozenset({screens.REASON_STEP, approval.REJECT_STEP}),
         periodic=(
             PeriodicTask("ask", screens.ASK_EVERY, partial(screens.ask, wait=wait)),

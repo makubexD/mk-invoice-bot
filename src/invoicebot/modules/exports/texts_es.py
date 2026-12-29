@@ -387,6 +387,8 @@ EXPORTS = Catalog(
         "EM-598": "no es una imagen PNG o JPG",
         "EM-600": "Ahora hay otras imágenes en proceso. Vuelve a tocar en un momento.",
         "EM-599": "Lee logo.png, header.png y signature.png de la carpeta «brand»",
+        "EM-620": "Embarques",
+        "EM-621": "Embarques, esperando un archivo del embarque",
     },
     kinds={
         **dict.fromkeys(
@@ -625,6 +627,8 @@ EXPORTS = Catalog(
             ),
             VALUE_WORD,
         ),
+        "EM-620": SUMMARY_LINE,
+        "EM-621": SUMMARY_LINE,
     },
     samples={
         "typed": ("lo escrito a mano", "Nota de crédito E001-3: USD 500.00"),

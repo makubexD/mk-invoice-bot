@@ -43,6 +43,7 @@ from invoicebot.modules.expenses import (
 from invoicebot.modules.expenses.format import record_name
 from invoicebot.modules.expenses.settings import ExpenseSettings
 from invoicebot.modules.expenses.texts_es import EXPENSES, PIECES
+from invoicebot.modules.expenses.way import WAY_BACK
 
 NAME = "expenses"
 
@@ -146,6 +147,7 @@ def build(
         button_prefix=screens.PREFIX,
         handle=guides.WithGuide(handler.ExpensesHandler(seams), guides.EXPENSES),
         catalog=EXPENSES,
+        way_back=WAY_BACK,
         files=FileSteps(
             frozenset({screens_new.PROOF_STEP, screens_actions.PAY_STEP, screens_attach.ATTACH_STEP}),
             _record,

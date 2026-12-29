@@ -335,6 +335,8 @@ SALES = Catalog(
             "Esta cotización está bloqueada: espera la aprobación del dueño o ya se decidió. "
             "Para cambiarla hace falta una nueva versión."
         ),
+        "VE-546": "Ventas",
+        "VE-547": "Ventas, esperando el archivo de una venta",
     },
     title="Ventas",
     kinds={
@@ -492,6 +494,8 @@ SALES = Catalog(
             ),
             VALUE_WORD,
         ),
+        "VE-546": SUMMARY_LINE,
+        "VE-547": SUMMARY_LINE,
     },
     samples={
         "name": ("nombre de la persona", "Daniel"),
