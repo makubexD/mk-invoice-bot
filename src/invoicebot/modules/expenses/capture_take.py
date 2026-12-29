@@ -76,6 +76,7 @@ async def _refresh_photo_rows(env: ExpensesEnv, conn: Conn) -> None:
     """
     # shortcut: an asked or ready row whose invoice got its PDF is forgotten and taken again, so its question
     # is asked once more; carrying the answer over would need the PDF's path here.
+    # A dropped row whose invoice got its PDF is taken again the same way.
     for row in await capture_store.open_rows(conn):
         if row.state == "opened" or not await asyncio.to_thread(
             drive.photo_only, env.data_dir, row.invoice_id
