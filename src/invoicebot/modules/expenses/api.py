@@ -514,6 +514,14 @@ def _own_file(
     return source
 
 
+def _check_kind(kind: str, file_name: str | None) -> None:
+    """Refuse an unknown document kind, and a caller's name for an invoice, named after its document."""
+    if kind not in _DOCUMENT_KINDS:
+        raise ValueError(f"unknown document kind {kind!r}")
+    if kind == "invoice" and file_name is not None:
+        raise ValueError("an invoice is named after its document, never by the caller")
+
+
 async def _require_live(conn: Conn, areas: Collection[str], person: str, expense_id: int) -> Expense:
     """Return the expense this person may change; a cancelled one takes no document (``ValueError``)."""
     expense = await _require_change(conn, areas, person, expense_id)
@@ -566,8 +574,13 @@ async def file_document(  # noqa: PLR0913  # the plan fixes this signature (R-G2
     now: datetime,
     existing_file_id: str | None = None,
     move_from: CapturedDriveFile | None = None,
+    file_name: str | None = None,
 ) -> Document:
     """Save the file on Drive, then record it; an invoice is filed only once saved (R-G11, R-G14).
+
+    ``file_name`` names a document that is not an invoice, in place of the name its place among its kind
+    gives it: a captured receipt's photo and XML have their own (R-G10, E-D882). A name another file
+    holds in the folder still takes the next free one (E-D122).
 
     With ``existing_file_id`` the file is already in Drive, in the expense's folder: it is recorded under
     its own id and name, and nothing is uploaded (R-G71).
@@ -584,12 +597,12 @@ async def file_document(  # noqa: PLR0913  # the plan fixes this signature (R-G2
     Raises:
         NoFileToSave: the reader's file is gone and there is no ``data``; nothing is recorded.
         StorageUnavailable: Drive failed; roll back, and a retry moves or saves the file once.
-        ValueError: among others, no ``data`` and no file that can be moved; Drive is not called.
+        ValueError: among others, no ``data`` and no file that can be moved, or a ``file_name`` for an
+            invoice; Drive is not called.
     """
     source = _own_file(env, move_from, data)
     _check_ext(ext)
-    if kind not in _DOCUMENT_KINDS:
-        raise ValueError(f"unknown document kind {kind!r}")
+    _check_kind(kind, file_name)
     await _require_live(conn, areas, person, expense_id)
     fields = _invoice_fields(invoice) if kind == "invoice" else None
     await expenses.lock_for_naming(conn, expense_id)  # a filing that commits later waits here
@@ -600,7 +613,7 @@ async def file_document(  # noqa: PLR0913  # the plan fixes this signature (R-G2
         # Another path filed one while this file downloaded: nothing is saved over it (R-G40).
         raise InvoiceAlreadyFiled(expense.number)
     if fields is None:
-        name = await _file_name(conn, expense.id, kind, ext, label)
+        name = file_name or await _file_name(conn, expense.id, kind, ext, label)
     else:
         named = drive.file_name_for("invoice", ext=ext, doc=fields[1], invoice_kind=fields[0].capitalize())
         name = str(PurePath(named).with_suffix(f".{ext}"))  # a photo keeps its extension (E-D494)

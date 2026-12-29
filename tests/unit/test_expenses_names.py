@@ -32,6 +32,7 @@ from invoicebot.modules.expenses.names import (
     number_text,
     parse_concept,
     parse_date_text,
+    photo_file_name,
     proof_file_name,
     short_name_of,
     tip_mark,
@@ -152,6 +153,15 @@ def test_document_and_file_names() -> None:
     assert invoice_file_name("Factura", "F001-123") == "Factura_F001-123.pdf"
     assert invoice_file_name("Boleta", "B001-9") == "Boleta_B001-9.pdf"
     assert proof_file_name(1, "jpg") == "Pago_01.jpg"
+
+
+def test_photo_file_name_counts_from_the_second_photo() -> None:
+    """R-G10, E-D882: ``Foto_<document>.jpg``, then ``_2`` and ``_3``, not the ``_02`` of other files."""
+    assert [photo_file_name("F001-7", place, "jpg") for place in (1, 2, 3)] == [
+        "Foto_F001-7.jpg",
+        "Foto_F001-7_2.jpg",
+        "Foto_F001-7_3.jpg",
+    ]
 
 
 @pytest.mark.parametrize(

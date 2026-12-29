@@ -258,6 +258,14 @@ def invoice_file_name(kind: str, doc: str) -> str:
     return f"{kind}_{doc}.pdf"
 
 
+def photo_file_name(doc: str, place: int, ext: str) -> str:
+    """Return the file name of a receipt's photo: ``Foto_F001-123.jpg``, then ``_2``, ``_3`` (R-G10, E-D882).
+
+    ``place`` counts the receipt's photos from 1.
+    """
+    return f"Foto_{doc}{'' if place == 1 else f'_{place}'}.{ext}"
+
+
 _KIND_PREFIX = re.compile(r"[^\W\d_]+_(?=[A-Z][A-Z0-9]*-[0-9])")
 
 
