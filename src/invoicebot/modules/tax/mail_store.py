@@ -108,13 +108,14 @@ async def ask(conn: Conn, row_id: int, asked: str) -> None:
 async def answer(conn: Conn, row_id: int, asked: str, decision: str) -> bool:
     """Take the admin's answer to the open question ``asked``; False when it is not open (a stale button).
 
-    Answers add up (comma-separated): a mail that needs two questions keeps both answers.
+    Answers add up (comma-separated): a mail that needs two questions keeps both answers. A new month
+    answer starts over: the other answers were given for another month.
     """
     cur = await conn.execute(
-        "UPDATE tax_mail_files SET asked = NULL, decision = CASE WHEN decision IS NULL THEN %s "
-        "ELSE decision || ',' || %s END "
+        "UPDATE tax_mail_files SET asked = NULL, decision = CASE WHEN decision IS NULL OR %s LIKE 'month:%%' "
+        "THEN %s ELSE decision || ',' || %s END "
         "WHERE id = %s AND asked = %s AND done_at IS NULL",
-        (decision, decision, row_id, asked),
+        (decision, decision, decision, row_id, asked),
     )
     return cur.rowcount == 1
 

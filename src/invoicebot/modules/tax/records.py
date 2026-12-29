@@ -64,6 +64,11 @@ async def lock_month(conn: Conn, year: int, month: int) -> None:
     await conn.execute("SELECT 1 FROM tax_months WHERE id = %s FOR UPDATE", (mid,))
 
 
+async def clear_amount(conn: Conn, year: int, month: int) -> None:
+    """Forget the month's amount (a replaced guide's amount no longer stands)."""
+    await conn.execute("UPDATE tax_months SET amount = NULL WHERE year = %s AND month = %s", (year, month))
+
+
 async def set_amount(conn: Conn, year: int, month: int, amount: Decimal) -> None:
     """Store the guide's amount for the month, creating the month if needed."""
     await conn.execute(

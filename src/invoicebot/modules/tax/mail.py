@@ -270,12 +270,13 @@ async def _record(
             logger.info("tax mail %s: the month changed while filing, asking again", row.id)
             return
         replacing = REPLACE in row.answers
-        typed = (
-            None if replacing and amount is None else now.amount
-        )  # the replaced guide's amount is not typed
+        # A replaced guide's amount does not stand when the new guide gives none (cleared below).
+        typed = None if replacing and amount is None else now.amount
         keep_typed = typed is not None and (amount is None or KEEP_TYPED in row.answers or typed == amount)
         if replacing:
             await records.drop_files(conn, *target, api.GUIDE)
+            if amount is None:
+                await records.clear_amount(conn, *target)
         names = await api.record_mail_files(conn, uploaded, api.Target(*target, api.GUIDE), task.owner)
         write = amount if amount is not None and not keep_typed else None
         if write is not None:

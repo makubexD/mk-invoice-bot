@@ -468,3 +468,35 @@ async def test_a_month_that_changed_while_filing_forgets_the_old_answers(db_pool
     month = await rig.month()
     after = (await _rows(db_pool))[0]
     assert (month.amount, after.done_at, after.answers) == (Decimal("175.00"), None, ())
+
+
+async def test_replace_with_an_unreadable_amount_clears_the_old_amount_and_asks(db_pool: Pool) -> None:
+    """R-TX14: the replaced guide's amount does not stand: it is cleared and the admin is asked for one."""
+    first = _Rig(db_pool, "octubre 2026\nTotal a pagar 100.00")
+    await first.take()
+    await first.run()
+    second = _Rig(db_pool, "octubre 2026")
+    await second.take(id="m-2", thread_id="t-2")
+    await second.run()
+    await _answer(db_pool, mail.ASK_REPLACE, mail.REPLACE)
+    await second.run()
+
+    month = await second.month()
+    assert (len(month.guides), month.amount) == (1, None)
+    assert (await _rows(db_pool))[-1].done_at is not None
+
+
+async def test_a_new_month_answer_drops_the_answers_given_for_the_old_month(db_pool: Pool) -> None:
+    """R-TX14: answers given for one month do not carry over to another month."""
+    rig = _Rig(db_pool, "octubre 2026")
+    await rig.take()
+    row = (await _rows(db_pool))[0]
+    async with db_pool.connection() as conn:
+        await mail_store.ask(conn, row.id, mail.ASK_MONTH)
+        await mail_store.answer(conn, row.id, mail.ASK_MONTH, f"{mail.MONTH_PREFIX}202609")
+        await mail_store.ask(conn, row.id, mail.ASK_REPLACE)
+        await mail_store.answer(conn, row.id, mail.ASK_REPLACE, mail.REPLACE)
+        await mail_store.ask(conn, row.id, mail.ASK_MONTH)
+        await mail_store.answer(conn, row.id, mail.ASK_MONTH, f"{mail.MONTH_PREFIX}202608")
+
+    assert (await _rows(db_pool))[0].answers == (f"{mail.MONTH_PREFIX}202608",)
