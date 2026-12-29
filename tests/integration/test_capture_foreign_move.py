@@ -107,6 +107,42 @@ async def test_a_receipt_not_delivered_is_not_found(world: _World, receipt: int)
     assert await _found(world) == []
 
 
+async def test_a_cancelled_receipt_with_a_drive_file_is_found(world: _World, receipt: int) -> None:
+    """E-D882: a receipt cancelled after its photo was filed early (R-5.9) keeps nothing in the tray."""
+    await _delivered(world, receipt, COMPANY_RUC, state="CANCELLED")
+    await _in_inbox(world, receipt, PHOTO_KIND, _PHOTO)
+
+    assert await _found(world) == [receipt]
+
+
+async def test_a_cancelled_receipt_that_gastos_still_holds_is_not_found(world: _World, receipt: int) -> None:
+    """E-D882: while a row of Gastos stands for it, the refresh of that row decides, not this pass."""
+    await _delivered(world, receipt, COMPANY_RUC, state="CANCELLED")
+    await _in_inbox(world, receipt, PHOTO_KIND, _PHOTO)
+    async with world.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO expenses_captured (capture_id, state, sender, ruc, issuer_name, kind, doc,"
+            " issued_on, total, currency) VALUES (%s, 'waiting', 'x', '20000000001', 'V', 'factura',"
+            " 'FF02-2830', '2026-10-29', 1, 'PEN')",
+            (receipt,),
+        )
+        await conn.commit()
+
+    assert await _found(world) == []
+
+
+@pytest.mark.parametrize("tipo", ["07", "08"], ids=["credit note", "debit note"])
+async def test_a_delivered_note_of_the_company_is_found(world: _World, receipt: int, tipo: str) -> None:
+    """E-D882: a document no expense is backed by never enters Gastos, so its files are moved."""
+    await _delivered(world, receipt, COMPANY_RUC)
+    async with world.pool.connection() as conn:
+        await conn.execute("UPDATE invoices SET tipo = %s WHERE id = %s", (tipo, receipt))
+        await conn.commit()
+    await _in_inbox(world, receipt, PDF_KIND, PDF)
+
+    assert await _found(world) == [receipt]
+
+
 async def test_a_receipt_with_no_drive_file_is_not_found(world: _World, receipt: int) -> None:
     """E-D882: capture uploaded nothing for it, so nothing of it is in the tray."""
     await _delivered(world, receipt, _OTHER_BUYER)

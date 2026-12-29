@@ -78,15 +78,20 @@ _COMPANY_SQL = """
 
 #: A buyer's document that is a RUC: 11 digits. A DNI, or the dash of a boleta with no buyer, is none.
 _RUC_SHAPE = "^[0-9]{11}$"
-#: The delivered invoices made out to another RUC than the company's that have Drive files Gastos has
-#: not moved yet (E-D882). One with no buyer RUC is left out: such a boleta may be the company's.
-#: shortcut: only delivered invoices; one cancelled after its photo was filed early (R-5.9) keeps that
-#: photo in the tray, and nothing moves it.
+#: The invoices whose Drive files Gastos has not moved yet and that never become an expense (E-D882):
+#: a delivered one made out to another RUC than the company's, which has a buyer that is a RUC (one with
+#: none may be the company's); a delivered document of a kind no expense is backed by, such as a credit
+#: note; and a cancelled one, such as a receipt whose photo was filed early (R-5.9) before its sender
+#: cancelled it. A cancelled one that still has a row in Gastos is left to that row's own clean-up.
 _FOREIGN_SQL = """
-    SELECT i.id, i.fecha
+    SELECT i.id, COALESCE(i.fecha, i.created_at::date)
     FROM invoices i
-    WHERE i.state = %s AND i.created_at >= %s AND i.fecha IS NOT NULL
-      AND i.ruc_adq ~ %s AND i.ruc_adq <> %s
+    WHERE i.created_at >= %s
+      AND (
+          (i.state = %s AND i.fecha IS NOT NULL AND i.ruc_adq ~ %s AND i.ruc_adq <> %s)
+          OR (i.state = %s AND i.fecha IS NOT NULL AND i.tipo IS NOT NULL AND NOT (i.tipo = ANY(%s)))
+          OR (i.state = %s AND NOT EXISTS (SELECT 1 FROM expenses_captured c WHERE c.capture_id = i.id))
+      )
       AND EXISTS (SELECT 1 FROM capture_drive_files f WHERE f.invoice_id = i.id)
       AND NOT EXISTS (SELECT 1 FROM expenses_foreign_moved m WHERE m.capture_id = i.id)
     ORDER BY i.id
@@ -221,7 +226,7 @@ def _has_its_file(receipt: CompanyReceipt) -> bool:
 
 @dataclass(frozen=True)
 class ForeignReceipt:
-    """One delivered invoice made out to a buyer that is not the company (R-G57, E-D882)."""
+    """One invoice that is no expense of the company: of another buyer, a credit note, cancelled (E-D882)."""
 
     invoice_id: int
     issued_on: date
@@ -230,13 +235,16 @@ class ForeignReceipt:
 async def foreign_receipts(
     conn: AsyncConnection[Any], company_ruc: str, since: datetime
 ) -> tuple[ForeignReceipt, ...]:
-    """Return the delivered invoices of another buyer whose Drive files wait to be moved (E-D882).
+    """Return the invoices that are no expense of the company and whose Drive files wait to be moved (E-D882).
 
-    Those received ``since``, made out to a RUC that is not ``company_ruc``, that have a stored Drive
-    file and are not in ``expenses_foreign_moved``, oldest first. An invoice with no buyer RUC is not
-    one: it may be the company's. Does not commit.
+    Those received ``since`` that have a stored Drive file and are not in ``expenses_foreign_moved``,
+    oldest first: delivered ones made out to a RUC that is not ``company_ruc``, delivered ones of a kind
+    no expense is backed by, and cancelled ones with no row in Gastos. An invoice with no buyer RUC is not
+    foreign: it may be the company's. Does not commit.
     """
-    cur = await conn.execute(_FOREIGN_SQL, (DONE, since, _RUC_SHAPE, company_ruc))
+    cur = await conn.execute(
+        _FOREIGN_SQL, (since, DONE, _RUC_SHAPE, company_ruc, DONE, list(_KINDS), CANCELLED)
+    )
     return tuple(ForeignReceipt(invoice_id, issued_on) for invoice_id, issued_on in await cur.fetchall())
 
 
