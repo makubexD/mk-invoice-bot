@@ -85,6 +85,8 @@ class Document:
     file_name: str | None
     created_by: str
     created_at: datetime
+    #: E-D882: the Drive file of the reader to move here in place of an upload; None for any other.
+    move_from_id: str | None = None
 
 
 @dataclass(frozen=True)
