@@ -122,6 +122,12 @@ async def _insert_children(conn: AsyncConnection[Any], invoice_id: int, tag: str
         (invoice_id,),
     )
     await conn.execute(
+        "INSERT INTO capture_drive_files "
+        "(invoice_id, kind, position, account, file_id, name, sha256, folder_id) "
+        "VALUES (%s, 'pdf', 0, 'invoices_a', 'f1', 'n', 'abc', 'dir')",
+        (invoice_id,),
+    )
+    await conn.execute(
         "INSERT INTO portal_captchas (invoice_id, portal_key, form_json, image_path, expires_at) "
         "VALUES (%s, 'synthetic_portal', %s, 'captcha.png', now())",
         (invoice_id, Jsonb({})),

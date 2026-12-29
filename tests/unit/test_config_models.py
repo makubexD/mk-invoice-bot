@@ -101,7 +101,7 @@ def test_example_config_has_google_settings() -> None:
     drive, sheets = cfg.flows["personal_google"].sinks
     assert isinstance(drive, GoogleDriveSink)
     assert isinstance(sheets, GoogleSheetsSink)
-    assert (drive.account, sheets.account) == ("owner", "owner")
+    assert (drive.account, sheets.account) == ("invoices_a", "owner")
 
 
 def test_example_config_maps_each_google_account_to_its_mailbox() -> None:

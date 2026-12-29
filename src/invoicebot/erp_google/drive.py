@@ -1,7 +1,9 @@
 """Drive folders and files for the ERP modules, over flow A's Drive client (R-G2, R-G9, R-G10).
 
-Nothing here deletes or moves; the one rename is for a folder the bot created (R-G10, R-Q13).
-``trash_file`` exists for the mailbox filing tool's undo and only for files that tool made.
+Nothing here deletes; a move is only of a file the reader saved (R-G10, E-D882).
+The one rename is for a folder the bot created (R-G10, R-Q13).
+``trash_file`` has two uses: the mailbox filing tool's undo, only for files that tool made, and the
+reader's file left in the tray whose bytes an expense's invoice file already holds (E-D882).
 """
 
 from __future__ import annotations
@@ -12,7 +14,7 @@ from urllib.parse import quote
 import httpx
 
 from invoicebot.erp_google import TIMEOUT_S, storage_errors
-from invoicebot.kernel.storage import DriveItem, FileFacts
+from invoicebot.kernel.storage import DriveItem, FileFacts, FileGone
 from invoicebot.sinks.base import TokenSource
 from invoicebot.sinks.google_api import GoogleError, auth_headers, json_object, raise_google_error
 from invoicebot.sinks.google_drive import DRIVE_URL, FOLDER_MIME, GoogleDrive, escape_query, read_id
@@ -22,6 +24,9 @@ _PAGE_SIZE = "1000"
 #: The whole of one download; the client's own timeout only bounds the gap between two chunks.
 _DOWNLOAD_DEADLINE_S = 120.0
 _SPREADSHEET_MIME = "application/vnd.google-apps.spreadsheet"
+#: What a move reads first: where the file is, its name, and whether it is in the bin.
+_PLACE_FIELDS = "parents,name,trashed"
+_NOT_FOUND = 404
 _FACT_FIELDS = (
     "name,mimeType,trashed,ownedByMe,capabilities(canEdit,canModifyContent,canAddChildren),"
     "contentRestrictions(readOnly)"
@@ -135,8 +140,53 @@ class GoogleFolders:
         async with storage_errors():
             await self._drive.rename(folder_id, name)
 
+    async def move_file(self, file_id: str, folder_id: str, name: str) -> str:
+        """Move a file the bot saved into ``folder_id`` as ``name``; return the name it has there (E-D882).
+
+        One already in ``folder_id`` is left alone, so a repeated call sends no second change.
+        """
+        url = f"{DRIVE_URL}/files/{quote(file_id, safe='')}"
+        async with storage_errors():
+            found = await self._http.get(
+                url,
+                params={"fields": _PLACE_FIELDS, "supportsAllDrives": "true"},
+                headers=auth_headers(await self._tokens.token()),
+                timeout=TIMEOUT_S,
+            )
+            if found.status_code == _NOT_FOUND:
+                raise FileGone(file_id)
+            raise_google_error(found, self._account)
+            place = json_object(found)
+            parents, current = place.get("parents", []), place.get("name")
+            if not isinstance(parents, list) or not isinstance(current, str):
+                raise GoogleError()
+            if place.get("trashed") is True:
+                raise FileGone(file_id)
+            if folder_id in parents:
+                return current
+            moved = await self._http.patch(
+                url,
+                params={
+                    "addParents": folder_id,
+                    "removeParents": ",".join(str(parent) for parent in parents),
+                    "fields": "id",
+                    "supportsAllDrives": "true",
+                },
+                json={"name": name},
+                headers=auth_headers(await self._tokens.token()),
+                timeout=TIMEOUT_S,
+            )
+            if moved.status_code == _NOT_FOUND:
+                raise FileGone(file_id)
+            raise_google_error(moved, self._account)
+        return name
+
     async def trash_file(self, file_id: str) -> None:
-        """Move a file to the bin. Only for files the mailbox filing tool made (R-G10)."""
+        """Move a file to the bin (R-G10, E-D882).
+
+        Only for a file the mailbox filing tool made, or the reader's file an expense already holds a
+        copy of.
+        """
         async with storage_errors():
             await self._drive.trash(file_id)
 

@@ -582,6 +582,10 @@ sequenceDiagram
     Bot-->>User: done, with the links (BR-D16)
 ```
 
+With the sink of `config/example.yaml`, the flow's folder is the company's tray of the month,
+`Facturas/<YYYY>/<MM>/Compras - Pagos/00_Por registrar`. Gastos then moves each file from there into its expense's
+folder, or to `00_No es gasto` (D265, E-D882; see "Captured company receipts" in [platform-map.md](platform-map.md)).
+
 ## Flow B (CIGNIUM, Microsoft)
 
 The owner's employer reimbursements. The PDF and the XML are required; the

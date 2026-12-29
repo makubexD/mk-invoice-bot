@@ -3,13 +3,14 @@
 The work is three transactions, so a failure between them is finished by the next call and never makes
 a second expense, book row or message: the opening (expense, payment, book row and, unless it was paid
 in cash, the bank link, or nothing), the PDF on Drive, and the message once the row is in the sheet.
-After the opening only the expenses tables, the receipt's row and Gastos's own copy of the PDF are read,
-never capture's.
+After the opening only the expenses tables, the receipt's row, Gastos's own copy of the PDF and the list
+of Drive files the reader uploaded (``kernel/capture_lookup``, E-D882) are read, never capture's invoice.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time
@@ -19,7 +20,7 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Link
-from invoicebot.kernel import drive_links
+from invoicebot.kernel import capture_lookup, drive_links
 from invoicebot.kernel.registry import TaskContext
 from invoicebot.kernel.report_format import shown_date
 from invoicebot.modules.bank import api as bank_api
@@ -31,6 +32,7 @@ from invoicebot.modules.expenses import (
     book_owner,
     capture_pick,
     capture_proof,
+    capture_rest,
     capture_store,
     capture_tip,
     changes,
@@ -48,6 +50,8 @@ from invoicebot.modules.expenses.settings import CASH_CODE, Account, account_of
 from invoicebot.modules.expenses.texts_es import PIECES
 
 Conn = AsyncConnection[Any]
+
+logger = logging.getLogger(__name__)
 
 _ALREADY = "GA-626"
 _AWAITED = capture_store.ATTACH_BY_HAND
@@ -413,68 +417,65 @@ async def _back_to_waiting(
 
 
 async def _file_invoice(env: ExpensesEnv, task: TaskContext, invoice_id: int) -> Captured | None:
-    """Transaction B: Gastos's copy of the PDF becomes the expense's invoice; return the opened row.
+    """Transaction B: the receipt's PDF becomes the expense's invoice, its photos and XML go with it.
 
-    None when the receipt is not opened. The caller holds ``env.lock``, as ``api.file_document`` asks.
+    Return the opened row; None when the receipt is not opened. With no PDF the photo stands in and the
+    invoice stays missing (D260). A receipt whose expense has its invoice, from this filing or another
+    path's, is marked: the files it left in the tray are moved out by the capture task, which passes
+    over the ones the expense holds (E-D882). The caller holds ``env.lock``, as ``api.file_document``
+    asks.
     """
     async with task.transaction() as conn:
         row = await capture_store.get(conn, invoice_id, lock=True)
         if row is None or row.state != "opened" or row.expense_id is None:
             return None
-        data = await asyncio.to_thread(drive.read_captured, env.data_dir, invoice_id)
         expense = await expenses.get(conn, row.expense_id)
         if expense is None or not drive.lacks_invoice(expense):
+            if expense is not None and expense.invoice_state == "filed":
+                await capture_store.mark_move(conn, invoice_id)
             return row
-        if data is None:
-            await _file_photo(env, task, conn, row, expense)
-            return row
-        try:
-            await api.file_document(
-                conn,
-                rights.OWNER_AREAS,
-                env,
-                person=_person(task, row),
-                expense_id=expense.id,
-                kind="invoice",
-                label=None,
-                data=data,
-                ext="pdf",
-                mime="application/pdf",
-                invoice=(row.kind, row.doc, row.total, row.currency),
-                now=task.now(),
-            )
-        except api.InvoiceAlreadyFiled:
-            # Another path filed it since the opening: the expense keeps that one (R-G40).
-            return row
+        if await _file_pdf(env, task, conn, row, expense):
+            receipt = capture_rest.Receipt(invoice_id, row.doc, _person(task, row))
+            await capture_rest.file_rest(env, conn, receipt, expense.id, task.now())
+        else:
+            await capture_store.mark_move(conn, invoice_id)
         return row
 
 
-async def _file_photo(
-    env: ExpensesEnv, task: TaskContext, conn: Conn, row: Captured, expense: Expense
-) -> None:
-    """File Gastos's copy of the receipt's photo as the document that stands in for its PDF, once (D260).
+async def _file_pdf(env: ExpensesEnv, task: TaskContext, conn: Conn, row: Captured, expense: Expense) -> bool:
+    """File the receipt's PDF as the expense's invoice; False when the expense keeps another one (R-G40).
 
-    Nothing when there is no photo copy or the expense carries the photo already, so a re-run adds none.
-    The invoice stays missing: a PDF that comes later is filed over it. The caller holds ``env.lock``.
+    The Drive file the reader uploaded is moved into the expense's folder (E-D882); Gastos's copy of the
+    PDF is uploaded only when that file cannot be moved. With neither, nothing is filed (D260).
     """
-    photo = await asyncio.to_thread(drive.read_captured_photo, env.data_dir, row.invoice_id)
-    if photo is None or await _has_photo(conn, expense.id):
-        return
-    data, ext = photo
-    await api.file_document(
-        conn,
-        rights.OWNER_AREAS,
-        env,
-        person=_person(task, row),
-        expense_id=expense.id,
-        kind="other",
-        label=names.PHOTO_LABEL,
-        data=data,
-        ext=ext,
-        mime=drive.mime_of(ext),
-        invoice=None,
-        now=task.now(),
-    )
+    data = await asyncio.to_thread(drive.read_captured, env.data_dir, row.invoice_id)
+    files = await capture_rest.reader_files(env, conn, row.invoice_id)
+    source = capture_rest.first_of(files, capture_lookup.PDF_KIND)
+    if data is None and source is None:
+        return True
+    try:
+        await api.file_document(
+            conn,
+            rights.OWNER_AREAS,
+            env,
+            person=_person(task, row),
+            expense_id=expense.id,
+            kind="invoice",
+            label=None,
+            data=data,
+            ext="pdf",
+            mime="application/pdf",
+            invoice=(row.kind, row.doc, row.total, row.currency),
+            now=task.now(),
+            move_from=source,
+        )
+    except api.InvoiceAlreadyFiled:
+        # Another path filed it since the opening: the receipt's other files are not that invoice's.
+        return False
+    except api.NoFileToSave:
+        # The reader's PDF is gone from Drive and Gastos has no copy: as a receipt with no PDF (D260).
+        pass
+    return True
 
 
 async def _has_photo(conn: Conn, expense_id: int) -> bool:

@@ -30,6 +30,7 @@ from invoicebot.modules.expenses import (
     api,
     book,
     candidates,
+    capture_rest,
     capture_store,
     changes,
     expenses,
@@ -340,7 +341,10 @@ async def file_candidate(
 ) -> bool:
     """File ``candidate`` on the expense, rewrite its book rows and say so (GA-019).
 
-    ``person`` is whoever chose it; without one the filing is the bot's own, in the owner's name.
+    ``person`` is whoever chose it; without one the filing is the bot's own, in the owner's name. The PDF
+    of a captured receipt is not uploaded again: the Drive file the reader uploaded is moved into the
+    expense's folder, and the candidate's bytes are saved only when that file cannot be moved (E-D882).
+    The photos and the XML the reader uploaded for that receipt move with it.
 
     Returns False, with nothing written, when the expense no longer waits for an invoice, the number is
     already filed, ``only_if`` refuses or the PDF is gone.
@@ -360,11 +364,15 @@ async def file_candidate(
                 return False
             if only_if is not None and not await only_if(conn, expense_id, candidate):
                 return False
+            filer = person or task.owner
+            reader_pdf = None
+            if candidate.capture_id is not None:
+                reader_pdf = await capture_lookup.drive_pdf(conn, candidate.capture_id)
             await api.file_document(
                 conn,
                 rights.OWNER_AREAS,
                 env,
-                person=person or task.owner,
+                person=filer,
                 expense_id=expense_id,
                 kind="invoice",
                 label=None,
@@ -373,7 +381,11 @@ async def file_candidate(
                 mime="application/pdf",
                 invoice=(candidate.kind, candidate.doc, candidate.total, candidate.currency),
                 now=task.now(),
+                move_from=reader_pdf,
             )
+            if candidate.capture_id is not None:
+                receipt = capture_rest.Receipt(candidate.capture_id, candidate.doc, filer)
+                await capture_rest.file_rest(env, conn, receipt, expense_id, task.now())
         await _rewrite(env, task, expense_id, person)
     await _tell_filed(task, expense_id, candidate, person)
     return True

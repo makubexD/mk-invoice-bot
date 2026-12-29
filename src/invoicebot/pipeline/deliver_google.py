@@ -34,6 +34,7 @@ from invoicebot.config.models import (
 )
 from invoicebot.extract.fields import Reading
 from invoicebot.extract.ubl import parse_invoice_xml
+from invoicebot.pipeline import drive_ids
 from invoicebot.pipeline.chat_docs import keep_documents
 from invoicebot.pipeline.deliver import TEMPLATE_INVALID, asked_xml_buyer
 from invoicebot.pipeline.gaps import close_if_fixed
@@ -167,6 +168,7 @@ async def load_inputs(context: GoogleDeliverContext, job: Job, states: Collectio
         xml_path = await get_file_path(conn, job.invoice_id, "xml")
         sunat_status = await load_sunat_status(conn, job.invoice_id)
         flow_data = await load_flow_data(conn, job.invoice_id)
+        known = await drive_ids.load(conn, job.invoice_id)
     if reading is None or flow_name is None:
         raise RuntimeError(f"invoice {job.invoice_id} lacks its reading or flow")
     flow = context.cfg.flows.get(flow_name)
@@ -181,7 +183,7 @@ async def load_inputs(context: GoogleDeliverContext, job: Job, states: Collectio
         reading=reading,
         flow=flow,
         flow_data=flow_data,
-        files=DriveInput(photos=photos, pdf=pdf, xml=xml),
+        files=DriveInput(photos=photos, pdf=pdf, xml=xml, known=known),
         base=invoice_values(reading, xml_reading, sunat_status),
         xml_amounts=xml_amounts_line(reading, xml_reading),
         pdf_path=None if pdf_path is None else Path(pdf_path),
@@ -212,9 +214,9 @@ async def run_sinks(
 
     The natural key is claimed from the reading before the first call; a missing part is a
     ``RuntimeError``, like any other missing delivery input. A retry repeats both sinks, which
-    is safe because Drive reuses names and Sheets upserts by key (R-6.3). A flow with no Drive
-    sink skips the upload, so its row has no Drive links (D144). ``cells`` replaces values
-    after the Drive links and before the row is written (D251).
+    is safe because Drive reuses a file of the same name and bytes (D265) and Sheets upserts by
+    key (R-6.3). A flow with no Drive sink skips the upload, so its row has no Drive links (D144).
+    ``cells`` replaces values after the Drive links and before the row is written (D251).
     """
     key = natural_key(invoice.head.profile_id, invoice.reading)
     if key is None:
@@ -222,9 +224,10 @@ async def run_sinks(
     values = dict(invoice.base)
     values["razon_social"] = _razon_social(values["ruc_emisor"], values["razon_social"])
     if sinks.drive is not None:
-        values.update(
-            await file_to_drive(sinks.drive, context.drives[sinks.drive.account], invoice.files, values)
-        )
+        result = await file_to_drive(sinks.drive, context.drives[sinks.drive.account], invoice.files, values)
+        values.update(result.links)
+        async with context.pool.connection() as conn, conn.transaction():
+            await drive_ids.save(conn, invoice.job.invoice_id, sinks.drive.account, result.uploaded)
     values.update(cells or {})
     values.update(await upsert_row(sinks.sheets, context.sheets[sinks.sheets.account], key, values))
     return values

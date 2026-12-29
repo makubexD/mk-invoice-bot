@@ -11,6 +11,8 @@ from decimal import Decimal
 from typing import Final, Literal
 from zoneinfo import ZoneInfo
 
+from invoicebot.kernel.storage import INBOX_FOLDER, NO_EXPENSE_FOLDER
+
 InvoiceState = Literal["missing", "filed", "not_applicable"]
 
 _MAX_MONTH: Final = 12
@@ -18,6 +20,8 @@ _SYMBOLS: Final = {"PEN": "S/", "USD": "USD"}
 _CONTROL: Final = re.compile(r"[\x00-\x1f\x7f]")
 _SPACES: Final = re.compile(r" {2,}")
 _NN_PREFIX: Final = re.compile(r"^(\d{1,3})_")
+#: The bot's own folders of a month, which hold receipts and never an expense (E-D882).
+_RECEIPT_FOLDERS: Final = frozenset({INBOX_FOLDER, NO_EXPENSE_FOLDER})
 _OVERSIZED_NN_PREFIX: Final = re.compile(r"^\d{4,}_")
 _SHORT_NAME_MAX: Final = 40
 _LABEL_MAX: Final = 20
@@ -118,7 +122,12 @@ def folder_key(name: str, labels: Collection[str] = ()) -> tuple[int, str] | Non
 
 
 def nn_prefix(name: str) -> int | None:
-    """Return the number a folder name starts with, one to three digits, or None (R-G8)."""
+    """Return the number a folder name starts with, one to three digits, or None (R-G8).
+
+    The two folders that hold receipts are never an expense folder, so they have no number (E-D882).
+    """
+    if name in _RECEIPT_FOLDERS:
+        return None
     found = _NN_PREFIX.match(name)
     return int(found.group(1)) if found else None
 
@@ -247,6 +256,14 @@ def doc_key(doc: str) -> str:
 def invoice_file_name(kind: str, doc: str) -> str:
     """Return the file name of a filed invoice, ``Factura_F001-123.pdf`` (R-G14)."""
     return f"{kind}_{doc}.pdf"
+
+
+def photo_file_name(doc: str, place: int, ext: str) -> str:
+    """Return the file name of a receipt's photo: ``Foto_F001-123.jpg``, then ``_2``, ``_3`` (R-G10, E-D882).
+
+    ``place`` counts the receipt's photos from 1.
+    """
+    return f"Foto_{doc}{'' if place == 1 else f'_{place}'}.{ext}"
 
 
 _KIND_PREFIX = re.compile(r"[^\W\d_]+_(?=[A-Z][A-Z0-9]*-[0-9])")

@@ -1,7 +1,9 @@
 """A read-only lookup of the invoices capture delivered, for a module that needs one (R-G20, R-G57).
 
 Only ``SELECT``: no module writes capture's tables or keys to them. It also reads the documents capture
-kept for an invoice, and the module table ``receipts_claims``, as ``store/forget.py`` already names it.
+kept for an invoice, the Drive files its sink stored for one (D265), the module table
+``receipts_claims``, as ``store/forget.py`` already names it, and Gastos' ledger of the receipts of
+another buyer whose files it moved, ``expenses_foreign_moved`` (E-D882).
 """
 
 from __future__ import annotations
@@ -20,6 +22,11 @@ from invoicebot.extract.qr_payload import canonical_numero
 from invoicebot.ops.forget import CAPTURED_DIRECTORY as CAPTURED_DIRECTORY  # modules name it from here (R-C2)
 from invoicebot.pipeline.chat_docs import kept_documents
 from invoicebot.pipeline.manual_message import RULE_EXHAUSTED
+
+# The kinds of a stored Drive file; modules name them from here (R-C2).
+from invoicebot.sinks.drive_files import PDF_KIND as PDF_KIND
+from invoicebot.sinks.drive_files import PHOTO_KIND as PHOTO_KIND
+from invoicebot.sinks.drive_files import XML_KIND as XML_KIND
 from invoicebot.states import CANCELLED, DONE, MANUAL_REQUIRED
 
 #: SUNAT document types an expense can be backed by.
@@ -30,7 +37,7 @@ _PDF_MIME = "application/pdf"
 
 #: The newest PDF of each delivered invoice of one issuer.
 _DELIVERED_SQL = """
-    SELECT DISTINCT ON (i.id) i.serie, i.numero, i.tipo, i.total, i.moneda, i.fecha, f.local_path
+    SELECT DISTINCT ON (i.id) i.serie, i.numero, i.tipo, i.total, i.moneda, i.fecha, f.local_path, i.id
     FROM invoices i
     JOIN files f ON f.invoice_id = i.id AND f.kind = 'pdf' AND f.local_path IS NOT NULL
     WHERE i.state = %s AND i.ruc_emisor = %s AND i.fecha >= %s AND i.tipo = ANY(%s)
@@ -69,6 +76,22 @@ _COMPANY_SQL = """
     ORDER BY i.id
 """
 
+#: A buyer's document that is a RUC: 11 digits. A DNI, or the dash of a boleta with no buyer, is none.
+_RUC_SHAPE = "^[0-9]{11}$"
+#: The delivered invoices made out to another RUC than the company's that have Drive files Gastos has
+#: not moved yet (E-D882). One with no buyer RUC is left out: such a boleta may be the company's.
+#: shortcut: only delivered invoices; one cancelled after its photo was filed early (R-5.9) keeps that
+#: photo in the tray, and nothing moves it.
+_FOREIGN_SQL = """
+    SELECT i.id, i.fecha
+    FROM invoices i
+    WHERE i.state = %s AND i.created_at >= %s AND i.fecha IS NOT NULL
+      AND i.ruc_adq ~ %s AND i.ruc_adq <> %s
+      AND EXISTS (SELECT 1 FROM capture_drive_files f WHERE f.invoice_id = i.id)
+      AND NOT EXISTS (SELECT 1 FROM expenses_foreign_moved m WHERE m.capture_id = i.id)
+    ORDER BY i.id
+"""
+
 
 @dataclass(frozen=True)
 class CapturedInvoice:
@@ -80,6 +103,8 @@ class CapturedInvoice:
     currency: str | None
     issued_on: date
     pdf_path: Path
+    #: Capture's id of it: its Drive files are found by it (E-D882).
+    invoice_id: int
 
 
 async def delivered(conn: AsyncConnection[Any], ruc: str, since: date) -> tuple[CapturedInvoice, ...]:
@@ -89,8 +114,8 @@ async def delivered(conn: AsyncConnection[Any], ruc: str, since: date) -> tuple[
     """
     cur = await conn.execute(_DELIVERED_SQL, (DONE, int(ruc), since, list(_KINDS)))
     found = [
-        CapturedInvoice(f"{serie}-{numero}", _KINDS[tipo], total, currency, issued_on, Path(path))
-        for serie, numero, tipo, total, currency, issued_on, path in await cur.fetchall()
+        CapturedInvoice(f"{serie}-{numero}", _KINDS[tipo], total, currency, issued_on, Path(path), invoice_id)
+        for serie, numero, tipo, total, currency, issued_on, path, invoice_id in await cur.fetchall()
     ]
     return await asyncio.to_thread(lambda: tuple(i for i in found if i.pdf_path.is_file()))
 
@@ -195,6 +220,27 @@ def _has_its_file(receipt: CompanyReceipt) -> bool:
 
 
 @dataclass(frozen=True)
+class ForeignReceipt:
+    """One delivered invoice made out to a buyer that is not the company (R-G57, E-D882)."""
+
+    invoice_id: int
+    issued_on: date
+
+
+async def foreign_receipts(
+    conn: AsyncConnection[Any], company_ruc: str, since: datetime
+) -> tuple[ForeignReceipt, ...]:
+    """Return the delivered invoices of another buyer whose Drive files wait to be moved (E-D882).
+
+    Those received ``since``, made out to a RUC that is not ``company_ruc``, that have a stored Drive
+    file and are not in ``expenses_foreign_moved``, oldest first. An invoice with no buyer RUC is not
+    one: it may be the company's. Does not commit.
+    """
+    cur = await conn.execute(_FOREIGN_SQL, (DONE, since, _RUC_SHAPE, company_ruc))
+    return tuple(ForeignReceipt(invoice_id, issued_on) for invoice_id, issued_on in await cur.fetchall())
+
+
+@dataclass(frozen=True)
 class CaptureState:
     """What capture holds of one invoice now: its state, and whether it kept a PDF or a photo."""
 
@@ -233,6 +279,41 @@ async def state_of(conn: AsyncConnection[Any], invoice_id: int, data_dir: Path) 
     if state == DONE:
         has_pdf = await asyncio.to_thread(lambda: kept_pdf(data_dir, invoice_id) is not None)
     return CaptureState(state, bool(has_pdf), bool(has_photo))
+
+
+@dataclass(frozen=True)
+class CapturedDriveFile:
+    """One file capture's Drive sink uploaded for an invoice (D265)."""
+
+    #: ``PHOTO_KIND``, ``PDF_KIND`` or ``XML_KIND``.
+    kind: str
+    #: Its place among the invoice's files of that kind, from 0.
+    position: int
+    #: The Google account that uploaded it; only that account may move it (E-D882).
+    account: str
+    file_id: str
+    #: The name it was uploaded under; a later move may have changed it.
+    name: str
+    #: The folder it was uploaded into; a later move may have taken it out.
+    folder_id: str
+
+
+async def drive_files(conn: AsyncConnection[Any], invoice_id: int) -> tuple[CapturedDriveFile, ...]:
+    """Return the Drive files capture stored for the invoice, by kind and then position (E-D882).
+
+    None for an invoice capture uploaded nothing for. Does not commit.
+    """
+    cur = await conn.execute(
+        "SELECT kind, position, account, file_id, name, folder_id FROM capture_drive_files"
+        " WHERE invoice_id = %s ORDER BY kind, position",
+        (invoice_id,),
+    )
+    return tuple(CapturedDriveFile(*row) for row in await cur.fetchall())
+
+
+async def drive_pdf(conn: AsyncConnection[Any], invoice_id: int) -> CapturedDriveFile | None:
+    """Return the Drive file capture stored for the invoice's PDF, or None (E-D882). Does not commit."""
+    return next((file for file in await drive_files(conn, invoice_id) if file.kind == PDF_KIND), None)
 
 
 async def existing(conn: AsyncConnection[Any], ids: Collection[int]) -> frozenset[int]:

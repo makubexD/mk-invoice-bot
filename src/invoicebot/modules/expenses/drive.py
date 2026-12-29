@@ -1,4 +1,7 @@
-"""An expense's folders and files on Drive; the bot only adds, never moves or deletes (R-G8 to R-G10)."""
+"""An expense's folders and files on Drive (R-G8 to R-G10).
+
+It adds; it moves only the reader's files, and bins only one of them whose bytes an expense holds.
+"""
 
 from __future__ import annotations
 
@@ -8,14 +11,25 @@ import logging
 import os
 import re
 import time
-from collections.abc import Collection
+from collections.abc import Collection, Mapping, Sequence
+from datetime import date
 from pathlib import Path
 
-from invoicebot.kernel.capture_lookup import CAPTURED_DIRECTORY
+from invoicebot.kernel.capture_lookup import CAPTURED_DIRECTORY, CapturedDriveFile
 from invoicebot.kernel.log import error_where
-from invoicebot.kernel.storage import PURCHASES_FOLDER, DriveItem, Folders, StorageUnavailable
+from invoicebot.kernel.storage import (
+    NO_EXPENSE_FOLDER,
+    PURCHASES_FOLDER,
+    DriveItem,
+    FileGone,
+    Folders,
+    SignInNeeded,
+    StorageRefused,
+    StorageUnavailable,
+)
 from invoicebot.modules.expenses import changes, expenses, names
 from invoicebot.modules.expenses.records import Expense, ExpensesEnv, StagedFile, Tx
+from invoicebot.modules.expenses.settings import ExpenseSettings
 
 #: The expenses folder of a month, under ``<YYYY>/<MM>``.
 MONTH_FOLDER = PURCHASES_FOLDER
@@ -221,18 +235,167 @@ async def save_file(
     reused. Any other content takes the next free name, ``_02`` onwards (E-D122).
     """
     mime_of(Path(name).suffix.removeprefix("."))
-    subfolder = SUBFOLDERS.get(kind)
-    folder_id = (
-        expense_folder_id if subfolder is None else await folders.ensure_folder(expense_folder_id, subfolder)
-    )
+    folder_id = await _kind_folder(folders, expense_folder_id, kind)
     checksum = hashlib.md5(data, usedforsecurity=False).hexdigest()  # what Drive reports
     free, place = name, 1
     while (existing := await folders.child(folder_id, free)) is not None:
         if existing.md5 == checksum:
             return existing.id, free
         place += 1
-        free = f"{Path(name).stem}_{names.nn_text(place)}{Path(name).suffix}"
+        free = _numbered(name, place)
     return await folders.put_file(folder_id, free, data, mime), free
+
+
+async def _kind_folder(folders: Folders, expense_folder_id: str, kind: str) -> str:
+    """Return the id of the folder a file of ``kind`` goes into, creating its subfolder when missing."""
+    subfolder = SUBFOLDERS.get(kind)
+    if subfolder is None:
+        return expense_folder_id
+    return await folders.ensure_folder(expense_folder_id, subfolder)
+
+
+def _numbered(name: str, place: int) -> str:
+    """Return ``name`` as its ``place``-th copy: ``Factura_F001-7_02.pdf`` for the second (E-D122)."""
+    return f"{Path(name).stem}_{names.nn_text(place)}{Path(name).suffix}"
+
+
+def may_move(settings: ExpenseSettings, file: CapturedDriveFile) -> bool:
+    """Say whether Gastos may move the reader's file: only one its own account uploaded (E-D882)."""
+    return file.account == settings.account
+
+
+async def move_saved(
+    folders: Folders, expense_folder_id: str, kind: str, file_id: str, wanted_name: str
+) -> str:
+    """Move a file the bot saved into the folder its kind belongs to; return the name it has there (E-D882).
+
+    When another file holds ``wanted_name`` the file takes the next free name, ``_02`` onwards (E-D122),
+    so nothing is overwritten. A file already in that folder is left as it is, so a repeated call
+    changes nothing.
+
+    Raises:
+        FileGone: the file does not exist or is in the bin.
+    """
+    folder_id = await _kind_folder(folders, expense_folder_id, kind)
+    return await _move_under_free_name(folders, folder_id, file_id, wanted_name)
+
+
+async def _move_under_free_name(folders: Folders, folder_id: str, file_id: str, wanted_name: str) -> str:
+    """Move the file into the folder under ``wanted_name``, or its next free copy name (E-D122)."""
+    free, place = wanted_name, 1
+    while (existing := await folders.child(folder_id, free)) is not None and existing.id != file_id:
+        place += 1
+        free = _numbered(wanted_name, place)
+    return await folders.move_file(file_id, folder_id, free)
+
+
+async def move_no_expense(
+    folders: Folders, root_id: str, issued_on: date, files: Sequence[CapturedDriveFile]
+) -> None:
+    """Move the reader's files of a receipt that is no expense to ``00_No es gasto`` (E-D882).
+
+    The folder is the one of the month of ``issued_on``, the receipt's date, made when missing. Each file
+    keeps the name the reader gave it, or takes its next free copy name when another file holds it
+    (E-D122). A file that is gone is passed over: nothing of it is left to move. So is a file Drive
+    refuses to move, which is logged and stays where it is: no retry moves it. A file already there is
+    left as it is, so a repeated call moves only the rest.
+
+    Raises:
+        StorageUnavailable: a failure a retry may fix; that file was not moved, nor the ones after it.
+        StorageRefused: Drive refuses the month's folder itself; nothing was moved, and the caller's
+            next try meets the same refusal until the folder is put right.
+        SignInNeeded: the account has to sign in again; that file was not moved, nor the ones after it.
+    """
+    folder_id = root_id
+    for name in (*month_path(issued_on.year, issued_on.month), NO_EXPENSE_FOLDER):
+        folder_id = await folders.ensure_folder(folder_id, name)
+    refused = []
+    for file in files:
+        try:
+            await _move_under_free_name(folders, folder_id, file.file_id, file.name)
+        except FileGone:
+            continue
+        except SignInNeeded:
+            raise
+        except StorageRefused:
+            refused.append(file.file_id)  # the Drive id: a file's name carries a RUC
+    if refused:
+        logger.warning("Drive refused to move %s to %s; left where they are", refused, NO_EXPENSE_FOLDER)
+
+
+async def held_copies(
+    folders: Folders, files: Sequence[CapturedDriveFile], held_files: Mapping[str, Collection[str]]
+) -> list[CapturedDriveFile]:
+    """Return those of the reader's ``files`` whose bytes a file of an expense already holds (E-D882).
+
+    ``held_files`` are the Drive ids of those expense files, by the folder each sits in. Bytes are
+    compared by the md5 Drive lists: of a reader's file in the folder it was uploaded into, of an
+    expense file in its own folder. A file that is no longer listed there, or that Drive gives no md5
+    for, equals nothing. An expense file is never a copy of itself.
+
+    Raises:
+        StorageUnavailable: a listing failed in a way a retry may fix.
+        SignInNeeded: the account has to sign in again.
+    """
+    held: set[str] = set()
+    for folder_id, file_ids in held_files.items():
+        listed = await _checksums(folders, folder_id)
+        held |= {listed[file_id] for file_id in file_ids if file_id in listed}
+    if not held:
+        return []
+    originals = {file_id for file_ids in held_files.values() for file_id in file_ids}
+    uploads: dict[str, dict[str, str]] = {}
+    copies = []
+    for file in files:
+        if file.file_id in originals:
+            continue
+        if file.folder_id not in uploads:
+            uploads[file.folder_id] = await _checksums(folders, file.folder_id)
+        if uploads[file.folder_id].get(file.file_id) in held:
+            copies.append(file)
+    return copies
+
+
+async def _checksums(folders: Folders, folder_id: str) -> dict[str, str]:
+    """Return the md5 Drive lists for each file directly in the folder, by file id (E-D882).
+
+    Empty for a folder Drive refuses to list, such as one that is gone: no retry lists it, and nothing
+    in it can be compared.
+    """
+    try:
+        items = await folders.children(folder_id)
+    except SignInNeeded:
+        raise
+    except StorageRefused as err:
+        logger.warning("Drive refused to list a folder (%s); its files are compared with nothing", err)
+        return {}
+    return {item.id: item.md5 for item in items if item.md5 is not None}
+
+
+async def bin_copies(folders: Folders, files: Sequence[CapturedDriveFile]) -> None:
+    """Put the reader's files an expense already holds a copy of in the bin (E-D882).
+
+    Pass only what ``held_copies`` returned. A file Drive refuses to bin is logged and stays where it
+    is: no retry bins it.
+
+    Raises:
+        StorageUnavailable: a failure a retry may fix; that file was not binned, nor the ones after it.
+        SignInNeeded: the account has to sign in again; the same.
+    """
+    binned, refused = [], []
+    for file in files:
+        try:
+            await folders.trash_file(file.file_id)
+        except SignInNeeded:
+            raise
+        except StorageRefused:
+            refused.append(file.file_id)  # Drive ids, as in ``move_no_expense``
+        else:
+            binned.append(file.file_id)
+    if binned:
+        logger.info("an expense already holds %s; the copies left in the tray went to the bin", binned)
+    if refused:
+        logger.warning("Drive refused to bin %s; left where they are", refused)
 
 
 def _staging_dir(data_dir: Path) -> Path:

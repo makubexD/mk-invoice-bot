@@ -62,7 +62,7 @@ STORE_RUC = "20000000001"
 
 
 class _Drive:
-    """A FolderDrive that reuses a file by name, as Google's does."""
+    """A FolderDrive that reuses a file by name; no test here changes a file's bytes."""
 
     def __init__(self) -> None:
         self.files: dict[tuple[str, str], DriveFile] = {}
@@ -70,9 +70,12 @@ class _Drive:
     async def ensure_folder(self, parent_id: str, name: str) -> str:
         return f"{parent_id}/{name}"
 
-    async def put_file(self, folder_id: str, name: str, data: bytes, mime: str) -> DriveFile:
+    async def put_same_file(self, folder_id: str, name: str, data: bytes, mime: str) -> DriveFile:
         link = f"https://drive.example.test/{name}"
         return self.files.setdefault((folder_id, name), DriveFile(id=name, link=link))
+
+    async def get_file(self, file_id: str) -> DriveFile | None:
+        return next((file for file in self.files.values() if file.id == file_id), None)
 
     def folder_link(self, folder_id: str) -> str:
         return f"https://drive.example.test/{folder_id}"
@@ -124,7 +127,7 @@ class _World:
         return GoogleDeliverContext(
             self.pool,
             self.cfg,
-            {"owner": self.drive},
+            {"invoices_a": self.drive},
             {"owner": self.sheet},
             self.cfg.profiles,
             self.tmp_path / "data",

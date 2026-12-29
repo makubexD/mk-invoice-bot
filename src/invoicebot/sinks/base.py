@@ -118,15 +118,20 @@ class FolderDrive(Protocol):
 
     - ``ensure_folder`` reuses an existing folder of that name under the parent
       instead of creating a second one;
-    - ``put_file`` returns the uploaded file's id and link.
+    - ``put_same_file`` returns a file that holds exactly the bytes it was given: one of
+      that name with other bytes is never returned, and never changed (D265).
     """
 
     async def ensure_folder(self, parent_id: str, name: str) -> str:
         """Return the id of the folder ``name`` under ``parent_id``."""
         ...
 
-    async def put_file(self, folder_id: str, name: str, data: bytes, mime: str) -> DriveFile:
-        """Upload ``data`` as ``name`` under ``folder_id`` and return its file."""
+    async def put_same_file(self, folder_id: str, name: str, data: bytes, mime: str) -> DriveFile:
+        """Return the file ``name`` under ``folder_id`` that holds ``data``, uploading it when none does."""
+        ...
+
+    async def get_file(self, file_id: str) -> DriveFile | None:
+        """Return the file ``file_id``, or None when it is gone or in the bin (D265)."""
         ...
 
     def folder_link(self, folder_id: str) -> str:

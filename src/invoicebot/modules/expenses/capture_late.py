@@ -15,7 +15,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.kernel import capture_lookup
 from invoicebot.kernel.registry import TaskContext
-from invoicebot.modules.expenses import after, api, capture_store, drive, expenses, rights
+from invoicebot.modules.expenses import after, api, capture_rest, capture_store, drive, expenses, rights
 from invoicebot.modules.expenses.records import ExpensesEnv
 
 Conn = AsyncConnection[Any]
@@ -43,7 +43,11 @@ async def attach(env: ExpensesEnv, task: TaskContext, invoice_id: int) -> None:
 
 
 async def _file(env: ExpensesEnv, task: TaskContext, invoice_id: int) -> tuple[int, str] | None:
-    """File the PDF in one transaction; return the expense and who it was opened for, None when not filed."""
+    """File the PDF in one transaction; return the expense and who it was opened for, None when not filed.
+
+    The XML the reader uploaded goes with it. Its photo does not when the expense carries Gastos's copy
+    of it: the capture task takes the reader's out of the tray (E-D882).
+    """
     async with task.transaction() as conn:
         row = await capture_store.get(conn, invoice_id, lock=True)
         if row is None or row.state != "done" or row.expense_id is None:
@@ -70,9 +74,13 @@ async def _file(env: ExpensesEnv, task: TaskContext, invoice_id: int) -> tuple[i
                 mime="application/pdf",
                 invoice=(row.kind, row.doc, row.total, row.currency),
                 now=task.now(),
+                # The reader's Drive file is moved; ``data`` is saved only when it cannot be (E-D882).
+                move_from=await capture_lookup.drive_pdf(conn, invoice_id),
             )
         except api.InvoiceAlreadyFiled:
             return None
+        receipt = capture_rest.Receipt(invoice_id, row.doc, person)
+        await capture_rest.file_rest(env, conn, receipt, expense.id, task.now())
         return expense.id, person
 
 

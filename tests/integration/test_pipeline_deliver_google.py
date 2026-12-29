@@ -393,7 +393,9 @@ async def _handler(
         drive = GoogleDrive(http, _Tokens(), TIMEOUT_S, account=ACCOUNT)
         sheets = GoogleSheets(http, _Tokens(), TIMEOUT_S, account=ACCOUNT, max_rows=MAX_ROWS)
         yield make_google_deliver_handler(
-            GoogleDeliverContext(pool, cfg, {ACCOUNT: drive}, {ACCOUNT: sheets}, cfg.profiles, data_dir)
+            GoogleDeliverContext(
+                pool, cfg, {INVOICES_ACCOUNT: drive}, {ACCOUNT: sheets}, cfg.profiles, data_dir
+            )
         )
 
 
@@ -709,7 +711,7 @@ async def test_a_cancel_during_the_google_call_is_not_overwritten_by_the_park(
         sheets = GoogleSheets(http, _Tokens(), TIMEOUT_S, account=ACCOUNT, max_rows=MAX_ROWS)
         handler = make_google_deliver_handler(
             GoogleDeliverContext(
-                db_pool, cfg, {ACCOUNT: drive}, {ACCOUNT: sheets}, cfg.profiles, tmp_path / "data"
+                db_pool, cfg, {INVOICES_ACCOUNT: drive}, {ACCOUNT: sheets}, cfg.profiles, tmp_path / "data"
             )
         )
         with pytest.raises(StateMoved):

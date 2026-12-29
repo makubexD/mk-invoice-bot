@@ -62,8 +62,8 @@ async def clean(db_pool: Db) -> AsyncIterator[None]:
     await wipe()
 
 
-async def _invoice(conn: AsyncConnection[Any], numero: str, pdf: Path, **changes: object) -> None:
-    """Insert a delivered factura of ``_RUC`` dated ``_SINCE`` with its PDF, with ``changes`` applied."""
+async def _invoice(conn: AsyncConnection[Any], numero: str, pdf: Path, **changes: object) -> int:
+    """Insert a delivered factura of ``_RUC`` dated ``_SINCE`` with its PDF and ``changes``; return its id."""
     row = {"state": "DONE", "ruc": _RUC, "fecha": _SINCE, "tipo": "01"} | changes
     cur = await conn.execute(
         "INSERT INTO invoices (profile_id, origin_channel, state, ruc_emisor, tipo, serie, numero, fecha,"
@@ -76,6 +76,7 @@ async def _invoice(conn: AsyncConnection[Any], numero: str, pdf: Path, **changes
         "INSERT INTO files (invoice_id, kind, local_path, sha256, size) VALUES (%s, 'pdf', %s, 'x', 1)",
         (created[0], str(pdf)),
     )
+    return int(created[0])
 
 
 async def test_only_a_delivered_invoice_with_its_pdf_is_found(db_pool: Db, tmp_path: Path) -> None:
@@ -83,7 +84,7 @@ async def test_only_a_delivered_invoice_with_its_pdf_is_found(db_pool: Db, tmp_p
     pdf = tmp_path / "a.pdf"
     pdf.write_bytes(b"%PDF-1.4")
     async with db_pool.connection() as conn:
-        await _invoice(conn, "1", pdf)
+        invoice_id = await _invoice(conn, "1", pdf)
         await _invoice(conn, "2", pdf, state="DELIVERING")
         await _invoice(conn, "3", pdf, ruc=_OTHER_RUC)
         await _invoice(conn, "4", pdf, fecha=date(2026, 2, 28))
@@ -92,7 +93,7 @@ async def test_only_a_delivered_invoice_with_its_pdf_is_found(db_pool: Db, tmp_p
 
         found = await delivered(conn, _RUC, _SINCE)
 
-    assert found == (CapturedInvoice("F001-1", "factura", Decimal("118.00"), "PEN", _SINCE, pdf),)
+    assert found == (CapturedInvoice("F001-1", "factura", Decimal("118.00"), "PEN", _SINCE, pdf, invoice_id),)
 
 
 @pytest_asyncio.fixture(loop_scope="session")

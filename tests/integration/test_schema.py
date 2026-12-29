@@ -19,6 +19,8 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 EXPECTED_TABLES = {
+    "capture_drive_files",
+    "expenses_foreign_moved",
     "tax_files",
     "tax_mail_files",
     "tax_proposals",

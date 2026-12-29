@@ -3,7 +3,11 @@
 One run takes the new receipts, decides every open one while it holds the env lock, so the sync task
 cannot link a bank line in between, and then opens the ready ones and files the ones that are certainly
 the invoice of an expense that waits. A receipt that waits is told why, once. Every question and
-waiting text ends with "No es un gasto", the button that drops the receipt (R-G68).
+waiting text ends with "No es un gasto", the button that drops the receipt (R-G68). Last, the files
+left in the tray leave it: those of a receipt that is no expense, and those of one whose expense has
+its invoice from elsewhere or carries Gastos's copy of its photo, go to ``00_No es gasto``, or to the
+bin when that expense holds the same bytes (E-D882). The files of a receipt made out to another buyer,
+which Gastos never takes, go to ``00_No es gasto`` too.
 """
 
 from __future__ import annotations
@@ -19,6 +23,7 @@ from typing import Any, Final, TypedDict, Unpack
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import BUTTON_DESCRIPTION_MAX, Button
+from invoicebot.kernel import capture_lookup
 from invoicebot.kernel.live_settings import LiveSettings
 from invoicebot.kernel.log import error_where
 from invoicebot.kernel.registry import TaskContext, TaskDegraded
@@ -137,7 +142,8 @@ async def run(env: ExpensesEnv, task: TaskContext) -> None:
     """Take the new receipts, decide every open one, then open or file what was decided (R-G57 to R-G63).
 
     Nothing is read while the company's RUC is not configured. One receipt that cannot be opened or
-    filed never stops the others.
+    filed never stops the others. Last, the files the marked receipts left in the tray leave it, and
+    so do those of the receipts made out to another buyer (E-D882).
 
     Raises:
         TaskDegraded: at the end, when a receipt was left for the next run: by Drive, the sheet, a
@@ -163,9 +169,115 @@ async def run(env: ExpensesEnv, task: TaskContext) -> None:
             await capture_late.attach(env, task, invoice_id)
         except Exception as err:  # as above: one failure leaves the PDF for the next run
             left.append(f"{invoice_id} ({type(err).__name__} at {error_where(err)})")
+    left += await _move_no_expense(env, task)
+    left += await _move_foreign(env, task)
     if left:
         logger.warning("captured receipts left for the next run: %s", ", ".join(left))
         raise TaskDegraded(f"{len(left)} captured receipt(s) left for the next run")
+
+
+async def _move_no_expense(env: ExpensesEnv, task: TaskContext) -> list[str]:
+    """Clear the tray of the files of every marked receipt (E-D882, R-G57, R-G68).
+
+    Marked is a receipt that is no expense, and one whose expense has its invoice from elsewhere or
+    carries Gastos's copy of its photo.
+    Returns the receipts left for the next run, each with why. The mark is the retry: it stays while
+    Drive fails. The receipt's answer is never changed.
+    """
+    async with task.transaction() as conn:
+        invoice_ids = await capture_store.to_move(conn)
+    left: list[str] = []
+    for invoice_id in invoice_ids:
+        try:
+            # The lock is what keeps a person, or the daily search, from filing this receipt's PDF
+            # on an expense (R-G20) between the read and the move: that path holds no captured row.
+            async with env.lock, task.transaction() as conn:
+                await _move_files(env, conn, invoice_id)
+        except Exception as err:  # as in ``run``: one receipt that fails must not starve the next
+            left.append(f"{invoice_id} ({type(err).__name__} at {error_where(err)})")
+    return left
+
+
+async def _move_files(env: ExpensesEnv, conn: Conn, invoice_id: int) -> None:
+    """Take one marked receipt's files out of the tray with its row held, then clear its mark (E-D882).
+
+    Only the files Gastos' own account uploaded, and none that an expense's document holds: that file
+    is the expense's now. A file whose bytes a file of an expense already holds goes to the bin,
+    every other one to ``00_No es gasto``. With nothing left over, Drive is not called. The caller
+    holds the env lock and the row is held meanwhile, so no path registers the receipt or files its
+    PDF on an expense between the read and the move.
+    """
+    row = await capture_store.lock_move(conn, invoice_id)
+    if row is None:
+        return
+    left_over = await _left_over(env, conn, invoice_id)
+    copies = await _held_copies(env, conn, row, left_over)
+    await drive.bin_copies(env.folders, copies)
+    files = [file for file in left_over if file not in copies]
+    if files:
+        await drive.move_no_expense(env.folders, env.settings.facturas_folder_id, row.issued_on, files)
+    await capture_store.clear_move(conn, invoice_id)
+
+
+async def _left_over(env: ExpensesEnv, conn: Conn, invoice_id: int) -> list[capture_lookup.CapturedDriveFile]:
+    """Return the receipt's files that Gastos may take out of the tray (E-D882).
+
+    Those its own account uploaded, without any that is the file of an expense's document.
+    """
+    own = [
+        file
+        for file in await capture_lookup.drive_files(conn, invoice_id)
+        if drive.may_move(env.settings, file)
+    ]
+    filed = await capture_store.expense_files(conn, [file.file_id for file in own])
+    return [file for file in own if file.file_id not in filed]
+
+
+async def _held_copies(
+    env: ExpensesEnv, conn: Conn, row: Captured, files: Sequence[capture_lookup.CapturedDriveFile]
+) -> list[capture_lookup.CapturedDriveFile]:
+    """Return the left-over ``files`` that may go to the bin: an expense holds their bytes (E-D882).
+
+    None of a dropped receipt: a person said it is no expense, so its files are kept, in
+    ``00_No es gasto``, whatever an expense holds (R-G68).
+    """
+    if not files or row.state == "dropped":
+        return []
+    held_files = await capture_store.held_files(conn, row)
+    return await drive.held_copies(env.folders, files, held_files)
+
+
+async def _move_foreign(env: ExpensesEnv, task: TaskContext) -> list[str]:
+    """Move the files of every receipt made out to another buyer to ``00_No es gasto`` (E-D882, R-G57).
+
+    Such a receipt never enters Gastos, so nothing else would take its files out of the tray. Returns
+    the receipts left for the next run, each with why: one is recorded only once its files are out,
+    so a failure is tried again.
+    """
+    async with task.transaction() as conn:
+        since = await capture_store.since(conn)
+        receipts = await capture_lookup.foreign_receipts(conn, env.company_ruc, since)
+    left: list[str] = []
+    for receipt in receipts:
+        try:
+            # As for a marked receipt; here no row of Gastos stands for the receipt at all.
+            async with env.lock, task.transaction() as conn:
+                await _move_foreign_files(env, conn, receipt)
+        except Exception as err:  # as in ``run``: one receipt that fails must not starve the next
+            left.append(f"{receipt.invoice_id} ({type(err).__name__} at {error_where(err)})")
+    return left
+
+
+async def _move_foreign_files(env: ExpensesEnv, conn: Conn, receipt: capture_lookup.ForeignReceipt) -> None:
+    """Move one such receipt's files, then record it, so it is moved once (E-D882).
+
+    As for a marked receipt: only the files Gastos' own account uploaded, and none that is an
+    expense's document, which a person's search may have filed (R-G20). Nothing is binned.
+    """
+    files = await _left_over(env, conn, receipt.invoice_id)
+    if files:
+        await drive.move_no_expense(env.folders, env.settings.facturas_folder_id, receipt.issued_on, files)
+    await capture_store.record_foreign_moved(conn, receipt.invoice_id)
 
 
 async def _decide_each(env: ExpensesEnv, task: TaskContext) -> list[_Todo]:

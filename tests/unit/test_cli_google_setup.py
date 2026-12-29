@@ -21,6 +21,8 @@ from invoicebot.sinks.google_sheets import RAW, GoogleSheets
 REPO_ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE_CONFIG = REPO_ROOT / "config" / "example.yaml"
 ACCOUNT = "owner"
+#: The account of the example flow's Drive sink (D265).
+DRIVE_ACCOUNT = "invoices_a"
 FLOW = "personal_google"
 CLIENT_SECRET_KEY = "google_client_secret"  # noqa: S105  # the store key's name, not a value
 SYNTHETIC_CLIENT_SECRET = "synthetic-client-secret"  # noqa: S105  # a synthetic test value
@@ -105,7 +107,8 @@ def _settings(tmp_path: Path, *, config_path: Path = EXAMPLE_CONFIG) -> Settings
         secrets_path=secrets_path,
         age_identity_path=identity_path,
     )
-    save_refresh_token(google_token_path(settings.data_dir, ACCOUNT), identity, SYNTHETIC_REFRESH_TOKEN)
+    for account in (ACCOUNT, DRIVE_ACCOUNT):
+        save_refresh_token(google_token_path(settings.data_dir, account), identity, SYNTHETIC_REFRESH_TOKEN)
     return settings
 
 

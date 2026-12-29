@@ -6,6 +6,7 @@ the database when a failure must leave nothing behind; the book sheet is synced 
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
@@ -17,10 +18,19 @@ from typing import Any, Literal
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
+from invoicebot.kernel.capture_lookup import CapturedDriveFile
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.files import MediaFile, MediaRefused, agrees
 from invoicebot.kernel.registry import ModuleContext
-from invoicebot.kernel.storage import DriveItem, Folders, SheetValues, StorageUnavailable
+from invoicebot.kernel.storage import (
+    DriveItem,
+    FileGone,
+    Folders,
+    SheetValues,
+    SignInNeeded,
+    StorageRefused,
+    StorageUnavailable,
+)
 from invoicebot.kernel.wiring import SeamSlot
 from invoicebot.modules.expenses import (
     book,
@@ -143,6 +153,8 @@ __all__ = [
     "typed_date",
 ]
 
+
+logger = logging.getLogger(__name__)
 
 Conn = AsyncConnection[Any]
 #: The settings a module that records money in follows, so a change in /admin reaches it too.
@@ -484,6 +496,68 @@ class InvoiceAlreadyFiled(ValueError):
     """The expense has its invoice, or the vendor's number is on another expense, since the caller looked."""
 
 
+class NoFileToSave(Exception):
+    """The reader's Drive file is gone and Gastos holds no copy of it: nothing was filed (E-D882)."""
+
+
+def _own_file(
+    env: ExpensesEnv, move_from: CapturedDriveFile | None, data: bytes | None
+) -> CapturedDriveFile | None:
+    """Return the reader's Drive file when Gastos may move it: only one of its own Google account (E-D882).
+
+    Raises:
+        ValueError: there is neither such a file nor bytes to upload.
+    """
+    source = move_from if move_from is not None and drive.may_move(env.settings, move_from) else None
+    if source is None and data is None:
+        raise ValueError("a document needs its bytes, or a Drive file of Gastos' own account to move")
+    return source
+
+
+def _check_kind(kind: str, file_name: str | None) -> None:
+    """Refuse an unknown document kind, and a caller's name for an invoice, named after its document."""
+    if kind not in _DOCUMENT_KINDS:
+        raise ValueError(f"unknown document kind {kind!r}")
+    if kind == "invoice" and file_name is not None:
+        raise ValueError("an invoice is named after its document, never by the caller")
+
+
+async def _require_live(conn: Conn, areas: Collection[str], person: str, expense_id: int) -> Expense:
+    """Return the expense this person may change; a cancelled one takes no document (``ValueError``)."""
+    expense = await _require_change(conn, areas, person, expense_id)
+    if expense.state == "cancelled":
+        raise ValueError(f"expense {expense.number} is cancelled")
+    return expense
+
+
+async def _moved(
+    folders: Folders, folder_id: str, kind: str, name: str, source: CapturedDriveFile, *, has_copy: bool
+) -> tuple[str, str] | None:
+    """Move the reader's file into the expense folder; return its Drive id and the name it has there (E-D882).
+
+    None when the file is to be uploaded instead: it is gone, or Drive refused the move and Gastos has its
+    own copy (``has_copy``). A failure a retry may fix is raised as an upload's is; a move already done is
+    a no-op for the caller's retry.
+
+    Raises:
+        SignInNeeded: the account has to sign in again; an upload would fail the same way.
+        StorageRefused: Drive refused the move and there is no copy: the file is alive, so a later call
+            may move it.
+    """
+    try:
+        return source.file_id, await drive.move_saved(folders, folder_id, kind, source.file_id, name)
+    except SignInNeeded:
+        raise
+    except FileGone:
+        return None
+    except StorageRefused:
+        if not has_copy:
+            raise
+        # shortcut: the reader's file stays in 00_Por registrar and nothing cleans it up (E-D882).
+        logger.warning("Drive refused to move the reader's file %s; Gastos' copy is uploaded", source.file_id)
+        return None
+
+
 async def file_document(  # noqa: PLR0913  # the plan fixes this signature (R-G24, E-D034)
     conn: Conn,
     areas: Collection[str],
@@ -493,39 +567,53 @@ async def file_document(  # noqa: PLR0913  # the plan fixes this signature (R-G2
     expense_id: int,
     kind: str,
     label: str | None,
-    data: bytes,
+    data: bytes | None,
     ext: str,
     mime: str,
     invoice: tuple[str, str, Decimal | None, str | None] | None,
     now: datetime,
     existing_file_id: str | None = None,
+    move_from: CapturedDriveFile | None = None,
+    file_name: str | None = None,
 ) -> Document:
     """Save the file on Drive, then record it; an invoice is filed only once saved (R-G11, R-G14).
+
+    ``file_name`` names a document that is not an invoice, in place of the name its place among its kind
+    gives it: a captured receipt's photo and XML have their own (R-G10, E-D882). A name another file
+    holds in the folder still takes the next free one (E-D122).
 
     With ``existing_file_id`` the file is already in Drive, in the expense's folder: it is recorded under
     its own id and name, and nothing is uploaded (R-G71).
 
+    With ``move_from``, a file capture's reader uploaded with Gastos' own Google account, that file is
+    moved into the expense's folder under the document's name and recorded under its own id; nothing is
+    uploaded (E-D882). ``data`` is Gastos' own copy: it is uploaded when the reader's file is gone or
+    Drive refuses the move, and always for a file of another account. It may be None only with a file
+    that can be moved.
+
     It may create the expense's folder, so the caller holds ``env.lock`` around the call, taken before
     its transaction locks or updates the expense row.
+
+    Raises:
+        NoFileToSave: the reader's file is gone and there is no ``data``; nothing is recorded.
+        StorageUnavailable: Drive failed; roll back, and a retry moves or saves the file once.
+        ValueError: among others, no ``data`` and no file that can be moved, or a ``file_name`` for an
+            invoice; Drive is not called.
     """
+    source = _own_file(env, move_from, data)
     _check_ext(ext)
-    if kind not in _DOCUMENT_KINDS:
-        raise ValueError(f"unknown document kind {kind!r}")
-    expense = await _require_change(conn, areas, person, expense_id)
-    if expense.state == "cancelled":
-        raise ValueError(f"expense {expense.number} is cancelled")
+    _check_kind(kind, file_name)
+    await _require_live(conn, areas, person, expense_id)
     fields = _invoice_fields(invoice) if kind == "invoice" else None
-    await expenses.lock_for_naming(conn, expense.id)  # a filing that commits later waits here
-    expense = await _require_change(conn, areas, person, expense_id)
-    if expense.state == "cancelled":
-        raise ValueError(f"expense {expense.number} is cancelled")
+    await expenses.lock_for_naming(conn, expense_id)  # a filing that commits later waits here
+    expense = await _require_live(conn, areas, person, expense_id)
     if fields is not None and (
         expense.invoice_state == "filed" or await changes.number_taken(conn, expense.party_id, fields[1])
     ):
         # Another path filed one while this file downloaded: nothing is saved over it (R-G40).
         raise InvoiceAlreadyFiled(expense.number)
     if fields is None:
-        name = await _file_name(conn, expense.id, kind, ext, label)
+        name = file_name or await _file_name(conn, expense.id, kind, ext, label)
     else:
         named = drive.file_name_for("invoice", ext=ext, doc=fields[1], invoice_kind=fields[0].capitalize())
         name = str(PurePath(named).with_suffix(f".{ext}"))  # a photo keeps its extension (E-D494)
@@ -535,9 +623,17 @@ async def file_document(  # noqa: PLR0913  # the plan fixes this signature (R-G2
             raise ExistingFileGone(existing_file_id)
         file_id, name = existing_file_id, facts.name
     else:
-        pending = fields is None and drive.lacks_invoice(expense)
+        # With no copy the filing may not happen (NoFileToSave), so an invoice's folder is pending too.
+        pending = (fields is None or data is None) and drive.lacks_invoice(expense)
         folder_id = await _folder_of(conn, env, expense, pending=pending)
-        file_id, name = await drive.save_file(env.folders, folder_id, kind, name, data, mime)
+        placed = None
+        if source is not None:
+            placed = await _moved(env.folders, folder_id, kind, name, source, has_copy=data is not None)
+        if placed is None and data is not None:
+            placed = await drive.save_file(env.folders, folder_id, kind, name, data, mime)
+        if placed is None:
+            raise NoFileToSave(name)
+        file_id, name = placed
     if fields is None:
         new = NewDocument(expense.id, kind, False, label, file_id, name)
         return await changes.file_document(conn, new, actor=person, now=now)

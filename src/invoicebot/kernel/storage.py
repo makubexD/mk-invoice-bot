@@ -20,6 +20,10 @@ SheetTab = Annotated[str, Field(min_length=1, max_length=SHEETS_TAB_MAX_CHARS, p
 #: The Drive folder of a month's purchases, under ``Facturas/<YYYY>/<MM>/`` (R-G9).
 #: Mailed files are filed here, so the catalog load never reads it (R-G20, E-D093).
 PURCHASES_FOLDER = "Compras - Pagos"
+#: Inside it, where capture's reader files a receipt until Gastos registers it (E-D882).
+INBOX_FOLDER = "00_Por registrar"
+#: Inside it, where the files of a receipt that is no expense end up (E-D882).
+NO_EXPENSE_FOLDER = "00_No es gasto"
 
 #: One spreadsheet cell: a number, text, or empty.
 type Cell = str | Decimal | None
@@ -38,6 +42,10 @@ class StorageRefused(StorageUnavailable):
 
 class SignInNeeded(StorageRefused):
     """The account has to be signed in again: nothing is wrong with what was asked for."""
+
+
+class FileGone(StorageRefused):
+    """The file is not there any more: deleted, or in the bin (E-D882)."""
 
 
 @dataclass(frozen=True)
@@ -114,6 +122,24 @@ class Folders(Protocol):
 
     async def rename_folder(self, folder_id: str, name: str) -> None:
         """Rename a folder (R-Q13). Pass only a folder the bot created (R-G10)."""
+        ...
+
+    async def move_file(self, file_id: str, folder_id: str, name: str) -> str:
+        """Move the file into ``folder_id`` as ``name`` and return the name it has there (E-D882).
+
+        A file already in ``folder_id`` is left as it is, whatever its name, and that name is returned, so
+        a repeated call changes nothing. Pass only a file the bot saved (R-G10).
+
+        Raises:
+            FileGone: the file does not exist or is in the bin.
+        """
+        ...
+
+    async def trash_file(self, file_id: str) -> None:
+        """Move the file to the bin, where Drive keeps it for a while (E-D882).
+
+        Pass only a file the bot saved, and only one whose bytes another file still holds (R-G10).
+        """
         ...
 
 
