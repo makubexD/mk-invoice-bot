@@ -153,3 +153,12 @@ async def test_with_no_sender_set_nothing_runs(db_pool: Pool) -> None:
 
     assert await _rows(db_pool) == []
     assert before == after
+
+
+async def test_a_mail_with_no_month_in_its_subject_is_queued_for_the_filing_pass(db_pool: Pool) -> None:
+    """R-TX18, R-TX14: the card search queues a tax mail whose subject names no month; the guide decides."""
+    rig = _Rig(db_pool, "Periodo octubre 2026\nTotal a pagar: S/ 1,723.00")
+    _guide(rig, subject="Impuesto del mes")
+
+    assert await _search(rig) == []
+    assert len(await _rows(db_pool)) == 1

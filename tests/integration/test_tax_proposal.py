@@ -401,11 +401,14 @@ async def test_a_hold_older_than_a_day_lapses(db_pool: Pool, tmp_path: Path) -> 
 class _Searcher:
     """A recording stand-in for the mailbox search (R-TX18)."""
 
-    def __init__(self, *, ready: bool = True) -> None:
+    def __init__(self, *, ready: bool = True, fail: bool = False) -> None:
         self.ready = ready
+        self.fail = fail
         self.targets: list[tuple[int, int] | None] = []
 
     async def run(self, task: Any, target: tuple[int, int] | None) -> None:
+        if self.fail:
+            raise RuntimeError("the mailbox is down")
         self.targets.append(target)
 
 
@@ -449,3 +452,30 @@ async def test_no_sender_set_leaves_the_search_for_later(db_pool: Pool, tmp_path
 
     assert idle.targets == []
     assert ready.targets == [None]
+
+
+async def test_a_failed_search_is_tried_again_by_the_next_pass(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX18: a search that raises leaves the line unmarked, so the next pass searches it."""
+    chat = _chat(db_pool, tmp_path)
+    await _statement(db_pool, (_sunat(),))
+
+    with pytest.raises(RuntimeError):
+        await _offer_with(chat, db_pool, _Searcher(fail=True))
+    assert await _scalars(db_pool, "SELECT count(*) FROM tax_searched") == [0]
+
+    again = _Searcher()
+    await _offer_with(chat, db_pool, again)
+    assert again.targets == [None]
+
+
+async def test_the_month_card_button_is_stale_without_a_mailbox(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX18, R-TX19: with no company mailbox the card has no search button and a pressed one is stale."""
+    chat = _chat(db_pool, tmp_path)
+    chat.at(NOW)
+
+    card = await chat.press("imp_month_202610")
+    assert not any(button.id.startswith("imp_find_") for sent in card for button in sent.buttons)
+
+    replies = await chat.press("imp_find_202610")
+    assert any("IM-030" in str(sent) or sent.text for sent in replies)
+    assert not any("Busco la guía" in sent.text for sent in replies)

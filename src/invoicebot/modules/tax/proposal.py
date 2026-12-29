@@ -185,7 +185,8 @@ async def offer(task: TaskContext, slot: SeamSlot, searcher: Searcher | None = N
                 continue
             key = (line.code, line.year, line.month, line.line.nn)
             if (
-                searcher is not None
+                key not in receipt_held
+                and searcher is not None
                 and searcher.ready
                 and not await _known(conn, key)
                 and await month_fitting(conn, task.timezone, line.line.day, line.line.amount) is None

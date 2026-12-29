@@ -58,7 +58,8 @@ async def _run(seams: MailSeams, task: TaskContext, target: tuple[int, int] | No
         if mail is None or not is_tax_mail(settings, mail):
             continue
         subject_on = guide_read.month_of_subject(mail.subject[:_SUBJECT_MAX_CHARS])
-        if target is not None and subject_on != target:
+        # A subject with no month is queued too: the filing pass reads the month from the guide (R-TX14).
+        if target is not None and subject_on is not None and subject_on != target:
             continue
         found += 1
         proofs = await _own_replies(seams, mail)
