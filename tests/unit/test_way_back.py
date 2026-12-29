@@ -103,6 +103,6 @@ def _literals_of(name: str) -> set[str]:
 
 @pytest.mark.parametrize("name", _MODULES)
 def test_every_way_table_key_is_a_step_the_module_uses(name: str) -> None:
-    """R-K47: a step name that no code of the module spells (a typo or a renamed step) would silently fall to the default."""
+    """R-K47: a step name no code of the module spells (typo, renamed step) would fall to the default."""
     way = importlib.import_module(f"invoicebot.modules.{name}.way")
     assert set(way.PLACES) <= _literals_of(name)
