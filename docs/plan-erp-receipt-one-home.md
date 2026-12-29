@@ -11,11 +11,17 @@ Design in short:
   `account: invoices_a`) and remembers every file it uploads in `capture_drive_files` (Drive id, account, name,
   sha256, folder at upload time). A later delivery whose stored file is alive AND has the same sha256 and name
   uploads nothing; a changed file or name uploads again.
-- Gastos reads those rows through `kernel/capture_lookup.py`. A document filed from a captured receipt carries
-  `move_from_id`; `drive.sync_files` MOVES that Drive file into the expense folder under its final name instead of
-  uploading, but only a file of Gastos' own Google account. Only the invoice PDF has staged bytes, so only it falls
-  back to an upload when the file is gone; a photo or XML whose file is gone is settled and dropped, not retried.
-  A move is safe to repeat.
+- Gastos reads those rows through `kernel/capture_lookup.py`. Where `api.file_document` uploaded a captured
+  receipt's file, it now MOVES the reader's Drive file into the expense folder under its final name, inside the same
+  call and before the filing is recorded, but only a file of Gastos' own Google account. When that file is gone it
+  uploads Gastos' own copy if it has one; a photo or XML with neither is not filed. A move is safe to repeat, so the
+  caller's own retry (the capture task, or the person) covers a failure, as it does for an upload today.
+- Amended 2026-12-29 at step 10. The first draft filed the document first and moved the file later in
+  `drive.sync_files`, through a column `expenses_documents.move_from_id`. That marks the invoice as filed before its
+  PDF is in the folder, against R-G11 ("the invoice status clears only when the bot has saved the invoice PDF in the
+  folder"), and a PDF that turned out to be gone would leave a filed invoice with no file. Every path that files a
+  captured receipt already uploads inside `api.file_document`, so the move takes the upload's place there and the
+  column is dropped from 0100 (not merged yet).
 - A receipt that will never be an expense (`dropped` by any of its three triggers, buyer not the company, or a
   file left over because the expense already had its invoice) has its files moved to
   `Facturas/<YYYY>/<MM>/Compras - Pagos/00_No es gasto`, or binned when the expense holds the same bytes.
@@ -64,13 +70,12 @@ Files: `migrations/versions/0100_receipt_one_home.py`, `tests/integration/test_m
 account text, file_id text, name text, sha256 text, folder_id text, PRIMARY KEY (invoice_id, kind, position))`;
   kinds `photo`, `pdf`, `xml`; `folder_id` is the folder at upload time and goes stale after a move. Table
   `expenses_foreign_moved(invoice_id integer PRIMARY KEY, moved_at timestamptz NOT NULL)` (step 16's ledger). Column
-  `expenses_documents.move_from_id text NULL`. Column `pending_move boolean NOT NULL DEFAULT false` on the captured
+  `expenses_documents.move_from_id text NULL` (dropped again at step 10, see the design note). Column `pending_move boolean NOT NULL DEFAULT false` on the captured
   row's table (find it in `capture_store.py`). Additive only. Match the style of `0099_tax_searched.py`.
 - `store/forget.py` `PURGED_TABLES` gets `capture_drive_files` (its guard test names every table that references
   invoices; `store/reset.py` reads the same list). `tests/integration/test_schema.py` `EXPECTED_TABLES` and the table
   list in `specs/03-design.md` section 3 get the new tables.
-- Test every case: upgrade creates all; a row round-trips; the defaults (`move_from_id` NULL, `pending_move`
-  false); downgrade drops them; the forget guard test and `test_schema.py` pass.
+- Test every case: upgrade creates all; a row round-trips; the defaults (`pending_move` false; `move_from_id` is gone since step 10); downgrade drops them; the forget guard test and `test_schema.py` pass.
 
 ## Step 4: capture's Drive port can look a file up `[worker]`
 
@@ -154,28 +159,41 @@ Files: `src/invoicebot/kernel/storage.py`, `src/invoicebot/modules/expenses/name
 - Test every case: a month with `00_Por registrar`, `00_No es gasto` and `01_x`: next number is 2; `month_check`
   reports no stray folder; "Fila pendiente" ignores both; a hand-made `03_x` still matches.
 
-## Step 10: sync moves a document that has a source file `[inline: transactions and retry order]`
+## Step 10: `file_document` moves the reader's file in place of the upload `[inline: transactions and retry order]`
 
-Files: `src/invoicebot/modules/expenses/changes.py`, `src/invoicebot/modules/expenses/api.py`,
-`src/invoicebot/modules/expenses/drive.py`, `tests/integration/test_expenses_sync_move.py`.
+Files: `src/invoicebot/modules/expenses/api.py`, `src/invoicebot/modules/expenses/drive.py`,
+`tests/integration/test_expenses_file_move.py`; and, to drop the column, `migrations/versions/0100_receipt_one_home.py`,
+`tests/integration/test_migration_receipt_one_home.py`, `src/invoicebot/modules/expenses/records.py`.
 
-- `NewDocument` and `file_document` take `move_from_id` (and the source account); the row stores the id.
-  `sync_files` for a document with `move_from_id` and no `file_id` runs `move_saved` even when nothing is staged,
-  only when the source row's account is Gastos' own `Folders` account (else the staged upload as today). After the
-  move: `set_document_file`, unlink staged bytes. `FileGone` or a 403: with staged bytes (the invoice PDF) fall back
-  to `save_file`; without bytes (photo, XML) settle the document (clear its file name, log) and never retry. Other
-  failures leave the row for the retry; the expense is never undone (R-G9).
-- Test every case: live source: the expense folder holds it as `Factura_<serie-número>.pdf`, `file_id` equals the
-  source id, nothing uploaded; source gone with bytes: one upload; gone without bytes: document settled, no loop;
-  another account's row: today's upload; move fails once then works: one file; `sync_files` twice: no change; no
-  `move_from_id`: unchanged.
+- Drop `expenses_documents.move_from_id` from 0100 and `Document.move_from_id` (see the design note).
+- `api.file_document` takes `move_from: CapturedDriveFile | None = None`, and `data` may be None. With a
+  `move_from` of Gastos' own account (`env.settings.account`) it calls `drive.move_saved` where it called
+  `save_file`: the document's file id is the source's id and nothing is uploaded. `FileGone`: with `data` it uploads
+  as today; without, it raises `NoFileToSave` and records nothing. Another refusal that is not `SignInNeeded` (a
+  403): with `data` it uploads as today (`shortcut:` the original stays in `00_Por registrar`, nothing cleans it
+  up); without, it propagates, since the file is alive and a later call may move it. `SignInNeeded` always
+  propagates. A transient failure propagates as an upload's does today: the caller's transaction rolls back and its own
+  retry repeats the call, where a move already done is a no-op. Another account's file, or no `move_from`: today's
+  upload, and `data` None is refused up front (`ValueError`), before any Drive call.
+- The expense folder: `_folder_of` runs before the move and fixes the folder's name. When `data` is None and the
+  expense lacks its invoice, create it with `pending=True`, so a `NoFileToSave` leaves a photo-only expense with
+  its pending ending; `_drop_suffix` renames it once the invoice is filed.
+- Test every case: live source: the expense folder holds it as `Factura_<serie-número>.pdf`, the document's
+  `file_id` equals the source id, nothing uploaded, the invoice is filed; source gone with bytes: one upload; gone
+  without bytes: `NoFileToSave`, no document, the invoice still missing; another account's file: today's upload; the
+  move fails once and the call is repeated: one file, filed once; the transaction rolled back after a move, then
+  repeated: the same file, filed; no `move_from`: unchanged; a 403 with bytes: one upload; a 403 without bytes:
+  the refusal propagates, nothing recorded; `SignInNeeded` and a transient failure with bytes: no upload; the
+  wanted name held by another file: `_02`; `data` None with no `move_from`: `ValueError`, no Drive call; `data`
+  None and the source gone: the folder keeps its pending ending.
 
 ## Step 11: "Registrar" and "Elegir el pago" move the PDF `[inline: user-visible filing]`
 
 Files: `src/invoicebot/modules/expenses/capture_open.py`, `tests/integration/test_capture_open_move.py`.
 
-- `_file_invoice` passes the PDF row's id as `move_from_id` (R-G65 "Elegir el pago" goes through it). It no longer
-  needs Gastos' local copy for the move: the Drive file alive is enough; the copy serves the fallback only.
+- `_file_invoice` passes the PDF's row of `capture_lookup.drive_files` as `move_from` (R-G65 "Elegir el pago" goes
+  through it). It no longer needs Gastos' local copy for the move: the Drive file alive is enough; the copy serves
+  the fallback only. `NoFileToSave` (no Drive file and no copy) falls to the photo, as a missing copy does today.
 - Test every case: PDF receipt, "Registrar": inbox file moved and renamed, expense document holds the SAME id, one
   invoice file in the expense folder, none left in the inbox folder; local copy swept but Drive file alive: still
   moved; "Elegir el pago": same; no Drive file known: today's upload, one file.
@@ -183,26 +201,41 @@ Files: `src/invoicebot/modules/expenses/capture_open.py`, `tests/integration/tes
 ## Step 12: the photo and the XML move with it `[inline: photo naming, what the expense lacks]`
 
 Files: `src/invoicebot/modules/expenses/capture_open.py`, `src/invoicebot/modules/expenses/names.py`,
-`tests/integration/test_capture_open_photo_move.py`.
+`src/invoicebot/modules/expenses/api.py`, `tests/integration/test_capture_open_photo_move.py`.
+
+- `api.file_document` names a file itself (lines 527 to 531), so it takes the name to file under for these:
+  `Foto_<serie-número>.jpg` and an XML's own name (E-D882). The PDF and the photos are filed in the same
+  transaction B: today `_file_invoice` returns as soon as the expense has its invoice, so the photos go before
+  that return. A refusal or `NoFileToSave` on a photo or XML is logged and skipped, never raised: raised, it would
+  roll the PDF's filing back on every run.
 
 - The photo files as a document of kind `other`, label `names.PHOTO_LABEL` (the label stays its identity for
-  `_has_photo`), `move_from_id` the photo's id, file name `Foto_<serie-número>.jpg`, then `_2`, `_3` (its own naming
+  `_has_photo`), `move_from` the photo's row, file name `Foto_<serie-número>.jpg`, then `_2`, `_3` (its own naming
   rule, not `file_name_for`'s `_02`), at the expense folder's own level. A photo-only receipt (D260) moves its photo
   the same way and keeps the invoice missing. An XML row, if a flow has one, files as a document the same way.
 - Test every case: PDF with a photo: `Foto_…jpg` in the expense folder, id unchanged, `lacks_invoice` unchanged;
   two photos: `_2`; photo-only: photo moved, nothing uploaded, invoice still missing; a PDF filed over a photo-only
-  receipt later: both moved; photo file gone: document settled.
+  receipt later: both moved; photo file gone and no local copy: no document, nothing raised.
 
-## Step 13: joining a waiting expense moves the file too `[worker]`
+## Step 13: joining a waiting expense moves the file too `[inline: six files, three filing paths]`
 
 Files: `src/invoicebot/modules/expenses/capture_attach.py`, `src/invoicebot/modules/expenses/capture_late.py`,
-`tests/integration/test_capture_attach_move.py`.
+`src/invoicebot/modules/expenses/invoices.py`, `src/invoicebot/modules/expenses/candidates.py`,
+`src/invoicebot/kernel/capture_lookup.py`, `tests/integration/test_capture_attach_move.py`.
 
-- R-G63 (a receipt joins a waiting expense) and the late-document path file the PDF; both pass the capture ids as
-  `move_from_id` like step 11. Name any other path that files a captured document (`rtk grep -rn "read_captured"
+- From the review of the amendment, to confirm in the code first: the R-G20 search and the GA-020 pick file a
+  captured PDF through `invoices._found` and `capture_lookup.delivered`, whose `CapturedInvoice` has no invoice id
+  (`rtk grep -n "delivered(" src`), so they would still upload a second copy. `CapturedInvoice` gets `invoice_id`
+  and `Candidate` the source file; both paths pass it as `move_from`.
+- These paths keep asking for Gastos' local copy, as today (`capture_attach.py` line 49, `capture_late.py` lines 52
+  to 56): only step 11 moves without one.
+
+- R-G63 (a receipt joins a waiting expense, through `invoices.file_candidate`) and the late-document path file the
+  PDF; both pass the PDF's row as `move_from` like step 11. Name any other path that files a captured document (`rtk grep -rn "read_captured"
 src`).
 - Test every case: the receipt joins a waiting expense: moved into that expense's existing folder, same id; late
-  PDF for an opened expense: moved; no Drive file: upload as today.
+  PDF for an opened expense: moved; no Drive file: upload as today; a captured PDF found by the R-G20 search:
+  moved, no upload; the GA-020 pick of one: moved, no upload.
 
 ## Step 14: the mover for receipts that are no expense, with its retry `[inline: retry vehicle]`
 
@@ -214,8 +247,11 @@ Files: `src/invoicebot/modules/expenses/capture_store.py`, `src/invoicebot/modul
   `Facturas/<YYYY>/<MM>/Compras - Pagos/00_No es gasto/` (month of the receipt's date, folders ensured from
   `env.settings.facturas_folder_id`), names kept, then clears it. `FileGone` clears the marker; transient failures
   keep it. Only files of Gastos' own account. Never undoes the answer.
+- A file whose Drive id is the `file_id` of any `expenses_documents` row is an expense's file now (a move keeps
+  the id): the pass leaves it where it is and clears the marker.
 - Test every case: marker set on drop; pass moves the files and clears it; the first move fails, a later pass
-  completes it; `FileGone` clears the marker; another account's file untouched; no Drive file: marker cleared, no call.
+  completes it; `FileGone` clears the marker; another account's file untouched; no Drive file: marker cleared, no call; a file an expense's document holds:
+  not moved, marker cleared.
 
 ## Step 15: every drop trigger, and the left-over files `[inline: R-G68 and R-G57 behaviour]`
 
@@ -229,8 +265,14 @@ Files: `src/invoicebot/modules/expenses/screens_captured_drop.py`, `src/invoiceb
 - A receipt left over in the inbox (E-D881): the expense already had its invoice, `InvoiceAlreadyFiled`, or the
   receipt is `known` (`capture_open._already_there`): bin the inbox file when its md5 equals the expense's invoice
   file, otherwise set `pending_move` so step 14 files it under `00_No es gasto`.
+- Never bin or move a file whose Drive id is the `file_id` of any `expenses_documents` row: after a move the
+  expense's invoice IS the reader's file, so the md5s are equal by construction. Two ways there, both tested: the
+  receipt joined an expense in one transaction and the minute task marked it `known` before the second
+  (`capture_attach.py` lines 59 to 66); a rolled-back filing whose moved file a later upload of the same PDF reused
+  (`drive.save_file` reuses a file of that name and checksum).
 - Test every case: each of the three triggers; retaken then registered; same bytes: inbox file binned; other bytes:
-  moved to `00_No es gasto`; `known` receipt: same as the second.
+  moved to `00_No es gasto`; `known` receipt: same as the second; the inbox row's file is the expense's own
+  document (both ways above): neither binned nor moved, marker cleared.
 
 ## Step 16: a buyer that is not the company `[inline: new source, ledger]`
 
