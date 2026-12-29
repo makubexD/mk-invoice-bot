@@ -29,7 +29,6 @@ from invoicebot.modules.expenses.capture_pick import (
     silent_line,
     soles_per_dollar,
     total_text,
-    under_question,
 )
 from invoicebot.modules.expenses.settings import Account
 
@@ -270,14 +269,9 @@ def test_open_answers_are_picked(answer: str | None) -> None:
     assert candidates(WANTED, [line], LIMIT) == [Pick(line, Decimal(0))]
 
 
-def test_under_question_only_when_asked_and_unanswered() -> None:
-    """R-G58: a line is under question once asked and until it is answered; ``fits`` does not look at it."""
-    asked = _line(asked=True)
-
-    assert under_question(asked)
-    assert not under_question(_line())
-    assert not under_question(_line(asked=True, answer="later"))
-    assert fits(asked, WANTED, LIMIT) == 0
+def test_fits_ignores_the_unknown_line_question() -> None:
+    """R-G58, E-D874: a line asked and not yet answered fits like any other; its question is no obstacle."""
+    assert fits(_line(asked=True), WANTED, LIMIT) == 0
 
 
 def test_key_of() -> None:

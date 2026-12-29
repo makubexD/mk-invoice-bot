@@ -236,12 +236,11 @@ async def _release_lost_question(env: ExpensesEnv, task: TaskContext, conn: Conn
 
 
 async def line_still_free(env: ExpensesEnv, conn: Conn, row: Captured) -> bool:
-    """Say whether the line ``row`` holds is still unwritten, fits it and has no question of its own."""
+    """Say whether the line ``row`` holds is still unwritten and fits it."""
     wanted = capture_open.wanted_of(env, row)
     for line in await capture_store.unwritten_lines(conn, capture_open.accounts_of(env)):
         if capture_pick.key_of(line) == row.line:
-            fits = capture_pick.fits(line, wanted, env.settings.tip_limit_percent) is not None
-            return fits and not capture_pick.under_question(line)
+            return capture_pick.fits(line, wanted, env.settings.tip_limit_percent) is not None
     return False
 
 
