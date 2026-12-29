@@ -40,6 +40,10 @@ class Searcher(Protocol):
         """Queue the tax mails of the last 90 days, those of ``target`` only when given."""
         ...
 
+    async def file_now(self, task: TaskContext) -> None:
+        """File the queued mails at once; a failure is left to the periodic pass."""
+        ...
+
 
 @dataclass(frozen=True)
 class Seams:

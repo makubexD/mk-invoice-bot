@@ -423,6 +423,9 @@ class _Searcher:
             raise RuntimeError("the mailbox is down")
         self.targets.append(target)
 
+    async def file_now(self, task: Any) -> None:
+        return None
+
 
 async def _offer_with(chat: CatalogChat, db_pool: Pool, searcher: _Searcher) -> None:
     module = await chat.module("tax")

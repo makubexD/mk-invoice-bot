@@ -206,3 +206,11 @@ class CompanyMail(Protocol):
     async def search_since(self, day: date) -> tuple[str, ...]:
         """Return the ids of the messages of ``day`` and later, drafts left out, oldest first."""
         ...
+
+    async def search_from(self, senders: tuple[str, ...], day: date) -> tuple[str, ...]:
+        """Return the ids of the messages of ``day`` and later that the mailbox itself finds from ``senders``.
+
+        A sender is an address or ``@domain``; drafts are left out, oldest first. The mailbox only narrows
+        the list: the caller still checks each message it reads (R-TX13).
+        """
+        ...

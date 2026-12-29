@@ -102,7 +102,8 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
         mail_seams = tax_mail.MailSeams(
             settings, folders, deps.company_mail, deps.reader, deps.mail_pdf_bytes
         )
-        searcher = MailSearcher(mail_seams)
+        # Filing a guide runs the proposal of the open SUNAT lines at once, with no search of its own.
+        searcher = MailSearcher(mail_seams, lambda task: proposal.offer(task, expenses_slot))
         mail_periodic = (tax_mail.mail_task(mail_seams, erp.mail.poll_minutes),)
     periodic = (
         PeriodicTask(

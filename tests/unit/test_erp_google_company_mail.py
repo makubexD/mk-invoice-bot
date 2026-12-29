@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 from invoicebot.erp_google import company_mail
-from invoicebot.erp_google.company_mail import GmailCompanyMail
+from invoicebot.erp_google.company_mail import GmailCompanyMail, _from_terms
 from invoicebot.kernel.files import MediaFile
 from invoicebot.kernel.mail import (
     DraftGone,
@@ -1000,3 +1000,26 @@ async def test_an_unverified_mail_is_proposable_only_without_evidence_against_it
     read = await _read(gmail, mail, f"{stamped}{senders}\nHola\n")
 
     assert read.unproven == reason
+
+
+def test_from_terms_keep_plain_senders_and_drop_query_operators() -> None:
+    """R-TX18: typed senders reach the mailbox query only when they are an address or @domain."""
+    assert _from_terms(("a@b.com", " @c.org ", "x OR in:anywhere", "from:z@y.com", "", "o'neil@e.pe")) == [
+        'from:"a@b.com"',
+        "from:c.org",
+        'from:"o\'neil@e.pe"',
+    ]
+
+
+async def test_search_from_asks_gmail_for_the_senders_and_skips_the_call_with_none(
+    gmail: FakeGmail, mail: GmailCompanyMail
+) -> None:
+    """R-TX18: the query holds the date and the grouped senders; no sender left means no request."""
+    gmail.answers["GET messages"] = {"messages": [{"id": "new"}, {"id": "old"}]}
+
+    assert await mail.search_from(("a@b.com", "@c.org"), date(2026, 12, 8)) == ("old", "new")
+    assert gmail.requests[-1].url.params["q"] == '-in:draft after:2026/12/07 (from:"a@b.com" OR from:c.org)'
+
+    count = len(gmail.requests)
+    assert await mail.search_from(("not an address",), date(2026, 12, 8)) == ()
+    assert len(gmail.requests) == count

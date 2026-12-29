@@ -7,8 +7,10 @@ transaction. Sender, subject, file names and PDF text are untrusted (R-I5).
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any
@@ -195,6 +197,8 @@ class MailSeams:
     mailbox: CompanyMail
     reader: FileReader
     max_bytes: int
+    #: One filing pass at a time: the periodic pass and a tap's must not file one mail twice.
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock, compare=False)
 
 
 def mail_task(seams: MailSeams, poll_minutes: int) -> PeriodicTask:
@@ -216,12 +220,22 @@ async def file_mails(task: TaskContext, seams: MailSeams) -> None:
     Raises:
         TaskDegraded: a sign-in or transient storage failure happened while filing.
     """
+    async with seams.lock:
+        degraded = await _file_waiting(task, seams)
+    if degraded:
+        raise TaskDegraded("tax mail: the mailbox or Drive is unavailable now")
+
+
+async def _file_waiting(task: TaskContext, seams: MailSeams) -> bool:
+    """Run :func:`file_mails`' loop and say whether a sign-in or storage failure ended it degraded."""
     async with task.transaction() as conn:
         pending = await mail_store.waiting(conn)
     degraded = False
     for row in pending:
+        started = time.monotonic()
         try:
             await _file_one(task, seams, row)
+            logger.info("tax mail %s: handled in %.1f s", row.id, time.monotonic() - started)
         except Exception as err:  # the job runner's boundary: one bad mail must not stop the ones behind it
             logger.warning("tax mail %s: not filed: %s at %s", row.id, type(err).__name__, error_where(err))
             if isinstance(err, SignInNeeded) or (
@@ -230,8 +244,7 @@ async def file_mails(task: TaskContext, seams: MailSeams) -> None:
                 degraded = True
             else:
                 await _failed(task, row)
-    if degraded:
-        raise TaskDegraded("tax mail: the mailbox or Drive is unavailable now")
+    return degraded
 
 
 async def _give_up(task: TaskContext, row: mail_store.MailFile) -> None:

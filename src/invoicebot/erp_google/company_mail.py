@@ -119,6 +119,27 @@ def _text(value: object) -> str:
     return value
 
 
+#: An ``@domain`` sender, as the settings accept it.
+_DOMAIN = re.compile(r"@[A-Za-z0-9.-]+")
+
+
+def _from_terms(senders: tuple[str, ...]) -> list[str]:
+    """The ``from:`` terms for ``senders``, an address quoted; one that is neither is logged and left out.
+
+    The senders are typed in /admin, so none is put in a query unless it is a valid address or ``@domain``
+    (the same check the settings use) with no quote or backslash.
+    """
+    terms: list[str] = []
+    for one in (item.strip() for item in senders):
+        if _DOMAIN.fullmatch(one):
+            terms.append(f"from:{one[1:]}")
+        elif is_mail_address(one) and '"' not in one and "\\" not in one:
+            terms.append(f'from:"{one}"')
+        else:
+            logger.warning("mail search: a configured sender is not a plain address and is left out")
+    return terms
+
+
 def _path_id(value: str) -> str:
     """Return ``value`` when it can be part of a URL path."""
     if not _ID.fullmatch(value):
@@ -665,6 +686,16 @@ class GmailCompanyMail:
         async with storage_errors():
             # Gmail's ``after:`` counts days in the mailbox's own zone: start one day earlier.
             query = f"-in:draft after:{day - timedelta(days=1):%Y/%m/%d}"
+            listed = self._listed(query, strict=False, pages=_CATCH_UP_PAGES)
+            return tuple(reversed([message_id async for message_id in listed]))
+
+    async def search_from(self, senders: tuple[str, ...], day: date) -> tuple[str, ...]:
+        """Return the messages from ``day`` the mailbox finds from ``senders``, oldest first (R-TX18)."""
+        terms = _from_terms(senders)
+        if not terms:
+            return ()
+        async with storage_errors():
+            query = f"-in:draft after:{day - timedelta(days=1):%Y/%m/%d} ({' OR '.join(terms)})"
             listed = self._listed(query, strict=False, pages=_CATCH_UP_PAGES)
             return tuple(reversed([message_id async for message_id in listed]))
 

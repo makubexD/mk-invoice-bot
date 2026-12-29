@@ -264,3 +264,72 @@ async def test_a_capped_mail_queues_no_proofs_and_is_found_by_the_next_search(db
     await _search(rig, None)
 
     assert all(each.message_id not in {late, proof.id} for each in await _rows(db_pool))
+
+
+async def test_the_search_asks_the_mailbox_for_the_senders_and_reads_only_what_it_lists(
+    db_pool: Pool,
+) -> None:
+    """R-TX18: the list is narrowed by sender; another sender's mail is never read in full."""
+    rig = _Rig(db_pool, "Periodo octubre 2026\nTotal a pagar: S/ 1,723.00")
+    _guide(rig)
+    _guide(rig, "t-2", sender="otro@example.org")
+    reads: list[str] = []
+    original = rig.mailbox.read
+
+    async def counting(message_id: str) -> Any:
+        reads.append(message_id)
+        return await original(message_id)
+
+    rig.mailbox.read = counting  # type: ignore[method-assign]
+
+    await _search(rig)
+
+    assert rig.mailbox.listed_from
+    assert len(reads) == 1
+
+
+async def test_a_mail_of_another_sender_naming_the_accountant_is_not_taken(db_pool: Pool) -> None:
+    """R-TX13: the Python check decides; a text that names the address does not make a sender."""
+    rig = _Rig(db_pool, "")
+    _guide(rig, sender="otro@example.org", subject=f"Impuesto Octubre 2026 {SENDER}")
+
+    await _search(rig)
+
+    assert await _rows(db_pool) == []
+
+
+async def test_a_tap_files_the_mail_without_the_periodic_pass(db_pool: Pool) -> None:
+    """R-TX14: file_now files the queued mail at once; a failure leaves the row for the periodic pass."""
+    rig = _Rig(db_pool, "Periodo octubre 2026\nTotal a pagar: S/ 1,723.00")
+    _guide(rig)
+    searcher = MailSearcher(rig.seams)
+    await searcher.run(rig.task, (2026, 10))
+
+    rig.mailbox.fail["attachments"] = [RuntimeError("down")]
+    await searcher.file_now(rig.task)
+    assert not (await rig.month()).guides
+    assert len(await _rows(db_pool)) == 1
+
+    await searcher.file_now(rig.task)
+    assert len((await rig.month()).guides) == 1
+
+
+async def test_file_now_files_and_then_runs_after_it(db_pool: Pool) -> None:
+    """R-TX14, R-TX17: after filing, the ``then`` callback runs; with a pass running, file_now leaves it."""
+    rig = _Rig(db_pool, "Periodo octubre 2026\nTotal a pagar: S/ 1,723.00")
+    _guide(rig)
+    calls: list[int] = []
+
+    async def then(_task: Any) -> None:
+        calls.append(1)
+
+    searcher = MailSearcher(rig.seams, then)
+    await searcher.run(rig.task, (2026, 10))
+    async with rig.seams.lock:
+        await searcher.file_now(rig.task)
+    assert calls == []
+    assert not (await rig.month()).guides
+
+    await searcher.file_now(rig.task)
+    assert calls == [1]
+    assert len((await rig.month()).guides) == 1
