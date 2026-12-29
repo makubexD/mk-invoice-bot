@@ -9,7 +9,14 @@ from typing import Any
 
 from invoicebot.channels.base import Attachment, ChannelName
 from invoicebot.kernel.files import FileText, MediaFile, MediaRefused, MediaUnavailable
-from invoicebot.kernel.storage import Cell, DriveItem, FileFacts, StorageRefused, StorageUnavailable
+from invoicebot.kernel.storage import (
+    Cell,
+    DriveItem,
+    FileFacts,
+    FileGone,
+    StorageRefused,
+    StorageUnavailable,
+)
 
 ALPHABET_SIZE = 26
 #: The ``modules.expenses`` section every expenses test uses; its Drive root is ``FakeFolders("root")``.
@@ -185,6 +192,27 @@ class FakeFolders:
         self._items[folder_id].append(DriveItem(file_id, name, is_folder=False, md5=checksum))
         self._data[file_id] = data
         return file_id
+
+    def folder_of(self, file_id: str) -> str | None:
+        """Return the id of the folder that holds ``file_id``, or None when no folder does."""
+        return next(
+            (parent for parent, items in self._items.items() if any(item.id == file_id for item in items)),
+            None,
+        )
+
+    async def move_file(self, file_id: str, folder_id: str, name: str) -> str:
+        """Move a file into ``folder_id`` as ``name``; one already there keeps its name."""
+        self.calls.append(("move_file", (file_id, folder_id, name)))
+        self._failures.check("move_file")
+        source = self.folder_of(file_id)
+        if source is None:
+            raise FileGone(file_id)
+        item = next(item for item in self._items[source] if item.id == file_id)
+        if source == folder_id:
+            return item.name
+        self._items[source].remove(item)
+        self._items[folder_id].append(replace(item, name=name))
+        return name
 
     async def trash_file(self, file_id: str) -> None:
         """Remove the file so ``child`` no longer finds it; record its id in ``trashed``."""

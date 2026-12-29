@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from invoicebot.erp_google.drive import GoogleFolders
-from invoicebot.kernel.storage import DriveItem, StorageRefused, StorageUnavailable
+from invoicebot.kernel.storage import DriveItem, FileGone, StorageRefused, StorageUnavailable
 from invoicebot.sinks.google_drive import FOLDER_MIME
 
 pytestmark = pytest.mark.asyncio
@@ -290,6 +290,89 @@ async def test_trash_file_on_an_unknown_id_is_refused() -> None:
     """R-G9: a 404 is refused, as ``rename_folder`` refuses it."""
     with pytest.raises(StorageRefused) as raised:
         await _folders(lambda _: httpx.Response(404)).trash_file("synthetic-file")
+
+    assert type(raised.value) is StorageRefused
+
+
+def _place(parents: list[str], name: str, *, trashed: bool = False) -> httpx.Response:
+    return httpx.Response(200, json={"parents": parents, "name": name, "trashed": trashed})
+
+
+async def test_move_file_changes_the_parent_and_the_name_in_one_patch() -> None:
+    """E-D882: the file is read, then one PATCH adds the new folder, removes the old one and renames."""
+    sent: list[tuple[str, str, dict[str, str], bytes]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        sent.append((request.method, request.url.path, dict(request.url.params), request.content))
+        if request.method == "GET":
+            return _place(["synthetic-inbox"], "2026-11-22_synthetic.pdf")
+        return httpx.Response(200, json={"id": "synthetic-file"})
+
+    name = await _folders(respond).move_file("synthetic-file", "synthetic-expense", "Factura_F001-7.pdf")
+
+    [(_, read_path, read_params, _), (method, path, params, body)] = sent
+    assert name == "Factura_F001-7.pdf"
+    assert (read_path, read_params["fields"]) == ("/drive/v3/files/synthetic-file", "parents,name,trashed")
+    assert (method, path) == ("PATCH", "/drive/v3/files/synthetic-file")
+    assert (params["addParents"], params["removeParents"]) == ("synthetic-expense", "synthetic-inbox")
+    assert json.loads(body) == {"name": "Factura_F001-7.pdf"}
+
+
+async def test_move_file_leaves_a_file_already_in_the_folder() -> None:
+    """E-D882: a file already there keeps its name, which is returned; nothing is written."""
+    methods: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        methods.append(request.method)
+        return _place(["synthetic-expense"], "Factura_F001-7_02.pdf")
+
+    name = await _folders(respond).move_file("synthetic-file", "synthetic-expense", "Factura_F001-7.pdf")
+
+    assert (name, methods) == ("Factura_F001-7_02.pdf", ["GET"])
+
+
+@pytest.mark.parametrize(
+    "found",
+    [httpx.Response(404), _place(["synthetic-inbox"], "x.pdf", trashed=True)],
+    ids=["deleted", "in the bin"],
+)
+async def test_move_file_of_a_file_that_is_gone_says_so(found: httpx.Response) -> None:
+    """E-D882: a deleted file and one in the bin are both gone, and nothing is written."""
+    methods: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        methods.append(request.method)
+        return found
+
+    with pytest.raises(FileGone):
+        await _folders(respond).move_file("synthetic-file", "synthetic-expense", "Factura_F001-7.pdf")
+
+    assert methods == ["GET"]
+
+
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [(403, StorageRefused), (404, FileGone), (500, StorageUnavailable)],
+    ids=["refused", "gone meanwhile", "server error"],
+)
+async def test_move_file_maps_a_failed_patch(status: int, error: type[Exception]) -> None:
+    """E-D882, R-G9: a 403 is the refusal the caller falls back on; a 500 is worth a retry."""
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return _place(["synthetic-inbox"], "x.pdf")
+        return httpx.Response(status)
+
+    with pytest.raises(error) as raised:
+        await _folders(respond).move_file("synthetic-file", "synthetic-expense", "Factura_F001-7.pdf")
+
+    assert type(raised.value) is error
+
+
+async def test_move_file_refused_at_the_read_is_a_refusal() -> None:
+    """E-D882: a 403 on the read is the plain refusal, not a gone file."""
+    with pytest.raises(StorageRefused) as raised:
+        await _folders(lambda _: httpx.Response(403)).move_file("synthetic-file", "synthetic-e", "x.pdf")
 
     assert type(raised.value) is StorageRefused
 

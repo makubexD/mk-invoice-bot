@@ -40,6 +40,10 @@ class SignInNeeded(StorageRefused):
     """The account has to be signed in again: nothing is wrong with what was asked for."""
 
 
+class FileGone(StorageRefused):
+    """The file is not there any more: deleted, or in the bin (E-D882)."""
+
+
 @dataclass(frozen=True)
 class DriveItem:
     """One entry of a Drive folder; ``md5`` is an uploaded file's content checksum, None for the rest."""
@@ -114,6 +118,17 @@ class Folders(Protocol):
 
     async def rename_folder(self, folder_id: str, name: str) -> None:
         """Rename a folder (R-Q13). Pass only a folder the bot created (R-G10)."""
+        ...
+
+    async def move_file(self, file_id: str, folder_id: str, name: str) -> str:
+        """Move the file into ``folder_id`` as ``name`` and return the name it has there (E-D882).
+
+        A file already in ``folder_id`` is left as it is, whatever its name, and that name is returned, so
+        a repeated call changes nothing. Pass only a file the bot saved (R-G10).
+
+        Raises:
+            FileGone: the file does not exist or is in the bin.
+        """
         ...
 
 
