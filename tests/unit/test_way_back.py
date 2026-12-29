@@ -1,8 +1,10 @@
 """R-K47: the table port gives a module's place per step and falls back to its default phrase."""
 
+import ast
 import asyncio
 import importlib
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, cast
 
 import pytest
@@ -84,3 +86,23 @@ def test_a_module_with_no_command_says_to_open_the_menu() -> None:
     way = asyncio.run(_ask(give, "any"))
     assert way is not None
     assert way.back == TEXTS["K-047"]
+
+
+def _literals_of(name: str) -> set[str]:
+    """Every string literal in the module's source except its own way table."""
+    root = Path(importlib.import_module(f"invoicebot.modules.{name}").__file__ or "").parent
+    found: set[str] = set()
+    for path in root.glob("*.py"):
+        if path.name in {"way.py", "texts_es.py"}:
+            continue
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                found.add(node.value)
+    return found
+
+
+@pytest.mark.parametrize("name", _MODULES)
+def test_every_way_table_key_is_a_step_the_module_uses(name: str) -> None:
+    """R-K47: a step name that no code of the module spells (a typo or a renamed step) would silently fall to the default."""
+    way = importlib.import_module(f"invoicebot.modules.{name}.way")
+    assert set(way.PLACES) <= _literals_of(name)

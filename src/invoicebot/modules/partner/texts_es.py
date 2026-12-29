@@ -235,6 +235,10 @@ PARTNER = Catalog(
         "PD-141": "Colaborador, armando una cotización",
         "PD-142": "Colaborador, esperando el ajuste de una línea",
         "PD-143": "Colaborador, esperando el ajuste del total",
+        "PD-144": "Colaborador, esperando el nombre del socio nuevo",
+        "PD-145": "Colaborador, esperando el nombre nuevo del socio",
+        "PD-146": "Colaborador, esperando la nota de la cotización",
+        "PD-147": "Colaborador, esperando el porcentaje",
     },
     title="Colaborador",
     kinds={
@@ -257,6 +261,10 @@ PARTNER = Catalog(
         "PD-141": SUMMARY_LINE,
         "PD-142": SUMMARY_LINE,
         "PD-143": SUMMARY_LINE,
+        "PD-144": SUMMARY_LINE,
+        "PD-145": SUMMARY_LINE,
+        "PD-146": SUMMARY_LINE,
+        "PD-147": SUMMARY_LINE,
     },
     samples={
         "name": ("el nombre de la persona", "Pablo Ejemplo"),

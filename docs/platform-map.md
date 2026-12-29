@@ -381,6 +381,15 @@ only canonical messages (`channels/base.py`); wiring is in `src/invoicebot/wirin
   (`kernel/way_back.py`; the fallback is the module's title and first command). Every module implements the port
   with `by_step` (its `way.py`: a place text per step, a default for any other; the way back is its command). The place
   names the screen, not the record, and no module gives record buttons yet (follow-up).
+  A way table's keys are checked against the module's own step strings (`tests/unit/test_way_back.py`). The place
+  keeps the module name ("Gastos, esperando el total") because the close message has no heading and must stand alone.
+- **Waits outside `k_focus` (survey 2026-12-29; capture is not under R-K47).** Four waits take a typed or pressed
+  answer without a focus. None is warned; each ends on its own clock: a question to the sender
+  (`WAITING_FOR_USER`) is parked as `PENDING_USER` after `question_timeout_h` (24 h) with BR-S08 and a button to
+  resume (`pipeline/park.py`); a captcha ask expires after `ask_user_timeout_s`, drops the image and moves the fetch
+  on (`pipeline/captcha_timeout.py`, D209); a payment proposal is closed as expired after `PROPOSAL_MAX_AGE_HOURS`
+  when pressed late (`pipeline/payments.py`); a Google sign-in link expires by `expires_at`. Nothing is lost at any
+  end, so no capture change is needed for the idle warnings.
 - **Places that still need an XML (D242).** Purchases' SUNAT download (`purchases/screens_invoice.py` `_pair`) asks
   for PDF and XML, because the XML is the only source of the invoice's lines; a PDF sent by hand is filed without one
   (E-D297). The `/admin` docs screen can also set any flow with fetchers to require XML.
