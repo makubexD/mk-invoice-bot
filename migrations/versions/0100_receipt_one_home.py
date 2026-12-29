@@ -36,7 +36,7 @@ def upgrade() -> None:
     op.execute(
         """
         CREATE TABLE expenses_foreign_moved (
-            invoice_id integer PRIMARY KEY,
+            capture_id integer PRIMARY KEY,
             moved_at timestamptz NOT NULL
         )
         """
