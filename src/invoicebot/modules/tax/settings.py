@@ -12,7 +12,7 @@ from invoicebot.kernel.mail_address import is_mail_address
 _FIRST_MONTH_PATTERN = r"^20\d\d-(0[1-9]|1[0-2])$"
 _DEFAULT_WORDS = "Impuesto"
 _DEFAULT_PAYMENT_NAME = "Pago impuestos SUNAT"
-_NAME_MAX_CHARS = 80
+NAME_MAX_CHARS = 80
 
 
 def _items(text: str) -> tuple[str, ...]:
@@ -34,7 +34,7 @@ class TaxSettings(BaseModel):
     first_month: str = Field(default="2026-01", pattern=_FIRST_MONTH_PATTERN)
     mail_senders: str = ""
     mail_subject_words: str = _DEFAULT_WORDS
-    payment_name: str = Field(default=_DEFAULT_PAYMENT_NAME, min_length=1, max_length=_NAME_MAX_CHARS)
+    payment_name: str = Field(default=_DEFAULT_PAYMENT_NAME, min_length=1, max_length=NAME_MAX_CHARS)
 
     @field_validator("mail_senders")
     @classmethod

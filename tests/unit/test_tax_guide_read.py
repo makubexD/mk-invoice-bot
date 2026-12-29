@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from decimal import Decimal
 
 import pytest
@@ -67,3 +68,15 @@ def test_the_numeric_file_name() -> None:
 def test_the_amount(text: str, expected: Decimal | None) -> None:
     """R-TX14: exactly one distinct amount after a total label; never a sum or a guess."""
     assert amount_of_text(text) == expected
+
+
+def test_a_long_run_of_blanks_after_a_label_is_read_quickly() -> None:
+    """R-TX14 (R-I5): hostile PDF text with 200k blanks after a label gives no amount, in well under a second."""
+    start = time.monotonic()
+    assert amount_of_text("total" + " " * 200_000 + "x") is None
+    assert time.monotonic() - start < 1
+
+
+def test_an_amount_too_large_for_the_column_is_not_taken() -> None:
+    """R-TX14: a value above numeric(14,2) is no amount the bot can store; the admin is asked."""
+    assert amount_of_text("Total a pagar 99999999999999999999.00") is None

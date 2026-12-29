@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
-from invoicebot.kernel.files import FileReader, MediaFile
+from invoicebot.kernel.files import FileReader, MediaFile, kind_of
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.log import error_where
 from invoicebot.kernel.mail import CompanyMail, ReadMail
@@ -45,6 +45,10 @@ KEEP_TYPED = "typed"
 MONTH_PREFIX = "month:"
 _SUBJECT_MAX_CHARS = 300
 _FILE_MAX_CHARS = 80
+
+
+class NoGuideFile(Exception):
+    """The mail has no readable PDF within the size cap now."""
 
 
 def is_tax_mail(settings: TaxSettings, mail: ReadMail) -> bool:
@@ -137,6 +141,12 @@ async def file_mails(task: TaskContext, seams: MailSeams) -> None:
         raise TaskDegraded("tax mail: the mailbox or Drive is unavailable now")
 
 
+async def _give_up(task: TaskContext, row: mail_store.MailFile) -> None:
+    async with task.transaction() as conn:
+        await task.notify(conn, task.owner, texts_es.MAIL_GAVE_UP, record=ids.NAME)
+        await mail_store.finish(conn, row.id, None)
+
+
 async def _failed(task: TaskContext, row: mail_store.MailFile) -> None:
     async with task.transaction() as conn:
         attempts = await mail_store.fail(conn, row.id)
@@ -147,9 +157,10 @@ async def _failed(task: TaskContext, row: mail_store.MailFile) -> None:
 
 def _choice(row: mail_store.MailFile) -> tuple[int, int] | None:
     """The month the admin chose, when they did."""
-    if row.decision is not None and row.decision.startswith(MONTH_PREFIX):
-        arg = row.decision[len(MONTH_PREFIX) :]
-        return int(arg[:4]), int(arg[4:])
+    for one in row.answers:
+        if one.startswith(MONTH_PREFIX):
+            arg = one[len(MONTH_PREFIX) :]
+            return int(arg[:4]), int(arg[4:])
     return None
 
 
@@ -172,7 +183,11 @@ def _month_for(
 
 def _guide_pdf(files: tuple[MediaFile, ...], max_bytes: int) -> MediaFile | None:
     pdfs = sorted(
-        (one for one in files if one.name.lower().endswith(".pdf") and len(one.data) <= max_bytes),
+        (
+            one
+            for one in files
+            if one.name.lower().endswith(".pdf") and len(one.data) <= max_bytes and kind_of(one.data) == "pdf"
+        ),
         key=lambda one: one.name,
     )
     return pdfs[0] if pdfs else None
@@ -183,24 +198,25 @@ async def _file_one(task: TaskContext, seams: MailSeams, row: mail_store.MailFil
     settings = seams.live.current
     found = _guide_pdf(await seams.mailbox.attachments(row.message_id), seams.max_bytes)
     if found is None:
-        async with task.transaction() as conn:
-            await task.notify(conn, task.owner, texts_es.MAIL_GAVE_UP, record=ids.NAME)
-            await mail_store.finish(conn, row.id, None)
-        return
+        raise NoGuideFile(row.message_id)  # may be a mailbox hiccup: counts an attempt, ends at five
     text = (await seams.reader.read(found)).text
     target, candidates = _month_for(row, found.name, text)
     closed = _closed(task, settings)
     if target is None or target not in closed:
-        await _ask_month(task, row, [one for one in candidates if one in closed] or closed[:2])
+        offered = [one for one in candidates if one in closed] or closed[:2]
+        if not offered:
+            await _give_up(task, row)
+            return
+        await _ask_month(task, row, offered)
         return
     amount = guide_read.amount_of_text(text)
     async with task.transaction() as conn:
         month = await records.get_month(conn, *target)
         recorded = await api.recorded_ids(conn)
-    if month.guides and row.decision not in {REPLACE, KEEP}:
+    if month.guides and not row.answers & {REPLACE, KEEP}:
         await _ask(task, row, ASK_REPLACE, texts_es.MAIL_REPLACE, target, buttons=_replace_buttons(task, row))
         return
-    if row.decision == KEEP:
+    if KEEP in row.answers:
         async with task.transaction() as conn:
             await mail_store.finish(conn, row.id, None)
         return
@@ -208,7 +224,7 @@ async def _file_one(task: TaskContext, seams: MailSeams, row: mail_store.MailFil
         amount is not None
         and month.amount is not None
         and month.amount != amount
-        and row.decision not in {USE_GUIDE, KEEP_TYPED}
+        and not row.answers & {USE_GUIDE, KEEP_TYPED}
     ):
         await _ask(
             task,
@@ -224,7 +240,9 @@ async def _file_one(task: TaskContext, seams: MailSeams, row: mail_store.MailFil
     uploaded = await api.upload_mail_files(
         api.Seams(seams.live, seams.folders), api.Target(*target, api.GUIDE), (found,), recorded
     )
-    await _record(task, row, target, uploaded, amount, month.amount)
+    if not uploaded:
+        raise NoGuideFile(row.message_id)
+    await _record(task, row, target, uploaded, amount, month)
 
 
 def _money(amount: Decimal) -> str:
@@ -237,11 +255,17 @@ async def _record(
     target: tuple[int, int],
     uploaded: list[Any],
     amount: Decimal | None,
-    typed: Decimal | None,
+    seen: records.Month,
 ) -> None:
     """Record the file, the allowed amount and the row's end, and tell the admin, in one transaction."""
-    keep_typed = typed is not None and (amount is None or row.decision == KEEP_TYPED or typed == amount)
     async with task.transaction() as conn:
+        now = await records.get_month(conn, *target)
+        if (now.amount, now.guides) != (seen.amount, seen.guides):
+            return  # the admin typed or attached something meanwhile: file again from what is there now
+        typed = now.amount
+        keep_typed = typed is not None and (amount is None or KEEP_TYPED in row.answers or typed == amount)
+        if REPLACE in row.answers:
+            await records.drop_files(conn, *target, api.GUIDE)
         names = await api.record_mail_files(conn, uploaded, api.Target(*target, api.GUIDE), task.owner)
         write = amount if amount is not None and not keep_typed else None
         if write is not None:
@@ -250,7 +274,7 @@ async def _record(
         month_name = bank_api.month_name(target[1])
         key = f"{target[0]:04d}{target[1]:02d}"
         if write is not None:
-            buttons = (button("amount", task_text(task, texts_es.FIX_AMOUNT), key),)
+            buttons = (button("amount", _task_text(task, texts_es.FIX_AMOUNT), key),)
             await task.notify(
                 conn,
                 task.owner,
@@ -262,7 +286,7 @@ async def _record(
                 buttons=buttons,
             )
         elif typed is None:
-            buttons = (button("amount", task_text(task, texts_es.TYPE_AMOUNT), key),)
+            buttons = (button("amount", _task_text(task, texts_es.TYPE_AMOUNT), key),)
             await task.notify(
                 conn,
                 task.owner,
@@ -284,22 +308,22 @@ async def _record(
         await mail_store.finish(conn, row.id, target)
 
 
-def task_text(task: TaskContext, text_id: str) -> str:
+def _task_text(task: TaskContext, text_id: str) -> str:
     """The effective text of ``text_id`` as the task sends it now."""
     return str(task.texts[text_id])
 
 
 def _replace_buttons(task: TaskContext, row: mail_store.MailFile) -> tuple[Button, ...]:
     return (
-        button("mailrep", task_text(task, texts_es.REPLACE), f"{row.id}_y"),
-        button("mailrep", task_text(task, texts_es.KEEP_CURRENT), f"{row.id}_n"),
+        button("mailrep", _task_text(task, texts_es.REPLACE), f"{row.id}_y"),
+        button("mailrep", _task_text(task, texts_es.KEEP_CURRENT), f"{row.id}_n"),
     )
 
 
 def _amount_buttons(task: TaskContext, row: mail_store.MailFile) -> tuple[Button, ...]:
     return (
-        button("mailamt", task_text(task, texts_es.USE_GUIDE_AMOUNT), f"{row.id}_g"),
-        button("mailamt", task_text(task, texts_es.KEEP_TYPED_AMOUNT), f"{row.id}_t"),
+        button("mailamt", _task_text(task, texts_es.USE_GUIDE_AMOUNT), f"{row.id}_g"),
+        button("mailamt", _task_text(task, texts_es.KEEP_TYPED_AMOUNT), f"{row.id}_t"),
     )
 
 

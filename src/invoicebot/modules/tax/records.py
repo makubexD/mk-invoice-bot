@@ -161,6 +161,15 @@ async def add_file(  # noqa: PLR0913 - one argument per column of the file
     )
 
 
+async def drop_files(conn: Conn, year: int, month: int, kind: str) -> None:
+    """Forget the month's files of ``kind`` (the Drive copies stay); used when a guide is replaced."""
+    await conn.execute(
+        "DELETE FROM tax_files WHERE kind = %s AND month_id = "
+        "(SELECT id FROM tax_months WHERE year = %s AND month = %s)",
+        (kind, year, month),
+    )
+
+
 async def file_count(conn: Conn, month_id: int, kind: str) -> int:
     """How many files of ``kind`` the month has."""
     cur = await conn.execute(

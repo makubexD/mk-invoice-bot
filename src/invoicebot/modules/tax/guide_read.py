@@ -30,11 +30,13 @@ _LAST_YEAR = 2099
 _LABELS = r"(?:total\s+a\s+pagar|importe\s+a\s+pagar|monto\s+a\s+pagar|total\s+deuda|total)"
 #: A label, then within a short gap an amount like 1,723.00 or 1723.00 (S/ and spaces allowed between).
 _AMOUNT = re.compile(
-    rf"(?<![a-z]){_LABELS}\s*[:.\-]?\s*(?:s/\.?\s*)?(\d{{1,3}}(?:,\d{{3}})*(?:\.\d{{2}})|\d+\.\d{{2}})(?![\d,])",
+    rf"(?<![a-z]){_LABELS}\s{{0,10}}(?:[:.\-]\s{{0,10}})?(?:s/\.?\s{{0,10}})?(\d{{1,3}}(?:,\d{{3}})*(?:\.\d{{2}})|\d+\.\d{{2}})(?![\d,])",
     re.IGNORECASE,
 )
 _YEAR = re.compile(r"(?<!\d)(20\d\d)(?!\d)")
 _MAX_TEXT_CHARS = 200_000
+#: ``tax_months.amount`` is numeric(14,2): a larger value is not an amount the bot can store.
+_MAX_AMOUNT = Decimal("999999999999.99")
 
 
 def _plain(text: str) -> str:
@@ -85,10 +87,12 @@ def month_in_numbers(name: str) -> tuple[int, int] | None:
 def amount_of_text(text: str) -> Decimal | None:
     """Return the guide's amount when exactly one distinct value follows a total label, else None."""
     values: set[Decimal] = set()
-    for match in _AMOUNT.finditer(text[:_MAX_TEXT_CHARS]):
+    for match in _AMOUNT.finditer(re.sub(r"\s+", " ", text[:_MAX_TEXT_CHARS])):
         try:
             values.add(Decimal(match.group(1).replace(",", "")))
         except InvalidOperation:
             return None
     values.discard(Decimal(0))
+    if any(value > _MAX_AMOUNT for value in values):
+        return None
     return next(iter(values)) if len(values) == 1 else None

@@ -266,7 +266,8 @@ async def test_a_second_guide_asks_to_replace(db_pool: Pool) -> None:
     async with db_pool.connection() as conn:
         assert await mail_store.answer(conn, row.id, mail.ASK_REPLACE, mail.REPLACE)
     await second.run()
-    assert len((await second.month()).guides) == 2
+    assert len((await second.month()).guides) == 1
+    assert (await _rows(db_pool))[-1].done_at is not None
 
 
 async def test_keeping_the_current_guide_finishes_the_mail(db_pool: Pool) -> None:
@@ -385,3 +386,66 @@ async def test_a_button_of_a_closed_question_or_an_open_month_changes_nothing(
     ):
         await chat.press(button_id)
     assert await _decision(db_pool, row_id) == (mail.ASK_REPLACE, None)
+
+
+async def _answer(db_pool: Pool, asked: str, decision: str) -> None:
+    row = (await _rows(db_pool))[-1]
+    async with db_pool.connection() as conn:
+        assert await mail_store.answer(conn, row.id, asked, decision)
+
+
+async def test_a_month_answer_then_a_replace_answer_files_the_mail(db_pool: Pool) -> None:
+    """R-TX14: a mail that needs two answers keeps both and is filed, not asked again."""
+    first = _Rig(db_pool, "Periodo setiembre 2026\nTotal a pagar 100.00")
+    await first.take(id="m-1", thread_id="t-1")
+    await first.run()
+    await _answer(db_pool, mail.ASK_MONTH, f"{mail.MONTH_PREFIX}202609")
+    await first.run()
+    second = _Rig(db_pool, "Periodo setiembre 2026\nTotal a pagar 100.00")
+    await second.take(id="m-2", thread_id="t-2")
+    await second.run()
+    await _answer(db_pool, mail.ASK_MONTH, f"{mail.MONTH_PREFIX}202609")
+    await second.run()
+    assert (await _rows(db_pool))[-1].asked == mail.ASK_REPLACE
+    await _answer(db_pool, mail.ASK_REPLACE, mail.REPLACE)
+    await second.run()
+
+    last = (await _rows(db_pool))[-1]
+    assert (last.asked, last.done_at is not None, last.filed_on) == (None, True, (2026, 9))
+    assert len((await second.month(2026, 9)).guides) == 1
+
+
+async def test_a_replace_answer_then_an_amount_answer_files_the_mail(db_pool: Pool) -> None:
+    """R-TX14: replace, then a differing typed amount: both answers stand and the mail is filed."""
+    first = _Rig(db_pool, "octubre 2026\nTotal a pagar 100.00")
+    await first.take()
+    await first.run()
+    async with db_pool.connection() as conn:
+        await records.set_amount(conn, 2026, 10, Decimal("150.00"))
+    second = _Rig(db_pool, "octubre 2026\nTotal a pagar 200.00")
+    await second.take(id="m-2", thread_id="t-2")
+    await second.run()
+    await _answer(db_pool, mail.ASK_REPLACE, mail.REPLACE)
+    await second.run()
+    assert (await _rows(db_pool))[-1].asked == mail.ASK_AMOUNT
+    await _answer(db_pool, mail.ASK_AMOUNT, mail.USE_GUIDE)
+    await second.run()
+
+    month = await second.month()
+    assert (len(month.guides), month.amount) == (1, Decimal("200.00"))
+    assert (await _rows(db_pool))[-1].done_at is not None
+
+
+async def test_a_file_that_is_not_a_pdf_saves_nothing_and_counts_an_attempt(db_pool: Pool) -> None:
+    """R-TX14: a name ending .pdf with other bytes is no guide: nothing saved, no amount, one attempt."""
+    rig = _Rig(db_pool, "octubre 2026\nTotal a pagar 100.00")
+    sent = _mail()
+    rig.mailbox.files[sent.id] = (MediaFile(b"junk before %PDF-1.4", "application/pdf", "guia.pdf"),)
+    async with db_pool.connection() as conn:
+        await mail.TaxMail(rig.live).claim(cast(TaskContext, None), conn, sent)
+    await rig.run()
+
+    month = await rig.month()
+    assert (month.guides, month.amount) == ((), None)
+    row = (await _rows(db_pool))[0]
+    assert (row.attempts, row.done_at) == (1, None)

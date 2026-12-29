@@ -32,6 +32,11 @@ class MailFile:
     done_at: datetime | None
 
     @property
+    def answers(self) -> frozenset[str]:
+        """Every answer the admin gave so far."""
+        return frozenset(self.decision.split(",")) if self.decision else frozenset()
+
+    @property
     def subject_on(self) -> tuple[int, int] | None:
         """The month the mail's subject named, when it named one."""
         if self.subject_year is None or self.subject_month is None:
@@ -101,11 +106,15 @@ async def ask(conn: Conn, row_id: int, asked: str) -> None:
 
 
 async def answer(conn: Conn, row_id: int, asked: str, decision: str) -> bool:
-    """Take the admin's answer to the open question ``asked``; False when it is not open (a stale button)."""
+    """Take the admin's answer to the open question ``asked``; False when it is not open (a stale button).
+
+    Answers add up (comma-separated): a mail that needs two questions keeps both answers.
+    """
     cur = await conn.execute(
-        "UPDATE tax_mail_files SET asked = NULL, decision = %s "
+        "UPDATE tax_mail_files SET asked = NULL, decision = CASE WHEN decision IS NULL THEN %s "
+        "ELSE decision || ',' || %s END "
         "WHERE id = %s AND asked = %s AND done_at IS NULL",
-        (decision, row_id, asked),
+        (decision, decision, row_id, asked),
     )
     return cur.rowcount == 1
 
@@ -118,13 +127,3 @@ async def finish(conn: Conn, row_id: int, filed_on: tuple[int, int] | None) -> N
         "WHERE id = %s AND done_at IS NULL",
         (year, month, row_id),
     )
-
-
-async def guide_date(conn: Conn, year: int, month: int) -> datetime | None:
-    """When the newest guide mail filed into the month was received, or None (R-TX16)."""
-    cur = await conn.execute(
-        "SELECT max(received_at) FROM tax_mail_files WHERE filed_year = %s AND filed_month = %s",
-        (year, month),
-    )
-    row = await cur.fetchone()
-    return None if row is None else row[0]

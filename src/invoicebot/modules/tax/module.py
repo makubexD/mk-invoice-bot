@@ -29,7 +29,7 @@ from invoicebot.modules.tax import (  # noqa: F401  imports register their scree
     texts_es,
 )
 from invoicebot.modules.tax import mail as tax_mail
-from invoicebot.modules.tax.settings import TaxSettings
+from invoicebot.modules.tax.settings import NAME_MAX_CHARS, TaxSettings
 from invoicebot.modules.tax.summary import TaxSummary
 
 NAME = ids.NAME
@@ -73,7 +73,14 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
             Setting("tax.first_month", SCHEDULES, "IM-061", TextKind(max_chars=7), "IM-062"),
             Setting("tax.mail_senders", FILES, "IM-063", TextKind(), "IM-064", owner_only=True),
             Setting("tax.mail_subject_words", FILES, "IM-065", TextKind(), "IM-066", owner_only=True),
-            Setting("tax.payment_name", FILES, "IM-067", TextKind(max_chars=80), "IM-068"),
+            Setting(
+                "tax.payment_name",
+                FILES,
+                "IM-067",
+                TextKind(max_chars=NAME_MAX_CHARS),
+                "IM-068",
+                owner_only=True,
+            ),
         ),
     )
     if isinstance(deps, ModuleDeps):
