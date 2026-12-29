@@ -108,6 +108,8 @@ LOCK_PREFIX = "intake:"
 PHOTO_KIND = "photo"
 #: Attachment kind that starts an invoice when nothing is open for it (D121).
 PDF_KIND = "pdf"
+#: Attachment kind that never starts an invoice (R-1.5).
+XML_KIND = "xml"
 #: Attachment kinds a sender may upload for a stuck invoice (R-1.5, D101).
 UPLOAD_KINDS = ("pdf", "xml")
 
@@ -317,7 +319,9 @@ async def _is_bare_pdf(conn: AsyncConnection[Any], msg: InboundMessage) -> bool:
 
     Such a PDF is read first: its key says which waiting receipt it belongs to, if any.
     """
-    if not any(attachment.kind == PDF_KIND for attachment in msg.attachments):
+    kinds = {attachment.kind for attachment in msg.attachments}
+    # An XML keeps D102's matching (R-1.5), so a PDF sent with one is no bare PDF.
+    if PDF_KIND not in kinds or XML_KIND in kinds:
         return False
     open_ids = [invoice_id for invoice_id, _, _ in await list_open_invoices(conn, msg.profile_id)]
     # shortcut: a key invoice (R-S12) is no receipt waiting for files; any of them keeps D102's matching.

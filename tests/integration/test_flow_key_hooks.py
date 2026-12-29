@@ -48,7 +48,6 @@ from invoicebot.pipeline.key_data import key_of
 from invoicebot.pipeline.manual_message import StoreFacts, fetcher_lines
 from invoicebot.pipeline.route import make_route_handler
 from invoicebot.pipeline.steps import (
-    ATTACH_STEP,
     DOWNLOAD_STEP,
     EXTRACT_STEP,
     FETCH_KEY_STEP,
@@ -470,15 +469,15 @@ async def test_another_field_on_a_key_invoice_is_refused(bot: Bot) -> None:
     assert f"#{invoice_id}" in (await bot.texts())[-1]
 
 
-async def test_a_key_invoice_with_its_file_takes_an_upload_as_any_invoice(bot: Bot) -> None:
-    """R-S12: once the PDF is stored, a later PDF is an upload, not a replacement download."""
+async def test_a_key_invoice_with_its_file_reads_a_later_pdf_as_any_invoice(bot: Bot) -> None:
+    """R-S12, R-1.5: once the PDF is stored, a later bare PDF is read first (D262), not a replacement download."""
     invoice_id = await _not_found_invoice(bot)
     async with bot.pool.connection() as conn:
         await add_file(conn, invoice_id, FileRecord("pdf", "/nowhere.pdf", None, "0" * 64, 1))
 
     await bot.say(upload="pdf")
 
-    assert await bot.jobs() == [ATTACH_STEP]
+    assert await bot.jobs() == [DOWNLOAD_STEP]
     assert await bot.state(invoice_id) == MANUAL_REQUIRED
 
 
