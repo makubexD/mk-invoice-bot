@@ -18,6 +18,7 @@ from invoicebot.config.models import Config
 from invoicebot.pipeline.key_data import awaiting_key
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.steps import ATTACH_STEP
+from invoicebot.pipeline.upload_choice_buttons import invoice_label, upload_choice_buttons
 from invoicebot.queue.jobs import enqueue
 from invoicebot.rules.messages_es import MESSAGES
 from invoicebot.states import CANCELLED, MANUAL_REQUIRED
@@ -47,17 +48,10 @@ def ambiguous_upload_text(open_invoices: list[tuple[int, str | None, str | None]
     if len(open_invoices) <= 1:
         return None
     newest_first = sorted(open_invoices, key=lambda invoice: invoice[0], reverse=True)
-    invoices = ", ".join(_invoice_label(*invoice) for invoice in newest_first[:BR_D14_MAX_ITEMS])
+    invoices = ", ".join(invoice_label(*invoice) for invoice in newest_first[:BR_D14_MAX_ITEMS])
     if len(newest_first) > BR_D14_MAX_ITEMS:
         invoices += ", …"
     return MESSAGES[RULE_AMBIGUOUS_UPLOAD].format(invoices=invoices)
-
-
-def _invoice_label(invoice_id: int, serie: str | None, numero: str | None) -> str:
-    """Return ``#{id} {serie}-{numero}``, or ``#{id}`` when either field is missing (BR-D14)."""
-    if serie is None or numero is None:
-        return f"#{invoice_id}"
-    return f"#{invoice_id} {serie}-{numero}"
 
 
 async def is_bare_pdf(conn: AsyncConnection[Any], invoice_id: int) -> bool:
@@ -156,5 +150,11 @@ async def settle_unreadable(
     if text is None:
         return False
     await set_state(conn, invoice_id, CANCELLED, rule_id=RULE_AMBIGUOUS_UPLOAD, expected=expected)
-    await queue_message(conn, addressee, text, rule_id=RULE_AMBIGUOUS_UPLOAD)
+    await queue_message(
+        conn,
+        addressee,
+        text,
+        rule_id=RULE_AMBIGUOUS_UPLOAD,
+        buttons=upload_choice_buttons(others, can_start_new=True),
+    )
     return True

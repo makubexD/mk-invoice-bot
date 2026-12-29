@@ -266,6 +266,7 @@ MESSAGES: dict[str, str] = {
         "⚠️ La fila con Clave {clave} en «{flow_label}» puede estar desactualizada: el comprobante #{id} "
         "cambió y SUNAT no lo ha confirmado. Revísala en la hoja."
     ),
+    "BR-D32": "Ese archivo ya no está esperando. Envíalo de nuevo, respondiendo a la foto del comprobante.",
     "BR-D02": (
         "No pude llenar la plantilla de Excel (configuración incompleta). "
         "Ya avisé para corregirlo; reintento automáticamente."
@@ -295,7 +296,7 @@ MESSAGES: dict[str, str] = {
     ),
     "BR-D14": (
         "Tienes varios comprobantes esperando archivos: {invoices}. "
-        "Vuelve a enviar el archivo respondiendo a la foto del comprobante."
+        "Toca el comprobante al que pertenece este archivo, o vuelve a enviarlo respondiendo a su foto."
     ),
     "BR-D15": "El archivo que enviaste no es un PDF válido; no lo guardé.",
     "BR-D16": "✅ Guardado {serie}-{numero} de {razon_social}, S/ {total}.",
@@ -798,6 +799,8 @@ def docs_desc(kinds: Sequence[str]) -> str:
 #: BR-D07's ``{modes_desc}`` per mail mode (R-7.7).
 MAIL_MODE_DESC: dict[str, str] = {"dry_run": "borrador .eml"}
 #: The [Ya lo envié] button's label (R-8.1).
+#: The BR-D14 button that starts a new receipt from the PDF (D263).
+BUTTON_OTHER_RECEIPT = "Es otro comprobante"
 BUTTON_SENT = "Ya lo envié"
 #: BR-D13's [No llegó] button (R-7.8).
 BUTTON_NOT_ARRIVED = "No llegó"
@@ -978,6 +981,11 @@ PENDING_NONE = "No tienes comprobantes pendientes."
 #: The first line of ``/pendientes``'s list (S4.8).
 #: Not a spec 06 row, so it stays outside MESSAGES; the copy is pending the owner's review.
 PENDING_HEADER = "Esto espera algo de ti:"
+#: Added under ``/pendientes`` when a receipt waits for its files: the two ways out (D263).
+PENDING_FILES_HINT = (
+    "Los que esperan sus archivos: envía el archivo respondiendo a la foto del comprobante, "
+    "o cancélalo con /cancelar y su número."
+)
 #: One waiting invoice in ``/pendientes``'s list (S4.8, S4.9).
 #: Not a spec 06 row, so it stays outside MESSAGES; the copy is pending the owner's review.
 PENDING_LINE = "#{id} · {issuer} · {total} · {state_desc}"

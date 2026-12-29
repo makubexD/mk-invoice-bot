@@ -69,6 +69,7 @@ from invoicebot.rules.messages_es import (
     MESSAGES,
     PENDING_BATCH_LINE,
     PENDING_BOUNCED_LINE,
+    PENDING_FILES_HINT,
     PENDING_HEADER,
     PENDING_LINE,
     PENDING_MISSING,
@@ -481,6 +482,8 @@ async def _pendientes(
     lines = [PENDING_HEADER, *await _pending_lines(conn, rows)]
     if total > len(rows):
         lines.append(PENDING_MORE.format(count=total - len(rows)))
+    if any(row.state == MANUAL_REQUIRED for row in rows):
+        lines.append(PENDING_FILES_HINT)
     await _reply(conn, msg, None, "\n".join(lines))
     await _requeue_parked(conn, msg, rows)
 
