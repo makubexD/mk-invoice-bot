@@ -973,6 +973,7 @@ async def _exhausted(inputs: _Inputs, reading: Reading) -> _Outcome:
         await post_summary(conn, inputs.cfg, inputs.job.invoice_id)
         gap = await _raise_portal_gap(conn, inputs, reading)
         taught_url = await _approved_link_url(conn, reading)
+        own_company = reading.value("num_doc_adq") == inputs.cfg.owner.ruc
         text = manual_message(
             reading,
             inputs.flow,
@@ -981,10 +982,11 @@ async def _exhausted(inputs: _Inputs, reading: Reading) -> _Outcome:
                 inputs.directory,
                 taught_url is not None,
                 await _portal_is_broken(conn, reading, inputs.directory),
-                reading.value("num_doc_adq") == inputs.cfg.owner.ruc,
+                own_company,
             ),
             gap_line=_gap_line(gap),
-            registered=await _registered_with_photo(conn, inputs.job.invoice_id),
+            # shortcut: Gastos also needs a kept photo and a factura or boleta; only the buyer is checked here.
+            registered=own_company and await _registered_with_photo(conn, inputs.job.invoice_id),
         )
         await set_state(
             conn, inputs.job.invoice_id, MANUAL_REQUIRED, rule_id=RULE_EXHAUSTED, expected=FETCHING_DOCS

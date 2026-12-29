@@ -1110,18 +1110,23 @@ async def test_not_found_yet_past_the_last_retry_ends_manual_required(
 
 
 @pytest.mark.parametrize(
-    ("code", "registered"),
-    [(1, True), (0, False), (None, False)],
+    ("code", "own_buyer", "registered"),
+    [(1, True, True), (1, False, False), (0, True, False), (None, True, False)],
 )
 async def test_chain_end_text_says_registered_only_for_a_confirmed_receipt(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
     tmp_path: Path,
     code: int | None,
+    own_buyer: bool,
     registered: bool,
 ) -> None:
-    """BR-F07, D260: SUNAT code 1 gives the photo text; anything else the plain BR-F07."""
+    """BR-F07, D260: SUNAT code 1 on a receipt of the company gives the photo text; else the plain BR-F07."""
+    fields = dict(_reading().fields)
+    fields["num_doc_adq"] = _field(load_config(EXAMPLE).owner.ruc if own_buyer else "20999999991")
     profile_id = f"fetch-{uuid4().hex}"
-    invoice_id = await _fetching_invoice(db_pool, profile_id)
+    invoice_id = await _fetching_invoice(
+        db_pool, profile_id, reading=Reading(fields=fields, document_url=None)
+    )
     await _seed_attempts(db_pool, invoice_id, "not_found_yet", 3)
     if code is not None:
         await _sunat_says(db_pool, invoice_id, code)

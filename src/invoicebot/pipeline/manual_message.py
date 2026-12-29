@@ -39,7 +39,7 @@ from invoicebot.sunat_origins import SUNAT_SOL
 
 #: BR-F07: the rule that reports an invoice nobody could fetch.
 RULE_EXHAUSTED = "BR-F07"
-#: BR-F07's text for a receipt SUNAT confirmed and capture already registered with its photo (D260).
+#: BR-F07's text for a receipt SUNAT confirmed, which Gastos registers with its photo (D260).
 TEXT_REGISTERED = "BR-F07_photo"
 
 #: The fetcher whose retry schedule comes from the store's portal (D65); BR-F03 names it.
@@ -76,8 +76,8 @@ def manual_message(
 ) -> str:
     """Return BR-F07's message for an invoice no fetcher could complete (BR-F07).
 
-    With ``registered`` (SUNAT confirmed the receipt and capture filed it with its photo) the text says
-    so and no longer asks for the document as a task (D260).
+    With ``registered`` (SUNAT confirmed a receipt of the company, which Gastos registers with its photo)
+    the text says so and no longer asks for the document as a task (D260).
 
     With ``facts.portal_broken``, the portal fetcher's technical failure bullet is
     BR-F03's line instead of the plain technical one (BR-F03). With

@@ -537,8 +537,8 @@ async def _attach_late(world: _World) -> list[OutboundMessage]:
 
 
 async def test_a_pdf_that_arrives_later_is_filed_on_the_same_expense(late: _World) -> None:
-    world = late
     """R-G57, D260: the capture invoice finishing with its PDF files it on the photo's expense, once."""
+    world = late
     await _ready_with_photo_only(world)
     await world.open()
     await _capture_invoice(world, "DONE", pdf=True)
@@ -561,8 +561,8 @@ async def test_a_pdf_that_arrives_later_is_filed_on_the_same_expense(late: _Worl
 
 @pytest.mark.parametrize(("state", "pdf"), [("MANUAL_REQUIRED", True), ("DONE", False)])
 async def test_a_pdf_not_yet_there_changes_nothing(late: _World, state: str, pdf: bool) -> None:
-    world = late
     """R-G57, D260: a capture invoice still parked, or done with no PDF, leaves the expense as it was."""
+    world = late
     await _ready_with_photo_only(world)
     await world.open()
     await _capture_invoice(world, state, pdf=pdf)
