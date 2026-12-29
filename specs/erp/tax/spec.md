@@ -37,9 +37,15 @@ texts are the `IM-` catalog in `src/invoicebot/modules/tax/texts_es.py`, their o
 - **R-TX12** The expense categories "Impuestos" and "Bancos" replace "Impuestos y bancos" (mock-ups section 5). The
   old category is no longer offered. Expenses already in it keep it and show its name, and no book row is changed.
 - **R-TX13** The accountant's tax mail is found by itself while the module is on. A mail counts only when its sender
-  is one of the addresses (or `@domain`s) set in /admin, `mail.verified` is true (the inbox's check, R-E31), it is not
-  spam, trash or sent by the company, it has at least one PDF and its subject has one of the subject words (default
-  "Impuesto"). Sender, subject, names and the PDF are untrusted (R-I5): no link is followed and the size is capped
+  is one of the addresses (or `@domain`s) set in /admin, it is not spam, trash or sent by the company, it has at
+  least one PDF and its subject has one of the subject words (default "Impuesto"), and `mail.verified` is true (the
+  inbox's check, R-E31). A mail that fits all but the check, and whose verdict holds nothing against its sender
+  (the mailbox's own verdict is there, no DMARC result or only `dmarc=none` about the sender's domain (a fail, temperror or permerror is never proposed),
+  no failed or doubtful signature of the sender's own domain, no SPF fail, one From; at most three such mails
+  wait for the admin at once, counted over the last 30 days; one more goes on to the inbox and the next search
+  asks about it), is not filed by itself: the admin is shown its sender, date, subject and file once (IM-141)
+  and "Sí, es suyo" stands in for the check for that mail only, "No es suyo" drops it and it is never asked again
+  (E-D881). Any other unverified mail is not taken. Sender, subject, names and the PDF are untrusted (R-I5): no link is followed and the size is capped
   before a file is read. A mail that does not fit goes on to the inbox as today. A taken mail waits in a table until
   it is filed, so a restart loses nothing (as R-G51).
 - **R-TX14** The month and year are taken from each mail's own subject (a Spanish month name and a four-digit year),
@@ -74,7 +80,8 @@ texts are the `IM-` catalog in `src/invoicebot/modules/tax/texts_es.py`, their o
   (a mail before the watch began is found this way, up to 90 days back). The same search runs by itself, once for each
   line, when a SUNAT line fits no month and the module has a sender set. It runs outside any transaction. When it
   finds a guide mail, R-TX14 and R-TX17 follow, and the later messages of its thread are read too: a company-sent file
-  there is saved as the proof (R-TX15). A search that finds nothing says so (IM-124).
+  there is saved as the proof (R-TX15). A search that finds nothing says so (IM-124); a mail it proposes (R-TX13) counts as found. The watch and the
+  search apply the one rule of R-TX13.
 - **R-TX19** The settings of /admin, owner only: `tax.mail_senders` (a comma-separated text of addresses and
   `@domain`s), `tax.mail_subject_words` (a comma-separated text) and `tax.payment_name` (R-TX11). With no sender set
   R-TX13 finds nothing and the module behaves as before. Every text is editable there.
@@ -106,3 +113,10 @@ texts are the `IM-` catalog in `src/invoicebot/modules/tax/texts_es.py`, their o
   `tax`. `tax` looks at the open SUNAT lines every minute, so a proposal comes within a minute of the guide or the
   line (R-TX16, R-TX17). "Sí" checks again, in its own turn, that the month is still unpaid and its amount still
   equals the line's; if not, it is refused as stale and the plain question is asked.
+- **E-D881** The owner (2026-12-29): the accountant's mail was skipped in silence because its domain publishes no DMARC
+  or SPF record and Google signs it as `gappssmtp.com`, so R-E31 could not verify it. R-E31 stays as it is for
+  everyone. Tax proposes such a mail to the admin instead (R-TX13): the admin's tap vouches for that one mail, then
+  the normal flow runs (R-TX14 to R-TX17) and nothing reaches the book without the later tap of R-TX16. A verdict
+  against the sender (DMARC fail, temperror or permerror) is never proposed. Texts IM-141 to IM-144. The log says why a mail was not
+  verified with a short reason code and a hash of the sender, never the address. A weaker "gappssmtp pass" was not
+  built: the proposal already covers it.

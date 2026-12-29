@@ -20,7 +20,16 @@ from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.mail_send import register_thread
 from invoicebot.kernel.registry import TaskContext
 from invoicebot.modules.tax import guide_read, ids, mail_store, texts_es
-from invoicebot.modules.tax.mail import MailSeams, is_proof_mail, is_tax_mail
+from invoicebot.modules.tax.mail import (
+    ANSWERED,
+    CAPPED,
+    PROPOSE,
+    SKIP,
+    MailSeams,
+    is_proof_mail,
+    propose,
+    tax_mail_verdict,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -55,16 +64,15 @@ async def _run(seams: MailSeams, task: TaskContext, target: tuple[int, int] | No
     found = 0
     for message_id in (await seams.mailbox.search_since(today - timedelta(days=SEARCH_DAYS)))[-MAX_MESSAGES:]:
         mail = await seams.mailbox.read(message_id)
-        if mail is None or not is_tax_mail(settings, mail):
+        if mail is None or (verdict := tax_mail_verdict(settings, mail)) == SKIP:
             continue
         subject_on = guide_read.month_of_subject(mail.subject[:_SUBJECT_MAX_CHARS])
         # A subject with no month is queued too: the filing pass reads the month from the guide (R-TX14).
         if target is not None and subject_on is not None and subject_on != target:
             continue
-        found += 1
         proofs = await _own_replies(seams, mail)
         async with task.transaction() as conn:
-            await _queue(conn, mail, subject_on, proofs)
+            found += await _queue(conn, mail, subject_on, proofs, verdict == PROPOSE, task)
     if found == 0:
         async with task.transaction() as conn:
             await task.notify(conn, task.owner, texts_es.SEARCH_NOTHING, record=ids.NAME)
@@ -87,12 +95,28 @@ async def _own_replies(seams: MailSeams, guide: ReadMail) -> list[ReadMail]:
 
 
 async def _queue(
-    conn: AsyncConnection[Any], guide: ReadMail, subject_on: tuple[int, int] | None, proofs: list[ReadMail]
-) -> None:
-    await mail_store.add(conn, guide.id, guide.thread_id, guide.received, subject_on)
-    await register_thread(conn, guide.thread_id, ids.NAME, guide.thread_id)
+    conn: AsyncConnection[Any],
+    guide: ReadMail,
+    subject_on: tuple[int, int] | None,
+    proofs: list[ReadMail],
+    unproven: bool,
+    task: TaskContext,
+) -> bool:
+    """Queue the guide and its proofs, and say whether it counts as found (R-TX13, R-TX18).
+
+    An unverified guide waits for the admin's word first; it counts unless the admin refused it. A mail
+    not asked about for want of room counts for nothing and queues nothing: the next search finds it again.
+    """
+    if unproven:
+        outcome = await propose(task, conn, guide, subject_on)
+        if outcome == CAPPED or (outcome == ANSWERED and await mail_store.is_declined(conn, guide.id)):
+            return False
+    else:
+        await mail_store.add(conn, guide.id, guide.thread_id, guide.received, subject_on)
+        await register_thread(conn, guide.thread_id, ids.NAME, guide.thread_id)
     for proof in proofs:
         await mail_store.add(conn, proof.id, proof.thread_id, proof.received, None, mail_store.PROOF)
+    return True
 
 
 async def forget_search(conn: AsyncConnection[Any], key: line_holds.LineKey) -> None:

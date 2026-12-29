@@ -216,7 +216,7 @@ depend on is refused (`kernel/module_control.py`).
 | `receipts`  | where approved people's receipts are filed (R-U2; needs `expenses`)                                                                         | RK side                 | `enabled:`                     |
 | `results`   | container and month results (needs `sales`; owner only)                                                                                     | RK side                 | `enabled:`                     |
 | `sales`     | quotations to customers and what they pay                                                                                                   | RK side                 | `enabled:`                     |
-| `tax`       | tax months, export IGV refunds, the accountant's tax mail and the SUNAT bank-line proposal (needs `expenses`; admin only)                | RK side                 | `enabled:`                     |
+| `tax`       | tax months, export IGV refunds, the accountant's tax mail (an unverified sender is proposed to the admin first, E-D881) and the SUNAT bank-line proposal (needs `expenses`; admin only)                | RK side                 | `enabled:`                     |
 
 "RK side" means the company's own books (flow A's owner). The code does not tie a module to flow A: no module imports
 a flow, and `modules/admin/texts_es.py` is the only ERP module file that names `personal_google`. See the gaps.

@@ -110,6 +110,9 @@ class ReadMail:
     recipients: tuple[str, ...] = ()
     #: Whether the mailbox's own authentication result vouches for ``sender``'s domain (R-E31).
     verified: bool = False
+    #: Not verified, yet the verdict holds nothing against ``sender``: a short reason code, "" when the mail
+    #: must not be shown to the admin to vouch for (R-TX13). Never an address.
+    unproven: str = ""
     #: The start of the text, as one line.
     snippet: str = ""
     #: Too big to read: only the headers are known, so it has no text and no file names (E-D481).

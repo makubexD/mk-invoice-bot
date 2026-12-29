@@ -83,6 +83,92 @@ async def add(
     return cur.rowcount == 1
 
 
+async def open_proposals(conn: Conn) -> int:
+    """How many guide mails of the last 30 days wait for the admin to say whether the sender is theirs.
+
+    An older one no longer counts, so proposals the admin never answers cannot block the next ones for good.
+    """
+    cur = await conn.execute(
+        "SELECT count(*) FROM tax_mail_files "
+        "WHERE asked = 'sender' AND done_at IS NULL AND received_at > now() - interval '30 days'"
+    )
+    row = await cur.fetchone()
+    return 0 if row is None else int(row[0])
+
+
+async def is_open_proposal(conn: Conn, message_id: str) -> bool:
+    """Whether the mail is parked on the sender question now."""
+    cur = await conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM tax_mail_files WHERE message_id = %s AND asked = 'sender' "
+        "AND done_at IS NULL)",
+        (message_id,),
+    )
+    row = await cur.fetchone()
+    return row is not None and bool(row[0])
+
+
+DECLINED = "declined"
+
+
+async def is_declined(conn: Conn, message_id: str) -> bool:
+    """Whether the admin refused this mail as not the accountant's."""
+    cur = await conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM tax_mail_files WHERE message_id = %s AND decision = %s)",
+        (message_id, DECLINED),
+    )
+    row = await cur.fetchone()
+    return row is not None and bool(row[0])
+
+
+async def propose(
+    conn: Conn,
+    message_id: str,
+    thread_id: str,
+    received_at: datetime,
+    subject_on: tuple[int, int] | None,
+    asked: str,
+) -> int | None:
+    """Add a guide mail parked on the question ``asked``; its id, or None when the mail was already added.
+
+    A mail already added, answered or not, is never added again, so it is proposed once (R-TX13).
+    """
+    year, month = subject_on if subject_on is not None else (None, None)
+    cur = await conn.execute(
+        """
+        INSERT INTO tax_mail_files
+            (message_id, thread_id, received_at, subject_year, subject_month, asked, kind)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (message_id) DO NOTHING
+        RETURNING id
+        """,
+        (message_id, thread_id, received_at, year, month, asked, GUIDE),
+    )
+    row = await cur.fetchone()
+    return None if row is None else int(row[0])
+
+
+async def decline(conn: Conn, row_id: int, asked: str) -> bool:
+    """Drop a parked guide mail the admin refused; False when the question is not open (a stale button).
+
+    The proofs queued on its thread go too when no other guide of the thread is left to file them under.
+    """
+    cur = await conn.execute(
+        "UPDATE tax_mail_files SET done_at = now(), asked = NULL, decision = %s "
+        "WHERE id = %s AND asked = %s AND done_at IS NULL RETURNING thread_id",
+        (DECLINED, row_id, asked),
+    )
+    row = await cur.fetchone()
+    if row is None:
+        return False
+    await conn.execute(
+        "UPDATE tax_mail_files SET done_at = now() WHERE thread_id = %s AND kind = %s AND done_at IS NULL "
+        "AND NOT EXISTS (SELECT 1 FROM tax_mail_files WHERE thread_id = %s AND kind = %s "
+        "AND decision IS DISTINCT FROM %s)",
+        (row[0], PROOF, row[0], GUIDE, DECLINED),
+    )
+    return True
+
+
 async def waiting(conn: Conn) -> list[MailFile]:
     """The mails to file now: not finished and not waiting for an answer, oldest first."""
     cur = await conn.execute(
@@ -163,9 +249,9 @@ async def proof_month(conn: Conn, thread_id: str, received_at: datetime) -> tupl
     """
     cur = await conn.execute(
         "SELECT filed_year, filed_month FROM tax_mail_files "
-        "WHERE thread_id = %s AND kind = %s AND received_at <= %s "
+        "WHERE thread_id = %s AND kind = %s AND received_at <= %s AND decision IS DISTINCT FROM %s "
         "ORDER BY received_at DESC, id DESC LIMIT 1",
-        (thread_id, GUIDE, received_at),
+        (thread_id, GUIDE, received_at, DECLINED),
     )
     row = await cur.fetchone()
     if row is None or row[0] is None or row[1] is None:
@@ -177,8 +263,8 @@ async def guides_pending(conn: Conn, thread_id: str, received_at: datetime) -> b
     """Whether a guide of the thread received at or before ``received_at`` is not filed yet."""
     cur = await conn.execute(
         "SELECT EXISTS (SELECT 1 FROM tax_mail_files WHERE thread_id = %s AND kind = %s "
-        "AND received_at <= %s AND done_at IS NULL)",
-        (thread_id, GUIDE, received_at),
+        "AND received_at <= %s AND done_at IS NULL AND decision IS DISTINCT FROM %s)",
+        (thread_id, GUIDE, received_at, DECLINED),
     )
     row = await cur.fetchone()
     return row is not None and bool(row[0])

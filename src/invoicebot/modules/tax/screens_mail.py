@@ -9,8 +9,9 @@ from __future__ import annotations
 import re
 
 from invoicebot.channels.base import InboundMessage
+from invoicebot.kernel.mail_send import register_thread
 from invoicebot.kernel.registry import ModuleContext
-from invoicebot.modules.tax import mail, mail_store, texts_es
+from invoicebot.modules.tax import ids, mail, mail_store, texts_es
 from invoicebot.modules.tax.screens import Seams, allowed_month, screen
 
 _MONTH_ARG = re.compile(r"([0-9]{1,18})_([0-9]{6})")
@@ -55,3 +56,24 @@ async def _amount(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: 
         await ctx.reply(_STALE)
         return
     await _take(ctx, mail.ASK_AMOUNT, int(found[1]), mail.USE_GUIDE if found[2] == "g" else mail.KEEP_TYPED)
+
+
+@screen("mailsender")
+async def _sender(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """The admin says whether an unverified mail is the accountant's (IM-141): yes files it, no drops it."""
+    found = _CHOICE_ARG.fullmatch(arg)
+    if found is None or found[2] not in {"y", "n"}:
+        await ctx.reply(_STALE)
+        return
+    row_id = int(found[1])
+    if found[2] == "n":
+        await ctx.reply(
+            texts_es.SENDER_DROPPED if await mail_store.decline(ctx.conn, row_id, mail.ASK_SENDER) else _STALE
+        )
+        return
+    row = await mail_store.get(ctx.conn, row_id)
+    if row is None or not await mail_store.answer(ctx.conn, row_id, mail.ASK_SENDER, mail.VOUCHED):
+        await ctx.reply(_STALE)
+        return
+    await register_thread(ctx.conn, row.thread_id, ids.NAME, row.thread_id)
+    await ctx.reply(texts_es.MAIL_ANSWERED)
