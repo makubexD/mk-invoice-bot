@@ -221,18 +221,48 @@ async def save_file(
     reused. Any other content takes the next free name, ``_02`` onwards (E-D122).
     """
     mime_of(Path(name).suffix.removeprefix("."))
-    subfolder = SUBFOLDERS.get(kind)
-    folder_id = (
-        expense_folder_id if subfolder is None else await folders.ensure_folder(expense_folder_id, subfolder)
-    )
+    folder_id = await _kind_folder(folders, expense_folder_id, kind)
     checksum = hashlib.md5(data, usedforsecurity=False).hexdigest()  # what Drive reports
     free, place = name, 1
     while (existing := await folders.child(folder_id, free)) is not None:
         if existing.md5 == checksum:
             return existing.id, free
         place += 1
-        free = f"{Path(name).stem}_{names.nn_text(place)}{Path(name).suffix}"
+        free = _numbered(name, place)
     return await folders.put_file(folder_id, free, data, mime), free
+
+
+async def _kind_folder(folders: Folders, expense_folder_id: str, kind: str) -> str:
+    """Return the id of the folder a file of ``kind`` goes into, creating its subfolder when missing."""
+    subfolder = SUBFOLDERS.get(kind)
+    if subfolder is None:
+        return expense_folder_id
+    return await folders.ensure_folder(expense_folder_id, subfolder)
+
+
+def _numbered(name: str, place: int) -> str:
+    """Return ``name`` as its ``place``-th copy: ``Factura_F001-7_02.pdf`` for the second (E-D122)."""
+    return f"{Path(name).stem}_{names.nn_text(place)}{Path(name).suffix}"
+
+
+async def move_saved(
+    folders: Folders, expense_folder_id: str, kind: str, file_id: str, wanted_name: str
+) -> str:
+    """Move a file the bot saved into the folder its kind belongs to; return the name it has there (E-D882).
+
+    When another file holds ``wanted_name`` the file takes the next free name, ``_02`` onwards (E-D122),
+    so nothing is overwritten. A file already in that folder is left as it is, so a repeated call
+    changes nothing.
+
+    Raises:
+        FileGone: the file does not exist or is in the bin.
+    """
+    folder_id = await _kind_folder(folders, expense_folder_id, kind)
+    free, place = wanted_name, 1
+    while (existing := await folders.child(folder_id, free)) is not None and existing.id != file_id:
+        place += 1
+        free = _numbered(wanted_name, place)
+    return await folders.move_file(file_id, folder_id, free)
 
 
 def _staging_dir(data_dir: Path) -> Path:

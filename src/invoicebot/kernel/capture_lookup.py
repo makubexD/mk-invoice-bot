@@ -1,7 +1,8 @@
 """A read-only lookup of the invoices capture delivered, for a module that needs one (R-G20, R-G57).
 
 Only ``SELECT``: no module writes capture's tables or keys to them. It also reads the documents capture
-kept for an invoice, and the module table ``receipts_claims``, as ``store/forget.py`` already names it.
+kept for an invoice, the Drive files its sink stored for one (D265), and the module table
+``receipts_claims``, as ``store/forget.py`` already names it.
 """
 
 from __future__ import annotations
@@ -20,6 +21,11 @@ from invoicebot.extract.qr_payload import canonical_numero
 from invoicebot.ops.forget import CAPTURED_DIRECTORY as CAPTURED_DIRECTORY  # modules name it from here (R-C2)
 from invoicebot.pipeline.chat_docs import kept_documents
 from invoicebot.pipeline.manual_message import RULE_EXHAUSTED
+
+# The kinds of a stored Drive file; modules name them from here (R-C2).
+from invoicebot.sinks.drive_files import PDF_KIND as PDF_KIND
+from invoicebot.sinks.drive_files import PHOTO_KIND as PHOTO_KIND
+from invoicebot.sinks.drive_files import XML_KIND as XML_KIND
 from invoicebot.states import CANCELLED, DONE, MANUAL_REQUIRED
 
 #: SUNAT document types an expense can be backed by.
@@ -233,6 +239,34 @@ async def state_of(conn: AsyncConnection[Any], invoice_id: int, data_dir: Path) 
     if state == DONE:
         has_pdf = await asyncio.to_thread(lambda: kept_pdf(data_dir, invoice_id) is not None)
     return CaptureState(state, bool(has_pdf), bool(has_photo))
+
+
+@dataclass(frozen=True)
+class CapturedDriveFile:
+    """One file capture's Drive sink uploaded for an invoice (D265)."""
+
+    #: ``PHOTO_KIND``, ``PDF_KIND`` or ``XML_KIND``.
+    kind: str
+    #: Its place among the invoice's files of that kind, from 0.
+    position: int
+    #: The Google account that uploaded it; only that account may move it (E-D882).
+    account: str
+    file_id: str
+    #: The name it was uploaded under; a later move may have changed it.
+    name: str
+
+
+async def drive_files(conn: AsyncConnection[Any], invoice_id: int) -> tuple[CapturedDriveFile, ...]:
+    """Return the Drive files capture stored for the invoice, by kind and then position (E-D882).
+
+    None for an invoice capture uploaded nothing for. Does not commit.
+    """
+    cur = await conn.execute(
+        "SELECT kind, position, account, file_id, name FROM capture_drive_files"
+        " WHERE invoice_id = %s ORDER BY kind, position",
+        (invoice_id,),
+    )
+    return tuple(CapturedDriveFile(*row) for row in await cur.fetchall())
 
 
 async def existing(conn: AsyncConnection[Any], ids: Collection[int]) -> frozenset[int]:
