@@ -72,3 +72,31 @@ async def test_a_declined_message_reaches_the_keepers(parts: tuple[FakeMail, Mai
     await watch.tick()
 
     assert keeper.kept == ["de un tercero"]
+
+
+async def test_a_taken_message_does_not_reach_the_keepers(db_pool: Pool) -> None:
+    """R-TX15: a module that returns None took the message: the keepers get nothing."""
+    await clear_mail_tables(db_pool)
+    mail = FakeMail()
+    taking, keeper = Records(), Keeper()
+    task = sales_task(db_pool, taking)
+    handlers = {"sales": taking, "keeper": keeper}
+    watch = MailWatch(
+        mail,
+        MailSender(mail, handlers, SendPolicy.everyone()),
+        "company",
+        {"sales": task, "keeper": task},
+        handlers,
+    )
+    await watch.tick()
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO k_mail_threads (thread_id, module, record) VALUES ('t-d', 'sales', 'C-1')"
+        )
+    mail.add("t-d", subject="de un tercero")
+
+    await watch.tick()
+    await clear_mail_tables(db_pool)
+
+    assert keeper.kept == []
+    assert taking.calls[-1] == ("message", "C-1", "de un tercero")

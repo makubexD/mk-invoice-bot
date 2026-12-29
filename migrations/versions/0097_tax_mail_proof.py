@@ -16,7 +16,10 @@ depends_on: str | None = None
 
 def upgrade() -> None:
     """Add ``kind``: ``guide`` (the default) or ``proof``."""
-    op.execute("ALTER TABLE tax_mail_files ADD COLUMN kind text NOT NULL DEFAULT 'guide'")
+    op.execute(
+        "ALTER TABLE tax_mail_files ADD COLUMN kind text NOT NULL DEFAULT 'guide' "
+        "CHECK (kind IN ('guide', 'proof'))"
+    )
 
 
 def downgrade() -> None:

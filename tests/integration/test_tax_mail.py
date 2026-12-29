@@ -388,8 +388,8 @@ async def test_a_button_of_a_closed_question_or_an_open_month_changes_nothing(
     assert await _decision(db_pool, row_id) == (mail.ASK_REPLACE, None)
 
 
-async def _answer(db_pool: Pool, asked: str, decision: str) -> None:
-    row = (await _rows(db_pool))[-1]
+async def _answer(db_pool: Pool, asked: str, decision: str, *, first: bool = False) -> None:
+    row = (await _rows(db_pool))[0 if first else -1]
     async with db_pool.connection() as conn:
         assert await mail_store.answer(conn, row.id, asked, decision)
 
@@ -556,12 +556,11 @@ async def test_the_proof_goes_to_the_latest_guide_before_it(db_pool: Pool) -> No
     assert len((await november.month(2026, 11)).proofs) == 0
 
 
-async def test_our_reply_with_no_file_or_on_no_guide_is_not_taken(db_pool: Pool) -> None:
-    """R-TX15: a reply with no PDF, JPG or PNG, or on a thread with no guide, goes on to the inbox."""
+async def test_our_reply_with_no_file_is_not_taken(db_pool: Pool) -> None:
+    """R-TX15: a reply with no PDF, JPG or PNG goes on to the inbox."""
     rig = _Rig(db_pool, "Periodo octubre 2026\nTotal a pagar 100.00")
     async with db_pool.connection() as conn:
         assert await _deliver(rig, conn, _reply(attachment_names=("nota.txt",))) is False
-        assert await _deliver(rig, conn, _reply()) is False  # no guide on the thread yet
     assert await _rows(db_pool) == []
 
 
@@ -583,3 +582,19 @@ async def test_a_new_guide_from_the_accountant_on_the_thread_is_taken_again(db_p
     async with db_pool.connection() as conn:
         assert await _deliver(rig, conn, again) is True
     assert len(await _rows(db_pool)) == 2
+
+
+async def test_a_proof_waits_while_a_guide_before_it_is_parked(db_pool: Pool) -> None:
+    """R-TX15: the month is worked out at filing, and a guide still waiting for its month holds the proof."""
+    rig = _Rig(db_pool, "Periodo setiembre 2026\nTotal a pagar 100.00")
+    await rig.take()
+    await rig.run()  # the subject says October, the guide September: parked on the month question
+    async with db_pool.connection() as conn:
+        await _deliver(rig, conn, _reply(), (MediaFile(PNG, "image/png", "constancia.png"),))
+    await rig.run()
+    assert (await rig.month(2026, 9)).proofs == ()
+    await _answer(db_pool, mail.ASK_MONTH, f"{mail.MONTH_PREFIX}202609", first=True)
+    await rig.run()
+    await rig.run()
+
+    assert len((await rig.month(2026, 9)).proofs) == 1

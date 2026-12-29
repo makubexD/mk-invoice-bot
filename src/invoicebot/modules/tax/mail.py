@@ -105,10 +105,8 @@ class TaxMail:
         Returns False for anything else, so the kernel passes it on to the inbox.
         """
         if is_proof_mail(mail):
-            month = await mail_store.proof_month(conn, mail.thread_id, mail.received)
-            if month is None:
-                return False
-            await mail_store.add(conn, mail.id, mail.thread_id, mail.received, month, mail_store.PROOF)
+            # The month is worked out when it is filed, once the guides before it are settled.
+            await mail_store.add(conn, mail.id, mail.thread_id, mail.received, None, mail_store.PROOF)
             return True
         if is_tax_mail(self.live.current, mail):
             await self._take(conn, mail)
@@ -169,15 +167,19 @@ async def file_mails(task: TaskContext, seams: MailSeams) -> None:
 
 async def _give_up(task: TaskContext, row: mail_store.MailFile) -> None:
     async with task.transaction() as conn:
-        await task.notify(conn, task.owner, texts_es.MAIL_GAVE_UP, record=ids.NAME)
+        await task.notify(conn, task.owner, _gave_up_text(row), record=ids.NAME)
         await mail_store.finish(conn, row.id, None)
+
+
+def _gave_up_text(row: mail_store.MailFile) -> str:
+    return texts_es.MAIL_PROOF_GAVE_UP if row.kind == mail_store.PROOF else texts_es.MAIL_GAVE_UP
 
 
 async def _failed(task: TaskContext, row: mail_store.MailFile) -> None:
     async with task.transaction() as conn:
         attempts = await mail_store.fail(conn, row.id)
         if attempts >= _MAX_ATTEMPTS:
-            await task.notify(conn, task.owner, texts_es.MAIL_GAVE_UP, record=ids.NAME)
+            await task.notify(conn, task.owner, _gave_up_text(row), record=ids.NAME)
             await mail_store.finish(conn, row.id, None)
 
 
@@ -276,9 +278,13 @@ async def _file_one(task: TaskContext, seams: MailSeams, row: mail_store.MailFil
 
 async def _file_proof(task: TaskContext, seams: MailSeams, row: mail_store.MailFile) -> None:
     """Save the files of a mail we sent as the proof of the month ``row`` names (R-TX15)."""
-    target = row.subject_on
+    async with task.transaction() as conn:
+        if await mail_store.guides_pending(conn, row.thread_id, row.received_at):
+            return  # a guide before it is still waiting for its month or an answer: look again later
+        target = await mail_store.proof_month(conn, row.thread_id, row.received_at)
     if target is None:
-        raise NoGuideFile(row.message_id)
+        await _give_up(task, row)
+        return
     files = tuple(
         one for one in await seams.mailbox.attachments(row.message_id) if len(one.data) <= seams.max_bytes
     )

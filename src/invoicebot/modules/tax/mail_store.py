@@ -162,9 +162,20 @@ async def proof_month(conn: Conn, thread_id: str, received_at: datetime) -> tupl
     """
     cur = await conn.execute(
         "SELECT coalesce(filed_year, subject_year), coalesce(filed_month, subject_month) FROM tax_mail_files "
-        "WHERE thread_id = %s AND kind = 'guide' AND received_at <= %s "
+        "WHERE thread_id = %s AND kind = %s AND received_at <= %s "
         "AND coalesce(filed_year, subject_year) IS NOT NULL ORDER BY received_at DESC, id DESC LIMIT 1",
-        (thread_id, received_at),
+        (thread_id, GUIDE, received_at),
     )
     row = await cur.fetchone()
     return None if row is None else (int(row[0]), int(row[1]))
+
+
+async def guides_pending(conn: Conn, thread_id: str, received_at: datetime) -> bool:
+    """Whether a guide of the thread received at or before ``received_at`` is not filed yet."""
+    cur = await conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM tax_mail_files WHERE thread_id = %s AND kind = %s "
+        "AND received_at <= %s AND done_at IS NULL)",
+        (thread_id, GUIDE, received_at),
+    )
+    row = await cur.fetchone()
+    return row is not None and bool(row[0])
