@@ -23,6 +23,7 @@ MAIL_MONTH = "IM-120"
 MAIL_SAVED = "IM-121"
 MAIL_NO_AMOUNT = "IM-122"
 MAIL_GAVE_UP = "IM-134"
+MAIL_PROOF = "IM-135"
 MAIL_REPLACE = "IM-125"
 MAIL_AMOUNT = "IM-126"
 MAIL_ANSWERED = "IM-127"
@@ -107,6 +108,7 @@ TAX = Catalog(
         "IM-121": "Guía de impuestos de {month} guardada ({file}). Importe leído: S/ {amount}.",
         "IM-122": "Guía de impuestos de {month} guardada ({file}). No pude leer el importe.",
         "IM-134": "No pude guardar una guía de impuestos que llegó por correo. Revísala en el correo.",
+        "IM-135": "Constancia de pago de {month} guardada ({file}).",
         "IM-125": "Ya hay una guía de impuestos de {month}. ¿La reemplazo con la que llegó por correo?",
         "IM-126": "La guía de {month} dice S/ {read} y el importe escrito es S/ {typed}. ¿Cuál queda?",
         "IM-127": "Listo, sigo con la guía.",

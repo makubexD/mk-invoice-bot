@@ -207,7 +207,9 @@ class MailWatch:
         module, record = row
         if module not in self._handlers:
             return await self._keep(conn, mail)
-        await self._handlers[module].message(self._tasks[module], conn, record, mail)
+        taken = await self._handlers[module].message(self._tasks[module], conn, record, mail)
+        if taken is False:
+            return await self._keep(conn, mail)
         return str(module)
 
     async def _offer(self, conn: AsyncConnection[Any], mail: ReadMail) -> str | None:

@@ -509,8 +509,12 @@ class MailHandler(Protocol):
 
     async def message(
         self, task: TaskContext, conn: AsyncConnection[Any], record: str, mail: ReadMail
-    ) -> None:
-        """A new message of the record's thread: a reply, or one :attr:`~ReadMail.sent` from Gmail."""
+    ) -> bool | None:
+        """A new message of the record's thread: a reply, or one :attr:`~ReadMail.sent` from Gmail.
+
+        Returns False when the module does not take it, and the keepers get it then; None or True
+        means it was taken.
+        """
         ...
 
     async def bounced(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:

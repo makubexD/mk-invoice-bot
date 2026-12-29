@@ -500,3 +500,86 @@ async def test_a_new_month_answer_drops_the_answers_given_for_the_old_month(db_p
         await mail_store.answer(conn, row.id, mail.ASK_MONTH, f"{mail.MONTH_PREFIX}202608")
 
     assert (await _rows(db_pool))[0].answers == (f"{mail.MONTH_PREFIX}202608",)
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 20
+
+
+async def _deliver(rig: _Rig, conn: Conn, reply: ReadMail, files: tuple[MediaFile, ...] = ()) -> bool | None:
+    rig.mailbox.files[reply.id] = files
+    return await mail.TaxMail(rig.live).message(cast(TaskContext, None), conn, "t-1", reply)
+
+
+def _reply(**fields: Any) -> ReadMail:
+    base: dict[str, Any] = {
+        "id": "r-1",
+        "labels": frozenset({"SENT"}),
+        "sender": "company@example.test",
+        "subject": "Re: Impuesto Octubre 2026",
+        "attachment_names": ("constancia.png",),
+        "received": datetime(2026, 12, 21, 9, tzinfo=UTC),
+    }
+    base.update(fields)
+    return _mail(**base)
+
+
+async def test_our_reply_with_an_image_is_saved_as_the_proof_of_the_threads_month(db_pool: Pool) -> None:
+    """R-TX15: a mail the company sent on a taken thread, with an image, is that month's proof."""
+    rig = _Rig(db_pool, "Periodo octubre 2026\nTotal a pagar 100.00")
+    await rig.take()
+    await rig.run()
+    async with db_pool.connection() as conn:
+        assert await _deliver(rig, conn, _reply(), (MediaFile(PNG, "image/png", "constancia.png"),)) is True
+    await rig.run()
+
+    month = await rig.month()
+    assert (len(month.guides), len(month.proofs)) == (1, 1)
+    assert [one.done_at is not None for one in await _rows(db_pool)] == [True, True]
+
+
+async def test_the_proof_goes_to_the_latest_guide_before_it(db_pool: Pool) -> None:
+    """R-TX15: one thread with two months: the proof belongs to the latest guide received before it."""
+    october = _Rig(db_pool, "Periodo octubre 2026\nTotal a pagar 100.00")
+    await october.take(id="g-oct", received=datetime(2026, 12, 20, 9, tzinfo=UTC))
+    await october.run()
+    november = _Rig(db_pool, "Periodo noviembre 2026\nTotal a pagar 90.00")
+    await november.take(
+        id="g-nov", subject="Impuesto Noviembre 2026", received=datetime(2026, 12, 20, 12, tzinfo=UTC)
+    )
+    await november.run()
+    async with db_pool.connection() as conn:
+        early = _reply(id="r-early", received=datetime(2026, 12, 20, 10, tzinfo=UTC))
+        await _deliver(november, conn, early, (MediaFile(PNG, "image/png", "constancia.png"),))
+    await november.run()
+
+    assert len((await november.month(2026, 10)).proofs) == 1
+    assert len((await november.month(2026, 11)).proofs) == 0
+
+
+async def test_our_reply_with_no_file_or_on_no_guide_is_not_taken(db_pool: Pool) -> None:
+    """R-TX15: a reply with no PDF, JPG or PNG, or on a thread with no guide, goes on to the inbox."""
+    rig = _Rig(db_pool, "Periodo octubre 2026\nTotal a pagar 100.00")
+    async with db_pool.connection() as conn:
+        assert await _deliver(rig, conn, _reply(attachment_names=("nota.txt",))) is False
+        assert await _deliver(rig, conn, _reply()) is False  # no guide on the thread yet
+    assert await _rows(db_pool) == []
+
+
+async def test_a_received_mail_from_an_outsider_is_not_taken(db_pool: Pool) -> None:
+    """R-TX15: a received mail on a taken thread from someone else goes on to the inbox."""
+    rig = _Rig(db_pool, "Periodo octubre 2026\nTotal a pagar 100.00")
+    await rig.take()
+    outsider = _mail(id="o-1", sender="otro@example.test", attachment_names=("x.pdf",))
+    async with db_pool.connection() as conn:
+        assert await _deliver(rig, conn, outsider) is False
+    assert len(await _rows(db_pool)) == 1
+
+
+async def test_a_new_guide_from_the_accountant_on_the_thread_is_taken_again(db_pool: Pool) -> None:
+    """R-TX15: a received mail on a registered thread from an R-TX13 sender is taken as a guide."""
+    rig = _Rig(db_pool, "Periodo octubre 2026\nTotal a pagar 100.00")
+    await rig.take()
+    again = _mail(id="m-2", received=datetime(2026, 12, 22, 9, tzinfo=UTC))
+    async with db_pool.connection() as conn:
+        assert await _deliver(rig, conn, again) is True
+    assert len(await _rows(db_pool)) == 2
