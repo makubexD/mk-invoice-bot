@@ -50,6 +50,7 @@ from invoicebot.extract.validate import (
 from invoicebot.gaps.kinds import fingerprint
 from invoicebot.github.issue_text import IssueFields
 from invoicebot.helper import run_helper
+from invoicebot.pipeline.bare_pdf import is_bare_pdf, settle_unreadable
 from invoicebot.pipeline.gaps import GapContext, GapSighting, close_open, raise_gap
 from invoicebot.pipeline.handlers import (
     EXTRACT_STEP,
@@ -289,6 +290,30 @@ def make_extract_handler(
         _log_outcome(job.invoice_id, result, None, started)
 
     return handle
+
+
+def _has_key(reading: Reading) -> bool:
+    """Return whether the reading holds all four parts of the invoice's key (D93, D262)."""
+    return all(reading.value(name) for name in ("ruc_emisor", "tipo", "serie", "numero"))
+
+
+async def _settled_bare_pdf(
+    pool: Pool, invoice_id: int, invoice: InvoiceHead, reading: Reading | None, expected: str
+) -> bool:
+    """Settle a bare PDF whose key could not be read with D102's matching (D262).
+
+    A reading with all four key parts is left to the route step, which places it by its key.
+    """
+    if reading is not None and _has_key(reading):
+        return False
+    async with pool.connection() as conn, conn.transaction():
+        if not await is_bare_pdf(conn, invoice_id):
+            return False
+        addressee = Addressee(invoice.origin_channel, invoice.profile_id)
+        try:
+            return await settle_unreadable(conn, invoice_id, invoice.profile_id, addressee, expected=expected)
+        except StateMoved:
+            return True  # D95: a /cancelar meanwhile wins; nothing is moved
 
 
 async def _mark_digital_pdf(pool: Pool, invoice_id: int, kind: AttachmentKind, result: _HelperResult) -> None:
@@ -567,8 +592,10 @@ async def _finish(
     transaction rolls back, so no message and no BR-E06 gap is stored (D95). A partial
     reading is saved, so an edit that types only the missing fields builds on it (D188).
     A BR-E01 reading that still carries the issuer's RUC counts one PARSER_MISS sighting
-    there.
+    there. A bare PDF whose key is unreadable is settled by D102's matching instead (D262).
     """
+    if await _settled_bare_pdf(pool, invoice_id, invoice, failure.reading, expected):
+        return
     rule_id = failure.rule_id
     text, buttons = _failure_reply(invoice_id, failure)
     async with pool.connection() as conn, conn.transaction():

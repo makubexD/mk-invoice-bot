@@ -1002,7 +1002,7 @@ async def test_upload_quote_of_another_profiles_bot_message_answers_br_d14(
     other_invoice = await _invoice(db_pool, other_profile)
     quoted_id = await _queue_bot_message(db_pool, other_invoice, other_profile)
 
-    result, upload = await _send_upload(db_pool, profile_id, quoted_id)
+    result, upload = await _send_upload(db_pool, profile_id, quoted_id, kind="xml")
 
     async with db_pool.connection() as conn:
         linked = await _message_invoice(conn, upload.external_id)
@@ -1026,7 +1026,7 @@ async def test_upload_quote_of_an_unknown_message_links_the_only_open_invoice(
     profile_id = f"uploads-{uuid4().hex}"
     invoice_id = await _invoice(db_pool, profile_id)
 
-    result, upload = await _send_upload(db_pool, profile_id, f"wamid-{uuid4().hex}")
+    result, upload = await _send_upload(db_pool, profile_id, f"wamid-{uuid4().hex}", kind="xml")
 
     async with db_pool.connection() as conn:
         linked = await _message_invoice(conn, upload.external_id)
