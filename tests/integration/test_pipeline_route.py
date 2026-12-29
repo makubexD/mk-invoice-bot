@@ -2226,3 +2226,86 @@ async def test_a_routing_cancel_after_filing_queues_the_row_check(
         jobs = await _jobs(conn, invoice_id)
     assert row[0] == "CANCELLED"
     assert jobs == ["file_pending"]
+
+
+async def _bare_pdf_invoice(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str, reading: Reading
+) -> tuple[int, str]:
+    """Return a routing invoice started by a bare PDF and the external id of its message (D262)."""
+    invoice_id = await _routing_invoice(pool, profile_id, reading)
+    external_id = f"pdf-{uuid4().hex}"
+    async with pool.connection() as conn, conn.transaction():
+        await conn.execute(
+            "INSERT INTO messages"
+            " (channel, external_id, profile_id, kind, received_at, payload_json, invoice_id)"
+            " VALUES ('whatsapp', %s, %s, 'document', now(), '{}', %s)",
+            (external_id, profile_id, invoice_id),
+        )
+        await conn.execute(
+            "UPDATE invoices SET flow_data_json = flow_data_json || '{\"bare_pdf\": true}' WHERE id = %s",
+            (invoice_id,),
+        )
+    return invoice_id, external_id
+
+
+async def test_bare_pdf_with_a_waiting_receipts_key_becomes_its_file(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D262, R-1.5: a bare PDF whose key a MANUAL_REQUIRED receipt holds is that receipt's file, no BR-E04."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    reading = _reading(await _today(db_pool))
+    waiting = await _routing_invoice(db_pool, profile_id, reading)
+    await _run(db_pool, cfg, waiting)
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_state(conn, waiting, "MANUAL_REQUIRED", rule_id="BR-F07")
+    bare, external_id = await _bare_pdf_invoice(db_pool, profile_id, reading)
+
+    await _run(db_pool, cfg, bare)
+
+    async with db_pool.connection() as conn:
+        bare_row = await _invoice(conn, bare)
+        waiting_row = await _invoice(conn, waiting)
+        outbox = await _outbox(conn, profile_id)
+        jobs = await _jobs(conn, waiting)
+        cur = await conn.execute("SELECT invoice_id FROM messages WHERE external_id = %s", (external_id,))
+        linked = await cur.fetchall()
+    assert bare_row[0] == "CANCELLED"
+    assert waiting_row[0] == "MANUAL_REQUIRED"
+    assert linked == [(waiting,)]
+    assert jobs[-1] == "attach_upload"
+    assert [rule for _, rule, _ in outbox if rule == "BR-E04"] == []
+
+
+async def test_bare_pdf_of_another_invoice_is_a_new_receipt_and_leaves_the_waiting_one(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D262: a bare PDF with another key routes as a new receipt; the waiting receipt is untouched."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    waiting_reading = _reading(await _today(db_pool))
+    waiting = await _routing_invoice(db_pool, profile_id, waiting_reading)
+    await _run(db_pool, cfg, waiting)
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_state(conn, waiting, "MANUAL_REQUIRED", rule_id="BR-F07")
+    jobs_before = await _jobs_of(db_pool, waiting)
+    other_reading = dataclasses.replace(
+        waiting_reading,
+        fields={**waiting_reading.fields, "numero": _field("99999")},
+    )
+    bare, _ = await _bare_pdf_invoice(db_pool, profile_id, other_reading)
+
+    await _run(db_pool, cfg, bare)
+
+    async with db_pool.connection() as conn:
+        bare_row = await _invoice(conn, bare)
+        waiting_row = await _invoice(conn, waiting)
+    assert bare_row[0] != "CANCELLED"
+    assert waiting_row[0] == "MANUAL_REQUIRED"
+    assert await _jobs_of(db_pool, waiting) == jobs_before
+
+
+async def _jobs_of(pool: AsyncConnectionPool[AsyncConnection[Any]], invoice_id: int) -> list[str]:
+    """Return the invoice's queued job steps (D262 tests)."""
+    async with pool.connection() as conn:
+        return await _jobs(conn, invoice_id)

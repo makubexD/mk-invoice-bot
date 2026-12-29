@@ -25,8 +25,6 @@ from psycopg_pool import AsyncConnectionPool
 from invoicebot.channels.base import Attachment, InboundMessage
 from invoicebot.channels.fake import FakeChannel
 from invoicebot.channels.profiles import ProfileIndex
-from invoicebot.channels.telegram.client import TelegramClient
-from invoicebot.channels.telegram.media import TelegramMediaSource
 from invoicebot.channels.telegram.parse import parse_update
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MediaLimits, MediaMaxBytes
@@ -34,7 +32,6 @@ from invoicebot.extract.fields import Field, Reading
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import IntakeResult, handle_inbound
 from invoicebot.pipeline.steps import ATTACH_STEP
-from invoicebot.pipeline.uploads import make_attach_handler
 from invoicebot.queue.jobs import Job
 from invoicebot.queue.outbox import OutboxSender
 from invoicebot.store.invoices import create_invoice, save_reading, set_flow, set_state
@@ -295,11 +292,11 @@ async def _file_kinds(pool: AsyncConnectionPool[AsyncConnection[Any]], invoice_i
         return [str(row[0]) for row in await cur.fetchall()]
 
 
-async def test_telegram_pdf_matches_the_whatsapp_invoice_and_answers_on_whatsapp(
+async def test_telegram_bare_pdf_is_read_first_and_not_attached_unread(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
     tmp_path: Path,
 ) -> None:
-    """S14.2, D176, R-1.9, BR-D09: a Telegram PDF attaches to the WhatsApp invoice and replies there."""
+    """D262, S14.2, R-1.9: a Telegram PDF with no quote starts its own invoice, to be matched by its key."""
     identity = _identity()
     file_id = f"doc{uuid4().hex}"
     async with db_pool.connection() as conn:
@@ -309,26 +306,10 @@ async def test_telegram_pdf_matches_the_whatsapp_invoice_and_answers_on_whatsapp
     msg = _parse(identity, _telegram_update(identity, document=file_id))
     result = await _intake(db_pool, msg)
 
-    assert result.status == "stored"
-    assert result.invoice_id == invoice_id
-    assert await _attach_jobs(db_pool, invoice_id) == 1
-
-    job_id = await _newest_attach_job(db_pool, invoice_id)
-    transport = httpx.MockTransport(_telegram_media(file_id, PDF_BYTES))
-    async with httpx.AsyncClient(transport=transport) as http:
-        source = TelegramMediaSource(TelegramClient(http, token=BOT_TOKEN))
-        attach = make_attach_handler(db_pool, _config(), {"telegram": source}, tmp_path, _limits())
-        await attach(_job(invoice_id, job_id))
-
-    async with db_pool.connection() as conn:
-        assert await _state_rule(conn, invoice_id) == ("MANUAL_REQUIRED", "BR-F07")
-    assert await _file_kinds(db_pool, invoice_id) == ["pdf"]
-
-    fake = FakeChannel()
-    assert await _sender(db_pool, fake).send_pending() == 1
-    assert fake.rule_ids() == ["BR-D09"]
-    assert [message.channel for message in fake.sent] == ["whatsapp"]
-    assert "XML" in fake.texts()[0]
+    # D262: a bare PDF is read first, so it starts its own invoice and does not attach unread.
+    assert result.status == "queued"
+    assert result.invoice_id not in (None, invoice_id)
+    assert await _attach_jobs(db_pool, invoice_id) == 0
 
 
 async def test_estado_from_telegram_lists_the_whatsapp_invoice_on_telegram(
@@ -354,7 +335,7 @@ async def test_estado_from_telegram_lists_the_whatsapp_invoice_on_telegram(
 async def test_telegram_quote_of_a_whatsapp_message_matches_nothing(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """S14.2, D176, R-1.9, BR-D14: a quote resolves only within its own channel."""
+    """S14.2, D176, R-1.9, D262: a quote resolves only within its own channel, so the PDF is a bare one."""
     identity = _identity()
     profile_id = identity.profile_id
     async with db_pool.connection() as conn:
@@ -376,10 +357,6 @@ async def test_telegram_quote_of_a_whatsapp_message_matches_nothing(
     assert msg.reply_to_external_id == whatsapp_external_id
     result = await _intake(db_pool, msg)
 
-    assert result.invoice_id is None
+    assert result.status == "queued"
     assert await _attach_jobs(db_pool, first) == 0
     assert await _attach_jobs(db_pool, second) == 0
-    fake = FakeChannel()
-    assert await _sender(db_pool, fake).send_pending() == 1
-    assert fake.rule_ids() == ["BR-D14"]
-    assert [message.channel for message in fake.sent] == ["telegram"]

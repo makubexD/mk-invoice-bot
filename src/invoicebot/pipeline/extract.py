@@ -50,6 +50,7 @@ from invoicebot.extract.validate import (
 from invoicebot.gaps.kinds import fingerprint
 from invoicebot.github.issue_text import IssueFields
 from invoicebot.helper import run_helper
+from invoicebot.pipeline.bare_pdf import is_bare_pdf, settle_unreadable
 from invoicebot.pipeline.gaps import GapContext, GapSighting, close_open, raise_gap
 from invoicebot.pipeline.handlers import (
     EXTRACT_STEP,
@@ -289,6 +290,22 @@ def make_extract_handler(
         _log_outcome(job.invoice_id, result, None, started)
 
     return handle
+
+
+async def _settled_bare_pdf(
+    pool: Pool, invoice_id: int, invoice: InvoiceHead, reading: Reading | None
+) -> bool:
+    """Settle a bare PDF whose key could not be read with D102's matching (D262).
+
+    A reading with all four key parts is left to the route step, which places it by its key.
+    """
+    if reading is not None and not reading.missing_required():
+        return False
+    async with pool.connection() as conn, conn.transaction():
+        if not await is_bare_pdf(conn, invoice_id):
+            return False
+        addressee = Addressee(invoice.origin_channel, invoice.profile_id)
+        return await settle_unreadable(conn, invoice_id, invoice.profile_id, addressee)
 
 
 async def _mark_digital_pdf(pool: Pool, invoice_id: int, kind: AttachmentKind, result: _HelperResult) -> None:
@@ -567,8 +584,10 @@ async def _finish(
     transaction rolls back, so no message and no BR-E06 gap is stored (D95). A partial
     reading is saved, so an edit that types only the missing fields builds on it (D188).
     A BR-E01 reading that still carries the issuer's RUC counts one PARSER_MISS sighting
-    there.
+    there. A bare PDF whose key is unreadable is settled by D102's matching instead (D262).
     """
+    if await _settled_bare_pdf(pool, invoice_id, invoice, failure.reading):
+        return
     rule_id = failure.rule_id
     text, buttons = _failure_reply(invoice_id, failure)
     async with pool.connection() as conn, conn.transaction():

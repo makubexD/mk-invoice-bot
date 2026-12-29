@@ -18,6 +18,12 @@ from invoicebot.channels.base import InboundMessage
 from invoicebot.channels.buttons import COMMAND_BUTTON_PREFIX, is_button_command
 from invoicebot.config.models import MediaMaxBytes
 from invoicebot.pipeline.actions import FieldAskSetup, PressResult, handle_press
+from invoicebot.pipeline.bare_pdf import (
+    BARE_PDF_KEY,
+    RULE_AMBIGUOUS_UPLOAD,
+    all_wait_for_files,
+    ambiguous_upload_text,
+)
 from invoicebot.pipeline.captcha_reply import answer as answer_captcha
 from invoicebot.pipeline.captcha_reply import answer_hidden_late
 from invoicebot.pipeline.commands import (
@@ -96,10 +102,6 @@ RULE_LONE_XML = "BR-E10"
 RULE_BAD_KEY_RUC = "BR-K02"
 #: Rule that acknowledges a queued invoice (BR-S09).
 RULE_ACK = "BR-S09"
-#: Rule that asks which open invoice an ambiguous upload belongs to (BR-D14).
-RULE_AMBIGUOUS_UPLOAD = "BR-D14"
-#: Most invoices BR-D14 lists before ending the list with ``, …`` (BR-D14, D140).
-BR_D14_MAX_ITEMS = 10
 #: Advisory-lock namespace that serialises one profile's intake (R-1.6, PT-2).
 LOCK_PREFIX = "intake:"
 #: Attachment kind that starts an invoice (R-1.1).
@@ -297,6 +299,8 @@ async def _handle_non_press(
         if any(attachment.kind == PDF_KIND for attachment in msg.attachments):
             return await _queue_or_back_pressure(conn, msg, max_queued_per_sender)
         return await _refuse_lone_xml(conn, msg, media_max_bytes)
+    if await _is_bare_pdf(conn, msg):
+        return await _queue_or_back_pressure(conn, msg, max_queued_per_sender, bare_pdf=True)
     return await _store_with_overrides(conn, msg, roles, timezone, max_queued_per_sender)
 
 
@@ -308,14 +312,35 @@ async def _lock_profile(conn: AsyncConnection[Any], profile_id: str) -> None:
     )
 
 
+async def _is_bare_pdf(conn: AsyncConnection[Any], msg: InboundMessage) -> bool:
+    """Return whether a PDF has open invoices but no quote or R-S12 claim to place it (D262).
+
+    Such a PDF is read first: its key says which waiting receipt it belongs to, if any.
+    """
+    if not any(attachment.kind == PDF_KIND for attachment in msg.attachments):
+        return False
+    open_ids = [invoice_id for invoice_id, _, _ in await list_open_invoices(conn, msg.profile_id)]
+    # shortcut: a key invoice (R-S12) is no receipt waiting for files; any of them keeps D102's matching.
+    if not open_ids or not await all_wait_for_files(conn, open_ids):
+        return False
+    if msg.reply_to_external_id is not None:
+        reply_to = (msg.channel, msg.reply_to_external_id)
+        if await find_quoted_invoice(conn, msg.profile_id, reply_to, among=open_ids) is not None:
+            return False
+    return await asked_key_pdf(conn, msg.profile_id) is None
+
+
 async def _queue_or_back_pressure(
     conn: AsyncConnection[Any],
     msg: InboundMessage,
     max_queued_per_sender: int,
+    *,
+    bare_pdf: bool = False,
 ) -> IntakeResult:
     """Create the invoice and its job, or send BR-S01 when the queue is full.
 
     The photo's caption overrides are stored in the new invoice's flow data (D70).
+    A ``bare_pdf`` is flagged there so a later step can match it to a waiting receipt (D262).
     """
     invoices_due = await count_invoices_due(conn, msg.profile_id)
     if invoices_due >= max_queued_per_sender:
@@ -326,6 +351,8 @@ async def _queue_or_back_pressure(
     overrides = parse_overrides(msg.text)
     if overrides:
         await merge_flow_data(conn, invoice_id, {"overrides": overrides})
+    if bare_pdf:
+        await merge_flow_data(conn, invoice_id, {BARE_PDF_KEY: True})
     await link_message_to_invoice(conn, msg.channel, msg.external_id, invoice_id)
     await _close_replaced(conn, msg)
     await enqueue(conn, invoice_id, DOWNLOAD_STEP)
@@ -572,27 +599,10 @@ async def _link_upload(conn: AsyncConnection[Any], msg: InboundMessage) -> int |
 
 
 async def _ask_which_invoice(conn: AsyncConnection[Any], msg: InboundMessage) -> None:
-    """Queue BR-D14 when the sender has more than one open invoice to choose from (D102).
-
-    The list is newest first (highest id) and shows at most ``BR_D14_MAX_ITEMS``
-    invoices, then ``, …`` when there are more (BR-D14, D140).
-    """
-    open_invoices = await list_open_invoices(conn, msg.profile_id)
-    if len(open_invoices) <= 1:
-        return
-    newest_first = sorted(open_invoices, key=lambda invoice: invoice[0], reverse=True)
-    invoices = ", ".join(_invoice_label(*invoice) for invoice in newest_first[:BR_D14_MAX_ITEMS])
-    if len(newest_first) > BR_D14_MAX_ITEMS:
-        invoices += ", …"
-    text = MESSAGES[RULE_AMBIGUOUS_UPLOAD].format(invoices=invoices)
-    await _add_outbox(conn, msg, RULE_AMBIGUOUS_UPLOAD, text)
-
-
-def _invoice_label(invoice_id: int, serie: str | None, numero: str | None) -> str:
-    """Return ``#{id} {serie}-{numero}``, or ``#{id}`` when either field is missing (BR-D14)."""
-    if serie is None or numero is None:
-        return f"#{invoice_id}"
-    return f"#{invoice_id} {serie}-{numero}"
+    """Queue BR-D14 when the sender has more than one open invoice to choose from (D102)."""
+    text = ambiguous_upload_text(await list_open_invoices(conn, msg.profile_id))
+    if text is not None:
+        await _add_outbox(conn, msg, RULE_AMBIGUOUS_UPLOAD, text)
 
 
 async def _add_outbox(

@@ -33,6 +33,7 @@ from invoicebot.extract.validate import OTHER_ID_TYPES, RULE_BAD_DATE, check_dat
 from invoicebot.gaps.kinds import fingerprint
 from invoicebot.gaps.privacy import PERSON_MARKER, has_person_ruc
 from invoicebot.github.issue_text import IssueFields
+from invoicebot.pipeline.bare_pdf import fold_into_holder, holder_waits_for_files, is_bare_pdf
 from invoicebot.pipeline.extract import ROUTE_STEP
 from invoicebot.pipeline.field_ask import (
     FIELD_CHOICES_KEY,
@@ -212,6 +213,9 @@ def make_route_handler(
             if await is_superseded(conn, job):
                 return
             duplicate = await _claim(conn, job.invoice_id, invoice.profile_id, reading)
+            if duplicate is not None and await _is_waiting_receipts_file(conn, job.invoice_id, duplicate):
+                await fold_into_holder(conn, job.invoice_id, duplicate.invoice_id)
+                return
             if duplicate is not None:
                 await _cancel_duplicate(conn, invoice, job.invoice_id, duplicate, reading, cfg.owner.timezone)
                 rule_id = RULE_DUPLICATE
@@ -560,6 +564,13 @@ async def _claim(
     if holder is None or not await _cancel_waiting_key(conn, holder.invoice_id):
         return holder
     return await claim_natural_key(conn, invoice_id, key)
+
+
+async def _is_waiting_receipts_file(
+    conn: AsyncConnection[Any], invoice_id: int, duplicate: Duplicate
+) -> bool:
+    """Return whether a bare PDF's key is that of a receipt waiting for files, so it is its file (D262)."""
+    return await is_bare_pdf(conn, invoice_id) and await holder_waits_for_files(conn, duplicate.invoice_id)
 
 
 async def _cancel_waiting_key(conn: AsyncConnection[Any], holder_id: int) -> bool:

@@ -156,6 +156,13 @@ What is missing: all accounts share one OAuth client and one secret store (`goog
 `auth/google_oauth.py:oauth_clients`) and one age identity for the tokens. If the second account belongs to someone
 else, that person still signs in through the same client (the chat sign-in, R-K42). See the gaps below.
 
+### Bare PDF with receipts waiting (D262)
+
+A PDF with no quote, while receipts wait in `MANUAL_REQUIRED`, is queued as a new invoice flagged `bare_pdf`
+(`pipeline/intake.py`). After extract the route step reads its natural key: a waiting receipt holding it takes the
+PDF as its file (`pipeline/bare_pdf.py`, an `attach_upload` job) and the copy is cancelled; another key routes as
+a new receipt; an unreadable key keeps D102 (one waiting takes it, several get BR-D14).
+
 ### D. Adding a flow
 
 1. Add `flows.<name>` (`label`, `accepted_tipos`, `fetchers`, `required_docs`, `deliver_without_docs` (required, no
