@@ -33,7 +33,7 @@ from invoicebot.modules.expenses import capture_store
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
-_OTHER_BUYER = "20999999981"
+_OTHER_BUYER = "20000000079"
 _LONG_AGO = datetime(2020, 1, 1, tzinfo=UTC)
 _FILED_NAME = "Factura_FF02-2830.pdf"
 _OTHER_FOLDER = f"{_MONTH}/05_Otro"
