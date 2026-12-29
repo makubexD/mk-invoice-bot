@@ -212,20 +212,20 @@ setting from chat or /admin (`kernel/module_setup.py`), or the host command `inv
 <name>` (`module_switch.py`). A change applies at the next restart (the chat switch restarts the bot itself; `invoicebot module` does not); a module that would not start or that others
 depend on is refused (`kernel/module_control.py`).
 
-| Module      | Purpose                                                                                                                                     | Flow it belongs to      | On/off                         |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- | ------------------------------ |
-| `admin`     | who the people are and which areas each holds (R-K18)                                                                                       | cross-cutting           | `enabled:` (on in the example) |
-| `bank`      | monthly bank statements (R-G29)                                                                                                             | RK side (company books) | `enabled:`                     |
-| `catalog`   | suppliers, customers, products, prices; first load `invoicebot catalog-load`                                                                | RK side                 | `enabled:`                     |
-| `expenses`  | business expenses, documents, payments, the books                                                                                           | RK side                 | `enabled:`                     |
-| `exports`   | export operations from container to closed shipment, issuing through SUNAT (needs `sales`)                                                  | RK side                 | `enabled:`                     |
-| `inbox`     | company mail nobody else took (needs the `mail` section and the company mailbox; linking a mail to an expense needs `expenses`; admin only) | RK side                 | `enabled:`                     |
-| `partner`   | guest desk for colaboradores (needs `catalog`)                                                                                              | RK side                 | `enabled:`                     |
-| `purchases` | asking suppliers for prices and ordering (R-Q51)                                                                                            | RK side                 | `enabled:`                     |
-| `receipts`  | where approved people's receipts are filed (R-U2; needs `expenses`)                                                                         | RK side                 | `enabled:`                     |
-| `results`   | container and month results (needs `sales`; owner only)                                                                                     | RK side                 | `enabled:`                     |
-| `sales`     | quotations to customers and what they pay                                                                                                   | RK side                 | `enabled:`                     |
-| `tax`       | tax months, export IGV refunds, the accountant's tax mail (an unverified sender is proposed to the admin first, E-D881) and the SUNAT bank-line proposal (needs `expenses`; admin only)                | RK side                 | `enabled:`                     |
+| Module      | Purpose                                                                                                                                                                                 | Flow it belongs to      | On/off                         |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- | ------------------------------ |
+| `admin`     | who the people are and which areas each holds (R-K18)                                                                                                                                   | cross-cutting           | `enabled:` (on in the example) |
+| `bank`      | monthly bank statements (R-G29)                                                                                                                                                         | RK side (company books) | `enabled:`                     |
+| `catalog`   | suppliers, customers, products, prices; first load `invoicebot catalog-load`                                                                                                            | RK side                 | `enabled:`                     |
+| `expenses`  | business expenses, documents, payments, the books                                                                                                                                       | RK side                 | `enabled:`                     |
+| `exports`   | export operations from container to closed shipment, issuing through SUNAT (needs `sales`)                                                                                              | RK side                 | `enabled:`                     |
+| `inbox`     | company mail nobody else took (needs the `mail` section and the company mailbox; linking a mail to an expense needs `expenses`; admin only)                                             | RK side                 | `enabled:`                     |
+| `partner`   | guest desk for colaboradores (needs `catalog`)                                                                                                                                          | RK side                 | `enabled:`                     |
+| `purchases` | asking suppliers for prices and ordering (R-Q51)                                                                                                                                        | RK side                 | `enabled:`                     |
+| `receipts`  | where approved people's receipts are filed (R-U2; needs `expenses`)                                                                                                                     | RK side                 | `enabled:`                     |
+| `results`   | container and month results (needs `sales`; owner only)                                                                                                                                 | RK side                 | `enabled:`                     |
+| `sales`     | quotations to customers and what they pay                                                                                                                                               | RK side                 | `enabled:`                     |
+| `tax`       | tax months, export IGV refunds, the accountant's tax mail (an unverified sender is proposed to the admin first, E-D881) and the SUNAT bank-line proposal (needs `expenses`; admin only) | RK side                 | `enabled:`                     |
 
 "RK side" means the company's own books (flow A's owner). The code does not tie a module to flow A: no module imports
 a flow, and `modules/admin/texts_es.py` is the only ERP module file that names `personal_google`. See the gaps.
@@ -242,8 +242,27 @@ keeps its own copy of the PDF, opens the expense, writes the book row and the or
 the bank line that paid it. A new vendor, its category and a tip are asked first; a receipt that several bank lines
 could pay gets a list, and one with no matching bank line waits and says why once. A receipt SUNAT confirmed that no source gave a PDF for (`MANUAL_REQUIRED`, code 1, photo kept) is taken too:
 its expense opens with the photo as the document and the invoice marked missing (GA-713), and the PDF, when the
-same capture invoice later gets it, is filed on that expense (`capture_late.py`, D260). Capture's own Drive folder and
-Sheet row are unchanged.
+same capture invoice later gets it, is filed on that expense (`capture_late.py`, D260). Capture's Sheet row is
+unchanged; its Drive files are not copied but moved (the first point below).
+
+- **One home for a receipt's files (D265, E-D882, `capture_rest.py`, `drive.py`).** Capture's Drive sink of the
+  company's flow is set to the company's own tree: the account `invoices_a` and the month's tray,
+  `Facturas/<YYYY>/<MM>/Compras - Pagos/00_Por registrar` (`config/example.yaml`). It remembers each file it
+  uploads (`capture_drive_files`) and uploads it once. At "Registrar", Gastos moves that same Drive file into the
+  expense's folder under its final name, in place of uploading its own copy: the PDF as the invoice, each photo as
+  `Foto_<serie-número>.jpg` (`_2`, `_3`), the XML under its own name. The same happens when the receipt joins an
+  expense that waits (R-G63), when the daily search or a GA-020 pick files a captured PDF (R-G20) and when a PDF
+  arrives late (D260). Only a file Gastos' own Google account uploaded is moved; when it is gone or Drive refuses,
+  Gastos uploads its copy of the PDF, and a photo or XML with no copy is left out. The file keeps its Drive id, so
+  capture's link to it stays good; the folder link capture stored still opens the tray.
+- **What leaves the tray without an expense (E-D882, `capture_task.py`).** The task's last pass moves to
+  `Facturas/<YYYY>/<MM>/Compras - Pagos/00_No es gasto`, the month of the receipt's date, the files of a receipt
+  that was dropped, that Gastos already had, or whose expense got its invoice from elsewhere, and those of a
+  receipt made out to another buyer (`expenses_foreign_moved` remembers it). A file whose bytes the expense already
+  holds goes to Drive's bin instead, the reader's photo of an expense that carries Gastos' copy of it among them;
+  a dropped receipt's files are never binned. A move that fails is tried again the next minute; one Drive refuses
+  is logged and left. A boleta with no buyer RUC stays in the tray. Neither `00_…` folder is ever read as an
+  expense folder (`names.nn_prefix`, `names.folder_key`).
 
 - **The currency (R-G58, `candidates.pdf_currency`).** It is capture's when capture read one. Else it is the kept
   PDF's, by either of two readings: the one that files a PDF with no XML, or, when that finds no invoice, a
