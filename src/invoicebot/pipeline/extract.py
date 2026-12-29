@@ -292,20 +292,28 @@ def make_extract_handler(
     return handle
 
 
+def _has_key(reading: Reading) -> bool:
+    """Return whether the reading holds all four parts of the invoice's key (D93, D262)."""
+    return all(reading.value(name) for name in ("ruc_emisor", "tipo", "serie", "numero"))
+
+
 async def _settled_bare_pdf(
-    pool: Pool, invoice_id: int, invoice: InvoiceHead, reading: Reading | None
+    pool: Pool, invoice_id: int, invoice: InvoiceHead, reading: Reading | None, expected: str
 ) -> bool:
     """Settle a bare PDF whose key could not be read with D102's matching (D262).
 
     A reading with all four key parts is left to the route step, which places it by its key.
     """
-    if reading is not None and not reading.missing_required():
+    if reading is not None and _has_key(reading):
         return False
     async with pool.connection() as conn, conn.transaction():
         if not await is_bare_pdf(conn, invoice_id):
             return False
         addressee = Addressee(invoice.origin_channel, invoice.profile_id)
-        return await settle_unreadable(conn, invoice_id, invoice.profile_id, addressee)
+        try:
+            return await settle_unreadable(conn, invoice_id, invoice.profile_id, addressee, expected=expected)
+        except StateMoved:
+            return True  # D95: a /cancelar meanwhile wins; nothing is moved
 
 
 async def _mark_digital_pdf(pool: Pool, invoice_id: int, kind: AttachmentKind, result: _HelperResult) -> None:
@@ -586,7 +594,7 @@ async def _finish(
     A BR-E01 reading that still carries the issuer's RUC counts one PARSER_MISS sighting
     there. A bare PDF whose key is unreadable is settled by D102's matching instead (D262).
     """
-    if await _settled_bare_pdf(pool, invoice_id, invoice, failure.reading):
+    if await _settled_bare_pdf(pool, invoice_id, invoice, failure.reading, expected):
         return
     rule_id = failure.rule_id
     text, buttons = _failure_reply(invoice_id, failure)

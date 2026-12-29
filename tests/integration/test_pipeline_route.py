@@ -2309,3 +2309,25 @@ async def _jobs_of(pool: AsyncConnectionPool[AsyncConnection[Any]], invoice_id: 
     """Return the invoice's queued job steps (D262 tests)."""
     async with pool.connection() as conn:
         return await _jobs(conn, invoice_id)
+
+
+async def test_bare_pdf_with_a_key_held_by_a_finished_invoice_is_a_duplicate(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D262, BR-E04: only a receipt still waiting for files takes the PDF; a DONE holder still cancels it."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    reading = _reading(await _today(db_pool))
+    first = await _routing_invoice(db_pool, profile_id, reading)
+    await _run(db_pool, cfg, first)
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_state(conn, first, "DONE")
+    bare, _ = await _bare_pdf_invoice(db_pool, profile_id, reading)
+
+    await _run(db_pool, cfg, bare)
+
+    async with db_pool.connection() as conn:
+        row = await _invoice(conn, bare)
+        outbox = await _outbox(conn, profile_id)
+    assert row[:2] == ("CANCELLED", "BR-E04")
+    assert outbox[-1][1] == "BR-E04"

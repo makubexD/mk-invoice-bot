@@ -33,7 +33,7 @@ from invoicebot.extract.validate import OTHER_ID_TYPES, RULE_BAD_DATE, check_dat
 from invoicebot.gaps.kinds import fingerprint
 from invoicebot.gaps.privacy import PERSON_MARKER, has_person_ruc
 from invoicebot.github.issue_text import IssueFields
-from invoicebot.pipeline.bare_pdf import fold_into_holder, holder_waits_for_files, is_bare_pdf
+from invoicebot.pipeline.bare_pdf import fold_into_holder, holder_can_take_pdf, is_bare_pdf
 from invoicebot.pipeline.extract import ROUTE_STEP
 from invoicebot.pipeline.field_ask import (
     FIELD_CHOICES_KEY,
@@ -104,6 +104,7 @@ from invoicebot.store.invoices import (
     InvoiceHead,
     claim_natural_key,
     file_holder,
+    load_flow,
     load_invoice_head,
     load_reading,
     lock_invoice,
@@ -213,8 +214,10 @@ def make_route_handler(
             if await is_superseded(conn, job):
                 return
             duplicate = await _claim(conn, job.invoice_id, invoice.profile_id, reading)
-            if duplicate is not None and await _is_waiting_receipts_file(conn, job.invoice_id, duplicate):
-                await fold_into_holder(conn, job.invoice_id, duplicate.invoice_id)
+            if duplicate is not None and await _is_waiting_receipts_file(
+                conn, job.invoice_id, duplicate, cfg
+            ):
+                await fold_into_holder(conn, job.invoice_id, duplicate.invoice_id, expected=ROUTING)
                 return
             if duplicate is not None:
                 await _cancel_duplicate(conn, invoice, job.invoice_id, duplicate, reading, cfg.owner.timezone)
@@ -567,10 +570,15 @@ async def _claim(
 
 
 async def _is_waiting_receipts_file(
-    conn: AsyncConnection[Any], invoice_id: int, duplicate: Duplicate
+    conn: AsyncConnection[Any], invoice_id: int, duplicate: Duplicate, cfg: Config
 ) -> bool:
-    """Return whether a bare PDF's key is that of a receipt waiting for files, so it is its file (D262)."""
-    return await is_bare_pdf(conn, invoice_id) and await holder_waits_for_files(conn, duplicate.invoice_id)
+    """Return whether a bare PDF's key is that of a receipt waiting for a PDF, so it is its file (D262)."""
+    if not await is_bare_pdf(conn, invoice_id):
+        return False
+    flow_id = await load_flow(conn, duplicate.invoice_id)
+    flow = None if flow_id is None else cfg.flows.get(flow_id)
+    uploads = None if flow is None else flow.manual_uploads
+    return await holder_can_take_pdf(conn, duplicate.invoice_id, uploads)
 
 
 async def _cancel_waiting_key(conn: AsyncConnection[Any], holder_id: int) -> bool:

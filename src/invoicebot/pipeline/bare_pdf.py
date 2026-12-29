@@ -8,6 +8,7 @@ read keeps D102's matching (:func:`settle_unreadable`).
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import Any, Final
 
 from psycopg import AsyncConnection
@@ -18,11 +19,13 @@ from invoicebot.pipeline.steps import ATTACH_STEP
 from invoicebot.queue.jobs import enqueue
 from invoicebot.rules.messages_es import MESSAGES
 from invoicebot.states import CANCELLED, MANUAL_REQUIRED
-from invoicebot.store.invoices import set_state
+from invoicebot.store.invoices import lock_invoice, set_state
 from invoicebot.store.messages import list_open_invoices
 
 #: Rule that asks which open invoice an ambiguous upload belongs to (BR-D14).
 RULE_AMBIGUOUS_UPLOAD: Final = "BR-D14"
+#: Rule recorded on the copy cancelled because a waiting receipt took its PDF (BR-E04, D262).
+RULE_DUPLICATE: Final = "BR-E04"
 #: Flow-data flag of an invoice started by a PDF that no quote placed among open invoices (D262).
 BARE_PDF_KEY: Final = "bare_pdf"
 #: Most invoices BR-D14 lists before ending the list with ``, …`` (BR-D14, D140).
@@ -80,20 +83,37 @@ async def all_wait_for_files(conn: AsyncConnection[Any], invoice_ids: list[int])
     return True
 
 
-async def fold_into_holder(conn: AsyncConnection[Any], invoice_id: int, holder_id: int) -> None:
+async def holder_can_take_pdf(
+    conn: AsyncConnection[Any], holder_id: int, manual_uploads: Collection[str] | None
+) -> bool:
+    """Lock the holder and return whether it is a read receipt still waiting for a PDF (D262).
+
+    ``manual_uploads`` is the holder's flow's list; ``None`` skips that check. A holder that
+    moved on, or whose flow takes no PDF, is no place for the file.
+    """
+    await lock_invoice(conn, holder_id)
+    if not await all_wait_for_files(conn, [holder_id]):
+        return False
+    return manual_uploads is None or "pdf" in manual_uploads
+
+
+async def fold_into_holder(
+    conn: AsyncConnection[Any], invoice_id: int, holder_id: int, *, expected: str
+) -> None:
     """Give the holder the PDF message of ``invoice_id`` and cancel it without a message (D262).
 
-    The holder's ``attach_upload`` job then downloads and checks the file as any upload.
-    The caller owns the transaction.
+    The copy is cancelled first, only while still in ``expected`` (D95), so an invoice the
+    sender cancelled meanwhile keeps its state and moves nothing. The holder's
+    ``attach_upload`` job then downloads and checks the file as any upload. The caller owns
+    the transaction and has checked :func:`holder_can_take_pdf`.
     """
+    await set_state(conn, invoice_id, CANCELLED, rule_id=RULE_DUPLICATE, expected=expected)
     await conn.execute("UPDATE messages SET invoice_id = %s WHERE invoice_id = %s", (holder_id, invoice_id))
-    # shortcut: spec 06 has no rule for a folded PDF, so the cancelled copy records BR-D14.
-    await set_state(conn, invoice_id, CANCELLED, rule_id=RULE_AMBIGUOUS_UPLOAD)
     await enqueue(conn, holder_id, ATTACH_STEP)
 
 
 async def settle_unreadable(
-    conn: AsyncConnection[Any], invoice_id: int, profile_id: str, addressee: Addressee
+    conn: AsyncConnection[Any], invoice_id: int, profile_id: str, addressee: Addressee, *, expected: str
 ) -> bool:
     """Keep D102's matching for a bare PDF whose key cannot be read (D262).
 
@@ -103,11 +123,13 @@ async def settle_unreadable(
     """
     others = [item for item in await list_open_invoices(conn, profile_id) if item[0] != invoice_id]
     if len(others) == 1:
-        await fold_into_holder(conn, invoice_id, others[0][0])
+        if not await holder_can_take_pdf(conn, others[0][0], None):
+            return False
+        await fold_into_holder(conn, invoice_id, others[0][0], expected=expected)
         return True
     text = ambiguous_upload_text(others)
     if text is None:
         return False
+    await set_state(conn, invoice_id, CANCELLED, rule_id=RULE_AMBIGUOUS_UPLOAD, expected=expected)
     await queue_message(conn, addressee, text, rule_id=RULE_AMBIGUOUS_UPLOAD)
-    await set_state(conn, invoice_id, CANCELLED, rule_id=RULE_AMBIGUOUS_UPLOAD)
     return True

@@ -45,6 +45,7 @@ from invoicebot.rules.messages_es import (
     UNKNOWN_ISSUER,
     state_desc,
 )
+from invoicebot.states import StateMoved
 from invoicebot.store import captchas, learned_links, portal_candidates, taught_links
 from invoicebot.store.fetch_attempts import list_attempts, record_attempt
 from invoicebot.store.flow_b import merge_flow_data
@@ -2950,7 +2951,9 @@ async def test_bare_pdf_with_an_unreadable_key_asks_which_receipt_when_several_w
     async with db_pool.connection() as conn, conn.transaction():
         bare = await create_invoice(conn, profile_id, "whatsapp")
         await merge_flow_data(conn, bare, {"bare_pdf": True})
-        settled = await settle_unreadable(conn, bare, profile_id, Addressee("whatsapp", profile_id))
+        settled = await settle_unreadable(
+            conn, bare, profile_id, Addressee("whatsapp", profile_id), expected="RECEIVED"
+        )
         replies = await _replies(conn, profile_id)
         row = await get_state(conn, bare)
 
@@ -2958,3 +2961,43 @@ async def test_bare_pdf_with_an_unreadable_key_asks_which_receipt_when_several_w
     assert [rule for _, rule in replies] == ["BR-D14"]
     assert row is not None
     assert row[0] == "CANCELLED"
+
+
+async def test_bare_pdf_with_an_unreadable_key_goes_to_the_only_waiting_receipt(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D262, D102: a bare PDF whose key cannot be read is the only waiting receipt's file."""
+    profile_id = _profile()
+    waiting = await _invoice_in(
+        db_pool, profile_id, "MANUAL_REQUIRED", _reading(await _today(db_pool)), rule_id="BR-F07"
+    )
+    async with db_pool.connection() as conn, conn.transaction():
+        bare = await create_invoice(conn, profile_id, "whatsapp")
+        settled = await settle_unreadable(
+            conn, bare, profile_id, Addressee("whatsapp", profile_id), expected="RECEIVED"
+        )
+        jobs = await _jobs(conn, waiting)
+        row = await get_state(conn, bare)
+
+    assert settled is True
+    assert jobs == [ATTACH_STEP]
+    assert row is not None
+    assert row[0] == "CANCELLED"
+
+
+async def test_bare_pdf_whose_invoice_moved_on_is_not_settled(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D95, D262: an invoice cancelled meanwhile keeps its state; nothing is moved or asked."""
+    profile_id = _profile()
+    waiting = await _invoice_in(
+        db_pool, profile_id, "MANUAL_REQUIRED", _reading(await _today(db_pool)), rule_id="BR-F07"
+    )
+    async with db_pool.connection() as conn, conn.transaction():
+        bare = await create_invoice(conn, profile_id, "whatsapp")
+        with pytest.raises(StateMoved):
+            await settle_unreadable(
+                conn, bare, profile_id, Addressee("whatsapp", profile_id), expected="EXTRACTING"
+            )
+    async with db_pool.connection() as conn:
+        assert await _jobs(conn, waiting) == []
