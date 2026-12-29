@@ -21,6 +21,7 @@ def test_menu_for_a_sender_names_the_non_admin_commands_in_order() -> None:
         "cancelar",
         "reprocesar",
         "pendientes",
+        "perunio",
         "pagado",
         "portal",
     ]

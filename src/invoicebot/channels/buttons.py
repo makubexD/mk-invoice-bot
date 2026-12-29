@@ -19,7 +19,7 @@ COMMAND_BUTTON_PREFIX = "/"
 COMMAND_ARG_MAX_DIGITS = 9
 
 #: Commands a button may run with an invoice id as their argument (D190).
-_BUTTON_ID_COMMANDS = frozenset({"cancelar", "reprocesar"})
+_BUTTON_ID_COMMANDS = frozenset({"cancelar", "reprocesar", "perunio"})
 #: Commands a button may run only with no argument (D190).
 _BUTTON_NO_ARG_COMMANDS = frozenset({"pendientes"})
 #: Commands a button may run with or without an invoice id (D190).
@@ -39,7 +39,7 @@ def command_button_id(command: str, arg: str = "") -> str:
 def is_button_command(command: str, arg: str) -> bool:
     """Return whether ``command`` with ``arg`` is one that may arrive as a button (D190).
 
-    Only ``cancelar`` and ``reprocesar`` with an invoice id, ``pendientes`` with no
+    Only ``cancelar``, ``reprocesar`` and ``perunio`` with an invoice id, ``pendientes`` with no
     argument, and ``estado`` with no argument or an invoice id are allowed.
     """
     if command in _BUTTON_ID_COMMANDS:

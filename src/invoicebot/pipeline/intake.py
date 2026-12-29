@@ -411,6 +411,7 @@ def _command_context(roles: IntakeRoles, timezone: str) -> CommandContext:
         reset=roles.reset,
         looping=roles.looping,
         failing=roles.failing,
+        perunio_runs=roles.key_downloads,
     )
 
 

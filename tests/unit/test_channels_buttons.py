@@ -110,6 +110,7 @@ def test_command_button_id_builds_the_command_text(
     [
         ("cancelar", "12"),
         ("reprocesar", "123456789"),
+        ("perunio", "12"),
         ("pendientes", ""),
         ("estado", ""),
         ("estado", "7"),
@@ -126,6 +127,7 @@ def test_is_button_command_accepts_the_allowlist(command: str, arg: str) -> None
         ("cancelar", ""),
         ("cancelar", "12a"),
         ("reprocesar", "1234567890"),
+        ("perunio", ""),
         ("pendientes", "x"),
         ("ayuda", ""),
         ("gap", "ignorar 3"),

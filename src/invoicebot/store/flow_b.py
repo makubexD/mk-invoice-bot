@@ -31,6 +31,10 @@ BOUNCED_BATCH_STATE = "bounced"
 
 #: Flow-data key: the sent PDF was read from its text layer, so it is the digital document (R-2.15, D261).
 SENT_PDF_DIGITAL = "sent_pdf_digital"
+#: Flow-data key: the sender chose Perunio for the XML that was not found (BR-F32, D261).
+PERUNIO_CHOSEN = "perunio_chosen"
+#: Flow-data key: Perunio was run for the sender's choice, so it is not offered again (BR-F33, D261).
+PERUNIO_TRIED = "perunio_tried"
 
 
 async def load_flow_data(conn: AsyncConnection[Any], invoice_id: int) -> dict[str, Any]:
