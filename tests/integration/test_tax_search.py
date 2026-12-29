@@ -207,3 +207,14 @@ async def test_searching_again_after_a_no_finds_nothing_and_says_so(db_pool: Poo
 
     assert [text for text in again if "no pude comprobar" in text] == []
     assert len(again) == 1
+
+
+async def test_a_mail_still_waiting_for_the_admin_counts_as_found(db_pool: Pool) -> None:
+    """R-TX18: a search while a question is open does not say it found nothing."""
+    rig = _Rig(db_pool, "")
+    _guide(rig, verified=False, unproven="no_dmarc")
+    await _search(rig)
+
+    again = await _search(rig)
+
+    assert [text for text in again if "No encontré" in text] == []

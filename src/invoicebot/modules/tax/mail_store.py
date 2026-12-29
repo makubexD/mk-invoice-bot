@@ -84,10 +84,27 @@ async def add(
 
 
 async def open_proposals(conn: Conn) -> int:
-    """How many guide mails wait for the admin to say whether their sender is the accountant."""
-    cur = await conn.execute("SELECT count(*) FROM tax_mail_files WHERE asked = 'sender' AND done_at IS NULL")
+    """How many guide mails of the last 30 days wait for the admin to say whether the sender is theirs.
+
+    An older one no longer counts, so proposals the admin never answers cannot block the next ones for good.
+    """
+    cur = await conn.execute(
+        "SELECT count(*) FROM tax_mail_files "
+        "WHERE asked = 'sender' AND done_at IS NULL AND received_at > now() - interval '30 days'"
+    )
     row = await cur.fetchone()
     return 0 if row is None else int(row[0])
+
+
+async def is_open_proposal(conn: Conn, message_id: str) -> bool:
+    """Whether the mail is parked on the sender question now."""
+    cur = await conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM tax_mail_files WHERE message_id = %s AND asked = 'sender' "
+        "AND done_at IS NULL)",
+        (message_id,),
+    )
+    row = await cur.fetchone()
+    return row is not None and bool(row[0])
 
 
 async def propose(

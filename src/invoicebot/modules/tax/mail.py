@@ -94,22 +94,28 @@ def tax_mail_verdict(settings: TaxSettings, mail: ReadMail) -> str:
     return PROPOSE if mail.unproven else SKIP
 
 
+#: What ``propose`` did: asked now, already waiting for the answer, asked before and answered, or not
+#: asked because too many questions wait (the mail is then left to the inbox and the next search).
+ASKED = "asked"
+WAITING = "waiting"
+ANSWERED = "answered"
+CAPPED = "capped"
+
+
 async def propose(
     task: TaskContext, conn: AsyncConnection[Any], mail: ReadMail, subject_on: tuple[int, int] | None
-) -> bool:
+) -> str:
     """Park an unverified tax mail and ask the admin whether it is the accountant's, once (R-TX13).
 
-    Returns False when the mail was proposed before. The admin's answer stands in for the verification
-    of that one mail. The thread is registered only on the answer "yes".
+    The admin's answer stands in for the verification of that one mail. The thread is registered only on
+    the answer "yes". Returns ``ASKED``, ``WAITING``, ``ANSWERED`` or ``CAPPED``.
     """
     if await mail_store.open_proposals(conn) >= MAX_OPEN_PROPOSALS:
-        logger.warning(
-            "tax mail %s: not proposed, %s proposals already wait for the admin", mail.id, MAX_OPEN_PROPOSALS
-        )
-        return False
+        logger.debug("tax mail %s: not proposed, %s proposals already wait", mail.id, MAX_OPEN_PROPOSALS)
+        return CAPPED
     row_id = await mail_store.propose(conn, mail.id, mail.thread_id, mail.received, subject_on, ASK_SENDER)
     if row_id is None:
-        return False
+        return WAITING if await mail_store.is_open_proposal(conn, mail.id) else ANSWERED
     logger.info("tax mail %s: sender not verified (%s), asked the admin", mail.id, mail.unproven)
     guide = next((name for name in mail.attachment_names if name.lower().endswith(".pdf")), "")
     when = mail.received.astimezone(ZoneInfo(task.timezone))
@@ -122,12 +128,12 @@ async def propose(
             button("mailsender", task.texts[texts_es.SENDER_YES], f"{row_id}_y"),
             button("mailsender", task.texts[texts_es.SENDER_NO], f"{row_id}_n"),
         ),
-        sender=shown.line(mail.sender, _FILE_MAX_CHARS),
+        sender=shown.address(mail.sender, _FILE_MAX_CHARS),
         date=f"{when:%d/%m/%Y}",
         subject=shown.line(mail.subject, _FILE_MAX_CHARS),
         file=shown.file_name(guide, _FILE_MAX_CHARS),
     )
-    return True
+    return ASKED
 
 
 @dataclass(frozen=True)
@@ -149,7 +155,7 @@ class TaxMail:
             await self._take(conn, mail)
         elif verdict == PROPOSE:
             subject_on = guide_read.month_of_subject(mail.subject[:_SUBJECT_MAX_CHARS])
-            await propose(task, conn, mail, subject_on)
+            return await propose(task, conn, mail, subject_on) != CAPPED  # a capped mail goes on to the inbox
         return verdict != SKIP
 
     async def _take(self, conn: AsyncConnection[Any], mail: ReadMail) -> None:

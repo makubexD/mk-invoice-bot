@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -742,7 +742,7 @@ async def test_yes_files_the_proposed_mail_like_a_verified_one(db_pool: Pool, tm
 async def test_no_drops_the_mail_and_its_queued_proof_and_is_not_asked_again(
     db_pool: Pool, tmp_path: Path
 ) -> None:
-    """R-TX13: "No es de él" finishes the mail and its thread's proofs; it is never asked again."""
+    """R-TX13: "No es suyo" finishes the mail and its thread's proofs; it is never asked again."""
     rig = _Rig(db_pool, "Periodo octubre 2026")
     await rig.take_raw(verified=False, unproven="no_dmarc")
     async with db_pool.connection() as conn:
@@ -800,6 +800,22 @@ async def test_only_three_proposals_wait_at_once(db_pool: Pool) -> None:
         await rig.take_raw(verified=False, unproven="no_dmarc", id=f"m-{number}", thread_id=f"t-{number}")
 
     assert len(await _rows(db_pool)) == mail.MAX_OPEN_PROPOSALS
+    async with db_pool.connection() as conn:
+        capped = _mail(id="m-9", thread_id="t-9", verified=False, unproven="no_dmarc")
+        assert await mail.TaxMail(rig.live).claim(rig.task, conn, capped) is False  # left to the inbox
+
+
+async def test_an_unanswered_proposal_older_than_thirty_days_does_not_count(db_pool: Pool) -> None:
+    """R-TX13: proposals nobody answered for a month do not block the next ones."""
+    rig = _Rig(db_pool, "")
+    old = NOW - timedelta(days=40)
+    for number in range(mail.MAX_OPEN_PROPOSALS):
+        await rig.take_raw(
+            verified=False, unproven="no_dmarc", id=f"o-{number}", thread_id=f"o-{number}", received=old
+        )
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE tax_mail_files SET received_at = now() - interval '40 days'")
+        assert await mail_store.open_proposals(conn) == 0
 
 
 async def test_a_later_unverified_guide_on_a_tied_thread_is_proposed_too(db_pool: Pool) -> None:

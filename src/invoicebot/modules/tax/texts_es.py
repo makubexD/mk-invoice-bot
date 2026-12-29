@@ -121,12 +121,12 @@ TAX = Catalog(
         "IM-123": "Es el pago del impuesto de {month} (guía S/ {amount}). ¿Lo registro?",
         "IM-124": "No encontré en el correo una guía de impuestos de los últimos 90 días.",
         "IM-141": (
-            "Llegó un correo que dice ser de tu contador, pero no pude comprobar que lo haya enviado él.\n"
+            "Llegó un correo desde la dirección de tu contador, pero no pude comprobar que lo envió él.\n"
             "De: {sender}\nFecha: {date}\nAsunto: {subject}\nArchivo: {file}\n"
-            "¿Es de tu contador? Si no lo esperabas, toca «No es de él»."
+            "¿Es de tu contador? Si dudas, pregúntale antes de responder."
         ),
-        "IM-142": "Sí, es de él",
-        "IM-143": "No es de él",
+        "IM-142": "Sí, es suyo",
+        "IM-143": "No es suyo",
         "IM-144": "Listo, dejo ese correo de lado.",
         "IM-139": "Busco la guía en el correo. Si la encuentro, te aviso.",
         "IM-140": "Buscar en el correo",
