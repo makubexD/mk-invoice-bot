@@ -25,8 +25,9 @@ DEFAULT = "CP-542"
 
 
 def _request_id(state: Mapping[str, Any]) -> int | None:
-    """The request a step keeps: ``request``, or the first number of the payment mail's ``key``."""
-    return number_in(str(state.get("request", str(state.get("key", "")).partition("_")[0])))
+    """The request a step keeps: ``request``, or the first number of ``key`` (payment mail) or ``arg``."""
+    kept = state.get("request", str(state.get("key", state.get("arg", ""))).partition("_")[0])
+    return number_in(str(kept))
 
 
 async def _record(

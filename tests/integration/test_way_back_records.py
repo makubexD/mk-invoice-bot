@@ -79,21 +79,23 @@ async def _request(pool: Pool) -> records.Request:
         return await records.create_request(conn, BY, new, "COT-2027-007")
 
 
-@pytest.mark.parametrize("keeps", ["request", "key"])
+@pytest.mark.parametrize("keeps", ["request", "key", "arg"])
 async def test_a_purchases_step_names_the_request_and_gives_its_card_button(
     db_pool: Pool, keeps: str
 ) -> None:
     """E-D878: the request is read from ``request``, or from the payment mail's ``key``."""
     request = await _request(db_pool)
-    state = {"request": request.id} if keeps == "request" else {"key": f"{request.id}_0"}
-    step = "date" if keeps == "request" else "paymail"
+    state = {"request": request.id} if keeps == "request" else {keeps: f"{request.id}_0"}
+    step = {"request": "price_date", "key": "paymail", "arg": "mailready"}[keeps]
     way = await _way(db_pool, PURCHASES_WAY, PURCHASES, "purchases", step, state)
     assert way.place.endswith(f", en el pedido {request.number}")
     assert [b.id for b in way.buttons] == [f"com_card_{request.id}"]
     assert way.back == "escribe /compras"
 
 
-@pytest.mark.parametrize("state", [{}, {"request": STALE}, {"key": f"{STALE}_0"}, {"request": "x"}])
+@pytest.mark.parametrize(
+    "state", [{}, {"request": STALE}, {"key": f"{STALE}_0"}, {"request": "x"}, {"arg": "x_1"}]
+)
 async def test_a_purchases_step_without_a_record_keeps_the_table(
     db_pool: Pool, state: dict[str, Any]
 ) -> None:
