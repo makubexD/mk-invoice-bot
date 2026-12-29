@@ -261,6 +261,8 @@ KERNEL = Catalog(
         BUTTON_IS_INVOICE: LABEL,
         BUTTON_ATTACH: LABEL,
         BUTTON_DISCARD: LABEL,
+        BUTTON_IDLE_HERE: LABEL,
+        BUTTON_IDLE_MORE: LABEL,
         NO_AREAS: VALUE_WORD,
         AND: VALUE_WORD,
         FILE_PHOTO: VALUE_WORD,
@@ -301,5 +303,7 @@ KERNEL = Catalog(
         "n": ("la cantidad", "3"),
         "module": ("el módulo del trabajo", "Gastos"),
         "wait": ("el tiempo que falta para cerrar la conversación", "4 minutos"),
+        "place": ("dónde espera el bot", "la lista de compras"),
+        "back": ("cómo volver a donde estaba", "escribe /compras"),
     },
 )
