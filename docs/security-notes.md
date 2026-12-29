@@ -121,3 +121,16 @@ CI ignores matches the one pip-audit prints. Open items:
 | Note     | `tax/settings.py` `mail_senders` accepts `@gmail.com` and other free-mail domains; a verified sender there with "impuesto" in the subject and a PDF is taken unasked. The setting is owner-only. Fix: refuse `@domain` for a short list of free-mail domains.                                                                                                                                                                   |
 | Note     | `tax/mail.py` caps open sender proposals at 3 across all senders; a spoofed domain without DMARC can keep the slots full (availability only, E-D881).                                                                                                                                                                                                                                                                           |
 | Fixed    | `kernel/line_holds.py` `hold()` did not retake a lapsed hold (`ON CONFLICT DO NOTHING`). `held()` already ignored it and the only caller never reached it, so no line was blocked; `hold()` now matches `held()`. When a second holder is added, `release()` must also match the holder.                                                                                                                                        |
+
+## Weekly audit 2026-12-29 (evening)
+
+Scope: the resent-PDF correction (D264, #838) and the bare-PDF follow-ups (D262, #836). No Critical, High or Medium
+finding; no formula injection (every written cell goes RAW through `escape_formula`). Open items:
+
+| Severity | Item |
+| -------- | ---- |
+| Low      | `sinks/sheet_rows.py` `amend_row` with `google_sheets.py` `read_row` / `update`: the whole row (`A:ZZ`) is read as displayed text and written back, so on an `existing` owner sheet (D145) a formula, number or date in any other cell of that row becomes static text, and a displayed value starting with `-`, `+` or `@` gets a leading `'`. Fix: write only the corrected cells, one A1 range each through `values:batchUpdate` (RAW, escaped), and drop `read_row`. |
+| Low      | `pipeline/resend_fix.py` with `route.py` `_resend_fix`: a resent PDF that matches the key and total can replace the amounts of a receipt that is already `DONE`. A stored amount from `pdf` is replaceable by an `ocr` or `llm` read; with base or IGV missing `check_totals` checks nothing, so ICBPER, service charge and discounts are unbounded (negatives too); the old amounts are kept nowhere. Same profile only, so it is ledger integrity, not access. Fix: replace only from an equal or stronger source, refuse negatives, require base and IGV after the merge, keep the old values in the copy's flow data. |
+| Note     | `pipeline/correct_row.py`: the handler trusts `correct_row.receipt` in the copy's flow data and does not compare profiles. Only `_resend_fix` writes it, so channel input cannot reach it today. Fix: compare `profile_id` before writing. |
+| Note     | `amend_row` reads the row number from `keys()`, then reads and writes it; an owner sorting or inserting rows in that window makes the update land on another receipt's row. `upsert_row` has the same gap; the cell-only write above narrows the damage. |
+
