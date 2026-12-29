@@ -17,6 +17,7 @@ from integration.test_bank_month_lines import PEN, _file
 from integration.test_expenses_after import Pool
 from integration.test_expenses_channels import OPENED, OWNER, PAID, _expense
 from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.storage import INBOX_FOLDER, NO_EXPENSE_FOLDER
 from invoicebot.modules.expenses import changes, expenses, month_check, names
 from invoicebot.modules.expenses.records import Expense, InvoiceFile, NewExpense
 
@@ -129,6 +130,21 @@ async def test_one_number_with_two_names_is_reported(db_pool: Pool, folders: Fak
     found = await _check(db_pool, folders)
 
     assert found.shared_numbers == ((14, ("Imprenta", "Taller")),)
+
+
+async def test_the_receipt_folders_are_not_folders_of_the_month(db_pool: Pool, folders: FakeFolders) -> None:
+    """E-D882: ``00_Por registrar`` and ``00_No es gasto`` hold receipts; the check names neither."""
+    inbox = folders.mkdir(f"{_MONTH}/{INBOX_FOLDER}")
+    folders.mkdir(f"{_MONTH}/{NO_EXPENSE_FOLDER}")
+    await folders.put_file(inbox, "20999999991_F001-7.pdf", b"x", "application/pdf")
+    folders.mkdir(f"{_MONTH}/14_Taller")
+
+    found = await _check(db_pool, folders)
+
+    assert found.unpaid == ("14_Taller",)
+    assert found.shared_numbers == ()
+    assert found.pending_with_pdf == ()
+    assert found.ok == 0
 
 
 async def test_a_pending_folder_holding_a_pdf_is_reported(db_pool: Pool, folders: FakeFolders) -> None:

@@ -20,6 +20,10 @@ SheetTab = Annotated[str, Field(min_length=1, max_length=SHEETS_TAB_MAX_CHARS, p
 #: The Drive folder of a month's purchases, under ``Facturas/<YYYY>/<MM>/`` (R-G9).
 #: Mailed files are filed here, so the catalog load never reads it (R-G20, E-D093).
 PURCHASES_FOLDER = "Compras - Pagos"
+#: Inside it, where capture's reader files a receipt until Gastos registers it (E-D882).
+INBOX_FOLDER = "00_Por registrar"
+#: Inside it, where the files of a receipt that is no expense end up (E-D882).
+NO_EXPENSE_FOLDER = "00_No es gasto"
 
 #: One spreadsheet cell: a number, text, or empty.
 type Cell = str | Decimal | None
