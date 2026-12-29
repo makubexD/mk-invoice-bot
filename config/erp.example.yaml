@@ -20,6 +20,10 @@ focus_timeout_minutes: 120
 # focus_timeout_minutes never fires (R-K8 ends the focus first).
 # idle_minutes: 2
 
+# How long the warnings' "Necesito más tiempo" button holds the clock (R-K47), 1 to 120 minutes; then both
+# warnings come again. 3 * idle_minutes + idle_more_minutes must not exceed focus_timeout_minutes.
+# idle_more_minutes: 2
+
 # The bot's own WhatsApp number, digits with the country code, no `+` (R-K27). With it, a WhatsApp
 # invite or link code is answered as a wa.me link; without it, as a code to type. Invented number.
 # Add it only once the image that knows it runs: an older one rejects the file.

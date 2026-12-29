@@ -18,9 +18,11 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel import file_question, store
 from invoicebot.kernel.context import KernelServices, capture_copy, fit, fit_buttons, heading
-from invoicebot.kernel.registry import K_FILE, Focus
+from invoicebot.kernel.idle_press import idle_buttons, minutes_phrase
+from invoicebot.kernel.registry import K_FILE, K_HOLD, Focus, Module, WayBack
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.kernel.texts_es import (
+    CLOSE_BACK,
     FILE_OTHER,
     FILE_PHOTO,
     QUESTION_CLOSED,
@@ -32,6 +34,7 @@ from invoicebot.kernel.texts_es import (
     STEP_LAST,
     STEP_REMINDER,
 )
+from invoicebot.kernel.way_back import way_back
 from invoicebot.logging import error_where
 from invoicebot.pipeline.intake import LOCK_PREFIX
 from invoicebot.pipeline.outgoing import Addressee, queue_message
@@ -59,8 +62,21 @@ def _gaps(elapsed_seconds: float, windows: QuestionWindows) -> int:
 
 def _wait(windows: QuestionWindows, elapsed_seconds: float) -> str:
     """The time left before the close, in words, rounded up to a whole minute (at least one)."""
-    minutes = max(1, ceil((windows.idle * _CLOSE_GAPS * 60 - elapsed_seconds) / 60))
-    return f"{minutes} minuto" if minutes == 1 else f"{minutes} minutos"
+    return minutes_phrase(max(1, ceil((windows.idle * _CLOSE_GAPS * 60 - elapsed_seconds) / 60)))
+
+
+async def _silence(conn: AsyncConnection[Any], focus: Focus) -> float:
+    """Seconds of the person's silence on ``focus`` by the database clock, not counting the hold (R-K47)."""
+    held = int(focus.state.get(K_HOLD, 0)) * 60
+    return (await store.db_now(conn) - focus.last_activity_at).total_seconds() - held
+
+
+async def _back_line(
+    conn: AsyncConnection[Any], module: Module, focus: Focus, texts: LiveTexts
+) -> tuple[WayBack, str]:
+    """The module's way back and the closing sentence that tells it (K-042)."""
+    way = await way_back(conn, module, focus, texts)
+    return way, texts[CLOSE_BACK].format(place=way.place, back=way.back)
 
 
 @dataclass(frozen=True)
@@ -125,16 +141,14 @@ async def _settle(
     if focus is None or not services.registry.has(focus.module):
         return
     question = await _question(conn, services, texts, focus, profile_id)
-    elapsed = (await store.db_now(conn) - focus.last_activity_at).total_seconds()
+    elapsed = await _silence(conn, focus)
     gaps = _gaps(elapsed, windows)
     if gaps >= _CLOSE_GAPS:
-        await _close(conn, services, texts, question)
+        await _close(conn, services, texts, question, focus)
         return
     warning = min(gaps, _CLOSE_GAPS - 1)
     rule = QUESTION_REMINDER if warning == 1 else QUESTION_LAST
-    buttons = fit_buttons(
-        file_question.answer_buttons(texts, has_record=question.has_record, is_db=question.is_db)
-    )
+    buttons = fit_buttons(idle_buttons(texts))  # the question's own answers stay on the question
     text = texts[rule].format(file=question.word, wait=_wait(windows, elapsed))
     await queue_message(
         conn, question.to, fit(f"{question.area}\n{text}", buttons), rule_id=rule, buttons=buttons
@@ -160,7 +174,11 @@ async def _question(
 
 
 async def _close(
-    conn: AsyncConnection[Any], services: KernelServices, texts: LiveTexts, question: _Question
+    conn: AsyncConnection[Any],
+    services: KernelServices,
+    texts: LiveTexts,
+    question: _Question,
+    focus: Focus,
 ) -> None:
     """Hand the file to capture (a database person's is dropped, R-K21), say so and end the focus."""
     if question.message is not None and not question.is_db and services.capture is not None:
@@ -169,8 +187,12 @@ async def _close(
         outcome = texts[QUESTION_SENT_ON]
     else:
         outcome = texts[QUESTION_DROPPED]
-    text = texts[QUESTION_CLOSED].format(outcome=outcome.format(file=question.word))
-    await queue_message(conn, question.to, fit(f"{question.area}\n{text}", ()), rule_id=QUESTION_CLOSED)
+    way, back = await _back_line(conn, services.registry.by_name(focus.module), focus, texts)
+    text = texts[QUESTION_CLOSED].format(outcome=f"{outcome.format(file=question.word)} {back}")
+    buttons = fit_buttons(way.buttons)
+    await queue_message(
+        conn, question.to, fit(f"{question.area}\n{text}", buttons), rule_id=QUESTION_CLOSED, buttons=buttons
+    )
     await store.close_focus(conn, question.to.profile_id)
 
 
@@ -199,18 +221,25 @@ async def _settle_idle(
     channel = await store.last_inbound_channel(conn, profile_id) or services.recipient_channel(profile_id)
     to = Addressee(channel, profile_id)
     area = heading(module.area)
-    elapsed = (await store.db_now(conn) - focus.last_activity_at).total_seconds()
+    elapsed = await _silence(conn, focus)
     gaps = _gaps(elapsed, windows)
     if gaps >= _CLOSE_GAPS:
         if K_FILE in focus.state:  # a file kept for a button: it goes on as at a file question's close
-            await _close(conn, services, texts, await _question(conn, services, texts, focus, profile_id))
+            question = await _question(conn, services, texts, focus, profile_id)
+            await _close(conn, services, texts, question, focus)
             return
-        text = texts[QUESTION_CLOSED].format(outcome=texts[STEP_DROPPED])
-        await queue_message(conn, to, fit(f"{area}\n{text}", ()), rule_id=QUESTION_CLOSED)
+        way, back = await _back_line(conn, module, focus, texts)
+        text = texts[QUESTION_CLOSED].format(outcome=f"{texts[STEP_DROPPED]} {back}")
+        buttons = fit_buttons(way.buttons)
+        await queue_message(
+            conn, to, fit(f"{area}\n{text}", buttons), rule_id=QUESTION_CLOSED, buttons=buttons
+        )
         await store.close_focus(conn, profile_id)
         return
     warning = min(gaps, _CLOSE_GAPS - 1)
     rule = STEP_REMINDER if warning == 1 else STEP_LAST
-    text = texts[rule].format(wait=_wait(windows, elapsed))
-    await queue_message(conn, to, fit(f"{area}\n{text}", ()), rule_id=rule)
+    way = await way_back(conn, module, focus, texts)
+    text = texts[rule].format(place=way.place, wait=_wait(windows, elapsed))
+    buttons = fit_buttons(idle_buttons(texts))
+    await queue_message(conn, to, fit(f"{area}\n{text}", buttons), rule_id=rule, buttons=buttons)
     await store.mark_idle_warned(conn, profile_id, warning)

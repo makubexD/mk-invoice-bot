@@ -117,8 +117,8 @@ QUESTIONS_DUE_SQL = """
     FROM k_focus
     WHERE (state -> 'k_file') ? 'record'
       AND last_activity_at > now() - make_interval(mins => %(focus)s)
-      AND last_activity_at <= now() - make_interval(
-          mins => %(idle)s * (coalesce((state ->> 'k_warned')::int, 0) + 1))
+      AND last_activity_at + make_interval(mins => coalesce((state ->> 'k_hold')::int, 0))
+          <= now() - make_interval(mins => %(idle)s * (coalesce((state ->> 'k_warned')::int, 0) + 1))
     ORDER BY last_activity_at
 """
 
@@ -130,9 +130,19 @@ IDLE_DUE_SQL = """
     WHERE NOT coalesce((state -> 'k_file') ? 'record', false)
       AND step <> 'k_parked' AND NOT state ? 'k_bot'
       AND last_activity_at > now() - make_interval(mins => %(focus)s)
-      AND last_activity_at <= now() - make_interval(
-          mins => %(idle)s * (coalesce((state ->> 'k_warned')::int, 0) + 1))
+      AND last_activity_at + make_interval(mins => coalesce((state ->> 'k_hold')::int, 0))
+          <= now() - make_interval(mins => %(idle)s * (coalesce((state ->> 'k_warned')::int, 0) + 1))
     ORDER BY last_activity_at
+"""
+
+#: R-K47: "Sigo aquí" starts the clock again; "Necesito más tiempo" does too and holds it for ``%s`` minutes
+#: first (the due tests add ``k_hold`` to the stamp, which is never in the future).
+RESTART_CLOCK_SQL = """
+    UPDATE k_focus
+    SET state = (state - 'k_warned' - 'k_hold') || CASE
+            WHEN %(hold)s::int > 0 THEN jsonb_build_object('k_hold', %(hold)s::int) ELSE '{}'::jsonb END,
+        last_activity_at = now()
+    WHERE profile_id = %(profile)s
 """
 
 MARK_IDLE_WARNED_SQL = """
@@ -674,6 +684,11 @@ async def idle_due(conn: AsyncConnection[Any], focus: int, idle: int) -> list[Id
     """
     cur = await conn.execute(IDLE_DUE_SQL, {"focus": focus, "idle": idle})
     return [IdleFocus(*row) for row in await cur.fetchall()]
+
+
+async def restart_clock(conn: AsyncConnection[Any], profile_id: str, hold_minutes: int) -> None:
+    """Restart the person's idle clock now, held ``hold_minutes`` first (0: no hold); no commit (R-K47)."""
+    await conn.execute(RESTART_CLOCK_SQL, {"hold": hold_minutes, "profile": profile_id})
 
 
 async def last_inbound_channel(conn: AsyncConnection[Any], profile_id: str) -> ChannelName | None:

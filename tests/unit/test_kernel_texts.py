@@ -157,8 +157,21 @@ def test_question_reminder_and_close_texts_format() -> None:
     """R-K47: K-034 to K-037 exist and format with their placeholders."""
     assert "en 4 minutos" in KERNEL.text("K-034", file="la foto", wait="4 minutos")
     assert KERNEL.text("K-040", file="la foto", wait="2 minutos").startswith("⏰ Último aviso")
-    assert "en 2 minutos" in KERNEL.text("K-038", wait="2 minutos")
-    assert KERNEL.text("K-041", wait="1 minuto").startswith("⏰ Último aviso")
+    assert "en 2 minutos" in KERNEL.text("K-038", place="Gastos", wait="2 minutos")
+    assert KERNEL.text("K-041", place="Gastos", wait="1 minuto").startswith("⏰ Último aviso")
     assert KERNEL.text("K-035", outcome="Listo.").startswith("Cerré esta conversación por inactividad")
     assert KERNEL.text("K-036", file="la foto") == "Mandé la foto a revisión como una factura nueva."
     assert KERNEL.text("K-037", file="la foto") == "No guardé la foto."
+
+
+def test_idle_phase_two_texts_format() -> None:
+    """R-K47: the warnings name the place; the close, the way back; the buttons and acknowledgements exist."""
+    assert "sigo en Gastos" in KERNEL.text("K-041", place="Gastos", wait="2 minutos")
+    assert "Sigo en Gastos" in KERNEL.text("K-038", place="Gastos", wait="2 minutos")
+    assert KERNEL.text("K-042", place="Gastos", back="escribe /gastos") == (
+        "Estabas en Gastos: para seguir, escribe /gastos."
+    )
+    assert "2 minutos" in KERNEL.text("K-044", more="2 minutos")
+    assert KERNEL.text("K-043")
+    assert KERNEL.text("K-045")
+    assert (KERNEL.text("K-117"), KERNEL.text("K-118")) == ("Sigo aquí", "Necesito más tiempo")

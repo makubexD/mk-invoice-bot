@@ -18,12 +18,12 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
     clean_catalog_chat,
 )
 from integration.expenses_fakes import FakeMedia
-from invoicebot.channels.base import OutboundMessage
+from invoicebot.channels.base import Button, OutboundMessage
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.question_sweep import QuestionWindows, sweep
-from invoicebot.kernel.registry import FileSteps, Focus, Module, ModuleContext
+from invoicebot.kernel.registry import FileSteps, Focus, Module, ModuleContext, WayBack
 from invoicebot.kernel.store import db_now, get_focus, set_focus
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.admin import api as admin
@@ -137,7 +137,7 @@ async def test_reminder_goes_once_with_the_questions_buttons(
 
     assert _ids(first) == ["K-034"]
     assert first[0].channel == channel
-    assert [b.title for b in first[0].buttons] == ["Adjuntar aquí", "Es una factura"]
+    assert [b.title for b in first[0].buttons] == ["Sigo aquí", "Necesito más tiempo"]  # R-K47
     assert "la foto" in first[0].text
     assert second == []
     assert await rig.focus() is not None
@@ -322,7 +322,7 @@ async def test_idle_step_gets_two_warnings_then_the_close(
     assert "2 minutos" in second[0].text
     assert still is not None
     assert _ids(closing) == ["K-035"]
-    assert "Si algo quedó a medias, no lo guardé." in closing[0].text
+    assert "lo que escribiste sin confirmar no se guardó" in closing[0].text
     assert [m.channel for m in first + second + closing] == [channel] * 3
     assert await rig.focus() is None
 
@@ -473,4 +473,154 @@ async def test_a_file_kept_for_a_button_goes_to_capture_at_the_close(
 
     assert _ids(sent) == ["K-035"]
     assert await rig.focus() is None
+    assert await rig.invoices() == before + 1
+
+
+async def _back(conn: Any, focus: Focus, texts: Any) -> WayBack:
+    """A module's way back: a record, what is missing and a button that reopens it."""
+    return WayBack(
+        "Gastos, en el gasto G-1: falta la constancia", "escribe /gastos", (Button(id="x_1", title="Abrir"),)
+    )
+
+
+async def _broken(conn: Any, focus: Focus, texts: Any) -> WayBack:
+    raise RuntimeError("synthetic")
+
+
+def _toy_back(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
+    return replace(_toy(erp, roles, deps), way_back=_back)
+
+
+def _toy_broken(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
+    return replace(_toy(erp, roles, deps), way_back=_broken)
+
+
+async def test_warnings_and_close_use_the_modules_way_back(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47: warnings name the place and carry the two buttons; the close names the way back and a button."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy_back, STEP)
+    await rig.age(3)
+    (first,) = await rig.sweep()
+    await rig.age(5)
+    (second,) = await rig.sweep()
+    await rig.age(7)
+    (closing,) = await rig.sweep()
+
+    assert "Sigo en Gastos, en el gasto G-1: falta la constancia" in first.text
+    assert "sigo en Gastos, en el gasto G-1: falta la constancia" in second.text
+    assert [b.title for b in first.buttons] == ["Sigo aquí", "Necesito más tiempo"]
+    assert [b.title for b in second.buttons] == ["Sigo aquí", "Necesito más tiempo"]
+    assert (
+        "Estabas en Gastos, en el gasto G-1: falta la constancia: para seguir, escribe /gastos."
+        in closing.text
+    )
+    assert "sigue guardado" in closing.text
+    assert [b.title for b in closing.buttons] == ["Abrir"]
+
+
+async def test_a_module_that_says_nothing_or_fails_gets_the_fallback(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47, R-K14: no port, or a failing one, gives the module's title and first command; nothing breaks."""
+    for factory in (_toy, _toy_broken):
+        rig = await _rig(db_pool, tmp_path, "telegram", OWNER, factory, STEP)
+        await rig.age(7)
+        (closing,) = await rig.sweep()
+        assert "Estabas en Gastos: para seguir, escribe /" in closing.text
+        assert not closing.buttons
+        assert await rig.focus() is None
+
+
+async def test_sigo_aqui_starts_the_clock_again(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47: "Sigo aquí" says K-043, drops the count, and the person is warned again from the first."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, STEP)
+    await rig.age(5)
+    assert _ids(await rig.sweep()) == ["K-041"]
+    sent = await rig.chat.press("k_idle_here")
+    focus = await rig.focus()
+
+    assert [s.rule_id for s in sent] == ["K-043"]
+    assert focus is not None
+    assert "k_warned" not in focus.state
+    assert "k_hold" not in focus.state
+    await rig.age(3)
+    assert _ids(await rig.sweep()) == ["K-038"]
+
+
+async def test_necesito_mas_tiempo_holds_the_clock_then_both_warnings_come_again(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47: after a hold of 2 the clock restarts: nothing at 3, K-038 at 4, K-041 at 6, close at 8."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, STEP)
+    await rig.age(3)
+    assert _ids(await rig.sweep()) == ["K-038"]
+    sent = await rig.chat.press("k_idle_more")
+    assert [s.rule_id for s in sent] == ["K-044"]
+    assert "2 minutos" in sent[0].text
+    await rig.age(3)  # inside the hold (2) plus the first gap (2)
+    assert await rig.sweep() == []
+    await rig.age(4)
+    assert _ids(await rig.sweep()) == ["K-038"]
+    await rig.age(6)
+    assert _ids(await rig.sweep()) == ["K-041"]
+    await rig.age(8)
+    assert _ids(await rig.sweep()) == ["K-035"]
+
+
+async def test_a_message_after_the_hold_drops_it(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47: any message of the person ends the hold: the ordinary clock runs again."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, STEP)
+    await rig.chat.press("k_idle_more")
+    await rig.chat.send("42")
+    focus = await rig.focus()
+    assert focus is not None
+    assert "k_hold" not in focus.state
+    await rig.age(3)
+    assert _ids(await rig.sweep()) == ["K-038"]
+
+
+async def test_a_press_after_the_close_is_stale_and_brings_nothing_back(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47: after the close "Sigo aquí" says K-045 and opens no focus."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, STEP)
+    await rig.age(7)
+    await rig.sweep()
+    sent = await rig.chat.press("k_idle_here")
+    assert [s.rule_id for s in sent] == ["K-045"]
+    assert await rig.focus() is None
+
+
+async def test_a_press_past_the_focus_timeout_is_stale(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47, R-K8: a focus older than the timeout is not revived by an old warning's button."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, STEP)
+    await rig.age(130)
+    sent = await rig.chat.press("k_idle_more")
+    focus = await rig.focus()
+    assert [s.rule_id for s in sent] == ["K-045"]
+    assert focus is not None
+    assert "k_hold" not in focus.state
+
+
+async def test_the_file_questions_buttons_still_answer_after_a_hold(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47, R-G26: "Necesito más tiempo" keeps the pending file; "Es una factura" still sends it on."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, STEP)
+    await rig.ask()
+    before = await rig.invoices()
+    await rig.age(3)
+    await rig.sweep()
+    await rig.chat.press("k_idle_more")
+    focus = await rig.focus()
+    assert focus is not None
+    assert "k_file" in focus.state
+    await rig.chat.press("k_fq_cap")
     assert await rig.invoices() == before + 1

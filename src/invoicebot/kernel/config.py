@@ -111,6 +111,8 @@ class ErpConfig(BaseModel):
     #: The idle gap of R-K47: a conversation gets a warning after this many minutes of silence, a second one
     #: after twice that, and closes after three times.
     idle_minutes: int = Field(default=2, ge=1, le=120)
+    #: The time "Necesito más tiempo" holds the clock for, before the two warnings start again (R-K47).
+    idle_more_minutes: int = Field(default=2, ge=1, le=120)
     telegram_bot_username: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_]{5,32}$")
     whatsapp_bot_number: str | None = Field(default=None, pattern=r"^[1-9][0-9]{7,14}$")
     join_requests: JoinLimits = Field(default_factory=JoinLimits)
@@ -124,8 +126,8 @@ class ErpConfig(BaseModel):
     @model_validator(mode="after")
     def _close_fits_the_focus(self) -> ErpConfig:
         """The close (3 gaps) must come before the focus timeout, or the warnings never all fire (R-K47)."""
-        if 3 * self.idle_minutes > self.focus_timeout_minutes:
-            raise ValueError("3 * idle_minutes must not exceed focus_timeout_minutes")
+        if 3 * self.idle_minutes + self.idle_more_minutes > self.focus_timeout_minutes:
+            raise ValueError("3 * idle_minutes + idle_more_minutes must not exceed focus_timeout_minutes")
         return self
 
     @property

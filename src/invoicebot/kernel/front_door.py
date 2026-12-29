@@ -15,7 +15,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.config.models import DB_PERSON_ID_PATTERN, HeldNotices
-from invoicebot.kernel import file_question, held_files, store, texts_es
+from invoicebot.kernel import file_question, held_files, idle_press, store, texts_es
 from invoicebot.kernel.access import areas_for
 from invoicebot.kernel.after import AfterCommit
 from invoicebot.kernel.context import (
@@ -37,6 +37,8 @@ from invoicebot.kernel.registry import (
     PARKED_STEP,
     PRESS_ATTACH,
     PRESS_CAPTURE,
+    PRESS_IDLE_HERE,
+    PRESS_IDLE_MORE,
     PRESS_PREFIX,
     RECEIPTS_AREA,
     FileSteps,
@@ -104,7 +106,14 @@ class ShowSummary:
     """Send the day's summary again on the pending list's "Volver" (R-K46)."""
 
 
-type Decision = Pass | PassAndCloseFocus | Claim | Swallow | ShowPending | ShowSummary | held_files.OfferPress
+@dataclass(frozen=True)
+class IdlePress:
+    """A press of "Sigo aquí" or "Necesito más tiempo" on an idle warning (R-K47)."""
+
+
+type Decision = (
+    Pass | PassAndCloseFocus | Claim | Swallow | ShowPending | ShowSummary | IdlePress | held_files.OfferPress
+)
 
 
 def _file_decision(
@@ -161,6 +170,8 @@ def _button_decision(
 
 def _kernel_press(button: str) -> Decision | None:
     """A button only the kernel owns: the pending list, its "Volver", the notices or a held file."""
+    if button in (PRESS_IDLE_HERE, PRESS_IDLE_MORE):
+        return IdlePress()
     if is_pending_press(button):
         return ShowPending()
     if is_back_press(button):
@@ -251,6 +262,8 @@ class FrontDoor:
     held_file_minutes: int = 15
     #: How long after holding a file the module is asked what it is (R-G54).
     held_file_check_minutes: int = 5
+    #: How long "Necesito más tiempo" holds the idle clock (R-K47).
+    idle_more_minutes: int = 2
 
     async def settle(self) -> None:
         """Wait for the after-commit jobs a message started (D5); a no-op without ``after``."""
@@ -268,6 +281,16 @@ class FrontDoor:
             return await self._capture_or_hold(conn, msg, close_focus=isinstance(decision, PassAndCloseFocus))
         if isinstance(decision, held_files.OfferPress):
             return await self._held_press(conn, msg, decision)
+        if isinstance(decision, IdlePress):
+            await idle_press.answer(
+                conn,
+                msg,
+                self.registry,
+                self.texts,
+                focus_timeout=self.focus_timeout,
+                more_minutes=self.idle_more_minutes,
+            )
+            return True
         if isinstance(decision, Swallow | ShowPending | ShowSummary):
             return await self._own_press(conn, msg, decision)
         ctx: KernelContext | None = None
