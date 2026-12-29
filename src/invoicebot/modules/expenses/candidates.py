@@ -88,6 +88,9 @@ class Candidate:
     #: Of a mailed one: what the person is shown of the mail that brought this file (E-D191).
     sender: str = ""
     subject: str = ""
+    #: Of a captured one: capture's invoice id. Filing it moves the Drive file the reader uploaded for it,
+    #: in place of an upload (E-D882).
+    capture_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -127,7 +130,7 @@ def _number(text: str | None) -> str | None:
 def captured(invoices: Iterable[CapturedInvoice]) -> list[Candidate]:
     """Return capture's invoices as candidates, their numbers written as the bot writes them."""
     return [
-        _candidate(number, i.kind, i.total, i.currency, i.pdf_path)
+        replace(_candidate(number, i.kind, i.total, i.currency, i.pdf_path), capture_id=i.invoice_id)
         for i in invoices
         if (number := _number(i.doc)) is not None
     ]

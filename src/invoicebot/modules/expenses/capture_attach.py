@@ -1,4 +1,7 @@
-"""Put a captured receipt's PDF on the expense of its vendor that waits for an invoice (R-G63)."""
+"""Put a captured receipt's PDF on the expense of its vendor that waits for an invoice (R-G63).
+
+The Drive file the reader uploaded is moved into that expense's folder, not uploaded again (E-D882).
+"""
 
 from __future__ import annotations
 
@@ -48,7 +51,7 @@ async def attach(
     data = await asyncio.to_thread(drive.read_captured, env.data_dir, invoice_id)
     if data is None:
         return False
-    candidate = Candidate(row.doc, row.kind, row.total, currency, data)
+    candidate = Candidate(row.doc, row.kind, row.total, currency, data, capture_id=invoice_id)
 
     async def only_if(conn: invoices.Conn, expense_id: int, candidate: Candidate) -> bool:
         held = await capture_store.get(conn, invoice_id, lock=True)

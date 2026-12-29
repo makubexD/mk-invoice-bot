@@ -70,6 +70,8 @@ async def _file(env: ExpensesEnv, task: TaskContext, invoice_id: int) -> tuple[i
                 mime="application/pdf",
                 invoice=(row.kind, row.doc, row.total, row.currency),
                 now=task.now(),
+                # The reader's Drive file is moved; ``data`` is saved only when it cannot be (E-D882).
+                move_from=await capture_lookup.drive_pdf(conn, invoice_id),
             )
         except api.InvoiceAlreadyFiled:
             return None

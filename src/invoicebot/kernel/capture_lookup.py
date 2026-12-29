@@ -36,7 +36,7 @@ _PDF_MIME = "application/pdf"
 
 #: The newest PDF of each delivered invoice of one issuer.
 _DELIVERED_SQL = """
-    SELECT DISTINCT ON (i.id) i.serie, i.numero, i.tipo, i.total, i.moneda, i.fecha, f.local_path
+    SELECT DISTINCT ON (i.id) i.serie, i.numero, i.tipo, i.total, i.moneda, i.fecha, f.local_path, i.id
     FROM invoices i
     JOIN files f ON f.invoice_id = i.id AND f.kind = 'pdf' AND f.local_path IS NOT NULL
     WHERE i.state = %s AND i.ruc_emisor = %s AND i.fecha >= %s AND i.tipo = ANY(%s)
@@ -86,6 +86,8 @@ class CapturedInvoice:
     currency: str | None
     issued_on: date
     pdf_path: Path
+    #: Capture's id of it: its Drive files are found by it (E-D882).
+    invoice_id: int
 
 
 async def delivered(conn: AsyncConnection[Any], ruc: str, since: date) -> tuple[CapturedInvoice, ...]:
@@ -95,8 +97,8 @@ async def delivered(conn: AsyncConnection[Any], ruc: str, since: date) -> tuple[
     """
     cur = await conn.execute(_DELIVERED_SQL, (DONE, int(ruc), since, list(_KINDS)))
     found = [
-        CapturedInvoice(f"{serie}-{numero}", _KINDS[tipo], total, currency, issued_on, Path(path))
-        for serie, numero, tipo, total, currency, issued_on, path in await cur.fetchall()
+        CapturedInvoice(f"{serie}-{numero}", _KINDS[tipo], total, currency, issued_on, Path(path), invoice_id)
+        for serie, numero, tipo, total, currency, issued_on, path, invoice_id in await cur.fetchall()
     ]
     return await asyncio.to_thread(lambda: tuple(i for i in found if i.pdf_path.is_file()))
 
@@ -267,6 +269,11 @@ async def drive_files(conn: AsyncConnection[Any], invoice_id: int) -> tuple[Capt
         (invoice_id,),
     )
     return tuple(CapturedDriveFile(*row) for row in await cur.fetchall())
+
+
+async def drive_pdf(conn: AsyncConnection[Any], invoice_id: int) -> CapturedDriveFile | None:
+    """Return the Drive file capture stored for the invoice's PDF, or None (E-D882). Does not commit."""
+    return next((file for file in await drive_files(conn, invoice_id) if file.kind == PDF_KIND), None)
 
 
 async def existing(conn: AsyncConnection[Any], ids: Collection[int]) -> frozenset[int]:
