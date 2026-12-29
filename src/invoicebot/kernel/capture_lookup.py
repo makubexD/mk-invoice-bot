@@ -3,7 +3,8 @@
 Only ``SELECT``: no module writes capture's tables or keys to them. It also reads the documents capture
 kept for an invoice, the Drive files its sink stored for one (D265), the module table
 ``receipts_claims``, as ``store/forget.py`` already names it, and Gastos' ledger of the receipts of
-another buyer whose files it moved, ``expenses_foreign_moved`` (E-D882).
+receipts that are no expense (another buyer's, notes, cancelled) whose files it moved,
+``expenses_foreign_moved`` (E-D882).
 """
 
 from __future__ import annotations
@@ -82,9 +83,10 @@ _RUC_SHAPE = "^[0-9]{11}$"
 #: a delivered one made out to another RUC than the company's, which has a buyer that is a RUC (one with
 #: none may be the company's); a delivered document of a kind no expense is backed by, such as a credit
 #: note; and a cancelled one, such as a receipt whose photo was filed early (R-5.9) before its sender
-#: cancelled it. A cancelled one that still has a row in Gastos is left to that row's own clean-up.
+#: cancelled it. A cancelled one that still has a row in Gastos is left to that row.
+#: shortcut: a non-photo row whose invoice is cancelled later keeps its row, so its files stay in the tray.
 _FOREIGN_SQL = """
-    SELECT i.id, COALESCE(i.fecha, i.created_at::date)
+    SELECT i.id, COALESCE(i.fecha, (i.created_at AT TIME ZONE 'America/Lima')::date)
     FROM invoices i
     WHERE i.created_at >= %s
       AND (

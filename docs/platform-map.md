@@ -259,7 +259,8 @@ unchanged; its Drive files are not copied but moved (the first point below).
 - **What leaves the tray without an expense (E-D882, `capture_task.py`).** The task's last pass moves to
   `Facturas/<YYYY>/<MM>/Compras - Pagos/00_No es gasto`, the month of the receipt's date, the files of a receipt
   that was dropped, that Gastos already had, or whose expense got its invoice from elsewhere, and those of a
-  receipt made out to another buyer (`expenses_foreign_moved` remembers it). A file whose bytes the expense already
+  receipt made out to another buyer, a delivered note (07, 08) or a cancelled receipt with no row in Gastos
+  (`expenses_foreign_moved` remembers it). A file whose bytes the expense already
   holds goes to Drive's bin instead, the reader's photo of an expense that carries Gastos' copy of it among them;
   a dropped receipt's files are never binned. A move that fails is tried again the next minute; one Drive refuses
   is logged and left. A boleta with no buyer RUC stays in the tray. Neither `00_…` folder is ever read as an

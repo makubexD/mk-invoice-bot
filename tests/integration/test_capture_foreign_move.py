@@ -173,6 +173,43 @@ async def test_the_pass_moves_a_foreign_receipts_files_and_records_it(world: _Wo
     assert await _found(world) == []
 
 
+@pytest.mark.parametrize("cancelled", [True, False], ids=["cancelled, no date", "credit note"])
+async def test_the_pass_moves_a_cancelled_or_note_receipts_files_and_records_it(
+    world: _World, receipt: int, cancelled: bool
+) -> None:
+    """E-D882: the leftovers go to 00_No es gasto too; no date falls back to the day it was received."""
+    await _delivered(world, receipt, COMPANY_RUC, state="CANCELLED" if cancelled else "DONE")
+    async with world.pool.connection() as conn:
+        await conn.execute(
+            "UPDATE invoices SET tipo = %s, fecha = %s WHERE id = %s",
+            ("01" if cancelled else "07", None if cancelled else "2026-10-29", receipt),
+        )
+        await conn.commit()
+    file_id = await _in_inbox(world, receipt, PDF_KIND, PDF)
+    if cancelled:
+        async with world.pool.connection() as conn:
+            found = await capture_lookup.foreign_receipts(conn, COMPANY_RUC, _LONG_AGO)
+        assert [one.issued_on for one in found] == [found[0].issued_on]  # a date, not None
+
+    await _pass(world)
+
+    if not cancelled:
+        assert world.folders.folder_of(file_id) == world.folders.mkdir(_NO_EXPENSE)
+    assert _files(world, _INBOX) == {}
+    assert await _recorded(world, receipt)
+
+
+async def test_a_delivered_receipt_with_no_type_is_not_found(world: _World, receipt: int) -> None:
+    """E-D882: a NULL type is not "a kind no expense is backed by"."""
+    await _delivered(world, receipt, COMPANY_RUC)
+    async with world.pool.connection() as conn:
+        await conn.execute("UPDATE invoices SET tipo = NULL WHERE id = %s", (receipt,))
+        await conn.commit()
+    await _in_inbox(world, receipt, PDF_KIND, PDF)
+
+    assert await _found(world) == []
+
+
 async def test_a_second_pass_moves_nothing(world: _World, receipt: int) -> None:
     """E-D882: a recorded receipt is not read again: Drive is not called for it."""
     await _foreign_with_pdf(world, receipt)
