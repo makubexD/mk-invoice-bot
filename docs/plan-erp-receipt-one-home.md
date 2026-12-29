@@ -43,7 +43,7 @@ Files: `specs/05-open-questions.md`, `specs/erp/mvp4a/spec.md`, `docs/plan-erp.m
 - Capture decision D265 (re-check the last plain D with `grep -ohP '(?<![-\w])D\d{3}\b' specs/05-open-questions.md | sort -V | tail -1`):
   the sink files under `Empresa` in the receipt's month, remembers each uploaded file, never uploads a second copy of
   a file it still has (same sha256, same name); marked as a shortcut where it is one.
-- Next free E-D after E-D880 (E-D881): Gastos moves and renames the reader's file instead of uploading, only for its
+- Next free E-D (E-D882: E-D881 is taken by the tax spec): Gastos moves and renames the reader's file instead of uploading, only for its
   own Google account; a photo or XML with no live file is dropped quietly; `00_Por registrar` / `00_No es gasto`;
   the stored folder link is left alone; a receipt Gastos holds no local copy of is still moved when its Drive file is
   alive (the local copy only serves the fallback upload). A receipt whose file is left in the inbox because the

@@ -1,4 +1,4 @@
-"""An expense's folders and files on Drive; the bot only adds, never moves or deletes (R-G8 to R-G10)."""
+"""An expense's folders and files on Drive: it adds, and moves only the reader's files (R-G8 to R-G10)."""
 
 from __future__ import annotations
 

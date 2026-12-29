@@ -1,6 +1,7 @@
 """Drive folders and files for the ERP modules, over flow A's Drive client (R-G2, R-G9, R-G10).
 
-Nothing here deletes or moves; the one rename is for a folder the bot created (R-G10, R-Q13).
+Nothing here deletes; a move is only of a file the reader saved (R-G10, E-D882).
+The one rename is for a folder the bot created (R-G10, R-Q13).
 ``trash_file`` exists for the mailbox filing tool's undo and only for files that tool made.
 """
 
