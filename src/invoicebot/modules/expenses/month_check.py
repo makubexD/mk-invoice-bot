@@ -49,7 +49,7 @@ class Findings:
     overpaid: tuple[str, ...]
     bank: tuple[bank_api.BankLine, ...]
     #: Numbers of the ``missing_invoices`` whose receipt's photo is filed in their place (D260).
-    photo_numbers: tuple[str, ...] = ()
+    photo_numbers: tuple[str, ...]
 
 
 @dataclass(frozen=True)

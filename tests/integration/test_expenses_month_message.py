@@ -235,6 +235,7 @@ def _findings(**changed: Any) -> month_check.Findings:
             "pending_with_pdf",
             "overpaid",
             "bank",
+            "photo_numbers",
         ),
         (),
     )
