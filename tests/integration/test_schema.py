@@ -21,6 +21,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_TABLES = {
     "tax_files",
     "tax_mail_files",
+    "tax_proposals",
     "tax_links",
     "tax_months",
     "tax_refunds",
@@ -72,6 +73,7 @@ EXPECTED_TABLES = {
     "k_held_messages",
     "k_held_template",
     "k_invites",
+    "k_line_holds",
     "k_link_codes",
     "k_mail_cursor",
     "k_mail_failures",

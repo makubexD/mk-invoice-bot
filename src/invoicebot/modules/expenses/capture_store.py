@@ -18,6 +18,7 @@ from typing import Any, Final
 from psycopg import AsyncConnection
 from psycopg.rows import class_row
 
+from invoicebot.kernel import line_holds
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog
 from invoicebot.modules.expenses import capture_pick, changes, matching, names, reconcile, rights
@@ -302,6 +303,11 @@ async def held_lines(conn: Conn) -> frozenset[bank_api.LineKey]:
         "WHERE state IN ('asked', 'ready') AND account_code IS NOT NULL"
     )
     return frozenset((row[0], row[1], row[2], row[3]) for row in await cur.fetchall())
+
+
+async def taken_lines(conn: Conn) -> frozenset[bank_api.LineKey]:
+    """Return the lines no question may take: a receipt holds them (R-G58) or a proposal does (E-D876)."""
+    return await held_lines(conn) | await line_holds.held(conn)
 
 
 async def listed_lines(conn: Conn) -> frozenset[str]:

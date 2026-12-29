@@ -118,3 +118,13 @@ decision-flow table if it names tax.
 Test: `uv run pytest -q tests/integration/test_tax_mail.py` (an old mail is found and saved; its thread's later
 own-sent image becomes the proof; the found guide proposes against an asked line; nothing found says so; a line that
 fits no month searches once; no sender set: nothing runs).
+
+## Changes made while building PR D (steps 6 to 9)
+
+The proposal port of step 6 was not built. A smaller path does the same work: the kernel holds a bank line
+(`kernel/line_holds.py`, table `k_line_holds`) and every place that skips a receipt's line now skips a held one
+too (`capture_store.taken_lines`); `unknown.ask_next` treats an open hold on an unanswered line as the open
+question. The tax module's own periodic pass (`tax_proposals`, every minute) reads the open bank lines and
+proposes, which covers step 9's either order within a minute; nothing in expenses names tax. Expenses gives tax
+two doors, `answer_line_by_name` (the usual answer path with a hook in the same transaction) and
+`ask_line_again`. Migration `0098` holds `k_line_holds` and `tax_proposals`.

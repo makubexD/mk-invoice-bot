@@ -262,7 +262,7 @@ async def _decide_waiting(env: ExpensesEnv, task: TaskContext, conn: Conn, row: 
     if awaited is not None:
         return await _settle_awaited(env, task, conn, row, person, awaited)
     unwritten = await capture_store.unwritten_lines(conn, capture_open.accounts_of(env))
-    taken = await capture_store.held_lines(conn)
+    taken = await capture_store.taken_lines(conn)
     found = capture_open.candidates_of(env, row, unwritten, taken)
     if len(found) > 1:
         await _offer_lines(env, task, conn, row, person, found)

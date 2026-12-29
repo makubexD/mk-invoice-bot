@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
@@ -14,6 +14,7 @@ from invoicebot.kernel.files import Media
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.storage import Folders
+from invoicebot.kernel.wiring import SeamSlot
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.tax import ids, records, state, texts_es
@@ -33,6 +34,8 @@ class Seams:
     live: LiveSection[TaxSettings]
     folders: Folders
     media: Media
+    #: The expenses module's seams, for the bank line a proposal answers (R-TX16).
+    expenses: SeamSlot = field(default_factory=SeamSlot)
 
     @property
     def settings(self) -> TaxSettings:

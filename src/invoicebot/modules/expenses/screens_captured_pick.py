@@ -83,7 +83,7 @@ async def lines_now(
 ) -> tuple[list[bank_api.OpenLine], frozenset[bank_api.LineKey]]:
     """Return the bank lines not yet in the book, and those a receipt holds as its payment."""
     unwritten = await capture_store.unwritten_lines(ctx.conn, capture_open.accounts_of(env))
-    return unwritten, await capture_store.held_lines(ctx.conn)
+    return unwritten, await capture_store.taken_lines(ctx.conn)
 
 
 @screen("capline")
