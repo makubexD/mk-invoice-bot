@@ -384,6 +384,11 @@ only canonical messages (`channels/base.py`); wiring is in `src/invoicebot/wirin
   names the screen, not the record, and no module gives record buttons yet (follow-up).
   A way table's keys are checked against the module's own step strings (`tests/unit/test_way_back.py`). The place
   keeps the module name ("Gastos, esperando el total") because the close message has no heading and must stand alone.
+  The clock starts at the bot's answer and never runs while the bot works (owner, 2026-12-29): a handler that leaves
+  `after_commit` jobs marks the focus `k_working` (`front_door._mark_after_commit`), the sweep skips it
+  (`IDLE_DUE_SQL`, `QUESTIONS_DUE_SQL`), and the end of the jobs (`after.AfterCommit._run`) or a step the job moves
+  (`message_context` stamps with the database clock) starts the clock from that moment. A menu or card with no step
+  open is not warned or closed; a file sent then goes to capture unasked (`front_door` `Pass` with no focus).
 - **Waits outside `k_focus` (survey 2026-12-29; capture is not under R-K47).** Four waits take a typed or pressed
   answer without a focus. None is warned; each ends on its own clock: a question to the sender
   (`WAITING_FOR_USER`) is parked as `PENDING_USER` after `question_timeout_h` (24 h) with BR-S08 and a button to

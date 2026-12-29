@@ -35,6 +35,7 @@ from invoicebot.kernel.registry import (
     K_FILE,
     K_HOLD,
     K_WARNED,
+    K_WORKING,
     PRESS_CAPTURE,
     RECEIPTS_AREA,
     Focus,
@@ -371,7 +372,7 @@ class KernelContext:
                 K_FILE: self.focus.state[K_FILE],
             }  # R-G26: a module cannot drop the pending file
         state = {
-            key: value for key, value in state.items() if key not in (K_WARNED, K_BOT, K_HOLD)
+            key: value for key, value in state.items() if key not in (K_WARNED, K_BOT, K_HOLD, K_WORKING)
         }  # activity: a new clock
         await store.set_focus(self.conn, self.person, self.module.name, step, state, self.now)
         self.focus = Focus(module=self.module.name, step=step, state=state, last_activity_at=self.now)

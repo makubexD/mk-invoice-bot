@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from functools import partial
 from typing import Any
 
 import pytest
@@ -19,11 +20,12 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
 )
 from integration.expenses_fakes import FakeMedia
 from invoicebot.channels.base import Button, OutboundMessage
+from invoicebot.kernel import store
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.question_sweep import QuestionWindows, sweep
-from invoicebot.kernel.registry import FileSteps, Focus, Module, ModuleContext, WayBack
+from invoicebot.kernel.registry import FileSteps, Focus, Module, ModuleContext, TaskContext, WayBack
 from invoicebot.kernel.store import db_now, get_focus, set_focus
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.admin import api as admin
@@ -653,3 +655,93 @@ async def test_the_file_questions_warning_carries_only_the_idle_buttons(
     (second,) = [m for m in await rig.sweep() if m.rule_id == "K-040"]
     for warning in (first, second):
         assert [b.id for b in warning.buttons] == ["k_idle_here", "k_idle_more"]
+
+
+class _Work:
+    """A toy module whose "go" text keeps the step and leaves one job; the job notes what the sweep did."""
+
+    def __init__(self, *, moves_step: bool) -> None:
+        self.moves_step = moves_step
+        self.rig: _Rig | None = None
+        self.sweep_during: list[OutboundMessage] | None = None
+
+    def factory(self, erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
+        async def handle(ctx: ModuleContext, msg: Any) -> None:
+            await ctx.set_focus(STEP, {})
+            ctx.after_commit(partial(self._job, msg))
+
+        return replace(admin.build(erp, roles, deps), area="gastos", handle=handle, way_back=None)
+
+    async def _job(self, msg: Any, tctx: TaskContext) -> None:
+        assert self.rig is not None
+        await self.rig.age(5)  # the work took long: far past the idle close, but the bot is working
+        self.sweep_during = await self.rig.sweep()
+        if self.moves_step:
+            async with tctx.transaction() as conn:
+                ctx = await tctx.message_context(conn, msg)
+                await ctx.set_focus("paso2", {})
+
+
+async def _work_rig(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any, channel: Channel, *, moves_step: bool
+) -> tuple[_Rig, _Work]:
+    work = _Work(moves_step=moves_step)
+    rig = await _rig(pool, tmp_path, channel, OWNER, work.factory)
+    work.rig = rig
+    await rig.chat.send("go")  # settles the job too
+    return rig, work
+
+
+async def _seconds_idle(pool: AsyncConnectionPool[AsyncConnection[Any]], person: str) -> float:
+    async with pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT extract(epoch FROM now() - last_activity_at) FROM k_focus WHERE profile_id = %s",
+            (person,),
+        )
+        row = await cur.fetchone()
+    assert row is not None
+    return float(row[0])
+
+
+@pytest.mark.parametrize("moves_step", [False, True])
+async def test_no_warning_while_the_bot_works_and_the_clock_starts_at_its_answer(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any, moves_step: bool
+) -> None:
+    """R-K47: a job 5 minutes long gets no warning; the first one comes one gap after it ends."""
+    rig, work = await _work_rig(db_pool, tmp_path, "telegram", moves_step=moves_step)
+
+    after_work = await rig.sweep()
+    focus = await rig.focus()
+    idle = await _seconds_idle(db_pool, rig.person)
+    await rig.age(2)
+    first = await rig.sweep()
+
+    assert work.sweep_during == []
+    assert after_work == []
+    assert focus is not None
+    assert "k_working" not in focus.state
+    assert idle < 60
+    assert _ids(first) == ["K-038"]
+
+
+async def test_a_step_with_no_job_keeps_its_clock_from_the_message(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47: an answer given at once starts the clock as before: a warning one gap later."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, STEP)
+    await rig.chat.send("42")
+    await rig.age(2)
+
+    assert _ids(await rig.sweep()) == ["K-038"]
+
+
+async def test_a_step_still_marked_working_is_left_by_the_sweep(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47: a step marked as working (a job still running) gets no warning, however old."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, STEP)
+    async with db_pool.connection() as conn:
+        await store.mark_working(conn, rig.person, admin.NAME)
+    await rig.age(5)
+
+    assert await rig.sweep() == []

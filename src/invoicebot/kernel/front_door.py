@@ -333,6 +333,8 @@ class FrontDoor:
         if self.after is None:
             return {}
         owners = {owner.name: owner for owner, _ in ctx.after_jobs}
+        for name in owners:
+            await store.mark_working(conn, ctx.person, name)  # R-K47: no clock while the bot works
         return {name: await self.after.mark(conn, owner) for name, owner in owners.items()}
 
     def _start_after_commit(self, ctx: KernelContext, markers: dict[str, str]) -> None:
@@ -352,6 +354,7 @@ class FrontDoor:
                 module,
                 [job for owner, job in ctx.after_jobs if owner.name == module.name],
                 markers[module.name],
+                person=ctx.person,
             )
 
     async def _refresh_menus(self, ctx: KernelContext) -> None:

@@ -355,7 +355,7 @@ async def test_message_context_hides_another_modules_focus(db_pool: Db) -> None:
 
 async def test_message_context_never_moves_the_focus_stamp_back(db_pool: Db) -> None:
     """R-K8 a focus touched after the message keeps its newer activity time when the job writes."""
-    later = CLOCK_TIME + timedelta(minutes=5)
+    later = datetime.now(UTC).replace(microsecond=0) + timedelta(hours=5)  # past the job's own answer time
     await _put_focus(db_pool, "demo", later)
 
     async def work(ctx: ModuleContext) -> None:

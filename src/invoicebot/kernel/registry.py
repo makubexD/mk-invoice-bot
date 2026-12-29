@@ -95,6 +95,9 @@ PRESS_IDLE_HERE = "k_idle_here"
 PRESS_IDLE_MORE = "k_idle_more"
 #: R-K47: marks a focus the bot opened itself (a reminder); the sweep leaves it until the person acts.
 K_BOT = "k_bot"
+#: R-K47: marks a step whose person has work of the bot running (after-commit jobs); no clock runs until the
+#: jobs end or the step moves.
+K_WORKING = "k_working"
 #: The text a person gets when a module fails (R-K14).
 K_MODULE_FAILED = "K-001"
 

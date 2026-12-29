@@ -115,7 +115,7 @@ CLOSE_FOCUS_SQL = """
 QUESTIONS_DUE_SQL = """
     SELECT profile_id
     FROM k_focus
-    WHERE (state -> 'k_file') ? 'record'
+    WHERE (state -> 'k_file') ? 'record' AND NOT state ? 'k_working'
       AND last_activity_at > now() - make_interval(mins => %(focus)s)
       AND last_activity_at + make_interval(mins => coalesce((state ->> 'k_hold')::int, 0))
           <= now() - make_interval(mins => %(idle)s * (coalesce((state ->> 'k_warned')::int, 0) + 1))
@@ -128,7 +128,7 @@ IDLE_DUE_SQL = """
     SELECT profile_id, module, step
     FROM k_focus
     WHERE NOT coalesce((state -> 'k_file') ? 'record', false)
-      AND step <> 'k_parked' AND NOT state ? 'k_bot'
+      AND step <> 'k_parked' AND NOT state ? 'k_bot' AND NOT state ? 'k_working'
       AND last_activity_at > now() - make_interval(mins => %(focus)s)
       AND last_activity_at + make_interval(mins => coalesce((state ->> 'k_hold')::int, 0))
           <= now() - make_interval(mins => %(idle)s * (coalesce((state ->> 'k_warned')::int, 0) + 1))
@@ -143,6 +143,20 @@ RESTART_CLOCK_SQL = """
             WHEN %(hold)s::int > 0 THEN jsonb_build_object('k_hold', %(hold)s::int) ELSE '{}'::jsonb END,
         last_activity_at = now()
     WHERE profile_id = %(profile)s
+"""
+
+#: R-K47: the person's step has work of the bot running; the idle sweep leaves it until the work ends.
+MARK_WORKING_SQL = """
+    UPDATE k_focus
+    SET state = state || '{"k_working": true}'::jsonb
+    WHERE profile_id = %s AND module = %s
+"""
+
+#: R-K47: the work ended and the step is still the one that waited for it: the clock starts at this answer.
+RESTART_AFTER_WORK_SQL = """
+    UPDATE k_focus
+    SET state = state - 'k_working' - 'k_warned' - 'k_hold', last_activity_at = now()
+    WHERE profile_id = %s AND module = %s AND state ? 'k_working'
 """
 
 MARK_IDLE_WARNED_SQL = """
@@ -666,6 +680,16 @@ async def questions_due(conn: AsyncConnection[Any], focus: int, idle: int) -> li
 async def mark_warned(conn: AsyncConnection[Any], profile_id: str, warned: int) -> None:
     """Note on the pending file how many warnings went out; the activity stamp stays (R-K47). No commit."""
     await conn.execute(MARK_WARNED_SQL, (warned, profile_id))
+
+
+async def mark_working(conn: AsyncConnection[Any], profile_id: str, module: str) -> None:
+    """Mark the person's step as having ``module``'s work running: the idle clock waits (R-K47). No commit."""
+    await conn.execute(MARK_WORKING_SQL, (profile_id, module))
+
+
+async def restart_after_work(conn: AsyncConnection[Any], profile_id: str, module: str) -> None:
+    """Start the clock of the step that waited for ``module``'s work, if still open (R-K47). No commit."""
+    await conn.execute(RESTART_AFTER_WORK_SQL, (profile_id, module))
 
 
 @dataclass(frozen=True)
