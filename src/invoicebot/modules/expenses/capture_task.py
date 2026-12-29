@@ -222,15 +222,19 @@ async def _move_files(env: ExpensesEnv, conn: Conn, invoice_id: int) -> None:
 async def _left_over(env: ExpensesEnv, conn: Conn, invoice_id: int) -> list[capture_lookup.CapturedDriveFile]:
     """Return the receipt's files that Gastos may take out of the tray (E-D882).
 
-    Those its own account uploaded, without any that is the file of an expense's document.
+    Those its own account uploaded, without any that is the file of an expense's document or that
+    another live receipt also lists.
     """
     own = [
         file
         for file in await capture_lookup.drive_files(conn, invoice_id)
         if drive.may_move(env.settings, file)
     ]
-    filed = await capture_store.expense_files(conn, [file.file_id for file in own])
-    return [file for file in own if file.file_id not in filed]
+    ids = [file.file_id for file in own]
+    kept = await capture_store.expense_files(conn, ids) | await capture_lookup.shared_file_ids(
+        conn, invoice_id, ids
+    )
+    return [file for file in own if file.file_id not in kept]
 
 
 async def _held_copies(
@@ -248,7 +252,9 @@ async def _held_copies(
 
 
 async def _move_foreign(env: ExpensesEnv, task: TaskContext) -> list[str]:
-    """Move the files of every receipt made out to another buyer to ``00_No es gasto`` (E-D882, R-G57).
+    """Move the files of every receipt that is no expense to ``00_No es gasto`` (E-D882, R-G57).
+
+    Another buyer's, a credit or debit note, or a cancelled one.
 
     Such a receipt never enters Gastos, so nothing else would take its files out of the tray. Returns
     the receipts left for the next run, each with why: one is recorded only once its files are out,

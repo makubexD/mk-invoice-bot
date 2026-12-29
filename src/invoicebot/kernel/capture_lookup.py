@@ -10,7 +10,7 @@ receipts that are no expense (another buyer's, notes, cancelled) whose files it 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -319,6 +319,22 @@ async def drive_files(conn: AsyncConnection[Any], invoice_id: int) -> tuple[Capt
         (invoice_id,),
     )
     return tuple(CapturedDriveFile(*row) for row in await cur.fetchall())
+
+
+async def shared_file_ids(
+    conn: AsyncConnection[Any], invoice_id: int, file_ids: Sequence[str]
+) -> frozenset[str]:
+    """Return those of the Drive ids that another invoice, not cancelled, also lists (E-D882).
+
+    A resent photo reuses the file in the tray, so a cancelled duplicate may hold a live receipt's file.
+    Does not commit.
+    """
+    cur = await conn.execute(
+        "SELECT f.file_id FROM capture_drive_files f JOIN invoices i ON i.id = f.invoice_id"
+        " WHERE f.file_id = ANY(%s) AND f.invoice_id <> %s AND i.state <> %s",
+        (list(file_ids), invoice_id, CANCELLED),
+    )
+    return frozenset(row[0] for row in await cur.fetchall())
 
 
 async def drive_pdf(conn: AsyncConnection[Any], invoice_id: int) -> CapturedDriveFile | None:

@@ -30,6 +30,7 @@ from invoicebot.kernel.capture_lookup import PDF_KIND, PHOTO_KIND
 from invoicebot.kernel.registry import TaskDegraded
 from invoicebot.kernel.storage import SignInNeeded, StorageUnavailable
 from invoicebot.modules.expenses import capture_store
+from invoicebot.store.invoices import create_invoice
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -294,3 +295,30 @@ async def test_a_file_that_is_an_expenses_document_is_not_moved(world: _World, r
     assert world.folders.folder_of(pdf_id) == folder
     assert "move_file" not in _drive_calls(world)
     assert await _recorded(world, receipt)
+
+
+async def test_a_cancelled_receipt_does_not_move_a_file_a_live_receipt_also_lists(
+    world: _World, receipt: int
+) -> None:
+    """E-D882: a resent photo reuses the tray's file, so a cancelled duplicate must not take it away."""
+    await _delivered(world, receipt, COMPANY_RUC, state="CANCELLED")
+    photo_id = await _in_inbox(world, receipt, PHOTO_KIND, _PHOTO)
+    async with world.pool.connection() as conn:
+        live = await create_invoice(conn, OWNER, "telegram")
+        await conn.execute(
+            "INSERT INTO capture_drive_files"
+            " (invoice_id, kind, position, account, file_id, name, sha256, folder_id)"
+            " SELECT %s, kind, position, account, file_id, name, sha256, folder_id"
+            " FROM capture_drive_files WHERE invoice_id = %s",
+            (live, receipt),
+        )
+        await conn.commit()
+    try:
+        await _pass(world)
+        assert "move_file" not in _drive_calls(world)
+        assert world.folders.folder_of(photo_id) == world.folders.mkdir(_INBOX)
+    finally:
+        async with world.pool.connection() as conn:
+            await conn.execute("DELETE FROM capture_drive_files WHERE invoice_id = %s", (live,))
+            await conn.execute("DELETE FROM invoices WHERE id = %s", (live,))
+            await conn.commit()
