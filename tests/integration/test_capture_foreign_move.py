@@ -30,6 +30,7 @@ from invoicebot.kernel.capture_lookup import PDF_KIND, PHOTO_KIND
 from invoicebot.kernel.registry import TaskDegraded
 from invoicebot.kernel.storage import SignInNeeded, StorageUnavailable
 from invoicebot.modules.expenses import capture_store
+from invoicebot.store.invoices import create_invoice
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -107,6 +108,42 @@ async def test_a_receipt_not_delivered_is_not_found(world: _World, receipt: int)
     assert await _found(world) == []
 
 
+async def test_a_cancelled_receipt_with_a_drive_file_is_found(world: _World, receipt: int) -> None:
+    """E-D882: a receipt cancelled after its photo was filed early (R-5.9) keeps nothing in the tray."""
+    await _delivered(world, receipt, COMPANY_RUC, state="CANCELLED")
+    await _in_inbox(world, receipt, PHOTO_KIND, _PHOTO)
+
+    assert await _found(world) == [receipt]
+
+
+async def test_a_cancelled_receipt_that_gastos_still_holds_is_not_found(world: _World, receipt: int) -> None:
+    """E-D882: while a row of Gastos stands for it, the refresh of that row decides, not this pass."""
+    await _delivered(world, receipt, COMPANY_RUC, state="CANCELLED")
+    await _in_inbox(world, receipt, PHOTO_KIND, _PHOTO)
+    async with world.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO expenses_captured (capture_id, state, sender, ruc, issuer_name, kind, doc,"
+            " issued_on, total, currency) VALUES (%s, 'waiting', 'x', '20000000001', 'V', 'factura',"
+            " 'FF02-2830', '2026-10-29', 1, 'PEN')",
+            (receipt,),
+        )
+        await conn.commit()
+
+    assert await _found(world) == []
+
+
+@pytest.mark.parametrize("tipo", ["07", "08"], ids=["credit note", "debit note"])
+async def test_a_delivered_note_of_the_company_is_found(world: _World, receipt: int, tipo: str) -> None:
+    """E-D882: a document no expense is backed by never enters Gastos, so its files are moved."""
+    await _delivered(world, receipt, COMPANY_RUC)
+    async with world.pool.connection() as conn:
+        await conn.execute("UPDATE invoices SET tipo = %s WHERE id = %s", (tipo, receipt))
+        await conn.commit()
+    await _in_inbox(world, receipt, PDF_KIND, PDF)
+
+    assert await _found(world) == [receipt]
+
+
 async def test_a_receipt_with_no_drive_file_is_not_found(world: _World, receipt: int) -> None:
     """E-D882: capture uploaded nothing for it, so nothing of it is in the tray."""
     await _delivered(world, receipt, _OTHER_BUYER)
@@ -134,6 +171,43 @@ async def test_the_pass_moves_a_foreign_receipts_files_and_records_it(world: _Wo
     assert world.folders.trashed == []
     assert "put_file" not in _drive_calls(world)
     assert await _recorded(world, receipt)
+    assert await _found(world) == []
+
+
+@pytest.mark.parametrize("cancelled", [True, False], ids=["cancelled, no date", "credit note"])
+async def test_the_pass_moves_a_cancelled_or_note_receipts_files_and_records_it(
+    world: _World, receipt: int, cancelled: bool
+) -> None:
+    """E-D882: the leftovers go to 00_No es gasto too; no date falls back to the day it was received."""
+    await _delivered(world, receipt, COMPANY_RUC, state="CANCELLED" if cancelled else "DONE")
+    async with world.pool.connection() as conn:
+        await conn.execute(
+            "UPDATE invoices SET tipo = %s, fecha = %s WHERE id = %s",
+            ("01" if cancelled else "07", None if cancelled else "2026-10-29", receipt),
+        )
+        await conn.commit()
+    file_id = await _in_inbox(world, receipt, PDF_KIND, PDF)
+    if cancelled:
+        async with world.pool.connection() as conn:
+            found = await capture_lookup.foreign_receipts(conn, COMPANY_RUC, _LONG_AGO)
+        assert [one.issued_on for one in found] == [found[0].issued_on]  # a date, not None
+
+    await _pass(world)
+
+    if not cancelled:
+        assert world.folders.folder_of(file_id) == world.folders.mkdir(_NO_EXPENSE)
+    assert _files(world, _INBOX) == {}
+    assert await _recorded(world, receipt)
+
+
+async def test_a_delivered_receipt_with_no_type_is_not_found(world: _World, receipt: int) -> None:
+    """E-D882: a NULL type is not "a kind no expense is backed by"."""
+    await _delivered(world, receipt, COMPANY_RUC)
+    async with world.pool.connection() as conn:
+        await conn.execute("UPDATE invoices SET tipo = NULL WHERE id = %s", (receipt,))
+        await conn.commit()
+    await _in_inbox(world, receipt, PDF_KIND, PDF)
+
     assert await _found(world) == []
 
 
@@ -221,3 +295,57 @@ async def test_a_file_that_is_an_expenses_document_is_not_moved(world: _World, r
     assert world.folders.folder_of(pdf_id) == folder
     assert "move_file" not in _drive_calls(world)
     assert await _recorded(world, receipt)
+
+
+async def test_a_cancelled_receipt_does_not_move_a_file_a_live_receipt_also_lists(
+    world: _World, receipt: int
+) -> None:
+    """E-D882: a resent photo reuses the tray's file, so a cancelled duplicate must not take it away."""
+    await _delivered(world, receipt, COMPANY_RUC, state="CANCELLED")
+    photo_id = await _in_inbox(world, receipt, PHOTO_KIND, _PHOTO)
+    async with world.pool.connection() as conn:
+        live = await create_invoice(conn, OWNER, "telegram")
+        await conn.execute(
+            "INSERT INTO capture_drive_files"
+            " (invoice_id, kind, position, account, file_id, name, sha256, folder_id)"
+            " SELECT %s, kind, position, account, file_id, name, sha256, folder_id"
+            " FROM capture_drive_files WHERE invoice_id = %s",
+            (live, receipt),
+        )
+        await conn.commit()
+    try:
+        await _pass(world)
+        assert "move_file" not in _drive_calls(world)
+        assert world.folders.folder_of(photo_id) == world.folders.mkdir(_INBOX)
+    finally:
+        async with world.pool.connection() as conn:
+            await conn.execute("DELETE FROM capture_drive_files WHERE invoice_id = %s", (live,))
+            await conn.execute("DELETE FROM invoices WHERE id = %s", (live,))
+            await conn.commit()
+
+
+async def test_a_cancelled_receipt_with_a_failed_sibling_moves_the_shared_file(
+    world: _World, receipt: int
+) -> None:
+    """E-D882: a failed sibling never takes the file away, so the cancelled receipt moves it."""
+    await _delivered(world, receipt, COMPANY_RUC, state="CANCELLED")
+    photo_id = await _in_inbox(world, receipt, PHOTO_KIND, _PHOTO)
+    async with world.pool.connection() as conn:
+        live = await create_invoice(conn, OWNER, "telegram")
+        await conn.execute("UPDATE invoices SET state = 'FAILED' WHERE id = %s", (live,))
+        await conn.execute(
+            "INSERT INTO capture_drive_files"
+            " (invoice_id, kind, position, account, file_id, name, sha256, folder_id)"
+            " SELECT %s, kind, position, account, file_id, name, sha256, folder_id"
+            " FROM capture_drive_files WHERE invoice_id = %s",
+            (live, receipt),
+        )
+        await conn.commit()
+    try:
+        await _pass(world)
+        assert world.folders.folder_of(photo_id) != world.folders.mkdir(_INBOX)
+    finally:
+        async with world.pool.connection() as conn:
+            await conn.execute("DELETE FROM capture_drive_files WHERE invoice_id = %s", (live,))
+            await conn.execute("DELETE FROM invoices WHERE id = %s", (live,))
+            await conn.commit()
