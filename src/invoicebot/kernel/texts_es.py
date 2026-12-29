@@ -20,6 +20,15 @@ STEP_REMINDER = "K-038"
 STEP_DROPPED = "K-039"
 QUESTION_LAST = "K-040"
 STEP_LAST = "K-041"
+CLOSE_BACK = "K-042"
+IDLE_HERE_ACK = "K-043"
+IDLE_MORE_ACK = "K-044"
+IDLE_STALE = "K-045"
+BACK_COMMAND = "K-046"
+BACK_MENU = "K-047"
+#: R-K47: the two buttons of every warning.
+BUTTON_IDLE_HERE = "K-117"
+BUTTON_IDLE_MORE = "K-118"
 FILE_PHOTO = "K-513"
 FILE_OTHER = "K-514"
 #: The words of an area list.
@@ -96,9 +105,16 @@ KERNEL = Catalog(
         "Escribe o manda lo que necesites y empezamos de nuevo.",
         QUESTION_SENT_ON: "Mandé {file} a revisión como una factura nueva.",
         QUESTION_DROPPED: "No guardé {file}.",
-        STEP_REMINDER: "⏰ ¿Sigues ahí? Si no me escribes, cierro esta conversación en {wait}.",
-        STEP_LAST: "⏰ Último aviso: si no me escribes, cierro esta conversación en {wait}.",
-        STEP_DROPPED: "Si algo quedó a medias, no lo guardé.",
+        STEP_REMINDER: "⏰ ¿Sigues ahí? Sigo en {place}. "
+        "Si no me dices nada, cierro esta conversación en {wait}.",
+        STEP_LAST: "⏰ Último aviso: sigo en {place}. Si no me escribes, cierro esta conversación en {wait}.",
+        STEP_DROPPED: "Lo que ya guardaste sigue guardado; lo que escribiste sin confirmar no se guardó.",
+        CLOSE_BACK: "Estabas en {place}: para seguir, {back}.",
+        IDLE_HERE_ACK: "Perfecto, sigo aquí contigo.",
+        IDLE_MORE_ACK: "Listo, te espero {more} más. Si sigo sin noticias, te aviso de nuevo.",
+        BACK_COMMAND: "escribe /{command}",
+        BACK_MENU: "abre el Menú",
+        IDLE_STALE: "Esa conversación ya terminó. Escribe o manda lo que necesites y empezamos de nuevo.",
         "K-017": "Gracias. Pedí permiso al administrador; si lo aprueba, te escribiré.",
         "K-020": "Ya no tienes acceso. Escríbeme si quieres pedirlo de nuevo.",
         "K-021": (
@@ -203,6 +219,8 @@ KERNEL = Catalog(
         "K-033": "⚙️ No terminé un trabajo pendiente de {module}. Mira el registro del bot.",
         RECEIPTS_HELP: "Envíame la foto o el PDF de tu comprobante a nombre de la empresa.",
         RECEIPTS_OFF: "Los recibos todavía no están listos. Avísale a quien te invitó.",
+        BUTTON_IDLE_HERE: "Sigo aquí",
+        BUTTON_IDLE_MORE: "Necesito más tiempo",
         BUTTON_ATTACH_HERE: "Adjuntar aquí",
         BUTTON_IS_INVOICE: "Es una factura",
         BUTTON_ATTACH: "Adjuntar",
@@ -243,6 +261,8 @@ KERNEL = Catalog(
         BUTTON_IS_INVOICE: LABEL,
         BUTTON_ATTACH: LABEL,
         BUTTON_DISCARD: LABEL,
+        BUTTON_IDLE_HERE: LABEL,
+        BUTTON_IDLE_MORE: LABEL,
         NO_AREAS: VALUE_WORD,
         AND: VALUE_WORD,
         FILE_PHOTO: VALUE_WORD,
@@ -283,5 +303,9 @@ KERNEL = Catalog(
         "n": ("la cantidad", "3"),
         "module": ("el módulo del trabajo", "Gastos"),
         "wait": ("el tiempo que falta para cerrar la conversación", "4 minutos"),
+        "command": ("la orden que reabre el trabajo", "compras"),
+        "more": ("el tiempo extra que se espera", "2 minutos"),
+        "place": ("dónde espera el bot", "la lista de compras"),
+        "back": ("cómo volver a donde estaba", "escribe /compras"),
     },
 )
