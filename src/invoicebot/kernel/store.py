@@ -13,7 +13,7 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from invoicebot.channels.base import ChannelName
-from invoicebot.kernel.registry import Focus
+from invoicebot.kernel.registry import K_WORKING, Focus
 from invoicebot.store import whatsapp_ids
 
 #: The ``covers_profile_id`` of a person's own grant (not one held on behalf of another).
@@ -660,7 +660,9 @@ async def get_focus(conn: AsyncConnection[Any], profile_id: str) -> Focus | None
     row = await cur.fetchone()
     if row is None:
         return None
-    return Focus(module=row[0], step=row[1], state=row[2], last_activity_at=row[3])
+    # The work mark is the kernel's: a module hashes its step's state (R-A18), so it never sees it.
+    state = {key: value for key, value in row[2].items() if key != K_WORKING}
+    return Focus(module=row[0], step=row[1], state=state, last_activity_at=row[3])
 
 
 async def set_focus(

@@ -58,21 +58,14 @@ class AfterCommit:
         await stamp(conn, marker)
         return marker
 
-    def start(
-        self,
-        module: Module,
-        jobs: Sequence[AfterJob],
-        marker: str | None = None,
-        person: str | None = None,
-    ) -> None:
+    def start(self, module: Module, jobs: Sequence[AfterJob], marker: str | None = None) -> None:
         """Run ``jobs`` one after the other in a new task; a job's failure never stops the next.
 
-        ``marker`` is what :meth:`mark` returned; it is removed once every job has run. ``person`` is
-        whose step the jobs work for: its idle clock starts when they end (R-K47).
+        ``marker`` is what :meth:`mark` returned; it is removed once every job has run.
         """
         if not jobs:
             return
-        task = asyncio.create_task(self._run(module, self._context(module), tuple(jobs), marker, person))
+        task = asyncio.create_task(self._run(module, self._context(module), tuple(jobs), marker))
         self._running.add(task)
         task.add_done_callback(self._running.discard)
 
@@ -118,7 +111,6 @@ class AfterCommit:
         context: KernelTaskContext,
         jobs: tuple[AfterJob, ...],
         marker: str | None,
-        person: str | None,
     ) -> None:
         """Run each job; a failed one is logged and told to the admins (K-033).
 
@@ -140,25 +132,8 @@ class AfterCommit:
                 )
                 await self._tell_admins(module, context)
         # Not in a ``finally``: a cancelled job must leave its marker for the next start.
-        if person is not None:
-            await self._restart_clock(module, context, person)
         if marker is not None:
             await self._unmark(module, marker)
-
-    async def _restart_clock(self, module: Module, context: KernelTaskContext, person: str) -> None:
-        """The work ended: the person's step, if still open, is idle from now (R-K47)."""
-        try:
-            async with context.transaction() as conn:
-                await store.restart_after_work(
-                    conn, person, module.name, int(self._settings.focus_timeout.total_seconds() // 60)
-                )
-        # D5: the jobs ran; a step left marked as working ends at the focus timeout (R-K8) or at start-up.
-        except Exception as exc:
-            logger.error(
-                "ERP module %s idle clock restart failed",
-                module.name,
-                extra={"erp_module": module.name, "error_type": type(exc).__name__},
-            )
 
     async def _unmark(self, module: Module, marker: str) -> None:
         try:
