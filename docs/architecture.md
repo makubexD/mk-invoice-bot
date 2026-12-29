@@ -526,7 +526,7 @@ receipt is not valid and try again later. Where the code differs today:
 | Perunio as the last layer, not held by the teach question | built (R-S5, D250), not in the live flow A chain. Where it runs: after the mailbox's first look, before its long wait (D260), or for an unknown store (no taught link, no QR link) right after `portal_registry` (D259)                    | built, off                |
 | The store's issue stays open until its link is known      | unknown store, with `perunio` in the flow's chain: gap and BR-F02 question at once, open after Perunio brings the file (D259); otherwise, and in live today, at BR-F07                                                                     | built, off                |
 | On no: say so and try again later                         | BR-V01 says so, nothing downloads and a re-check later starts the chain; after the third BR-V07 offers [Reintentar]                                                                                                                        | built (D260)              |
-| Always end with the digital PDF                           | with no PDF anywhere the receipt waits in `MANUAL_REQUIRED`; with SUNAT code 1 and a photo, Gastos makes its expense with the photo and the invoice marked missing, and a later PDF attaches to it (D260)                                  | decided, not built (D260) |
+| Always end with the digital PDF                           | with no PDF anywhere the receipt waits in `MANUAL_REQUIRED`; with SUNAT code 1 and a photo, Gastos makes its expense with the photo and the invoice marked missing, and a later PDF attaches to it (D260)                                  | built (D260)              |
 
 ### A sent PDF
 
