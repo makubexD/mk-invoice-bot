@@ -172,6 +172,7 @@ from invoicebot.ops.selfcheck import Watch, disk_used_pct, selfcheck_forever
 from invoicebot.ops.supervision import FailingTasks, Supervision
 from invoicebot.ops.token_watch import watch_tokens
 from invoicebot.pdfunlock.unlock import build_unlocker
+from invoicebot.pipeline.bare_pdf import pdf_flow_ids
 from invoicebot.pipeline.bounce_watch import BounceReader, make_bounce_check_handler
 from invoicebot.pipeline.captcha_timeout import make_captcha_timeout_handler
 from invoicebot.pipeline.chat_docs_post import make_send_documents_handler
@@ -1391,7 +1392,7 @@ def _extract_handler(pool: Pool, cfg: Config, settings: Settings, prefixes: Help
             flows_by_profile(cfg.profiles),
             data_dir=settings.data_dir,
             owner_dni=cfg.owner.dni,
-            pdf_flows=frozenset(name for name, flow in cfg.flows.items() if "pdf" in flow.manual_uploads),
+            pdf_flows=pdf_flow_ids(cfg),
         ),
         GapContext(profiles=cfg.profiles, gaps_cfg=cfg.gaps),
         helper_prefix=prefixes.image,

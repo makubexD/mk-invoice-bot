@@ -14,6 +14,7 @@ from typing import Any, Final
 
 from psycopg import AsyncConnection
 
+from invoicebot.config.models import Config
 from invoicebot.pipeline.key_data import awaiting_key
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.steps import ATTACH_STEP
@@ -86,14 +87,19 @@ async def all_wait_for_files(conn: AsyncConnection[Any], invoice_ids: list[int])
     return True
 
 
+def pdf_flow_ids(cfg: Config) -> frozenset[str]:
+    """Return the names of the flows whose ``manual_uploads`` lists ``pdf`` (R-1.5, D262)."""
+    return frozenset(name for name, flow in cfg.flows.items() if "pdf" in flow.manual_uploads)
+
+
 async def holder_can_take_pdf(
     conn: AsyncConnection[Any], holder_id: int, profile_id: str, pdf_flows: Collection[str]
 ) -> bool:
     """Lock the holder and return whether it is the profile's receipt still waiting for a PDF (D262).
 
     ``pdf_flows`` are the flows whose ``manual_uploads`` lists ``pdf``. A holder that moved on,
-    belongs to another profile, or has a flow that takes no PDF (or none yet) is no place for
-    the file.
+    belongs to another profile (a defensive check), or has a flow that takes no PDF (or none
+    yet) is no place for the file.
     """
     await lock_invoice(conn, holder_id)
     cur = await conn.execute("SELECT profile_id FROM invoices WHERE id = %s", (holder_id,))
@@ -116,7 +122,9 @@ async def fold_into_holder(
     the transaction and has checked :func:`holder_can_take_pdf`.
     """
     await set_state(conn, invoice_id, CANCELLED, rule_id=RULE_DUPLICATE, expected=expected)
-    logger.info("bare PDF %s folded into waiting receipt %s", invoice_id, holder_id)
+    logger.info(
+        "bare PDF folded into waiting receipt", extra={"invoice_id": invoice_id, "holder_id": holder_id}
+    )
     await conn.execute("UPDATE messages SET invoice_id = %s WHERE invoice_id = %s", (holder_id, invoice_id))
     await enqueue(conn, holder_id, ATTACH_STEP)
 

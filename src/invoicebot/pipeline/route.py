@@ -33,7 +33,7 @@ from invoicebot.extract.validate import OTHER_ID_TYPES, RULE_BAD_DATE, check_dat
 from invoicebot.gaps.kinds import fingerprint
 from invoicebot.gaps.privacy import PERSON_MARKER, has_person_ruc
 from invoicebot.github.issue_text import IssueFields
-from invoicebot.pipeline.bare_pdf import fold_into_holder, holder_can_take_pdf, is_bare_pdf
+from invoicebot.pipeline.bare_pdf import fold_into_holder, holder_can_take_pdf, is_bare_pdf, pdf_flow_ids
 from invoicebot.pipeline.extract import ROUTE_STEP
 from invoicebot.pipeline.field_ask import (
     FIELD_CHOICES_KEY,
@@ -574,8 +574,7 @@ async def _is_waiting_receipts_file(
     """Return whether a bare PDF's key is that of a receipt waiting for a PDF, so it is its file (D262)."""
     if not await is_bare_pdf(conn, invoice_id):
         return False
-    pdf_flows = {name for name, flow in cfg.flows.items() if "pdf" in flow.manual_uploads}
-    return await holder_can_take_pdf(conn, duplicate.invoice_id, profile_id, pdf_flows)
+    return await holder_can_take_pdf(conn, duplicate.invoice_id, profile_id, pdf_flow_ids(cfg))
 
 
 async def _cancel_waiting_key(conn: AsyncConnection[Any], holder_id: int) -> bool:

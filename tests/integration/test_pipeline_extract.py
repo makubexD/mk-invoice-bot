@@ -281,11 +281,11 @@ def _add_pdf_text(page: pdfium.PdfPage, document: pdfium.PdfDocument, text: str,
     raw.FPDFPage_InsertObject(page.raw, text_object)
 
 
-def _write_text_pdf(path: Path) -> Path:
+def _write_text_pdf(path: Path, lines: tuple[str, ...] = PDF_TEXT_LINES) -> Path:
     """Write a one-page PDF whose lines are drawn with pdfium's text API (R-2.15)."""
     document = pdfium.PdfDocument.new()
     page = document.new_page(width=PDF_TEXT_PAGE[0], height=PDF_TEXT_PAGE[1])
-    for index, line in enumerate(PDF_TEXT_LINES):
+    for index, line in enumerate(lines):
         _add_pdf_text(page, document, line, PDF_FIRST_LINE_TOP - index * PDF_LINE_HEIGHT)
     page.gen_content()
     document.save(str(path))
@@ -2099,11 +2099,23 @@ async def _run_bare_handler(pool: AsyncConnectionPool[AsyncConnection[Any]], inv
     await make_extract_handler(pool, inputs, _gap_context(), helper_prefix=())(_job(invoice_id))
 
 
+def _bare_pdf_file(tmp_path: Path, lines: tuple[str, ...] | None) -> Path:
+    """Write the bare PDF: blank (unreadable) with no ``lines``, else a text layer of them."""
+    if lines is None:
+        return _write_blank_pdf(tmp_path / "bare.pdf", 1)
+    return _write_text_pdf(tmp_path / "bare.pdf", lines)
+
+
 async def _bare_unreadable_pdf(
-    pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, waiting: int, *, holder_flow: str
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    waiting: int,
+    *,
+    holder_flow: str,
+    lines: tuple[str, ...] | None = None,
 ) -> tuple[int, list[int], str]:
     """Return a bare PDF with no readable key, its ``waiting`` MANUAL_REQUIRED receipts and profile (D262)."""
-    bare, profile_id = await _invoice_with_file(pool, _write_blank_pdf(tmp_path / "bare.pdf", 1), "pdf")
+    bare, profile_id = await _invoice_with_file(pool, _bare_pdf_file(tmp_path, lines), "pdf")
     async with pool.connection() as conn, conn.transaction():
         await merge_flow_data(conn, bare, {"bare_pdf": True})
         holders = []
@@ -2178,3 +2190,37 @@ async def test_bare_pdf_with_unreadable_key_and_a_holder_taking_no_pdf_fails_nor
     assert state == ("EXTRACT_FAILED", "BR-E01")
     assert rules == ["BR-E01"]
     assert row == (0,)
+
+
+async def test_bare_pdf_with_a_full_key_and_another_failure_takes_the_normal_path(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D262: a bare PDF whose key is read but whose total is missing fails as usual; it is not folded."""
+    lines = tuple(line for line in PDF_TEXT_LINES if "IMPORTE" not in line)
+    bare, holders, profile_id = await _bare_unreadable_pdf(
+        db_pool, tmp_path, 1, holder_flow=PDF_FLOW, lines=lines
+    )
+
+    await _run_bare_handler(db_pool, bare)
+
+    state, rules = await _outcome(db_pool, bare, profile_id)
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM jobs WHERE invoice_id = %s", (holders[0],))
+        row = await cur.fetchone()
+    assert state[0] != "CANCELLED"
+    assert rules != ["BR-D14"]
+    assert row == (0,)
+
+
+async def test_bare_pdf_fold_is_logged_once_at_info(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """D262: folding a bare PDF into its waiting receipt logs one INFO line."""
+    bare, _, _ = await _bare_unreadable_pdf(db_pool, tmp_path, 1, holder_flow=PDF_FLOW)
+
+    with caplog.at_level(logging.INFO, logger="invoicebot.pipeline.bare_pdf"):
+        await _run_bare_handler(db_pool, bare)
+
+    folds = [r for r in caplog.records if r.name == "invoicebot.pipeline.bare_pdf"]
+    assert [r.levelno for r in folds] == [logging.INFO]
+    assert folds[0].__dict__["invoice_id"] == bare
