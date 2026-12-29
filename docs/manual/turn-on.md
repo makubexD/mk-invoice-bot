@@ -83,7 +83,7 @@ settings above.
    show here as "con error" with AD-617 "Falta algo en el servidor…". Check it with the first use.
 
 A wrong or missing value turns off **that module alone**. Only a bad `enabled` list, an unknown top-level key, a bad
-`focus_timeout_minutes`, `held_file_minutes`, `held_file_check_minutes`, `idle_minutes` (2: warnings at 2 and 4 minutes of silence, the close at 6), `idle_more_minutes` (2: what the warning's "Necesito más tiempo" button holds the clock for; "Sigo aquí" restarts it) or `join_requests` value, or an unreadable `erp.yaml` turns every module off; capture keeps working. A hand-edited file can be checked first with
+`focus_timeout_minutes`, `held_file_minutes`, `held_file_check_minutes`, `idle_minutes` (2: warnings at 2 and 4 minutes of silence, the close at 6), `idle_more_minutes` (2: what the warning's "Necesito más tiempo" button holds the clock for; "Sigo aquí" restarts it; both are only the defaults: /admin → Ajustes → Horarios changes them with no restart) or `join_requests` value, or an unreadable `erp.yaml` turns every module off; capture keeps working. A hand-edited file can be checked first with
 `uv run python scripts/check_erp_config.py <erp.yaml>` (**[server]**; it reads the file and, if there is one, the `config.yaml` beside it (its Google accounts). What was chosen in the
 chat counts only where `DATABASE_URL` is set, as in the container: `podman exec "$APP" python scripts/check_erp_config.py
 /app/runtime-config/erp.yaml`; without it the check says so).

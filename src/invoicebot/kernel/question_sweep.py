@@ -8,6 +8,7 @@ as arguments.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 from math import ceil
@@ -90,7 +91,9 @@ class _Question:
     is_db: bool
 
 
-async def sweep(pool: Pool, services: KernelServices, texts: LiveTexts, windows: QuestionWindows) -> None:
+async def sweep(
+    pool: Pool, services: KernelServices, texts: LiveTexts, windows_now: Callable[[], QuestionWindows]
+) -> None:
     """Warn or close every file question and module step that is due, one transaction each (R-K47).
 
     One person's failure never stops the others; the first is raised after the loop so the periodic
@@ -99,6 +102,7 @@ async def sweep(pool: Pool, services: KernelServices, texts: LiveTexts, windows:
     Raises:
         Exception: the first failure of a person, after every other one was tried.
     """
+    windows = windows_now()  # read once, so one sweep uses one gap
     async with pool.connection() as conn:
         due = await store.questions_due(conn, windows.focus, windows.idle)
         idle = await store.idle_due(conn, windows.focus, windows.idle)

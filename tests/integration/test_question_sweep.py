@@ -76,7 +76,7 @@ class _Rig:
             row = await cur.fetchone()
             assert row is not None
             last = row[0]
-        await sweep(self.pool, front.services, front.texts, WINDOWS)
+        await sweep(self.pool, front.services, front.texts, lambda: WINDOWS)
         async with self.pool.connection() as conn:
             cur = await conn.execute("SELECT payload_json FROM outbox WHERE id > %s ORDER BY id", (last,))
             return [OutboundMessage.model_validate(r[0]) for r in await cur.fetchall()]
@@ -400,10 +400,10 @@ async def test_the_idle_gap_is_the_configured_number(
     front = await rig.chat.front_door()
     windows = QuestionWindows(focus=120, idle=5)
     await rig.age(3)
-    await sweep(rig.pool, front.services, front.texts, windows)
+    await sweep(rig.pool, front.services, front.texts, lambda: windows)
     assert await _outbox_ids(db_pool, "K-038") == []
     await rig.age(5)
-    await sweep(rig.pool, front.services, front.texts, windows)
+    await sweep(rig.pool, front.services, front.texts, lambda: windows)
     (text,) = await _outbox_ids(db_pool, "K-038")
     assert "10 minutos" in text
 

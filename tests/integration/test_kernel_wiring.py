@@ -378,4 +378,4 @@ async def test_question_sweep_loop_takes_the_configured_windows(
 
     assert erp is not None
     (loop,) = (cast(partial[Any], p) for p in erp.periodic if p.args[0] == "question_sweep")
-    assert loop.args[2].args[3] == QuestionWindows(focus=120, idle=4)
+    assert loop.args[2].args[3]() == QuestionWindows(focus=120, idle=4)

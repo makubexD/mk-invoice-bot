@@ -42,6 +42,10 @@ ROUTE_SUMMARY = "K-110"
 ROUTE_OFF = "K-111"
 SUMMARY_AT_LABEL = "K-516"
 REPLY_GAP_LABEL = "K-521"
+#: R-K47: the idle numbers in Ajustes.
+IDLE_MINUTES_LABEL = "K-525"
+IDLE_MORE_LABEL = "K-526"
+IDLE_REFUSED = "K-527"
 IGV_LABEL = "K-517"
 IGV_REFUSED = "K-518"
 DATE_FORMAT_LABEL = "K-522"
@@ -245,6 +249,12 @@ KERNEL = Catalog(
         **_ROUTE_WORDS,
         SUMMARY_AT_LABEL: "Hora del resumen",
         REPLY_GAP_LABEL: "Minutos entre avisos",
+        IDLE_MINUTES_LABEL: "Minutos de silencio antes de avisar (rige desde la próxima actividad)",
+        IDLE_MORE_LABEL: "Minutos extra de «Necesito más tiempo» (rige desde la próxima actividad)",
+        IDLE_REFUSED: (
+            "Cada número va de 1 a 120 minutos, y tres veces el tiempo de silencio más el tiempo extra "
+            "no puede pasar del tiempo en que se cierra toda conversación (en el servidor, 120 por defecto)."
+        ),
         IGV_LABEL: "IGV",
         IGV_REFUSED: "El IGV va de 0 a 99 %.",
         DATE_FORMAT_LABEL: "Formato de fecha",
@@ -278,6 +288,8 @@ KERNEL = Catalog(
                 ROUTE_OFF,
                 SUMMARY_AT_LABEL,
                 REPLY_GAP_LABEL,
+                IDLE_MINUTES_LABEL,
+                IDLE_MORE_LABEL,
                 IGV_LABEL,
                 DATE_FORMAT_LABEL,
             ),

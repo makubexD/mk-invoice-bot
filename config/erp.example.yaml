@@ -18,7 +18,7 @@ focus_timeout_minutes: 120
 # The idle gap of every conversation (R-K47), 1 to 120 minutes: a warning after one gap of silence, the last
 # warning after two, the close after three (2, 4 and 6 minutes by default). A close past
 # focus_timeout_minutes never fires (R-K8 ends the focus first).
-# idle_minutes: 2
+# idle_minutes: 2  # only the default: /admin → Ajustes → Horarios changes it
 
 # How long the warnings' "Necesito más tiempo" button holds the clock (R-K47), 1 to 120 minutes; then both
 # warnings come again. 3 * idle_minutes + idle_more_minutes must not exceed focus_timeout_minutes.

@@ -33,6 +33,7 @@ from invoicebot.kernel.files import FileReader, Media, SlowSlots
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.held import HeldNotice
 from invoicebot.kernel.held_files import release_due
+from invoicebot.kernel.idle_settings import IdleHost, idle_settings
 from invoicebot.kernel.mail import CompanyMail, MailSearch
 from invoicebot.kernel.mail_send import MailSender, SendPolicy
 from invoicebot.kernel.mail_watch import MailWatch
@@ -243,13 +244,17 @@ async def erp_wiring(
         cfg.limits.held_notices,
         held_file_minutes=erp.held_file_minutes,
         held_file_check_minutes=erp.held_file_check_minutes,
-        idle_more_minutes=erp.idle_more_minutes,
+        idle_more_minutes=lambda: idle_settings(registry.settings).more_minutes,
     )
     daily_tasks = module_daily_tasks(registry, pool, services, texts, settings)
     on_stuck = stuck_alert(pool, cfg.profiles, timedelta(hours=cfg.ops.self_alerts.realert_hours))
     if deps is not None and deps.failing is not None:
         on_stuck = deps.failing.watch(on_stuck)
-    windows = QuestionWindows(erp.focus_timeout_minutes, erp.idle_minutes)
+
+    def windows() -> QuestionWindows:
+        """The gap in use now: a change from /admin applies at the next sweep (R-K47)."""
+        return QuestionWindows(erp.focus_timeout_minutes, idle_settings(registry.settings).minutes)
+
     periodic = module_periodic_loops(registry, pool, services, texts, settings, on_stuck)
     periodic = (
         *periodic,
@@ -354,7 +359,8 @@ def erp_registry(
     if not modules:
         return None
     try:
-        registry = Registry.build(modules, frozenset(COMMANDS), off, tuple(available))
+        idle = IdleHost(erp.idle_minutes, erp.idle_more_minutes, erp.focus_timeout_minutes)
+        registry = Registry.build(modules, frozenset(COMMANDS), off, tuple(available), idle)
     except ValueError as err:
         logger.error("ERP modules rejected (%s): %s", err, _MODULES_OFF)
         return None

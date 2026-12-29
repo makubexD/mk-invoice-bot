@@ -7,6 +7,7 @@ with capture's per-message guarantees (R-K7, R-K12, R-K14).
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Literal
@@ -263,7 +264,7 @@ class FrontDoor:
     #: How long after holding a file the module is asked what it is (R-G54).
     held_file_check_minutes: int = 5
     #: How long "Necesito más tiempo" holds the idle clock (R-K47).
-    idle_more_minutes: int = 2
+    idle_more_minutes: Callable[[], int] = lambda: 2
 
     async def settle(self) -> None:
         """Wait for the after-commit jobs a message started (D5); a no-op without ``after``."""
@@ -288,7 +289,7 @@ class FrontDoor:
                 self.registry,
                 self.texts,
                 focus_timeout=self.focus_timeout,
-                more_minutes=self.idle_more_minutes,
+                more_minutes=self.idle_more_minutes(),
             )
             return True
         if isinstance(decision, Swallow | ShowPending | ShowSummary):
