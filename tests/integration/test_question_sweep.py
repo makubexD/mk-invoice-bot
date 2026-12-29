@@ -624,3 +624,32 @@ async def test_the_file_questions_buttons_still_answer_after_a_hold(
     assert "k_file" in focus.state
     await rig.chat.press("k_fq_cap")
     assert await rig.invoices() == before + 1
+
+
+async def test_a_press_on_a_parked_focus_is_stale(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47, R-K8: a parked focus is not held by an old warning's button; its stamp does not move."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, "k_parked")
+    await rig.age(1)
+    before = await rig.focus()
+    sent = await rig.chat.press("k_idle_here")
+    after = await rig.focus()
+    assert [s.rule_id for s in sent] == ["K-045"]
+    assert before is not None
+    assert after is not None
+    assert after.last_activity_at == before.last_activity_at
+
+
+async def test_the_file_questions_warning_carries_only_the_idle_buttons(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Any
+) -> None:
+    """R-K47: K-034 and K-040 carry the two idle buttons and no answer button."""
+    rig = await _rig(db_pool, tmp_path, "telegram", OWNER, _toy, STEP)
+    await rig.ask()
+    await rig.age(3)
+    (first,) = [m for m in await rig.sweep() if m.rule_id == "K-034"]
+    await rig.age(5)
+    (second,) = [m for m in await rig.sweep() if m.rule_id == "K-040"]
+    for warning in (first, second):
+        assert [b.id for b in warning.buttons] == ["k_idle_here", "k_idle_more"]

@@ -9,6 +9,7 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from invoicebot.kernel.registry import AREA_TITLES, Focus, Module, WayBack
+from invoicebot.kernel.texts_es import BACK_COMMAND, BACK_MENU
 from invoicebot.logging import error_where
 
 logger = logging.getLogger(__name__)
@@ -17,11 +18,12 @@ logger = logging.getLogger(__name__)
 MAX_BUTTONS = 3
 
 
-def fallback(module: Module) -> WayBack:
+def fallback(module: Module, texts: Mapping[str, str]) -> WayBack:
     """The module's title and its first command: all the kernel knows of a step nobody described."""
     title = AREA_TITLES.get(module.area, module.title)
     command = module.commands[0].name if module.commands else None
-    return WayBack(place=title, back=f"escribe /{command}" if command else "abre el Menú")
+    back = texts[BACK_COMMAND].format(command=command) if command else texts[BACK_MENU]
+    return WayBack(place=title, back=back)
 
 
 async def way_back(
@@ -33,7 +35,7 @@ async def way_back(
     transaction is rolled back.
     """
     if module.way_back is None:
-        return fallback(module)
+        return fallback(module, texts)
     try:
         async with conn.transaction():
             given = await module.way_back(conn, focus, texts)
@@ -43,7 +45,7 @@ async def way_back(
             module.name,
             extra={"erp_module": module.name, "error_type": type(exc).__name__, "where": error_where(exc)},
         )
-        return fallback(module)
+        return fallback(module, texts)
     if given is None:
-        return fallback(module)
+        return fallback(module, texts)
     return WayBack(given.place, given.back, given.buttons[:MAX_BUTTONS])

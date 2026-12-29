@@ -24,6 +24,8 @@ CLOSE_BACK = "K-042"
 IDLE_HERE_ACK = "K-043"
 IDLE_MORE_ACK = "K-044"
 IDLE_STALE = "K-045"
+BACK_COMMAND = "K-046"
+BACK_MENU = "K-047"
 #: R-K47: the two buttons of every warning.
 BUTTON_IDLE_HERE = "K-117"
 BUTTON_IDLE_MORE = "K-118"
@@ -110,8 +112,9 @@ KERNEL = Catalog(
         CLOSE_BACK: "Estabas en {place}: para seguir, {back}.",
         IDLE_HERE_ACK: "Perfecto, sigo aquí contigo.",
         IDLE_MORE_ACK: "Listo, te espero {more} más. Si sigo sin noticias, te aviso de nuevo.",
-        IDLE_STALE: "Esa conversación ya se cerró por inactividad. "
-        "Escribe o manda lo que necesites y empezamos de nuevo.",
+        BACK_COMMAND: "escribe /{command}",
+        BACK_MENU: "abre el Menú",
+        IDLE_STALE: "Esa conversación ya terminó. Escribe o manda lo que necesites y empezamos de nuevo.",
         "K-017": "Gracias. Pedí permiso al administrador; si lo aprueba, te escribiré.",
         "K-020": "Ya no tienes acceso. Escríbeme si quieres pedirlo de nuevo.",
         "K-021": (

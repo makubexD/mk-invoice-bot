@@ -14,7 +14,7 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel import store
 from invoicebot.kernel.context import fit, heading
-from invoicebot.kernel.registry import PRESS_IDLE_HERE, PRESS_IDLE_MORE, Registry
+from invoicebot.kernel.registry import PARKED_STEP, PRESS_IDLE_HERE, PRESS_IDLE_MORE, Registry
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.kernel.texts_es import (
     BUTTON_IDLE_HERE,
@@ -63,14 +63,17 @@ async def answer(
         await touch_window(conn, msg.channel, msg.profile_id, msg.received_at)
         to = Addressee(msg.channel, msg.profile_id)
         focus = await store.get_focus(conn, msg.profile_id)
-        if focus is None or msg.received_at - focus.last_activity_at > focus_timeout:
+        if (
+            focus is None
+            or focus.step == PARKED_STEP
+            or not registry.has(focus.module)
+            or msg.received_at - focus.last_activity_at > focus_timeout
+        ):
             await queue_message(conn, to, fit(texts[IDLE_STALE], ()), rule_id=IDLE_STALE)
             return
         more = msg.button_id == PRESS_IDLE_MORE
         await store.restart_clock(conn, msg.profile_id, more_minutes if more else 0)
         rule = IDLE_MORE_ACK if more else IDLE_HERE_ACK
         text = texts[rule].format(more=minutes_phrase(more_minutes))
-        shown = (
-            f"{heading(registry.by_name(focus.module).area)}\n{text}" if registry.has(focus.module) else text
-        )
+        shown = f"{heading(registry.by_name(focus.module).area)}\n{text}"
         await queue_message(conn, to, fit(shown, ()), rule_id=rule)

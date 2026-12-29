@@ -90,7 +90,6 @@ K_WARNED = "k_warned"
 #: R-K47: the minutes "Necesito más tiempo" holds the clock for; the due test adds them to the activity stamp.
 K_HOLD = "k_hold"
 #: R-K47: the ids of the two buttons of every warning.
-IDLE_PRESS_PREFIX = "k_idle_"
 PRESS_IDLE_HERE = "k_idle_here"
 PRESS_IDLE_MORE = "k_idle_more"
 #: R-K47: marks a focus the bot opened itself (a reminder); the sweep leaves it until the person acts.

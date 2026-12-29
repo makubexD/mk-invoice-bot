@@ -87,7 +87,6 @@ class _Question:
     area: str
     message: InboundMessage | None
     word: str
-    has_record: bool
     is_db: bool
 
 
@@ -168,7 +167,6 @@ async def _question(
         area=heading(services.registry.by_name(focus.module).area),
         message=message,
         word=texts[FILE_PHOTO if photo else FILE_OTHER],
-        has_record=pending.get("record") is not None,
         is_db=services.db_senders.is_db(profile_id),
     )
 
