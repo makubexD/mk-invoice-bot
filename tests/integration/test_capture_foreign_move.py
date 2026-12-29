@@ -322,3 +322,30 @@ async def test_a_cancelled_receipt_does_not_move_a_file_a_live_receipt_also_list
             await conn.execute("DELETE FROM capture_drive_files WHERE invoice_id = %s", (live,))
             await conn.execute("DELETE FROM invoices WHERE id = %s", (live,))
             await conn.commit()
+
+
+async def test_a_cancelled_receipt_with_a_failed_sibling_moves_the_shared_file(
+    world: _World, receipt: int
+) -> None:
+    """E-D882: a failed sibling never takes the file away, so the cancelled receipt moves it."""
+    await _delivered(world, receipt, COMPANY_RUC, state="CANCELLED")
+    photo_id = await _in_inbox(world, receipt, PHOTO_KIND, _PHOTO)
+    async with world.pool.connection() as conn:
+        live = await create_invoice(conn, OWNER, "telegram")
+        await conn.execute("UPDATE invoices SET state = 'FAILED' WHERE id = %s", (live,))
+        await conn.execute(
+            "INSERT INTO capture_drive_files"
+            " (invoice_id, kind, position, account, file_id, name, sha256, folder_id)"
+            " SELECT %s, kind, position, account, file_id, name, sha256, folder_id"
+            " FROM capture_drive_files WHERE invoice_id = %s",
+            (live, receipt),
+        )
+        await conn.commit()
+    try:
+        await _pass(world)
+        assert world.folders.folder_of(photo_id) != world.folders.mkdir(_INBOX)
+    finally:
+        async with world.pool.connection() as conn:
+            await conn.execute("DELETE FROM capture_drive_files WHERE invoice_id = %s", (live,))
+            await conn.execute("DELETE FROM invoices WHERE id = %s", (live,))
+            await conn.commit()

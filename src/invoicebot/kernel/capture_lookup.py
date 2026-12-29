@@ -28,7 +28,7 @@ from invoicebot.pipeline.manual_message import RULE_EXHAUSTED
 from invoicebot.sinks.drive_files import PDF_KIND as PDF_KIND
 from invoicebot.sinks.drive_files import PHOTO_KIND as PHOTO_KIND
 from invoicebot.sinks.drive_files import XML_KIND as XML_KIND
-from invoicebot.states import CANCELLED, DONE, MANUAL_REQUIRED
+from invoicebot.states import CANCELLED, DONE, FAILED, MANUAL_REQUIRED
 
 #: SUNAT document types an expense can be backed by.
 _KINDS = {"01": "factura", "03": "boleta"}
@@ -324,15 +324,18 @@ async def drive_files(conn: AsyncConnection[Any], invoice_id: int) -> tuple[Capt
 async def shared_file_ids(
     conn: AsyncConnection[Any], invoice_id: int, file_ids: Sequence[str]
 ) -> frozenset[str]:
-    """Return those of the Drive ids that another invoice, not cancelled, also lists (E-D882).
+    """Return those of the Drive ids that another invoice, neither cancelled nor failed, also lists (E-D882).
 
     A resent photo reuses the file in the tray, so a cancelled duplicate may hold a live receipt's file.
+    A cancelled or failed one never takes the file away, so it does not hold it.
+    shortcut: two no-expense receipts that list one file hold it from each other; a delivered duplicate
+    is cancelled first, so this is left until it is seen.
     Does not commit.
     """
     cur = await conn.execute(
         "SELECT f.file_id FROM capture_drive_files f JOIN invoices i ON i.id = f.invoice_id"
-        " WHERE f.file_id = ANY(%s) AND f.invoice_id <> %s AND i.state <> %s",
-        (list(file_ids), invoice_id, CANCELLED),
+        " WHERE f.file_id = ANY(%s) AND f.invoice_id <> %s AND i.state <> ALL(%s)",
+        (list(file_ids), invoice_id, [CANCELLED, FAILED]),
     )
     return frozenset(row[0] for row in await cur.fetchall())
 

@@ -223,7 +223,7 @@ async def _left_over(env: ExpensesEnv, conn: Conn, invoice_id: int) -> list[capt
     """Return the receipt's files that Gastos may take out of the tray (E-D882).
 
     Those its own account uploaded, without any that is the file of an expense's document or that
-    another live receipt also lists.
+    another receipt, neither cancelled nor failed, also lists.
     """
     own = [
         file
