@@ -58,6 +58,17 @@ async def month_id(conn: Conn, year: int, month: int) -> int:
     return int(row[0])
 
 
+async def lock_month(conn: Conn, year: int, month: int) -> None:
+    """Take the month's row lock for the rest of the transaction, creating the month if needed."""
+    mid = await month_id(conn, year, month)
+    await conn.execute("SELECT 1 FROM tax_months WHERE id = %s FOR UPDATE", (mid,))
+
+
+async def clear_amount(conn: Conn, year: int, month: int) -> None:
+    """Forget the month's amount (a replaced guide's amount no longer stands)."""
+    await conn.execute("UPDATE tax_months SET amount = NULL WHERE year = %s AND month = %s", (year, month))
+
+
 async def set_amount(conn: Conn, year: int, month: int, amount: Decimal) -> None:
     """Store the guide's amount for the month, creating the month if needed."""
     await conn.execute(
@@ -158,6 +169,15 @@ async def add_file(  # noqa: PLR0913 - one argument per column of the file
         "INSERT INTO tax_files (month_id, refund_id, kind, drive_file_id, name, added_by) "
         "VALUES (%s, %s, %s, %s, %s, %s)",
         (month_id, refund_id, kind, drive_file_id, name, person),
+    )
+
+
+async def drop_files(conn: Conn, year: int, month: int, kind: str) -> None:
+    """Forget the month's files of ``kind`` (the Drive copies stay); used when a guide is replaced."""
+    await conn.execute(
+        "DELETE FROM tax_files WHERE kind = %s AND month_id = "
+        "(SELECT id FROM tax_months WHERE year = %s AND month = %s)",
+        (kind, year, month),
     )
 
 

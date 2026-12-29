@@ -1,0 +1,142 @@
+"""The ``tax_mail_files`` rows: tax mails taken from the accountant and waiting to be filed (R-TX13, R-TX14).
+
+Store functions take the caller's connection and never commit.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, fields
+from datetime import datetime
+from typing import Any
+
+from psycopg import AsyncConnection
+
+Conn = AsyncConnection[Any]
+
+
+@dataclass(frozen=True)
+class MailFile:
+    """One ``tax_mail_files`` row."""
+
+    id: int
+    message_id: str
+    thread_id: str
+    received_at: datetime
+    subject_year: int | None
+    subject_month: int | None
+    filed_year: int | None
+    filed_month: int | None
+    asked: str | None
+    decision: str | None
+    attempts: int
+    done_at: datetime | None
+
+    @property
+    def answers(self) -> tuple[str, ...]:
+        """Every answer the admin gave so far, oldest first."""
+        return tuple(self.decision.split(",")) if self.decision else ()
+
+    @property
+    def subject_on(self) -> tuple[int, int] | None:
+        """The month the mail's subject named, when it named one."""
+        if self.subject_year is None or self.subject_month is None:
+            return None
+        return self.subject_year, self.subject_month
+
+    @property
+    def filed_on(self) -> tuple[int, int] | None:
+        """The month the mail was filed into, once it was."""
+        if self.filed_year is None or self.filed_month is None:
+            return None
+        return self.filed_year, self.filed_month
+
+
+_COLUMNS = ", ".join(field.name for field in fields(MailFile))
+
+
+async def add(
+    conn: Conn, message_id: str, thread_id: str, received_at: datetime, subject_on: tuple[int, int] | None
+) -> bool:
+    """Add a mail to the waiting list; the same message twice leaves one row and returns False."""
+    year, month = subject_on if subject_on is not None else (None, None)
+    cur = await conn.execute(
+        """
+        INSERT INTO tax_mail_files (message_id, thread_id, received_at, subject_year, subject_month)
+        VALUES (%s, %s, %s, %s, %s)
+        ON CONFLICT (message_id) DO NOTHING
+        """,
+        (message_id, thread_id, received_at, year, month),
+    )
+    return cur.rowcount == 1
+
+
+async def waiting(conn: Conn) -> list[MailFile]:
+    """The mails to file now: not finished and not waiting for an answer, oldest first."""
+    cur = await conn.execute(
+        f"SELECT {_COLUMNS} FROM tax_mail_files "  # noqa: S608  # nosec B608  # fixed column list
+        "WHERE done_at IS NULL AND asked IS NULL ORDER BY received_at, id"
+    )
+    return [MailFile(*values) for values in await cur.fetchall()]
+
+
+async def get(conn: Conn, row_id: int) -> MailFile | None:
+    """One row by its id, or None."""
+    cur = await conn.execute(
+        f"SELECT {_COLUMNS} FROM tax_mail_files WHERE id = %s",  # noqa: S608  # nosec B608  # fixed column list
+        (row_id,),
+    )
+    row = await cur.fetchone()
+    return None if row is None else MailFile(*row)
+
+
+async def fail(conn: Conn, row_id: int) -> int:
+    """Count one failure and return the attempts; zero when the row is gone."""
+    cur = await conn.execute(
+        "UPDATE tax_mail_files SET attempts = attempts + 1 WHERE id = %s RETURNING attempts", (row_id,)
+    )
+    row = await cur.fetchone()
+    return 0 if row is None else int(row[0])
+
+
+async def ask(conn: Conn, row_id: int, asked: str) -> None:
+    """Park the mail until the admin answers the question ``asked`` (month, replace or amount)."""
+    await conn.execute(
+        "UPDATE tax_mail_files SET asked = %s WHERE id = %s AND done_at IS NULL", (asked, row_id)
+    )
+
+
+async def answer(conn: Conn, row_id: int, asked: str, decision: str) -> bool:
+    """Take the admin's answer to the open question ``asked``; False when it is not open (a stale button).
+
+    Answers add up (comma-separated): a mail that needs two questions keeps both answers. A new month
+    answer starts over: the other answers were given for another month.
+    """
+    cur = await conn.execute(
+        "UPDATE tax_mail_files SET asked = NULL, decision = CASE WHEN decision IS NULL OR %s LIKE 'month:%%' "
+        "THEN %s ELSE decision || ',' || %s END "
+        "WHERE id = %s AND asked = %s AND done_at IS NULL",
+        (decision, decision, decision, row_id, asked),
+    )
+    return cur.rowcount == 1
+
+
+async def forget(conn: Conn, row_id: int, answers: frozenset[str]) -> None:
+    """Drop the given answers: what they were given for has changed, so the question is asked again."""
+    cur = await conn.execute("SELECT decision FROM tax_mail_files WHERE id = %s", (row_id,))
+    row = await cur.fetchone()
+    if row is None or row[0] is None:
+        return
+    kept = [one for one in str(row[0]).split(",") if one not in answers]
+    await conn.execute(
+        "UPDATE tax_mail_files SET decision = %s WHERE id = %s", (",".join(kept) or None, row_id)
+    )
+
+
+async def finish(conn: Conn, row_id: int, filed_on: tuple[int, int] | None) -> None:
+    """Mark a mail finished, with the month it was filed into when it was."""
+    year, month = filed_on if filed_on is not None else (None, None)
+    await conn.execute(
+        "UPDATE tax_mail_files SET done_at = now(), asked = NULL, filed_year = %s, filed_month = %s "
+        "WHERE id = %s AND done_at IS NULL",
+        (year, month, row_id),
+    )

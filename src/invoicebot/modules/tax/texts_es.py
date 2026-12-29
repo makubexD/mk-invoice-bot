@@ -19,6 +19,19 @@ NOT_THERE = "IM-112"
 GUIDE = "IM-113"
 PROOF = "IM-114"
 TYPE_AMOUNT = "IM-115"
+MAIL_MONTH = "IM-120"
+MAIL_SAVED = "IM-121"
+MAIL_NO_AMOUNT = "IM-122"
+MAIL_GAVE_UP = "IM-134"
+MAIL_REPLACE = "IM-125"
+MAIL_AMOUNT = "IM-126"
+MAIL_ANSWERED = "IM-127"
+MAIL_KEPT_AMOUNT = "IM-128"
+FIX_AMOUNT = "IM-129"
+REPLACE = "IM-130"
+KEEP_CURRENT = "IM-131"
+USE_GUIDE_AMOUNT = "IM-132"
+KEEP_TYPED_AMOUNT = "IM-133"
 
 DUE_LINE = "IM-501"
 NO_PROOF_LINE = "IM-502"
@@ -78,7 +91,31 @@ TAX = Catalog(
         "IM-060": "Carpeta de Drive de impuestos",
         "IM-061": "Primer mes de impuestos",
         "IM-062": "El primer mes que se lleva, como año-mes: 2026-01.",
+        "IM-063": "Remitentes del correo de impuestos",
+        "IM-064": (
+            "Direcciones o @dominios del contador, separados por comas. "
+            "Vacío: el bot no busca correos de impuestos."
+        ),
+        "IM-065": "Palabras del asunto de impuestos",
+        "IM-066": (
+            "Palabras separadas por comas; el correo debe llevar una en el asunto. Por defecto: Impuesto."
+        ),
+        "IM-067": "Nombre del pago de impuestos en el libro",
+        "IM-068": "El nombre con que se escribe el pago en el libro. Por defecto: Pago impuestos SUNAT.",
         "IM-100": "Impuestos",
+        "IM-120": "Llegó por correo una guía de impuestos y no pude confirmar de qué mes es. ¿De qué mes es?",
+        "IM-121": "Guía de impuestos de {month} guardada ({file}). Importe leído: S/ {amount}.",
+        "IM-122": "Guía de impuestos de {month} guardada ({file}). No pude leer el importe.",
+        "IM-134": "No pude guardar una guía de impuestos que llegó por correo. Revísala en el correo.",
+        "IM-125": "Ya hay una guía de impuestos de {month}. ¿La reemplazo con la que llegó por correo?",
+        "IM-126": "La guía de {month} dice S/ {read} y el importe escrito es S/ {typed}. ¿Cuál queda?",
+        "IM-127": "Listo, sigo con la guía.",
+        "IM-128": "Guía de impuestos de {month} guardada ({file}). El importe escrito se queda.",
+        "IM-129": "Corregir importe",
+        "IM-130": "Reemplazar",
+        "IM-131": "Dejar la actual",
+        "IM-132": "Usar el de la guía",
+        "IM-133": "Dejar el escrito",
         "IM-101": "Impuestos del mes",
         "IM-102": "Marcar pago",
         "IM-103": "Adjuntar archivo",
@@ -118,7 +155,7 @@ TAX = Catalog(
     kinds={
         "IM-040": SUMMARY_LINE,
         "IM-101": MENU_DESCRIPTION,
-        **{f"IM-{n}": LABEL for n in range(102, 116)},
+        **{f"IM-{n}": LABEL for n in (*range(102, 116), 129, 130, 131, 132, 133)},
         "IM-100": VALUE_WORD,
         **{f"IM-{n}": SUMMARY_LINE for n in (501, 502, 503, 504, 505, 506, 507, 509, 510, 511, 512, 518)},
         **{f"IM-{n}": VALUE_WORD for n in (508, 513, 514, 515, 516, 517)},
@@ -128,6 +165,8 @@ TAX = Catalog(
         "month": ("el mes", "noviembre"),
         "lines": ("la lista", "Noviembre · completo"),
         "amount": ("el importe", "1,240.00"),
+        "read": ("el importe que dice la guía", "1,240.00"),
+        "typed": ("el importe escrito antes", "1,200.00"),
         "guide": ("la guía", "Guia_11-2026.pdf · S/ 1,240.00"),
         "payment": ("el pago", "15/12 · S/ 1,240.00"),
         "proof": ("la constancia", "Constancia_11-2026.pdf"),

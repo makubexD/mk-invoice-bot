@@ -211,6 +211,8 @@ _RUN_TIME_IDS = frozenset(
 #: Titles that are data (names, numbers, documents) or a helper's parameter whose callers are scanned.
 _DATA_TITLES = frozenset(
     {
+        # The month a parked tax mail may be of, named from the closed months (R-TX14).
+        "modules.tax.mail: f'{bank_api.month_name(month).capitalize()} {year}'",
         # The account's name cut to 14 characters and its currency (at most 20).
         "modules.bank.closing: account_title(account)",
         # A book row's day and concept, cut to the button limit (E-D824).
