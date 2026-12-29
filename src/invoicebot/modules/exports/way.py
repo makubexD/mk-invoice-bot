@@ -21,7 +21,7 @@ DEFAULT = "EM-620"
 
 def _operation_id(state: Mapping[str, Any]) -> int | None:
     """The shipment a step keeps: ``operation``, or the first number of the send steps' ``arg``."""
-    kept = state.get("operation", str(state.get("arg", "")).partition("_")[0])
+    kept = state.get("operation") or str(state.get("arg", "")).partition("_")[0]
     return number_in(str(kept))
 
 

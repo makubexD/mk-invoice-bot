@@ -389,7 +389,7 @@ EXPORTS = Catalog(
         "EM-599": "Lee logo.png, header.png y signature.png de la carpeta «brand»",
         "EM-620": "Embarques",
         "EM-621": "Embarques, esperando un archivo del embarque",
-        "EM-622": "{step}, en el embarque {number}",
+        "EM-622": "{step}: {number}",
         "EM-623": "Abrir {number}",
     },
     kinds={

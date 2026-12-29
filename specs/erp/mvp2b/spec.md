@@ -549,7 +549,7 @@ The template of R-Q8 is not a text of this table (E-D131).
 | VE-545 | Esta cotización está bloqueada: espera la aprobación del dueño o ya se decidió. Para cambiarla hace falta una nueva versión.                                                  |
 | VE-546 | Ventas                                                                                                                                                                       |
 | VE-547 | Ventas, esperando el archivo de una venta                                                                                                                                    |
-| VE-548 | {step}, en la cotización {number} |
+| VE-548 | {step}: {number} |
 | VE-549 | Abrir {number} |
 
 Values. VE-014 and VE-201 to VE-205: `{contact}` is the name of the customer's contact who wrote, else the customer's
