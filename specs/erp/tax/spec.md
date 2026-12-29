@@ -40,7 +40,7 @@ texts are the `IM-` catalog in `src/invoicebot/modules/tax/texts_es.py`, their o
   is one of the addresses (or `@domain`s) set in /admin, it is not spam, trash or sent by the company, it has at
   least one PDF and its subject has one of the subject words (default "Impuesto"), and `mail.verified` is true (the
   inbox's check, R-E31). A mail that fits all but the check, and whose verdict holds nothing against its sender
-  (the mailbox's own verdict is there, no DMARC fail, at most one DMARC result and it about the sender's domain,
+  (the mailbox's own verdict is there, no DMARC result or only `dmarc=none` about the sender's domain (a fail, temperror or permerror is never proposed),
   no failed or doubtful signature of the sender's own domain, no SPF fail, one From; at most three such mails
   wait for the admin at once, counted over the last 30 days; one more goes on to the inbox and the next search
   asks about it), is not filed by itself: the admin is shown its sender, date, subject and file once (IM-141)
@@ -117,6 +117,6 @@ texts are the `IM-` catalog in `src/invoicebot/modules/tax/texts_es.py`, their o
   or SPF record and Google signs it as `gappssmtp.com`, so R-E31 could not verify it. R-E31 stays as it is for
   everyone. Tax proposes such a mail to the admin instead (R-TX13): the admin's tap vouches for that one mail, then
   the normal flow runs (R-TX14 to R-TX17) and nothing reaches the book without the later tap of R-TX16. A verdict
-  against the sender (DMARC fail) is never proposed. Texts IM-141 to IM-144. The log says why a mail was not
+  against the sender (DMARC fail, temperror or permerror) is never proposed. Texts IM-141 to IM-144. The log says why a mail was not
   verified with a short reason code and a hash of the sender, never the address. A weaker "gappssmtp pass" was not
   built: the proposal already covers it.
