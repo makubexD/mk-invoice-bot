@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 from psycopg import AsyncConnection
 
 from invoicebot.kernel import line_holds
+from invoicebot.kernel.log import error_where
 from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.mail_send import register_thread
 from invoicebot.kernel.registry import TaskContext
@@ -66,13 +67,19 @@ class MailSearcher:
 
         A failure is logged and leaves the rows to the periodic pass, which stays the safety net.
         """
+        if self.seams.lock.locked():
+            return  # a pass is running and takes the waiting rows itself
         started = time.monotonic()
         try:
             await file_mails(task, self.seams)
             if self.then is not None:
                 await self.then(task)
         except Exception as err:  # the pass retries; the person is told by the pass, not twice
-            logger.warning("tax mail: filing now failed (%s), left to the periodic pass", type(err).__name__)
+            logger.warning(
+                "tax mail: filing now failed (%s at %s), left to the periodic pass",
+                type(err).__name__,
+                error_where(err),
+            )
         else:
             logger.info("tax mail: filed now in %.1f s", time.monotonic() - started)
 

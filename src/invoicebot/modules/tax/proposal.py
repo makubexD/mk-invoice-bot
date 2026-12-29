@@ -174,7 +174,7 @@ async def offer(task: TaskContext, slot: SeamSlot, searcher: Searcher | None = N
     """Propose every open SUNAT line that fits a month; the periodic pass (R-TX16, R-TX17).
 
     A line that fits no month and has no search yet gets one mailbox search, once, after the transaction
-    (R-TX18): what it finds is filed by the mail pass and proposed by a later pass.
+    (R-TX18): what it finds is filed and proposed at once (``file_now``); the periodic passes stay the net.
     """
     sol_codes = expenses_api.sol_accounts(slot)
     lonely: list[LineKey] = []

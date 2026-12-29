@@ -312,3 +312,24 @@ async def test_a_tap_files_the_mail_without_the_periodic_pass(db_pool: Pool) -> 
 
     await searcher.file_now(rig.task)
     assert len((await rig.month()).guides) == 1
+
+
+async def test_file_now_files_and_then_runs_after_it(db_pool: Pool) -> None:
+    """R-TX14, R-TX17: after filing, the ``then`` callback runs; with a pass running, file_now leaves it."""
+    rig = _Rig(db_pool, "Periodo octubre 2026\nTotal a pagar: S/ 1,723.00")
+    _guide(rig)
+    calls: list[int] = []
+
+    async def then(_task: Any) -> None:
+        calls.append(1)
+
+    searcher = MailSearcher(rig.seams, then)
+    await searcher.run(rig.task, (2026, 10))
+    async with rig.seams.lock:
+        await searcher.file_now(rig.task)
+    assert calls == []
+    assert not (await rig.month()).guides
+
+    await searcher.file_now(rig.task)
+    assert calls == [1]
+    assert len((await rig.month()).guides) == 1

@@ -119,16 +119,25 @@ def _text(value: object) -> str:
     return value
 
 
-#: A sender the search may put in a query: an address or ``@domain``, nothing that is a query operator.
-_SENDER = re.compile(r"(?:[A-Za-z0-9._%+-]+)?@[A-Za-z0-9.-]+")
+#: An ``@domain`` sender, as the settings accept it.
+_DOMAIN = re.compile(r"@[A-Za-z0-9.-]+")
 
 
 def _from_terms(senders: tuple[str, ...]) -> list[str]:
-    """The ``from:`` terms for ``senders``; one that is not a plain address or ``@domain`` is left out.
+    """The ``from:`` terms for ``senders``, an address quoted; one that is neither is logged and left out.
 
-    The senders are typed in /admin, so none is put in a query unless it fits the pattern whole.
+    The senders are typed in /admin, so none is put in a query unless it is a valid address or ``@domain``
+    (the same check the settings use) with no quote or backslash.
     """
-    return [f"from:{one.strip().lstrip('@')}" for one in senders if _SENDER.fullmatch(one.strip())]
+    terms: list[str] = []
+    for one in (item.strip() for item in senders):
+        if _DOMAIN.fullmatch(one):
+            terms.append(f"from:{one[1:]}")
+        elif is_mail_address(one) and '"' not in one and "\\" not in one:
+            terms.append(f'from:"{one}"')
+        else:
+            logger.warning("mail search: a configured sender is not a plain address and is left out")
+    return terms
 
 
 def _path_id(value: str) -> str:
