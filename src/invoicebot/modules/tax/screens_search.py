@@ -14,7 +14,7 @@ _STALE = "IM-030"
 
 @screen("find")
 async def _find(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    """Say the search began and run it after the commit; what it finds is filed by the mail pass (R-TX18)."""
+    """Say the search began and run it after the commit; what it finds is filed right after it (R-TX18)."""
     found = allowed_month(ctx, seams, arg)
     if found is None or seams.search is None or not seams.search.ready:
         await ctx.reply(_STALE)
@@ -26,3 +26,4 @@ async def _find(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
 async def _run(seams: Seams, target: tuple[int, int], task: TaskContext) -> None:
     if seams.search is not None:
         await seams.search.run(task, target)
+        await seams.search.file_now(task)

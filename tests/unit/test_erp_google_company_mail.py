@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 from invoicebot.erp_google import company_mail
-from invoicebot.erp_google.company_mail import GmailCompanyMail
+from invoicebot.erp_google.company_mail import GmailCompanyMail, _from_terms
 from invoicebot.kernel.files import MediaFile
 from invoicebot.kernel.mail import (
     DraftGone,
@@ -1000,3 +1000,11 @@ async def test_an_unverified_mail_is_proposable_only_without_evidence_against_it
     read = await _read(gmail, mail, f"{stamped}{senders}\nHola\n")
 
     assert read.unproven == reason
+
+
+def test_from_terms_keep_plain_senders_and_drop_query_operators() -> None:
+    """R-TX18: typed senders reach the mailbox query only when they are an address or @domain."""
+    assert _from_terms(("a@b.com", " @c.org ", "x OR in:anywhere", "from:z@y.com", "")) == [
+        "from:a@b.com",
+        "from:c.org",
+    ]

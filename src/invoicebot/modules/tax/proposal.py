@@ -201,3 +201,4 @@ async def offer(task: TaskContext, slot: SeamSlot, searcher: Searcher | None = N
                 for key in lonely:
                     await search.forget_search(conn, key)
             raise
+        await searcher.file_now(task)

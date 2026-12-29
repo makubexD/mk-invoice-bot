@@ -119,6 +119,18 @@ def _text(value: object) -> str:
     return value
 
 
+#: A sender the search may put in a query: an address or ``@domain``, nothing that is a query operator.
+_SENDER = re.compile(r"(?:[A-Za-z0-9._%+-]+)?@[A-Za-z0-9.-]+")
+
+
+def _from_terms(senders: tuple[str, ...]) -> list[str]:
+    """The ``from:`` terms for ``senders``; one that is not a plain address or ``@domain`` is left out.
+
+    The senders are typed in /admin, so none is put in a query unless it fits the pattern whole.
+    """
+    return [f"from:{one.strip().lstrip('@')}" for one in senders if _SENDER.fullmatch(one.strip())]
+
+
 def _path_id(value: str) -> str:
     """Return ``value`` when it can be part of a URL path."""
     if not _ID.fullmatch(value):
@@ -665,6 +677,16 @@ class GmailCompanyMail:
         async with storage_errors():
             # Gmail's ``after:`` counts days in the mailbox's own zone: start one day earlier.
             query = f"-in:draft after:{day - timedelta(days=1):%Y/%m/%d}"
+            listed = self._listed(query, strict=False, pages=_CATCH_UP_PAGES)
+            return tuple(reversed([message_id async for message_id in listed]))
+
+    async def search_from(self, senders: tuple[str, ...], day: date) -> tuple[str, ...]:
+        """Return the messages from ``day`` the mailbox finds from ``senders``, oldest first (R-TX18)."""
+        terms = _from_terms(senders)
+        if not terms:
+            return ()
+        async with storage_errors():
+            query = f"-in:draft after:{day - timedelta(days=1):%Y/%m/%d} ({' OR '.join(terms)})"
             listed = self._listed(query, strict=False, pages=_CATCH_UP_PAGES)
             return tuple(reversed([message_id async for message_id in listed]))
 

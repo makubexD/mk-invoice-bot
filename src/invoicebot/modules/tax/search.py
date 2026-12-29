@@ -8,6 +8,8 @@ runs as a job and never inside a transaction. Sender, subject and file names are
 from __future__ import annotations
 
 import logging
+import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
@@ -26,6 +28,7 @@ from invoicebot.modules.tax.mail import (
     PROPOSE,
     SKIP,
     MailSeams,
+    file_mails,
     is_proof_mail,
     propose,
     tax_mail_verdict,
@@ -45,6 +48,8 @@ class MailSearcher:
     """The search of R-TX18, as the month card and the SUNAT-line pass call it."""
 
     seams: MailSeams
+    #: What runs after a filing pass that ``file_now`` made, e.g. the proposal of open SUNAT lines (R-TX16).
+    then: Callable[[TaskContext], Awaitable[None]] | None = None
 
     @property
     def ready(self) -> bool:
@@ -56,14 +61,32 @@ class MailSearcher:
         if self.ready:
             await _run(self.seams, task, target)
 
+    async def file_now(self, task: TaskContext) -> None:
+        """File what is waiting now, after a tap or a search, instead of at the next tick (R-TX14).
+
+        A failure is logged and leaves the rows to the periodic pass, which stays the safety net.
+        """
+        started = time.monotonic()
+        try:
+            await file_mails(task, self.seams)
+            if self.then is not None:
+                await self.then(task)
+        except Exception as err:  # the pass retries; the person is told by the pass, not twice
+            logger.warning("tax mail: filing now failed (%s), left to the periodic pass", type(err).__name__)
+        else:
+            logger.info("tax mail: filed now in %.1f s", time.monotonic() - started)
+
 
 async def _run(seams: MailSeams, task: TaskContext, target: tuple[int, int] | None) -> None:
     """Queue the matching mails and say so when there are none (IM-124)."""
     settings = seams.live.current
     today = task.now().astimezone(ZoneInfo(task.timezone)).date()
-    found = 0
-    for message_id in (await seams.mailbox.search_since(today - timedelta(days=SEARCH_DAYS)))[-MAX_MESSAGES:]:
+    started = time.monotonic()
+    found = read = 0
+    listed = await seams.mailbox.search_from(settings.senders, today - timedelta(days=SEARCH_DAYS))
+    for message_id in listed[-MAX_MESSAGES:]:
         mail = await seams.mailbox.read(message_id)
+        read += 1
         if mail is None or (verdict := tax_mail_verdict(settings, mail)) == SKIP:
             continue
         subject_on = guide_read.month_of_subject(mail.subject[:_SUBJECT_MAX_CHARS])
@@ -73,10 +96,17 @@ async def _run(seams: MailSeams, task: TaskContext, target: tuple[int, int] | No
         proofs = await _own_replies(seams, mail)
         async with task.transaction() as conn:
             found += await _queue(conn, mail, subject_on, proofs, verdict == PROPOSE, task)
+    logger.info(
+        "tax mail search %s: listed %d, read %d, taken %d in %.1f s",
+        target,
+        len(listed),
+        read,
+        found,
+        time.monotonic() - started,
+    )
     if found == 0:
         async with task.transaction() as conn:
             await task.notify(conn, task.owner, texts_es.SEARCH_NOTHING, record=ids.NAME)
-        logger.info("tax mail search: nothing found for %s", target)
 
 
 async def _own_replies(seams: MailSeams, guide: ReadMail) -> list[ReadMail]:

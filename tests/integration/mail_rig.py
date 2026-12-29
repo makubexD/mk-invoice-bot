@@ -50,6 +50,8 @@ class FakeMail:
     #: A send that leaves and whose answer is lost.
     lose_answer: list[Exception] = field(default_factory=list)
     gone_cursor: bool = False
+    #: The sender lists ``search_from`` was asked with, one per call.
+    listed_from: list[tuple[str, ...]] = field(default_factory=list)
     searches: list[tuple[str, datetime | None, str | None]] = field(default_factory=list)
 
     def _raise(self, method: str) -> None:
@@ -135,6 +137,20 @@ class FakeMail:
             m.id
             for m in self.messages.values()
             if "DRAFT" not in m.labels and m.received.date() >= day - timedelta(days=1)
+        )
+
+    async def search_from(self, senders: tuple[str, ...], day: date) -> tuple[str, ...]:
+        """The ids ``search_since`` finds whose sender the senders name; counts what it listed."""
+        self.listed_from.append(senders)
+        wanted = [one.lower() for one in senders]
+        return tuple(
+            i
+            for i in await self.search_since(day)
+            if any(
+                self.messages[i].sender.lower() == one
+                or (one.startswith("@") and self.messages[i].sender.lower().endswith(one))
+                for one in wanted
+            )
         )
 
     def labelled(self, message: ReadMail, *labels: str) -> None:
