@@ -205,7 +205,7 @@ Precondition: company mailbox configured, `inbox` on ("Módulos" > "Correo sin a
 7. [check Drive/Sheets] The expense folder holds the file(s) (invoice as `Factura_...pdf` only on the invoice path); on that path the folder loses "-- FACTURA PENDIENTE" and the book row concept changes to `-- <serie-número>`; the mail leaves the list (/correo again).
 8. [admin] Edge, "Ya está visto" on another mail: it leaves the list (R-I8); reopening a gone mail gives BZ-042 "Ese correo ya no está en la lista."
 9. [admin] Edge, "Ignorar remitente": BZ-040 "¿Dejo de mostrar los correos de {sender}?" > "Confirmar" (or "Cancelar"); all pending mail of that address leaves the list (R-I9). `/correo` > "Ignorados": BZ-041 "Remitentes ignorados: ... Toca un número para quitarlo."; removing it: BZ-044 "Volveré a mostrar los correos nuevos de {sender}."; none: BZ-043.
-10. [check /admin] "Módulos" shows "Correo sin atender" on; next 08:00 summary has one line "Correo sin atender: {count}" (BZ-001, R-I13) when mails from the last day are pending. A non-admin typing `/correo` gets no list (R-I1).
+10. [check /admin] "Módulos" shows "Correo sin atender" on; next 08:00 summary has one line "Correo sin atender: {count}." (BZ-001, R-I13) when mails from the last day are pending. A non-admin typing `/correo` gets no list (R-I1).
 
 ## Ventas (`/ventas`)
 
