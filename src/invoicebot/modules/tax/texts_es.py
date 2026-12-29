@@ -169,7 +169,7 @@ TAX = Catalog(
     kinds={
         "IM-040": SUMMARY_LINE,
         "IM-101": MENU_DESCRIPTION,
-        **{f"IM-{n}": LABEL for n in (*range(102, 116), 129, 130, 131, 132, 133)},
+        **{f"IM-{n}": LABEL for n in (*range(102, 116), 129, 130, 131, 132, 133, 137, 138)},
         "IM-100": VALUE_WORD,
         **{f"IM-{n}": SUMMARY_LINE for n in (501, 502, 503, 504, 505, 506, 507, 509, 510, 511, 512, 518)},
         **{f"IM-{n}": VALUE_WORD for n in (508, 513, 514, 515, 516, 517)},
