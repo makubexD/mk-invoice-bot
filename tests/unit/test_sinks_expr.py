@@ -49,3 +49,8 @@ def test_field_names_of_folder_template() -> None:
     """R-7.1: field_names returns the top-level names the folder template uses."""
     template = "{fecha:%Y}-{fecha:%m}-Support_{seq}_{comercio}"
     assert field_names(template) == frozenset({"fecha", "seq", "comercio"})
+
+
+def test_render_missing_value_is_an_empty_string_not_none() -> None:
+    """A field whose value is None renders as an empty cell, never the text "None"."""
+    assert render("[{base}]", {"base": None}) == "[]"

@@ -1045,3 +1045,46 @@ def test_without_hints_drops_the_anchored_dni(rules: ParsingRules) -> None:
     reading = parse_ocr(_ocr("CLIENTE: ANA DNI 12345678"), rules).reading
 
     assert "num_doc_adq_anchored" not in without_hints(reading).fields
+
+
+_SEE_SOL_TEXT = (
+    f"FACTURA ELECTRONICA RUC: {SYNTHETIC_RUC} E001-138",
+    "Fecha de Emisión : 22/11/2026 Señor(es) : COMPRADOR SAC RUC : 51900000000",
+    "Cantidad Unidad Medida Descripción Valor Unitario ICBPER",
+    "1.00 UNIDAD 1JARRA DE MARACUYA, 1DUO MARINO",
+    "179.185520362 0.00",
+    "Valor de Venta de Operaciones Gratuitas : S/ 0.00",
+    "Sub Total Ventas : S/ 179.19 Anticipos : S/ 0.00 Descuentos : S/ 0.00",
+    "Valor Venta : S/ 179.19 ISC : S/ 0.00",
+    "IGV : S/ 18.81 ICBPER : S/ 0.00 Otros Cargos : S/ 0.00 Otros Tributos : S/ 0.00",
+    "Importe Total : S/ 198.00 Esta es una representación impresa de la factura electrónica",
+)
+
+
+def test_parse_ocr_sunat_printed_pdf_reads_base_from_valor_venta_and_icbper_from_totals(
+    rules: ParsingRules,
+) -> None:
+    """The item table's ICBPER header and quantity are not the ICBPER; Valor Venta is the base."""
+    fields = _fields(_ocr(*_SEE_SOL_TEXT), rules)
+
+    assert fields["base"] == "179.19"
+    assert fields["igv"] == "18.81"
+    assert fields["icbper"] == "0.00"
+    assert fields["total"] == "198.00"
+
+
+def test_parse_ocr_sunat_printed_pdf_reads_a_real_icbper_in_the_totals_block(rules: ParsingRules) -> None:
+    """A non-zero ICBPER in the totals block is read as printed."""
+    lines = tuple(line.replace("ICBPER : S/ 0.00", "ICBPER : S/ 0.50") for line in _SEE_SOL_TEXT)
+
+    assert _fields(_ocr(*lines), rules)["icbper"] == "0.50"
+
+
+def test_parse_ocr_sunat_printed_pdf_item_table_header_with_the_quantity_is_not_icbper(
+    rules: ParsingRules,
+) -> None:
+    """Header and first row on one line (the order Drive's text may differ in) still give 0.00."""
+    lines = list(_SEE_SOL_TEXT)
+    lines[2:4] = [lines[2] + " 1.00 UNIDAD 1JARRA"]
+
+    assert _fields(_ocr(*lines), rules)["icbper"] == "0.00"
