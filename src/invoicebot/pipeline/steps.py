@@ -36,3 +36,5 @@ RESEND_EML_STEP = "resend_eml"
 BOUNCE_CHECK_STEP = "bounce_check"
 #: Job step that fetches the document a typed key names, with no photo to read (R-S10).
 FETCH_KEY_STEP = "fetch_key"
+#: Job step that rewrites a filed receipt's Sheets row after a resend corrected its amounts (D264).
+CORRECT_ROW_STEP = "correct_row"

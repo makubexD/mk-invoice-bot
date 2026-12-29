@@ -177,6 +177,7 @@ from invoicebot.pipeline.bounce_watch import BounceReader, make_bounce_check_han
 from invoicebot.pipeline.captcha_timeout import make_captcha_timeout_handler
 from invoicebot.pipeline.chat_docs_post import make_send_documents_handler
 from invoicebot.pipeline.commands import Resetter
+from invoicebot.pipeline.correct_row import make_correct_row_handler
 from invoicebot.pipeline.deliver import (
     DELIVER_STEP,
     DeliverContext,
@@ -222,6 +223,7 @@ from invoicebot.pipeline.steps import (
     ATTACH_STEP,
     BOUNCE_CHECK_STEP,
     CAPTCHA_TIMEOUT_STEP,
+    CORRECT_ROW_STEP,
     FETCH_KEY_STEP,
     FETCH_PROGRESS_STEP,
     FILE_PENDING_STEP,
@@ -1598,7 +1600,7 @@ def _deliver_registry(
     handlers: dict[str, Handler] = {}
     google = _google_deliver_handler(cfg, http, pool, tokens, data_dir)
     if google is not None:
-        deliver_google, handlers[FILE_PENDING_STEP] = google
+        deliver_google, handlers[FILE_PENDING_STEP], handlers[CORRECT_ROW_STEP] = google
         by_kind[GOOGLE_DRIVE_KIND] = deliver_google
         by_kind[GOOGLE_SHEETS_KIND] = deliver_google
     if deliver is not None:
@@ -1773,10 +1775,10 @@ def _google_deliver_handler(
     pool: Pool,
     tokens: Mapping[str, GoogleTokens],
     data_dir: Path,
-) -> tuple[Handler, Handler] | None:
-    """Build the Google flows' deliver and file_pending handlers, or None with no Google sink.
+) -> tuple[Handler, Handler, Handler] | None:
+    """Build the Google flows' deliver, file_pending and correct_row handlers, or None with no Google sink.
 
-    Both run on one context (R-6.1, D129, D144, D251).
+    All three run on one context (R-6.1, D129, D144, D251, D264).
 
     Each sink calls Google with its own account's token provider. A Google sink without
     ``google`` config is a configuration mistake, so it fails at startup rather than on
@@ -1802,7 +1804,11 @@ def _google_deliver_handler(
         for account in tokens
     }
     context = GoogleDeliverContext(pool, cfg, drives, sheets, cfg.profiles, data_dir)
-    return make_google_deliver_handler(context), make_file_pending_handler(context, effective_flow)
+    return (
+        make_google_deliver_handler(context),
+        make_file_pending_handler(context, effective_flow),
+        make_correct_row_handler(context),
+    )
 
 
 def _deliverers_by_flow(cfg: Config, by_kind: Mapping[str, Handler]) -> dict[str, Handler]:

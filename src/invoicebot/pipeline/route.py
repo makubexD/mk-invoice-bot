@@ -27,7 +27,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
 from invoicebot.channels.buttons import button_id
-from invoicebot.config.models import Config, Flow, Profile, StoreDirectory
+from invoicebot.config.models import Config, Flow, GoogleSheetsSink, Profile, StoreDirectory
 from invoicebot.extract.fields import RUC_DOCUMENT_TYPE, RUC_LENGTH, Reading
 from invoicebot.extract.validate import OTHER_ID_TYPES, RULE_BAD_DATE, check_date
 from invoicebot.gaps.kinds import fingerprint
@@ -67,6 +67,8 @@ from invoicebot.pipeline.questions import (
     other_company_question,
     tipo_question,
 )
+from invoicebot.pipeline.resend_fix import Correction, correction
+from invoicebot.pipeline.steps import CORRECT_ROW_STEP
 from invoicebot.pipeline.summary import flow_line, issuer_desc, summary_text
 from invoicebot.pipeline.validate import VALIDATE_STEP
 from invoicebot.queue.jobs import Job, enqueue, is_superseded
@@ -86,6 +88,8 @@ from invoicebot.rules.messages_es import (
     DEFAULT_BUYER_DOC_LABEL,
     KIND_SUBJECT,
     MESSAGES,
+    RESEND_FIX_ITEM,
+    RESEND_FIX_LABELS,
     RUC_DOC,
     SUMMARY_DATE_FORMAT,
     buyer_desc,
@@ -93,7 +97,7 @@ from invoicebot.rules.messages_es import (
     tipos_desc,
 )
 from invoicebot.sinks.folders import comercio_for
-from invoicebot.states import CANCELLED, CONFIRMING, ROUTING, VALIDATING
+from invoicebot.states import CANCELLED, CONFIRMING, DONE, ROUTING, VALIDATING
 from invoicebot.store import padron
 from invoicebot.store.clock import owner_today
 from invoicebot.store.db import Pool
@@ -104,10 +108,14 @@ from invoicebot.store.invoices import (
     InvoiceHead,
     claim_natural_key,
     file_holder,
+    get_file_path,
+    get_state,
+    load_flow,
     load_invoice_head,
     load_reading,
     lock_invoice,
     mark_editing,
+    save_reading,
     set_flow,
     set_state,
 )
@@ -219,7 +227,13 @@ def make_route_handler(
                 await fold_into_holder(conn, job.invoice_id, duplicate.invoice_id, expected=ROUTING)
                 return
             if duplicate is not None:
-                await _cancel_duplicate(conn, invoice, job.invoice_id, duplicate, reading, cfg.owner.timezone)
+                fixed = await _resend_fix(conn, cfg, job.invoice_id, duplicate, reading)
+                if fixed is None:
+                    await _cancel_duplicate(
+                        conn, invoice, job.invoice_id, duplicate, reading, cfg.owner.timezone
+                    )
+                else:
+                    await _cancel_fixed(conn, invoice, job.invoice_id, duplicate, fixed)
                 rule_id = RULE_DUPLICATE
             else:
                 step = _decide(
@@ -611,6 +625,69 @@ async def _cancel_duplicate(
         issuer=issuer_desc(reading),
         total=reading.value("total") or "",
     )
+    status = Button(
+        id=button_id(duplicate.invoice_id, STATUS_ACTION),
+        title=BUTTON_STATUS.format(id=duplicate.invoice_id),
+    )
+    await set_state(conn, invoice_id, CANCELLED, rule_id=RULE_DUPLICATE, expected=ROUTING)
+    await queue_row_check(conn, invoice_id)
+    await _reply(conn, invoice, invoice_id, RULE_DUPLICATE, text, [status])
+
+
+async def _resend_fix(
+    conn: AsyncConnection[Any], cfg: Config, invoice_id: int, duplicate: Duplicate, reading: Reading
+) -> Correction | None:
+    """Correct the amounts of a filed receipt from its resent PDF and store them, or return None (D264).
+
+    Only a receipt in ``DONE`` whose flow writes a Google Sheets row, sent again as a PDF
+    (the file the row's Drive links name), is corrected; anything else is a plain BR-E04.
+    The corrected reading is stored here and the job that rewrites the row is queued on the
+    cancelled copy, with the receipt's id and the amounts to rewrite, so all commit together.
+    """
+    await lock_invoice(conn, duplicate.invoice_id)  # before the state is read: a release may be in flight
+    state = await get_state(conn, duplicate.invoice_id)
+    flow_id = await load_flow(conn, duplicate.invoice_id)
+    flow = None if flow_id is None else cfg.flows.get(flow_id)
+    if state is None or state[0] != DONE or flow is None:
+        return None
+    if not any(isinstance(sink, GoogleSheetsSink) for sink in flow.sinks):
+        return None
+    # The row's amounts may come from an XML this reading never saw, so such a receipt is left alone.
+    if await get_file_path(conn, invoice_id, "pdf") is None:
+        return None
+    if await get_file_path(conn, duplicate.invoice_id, "xml") is not None:
+        return None
+    stored = await load_reading(conn, duplicate.invoice_id)
+    extraction = cfg.extraction
+    fix = (
+        None
+        if stored is None
+        else correction(stored, reading, extraction.review_threshold, extraction.igv_rates)
+    )
+    if fix is None:
+        return None
+    await save_reading(conn, duplicate.invoice_id, fix.reading)
+    await merge_flow_data(
+        conn, invoice_id, {"correct_row": {"receipt": duplicate.invoice_id, "changed": list(fix.changed)}}
+    )
+    await enqueue(conn, invoice_id, CORRECT_ROW_STEP)
+    return fix
+
+
+async def _cancel_fixed(
+    conn: AsyncConnection[Any],
+    invoice: InvoiceHead,
+    invoice_id: int,
+    duplicate: Duplicate,
+    fix: Correction,
+) -> None:
+    """Cancel invoice_id with BR-E04 and say which amounts of the receipt it corrected (D264)."""
+    items = [
+        RESEND_FIX_ITEM.format(label=RESEND_FIX_LABELS[name], value=fix.reading.value(name))
+        for name in fix.changed
+    ]
+    changes = items[0] if len(items) == 1 else f"{', '.join(items[:-1])} y {items[-1]}"
+    text = MESSAGES["BR-E04_fix"].format(id=duplicate.invoice_id, changes=changes)
     status = Button(
         id=button_id(duplicate.invoice_id, STATUS_ACTION),
         title=BUTTON_STATUS.format(id=duplicate.invoice_id),

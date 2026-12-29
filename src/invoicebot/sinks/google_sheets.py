@@ -291,6 +291,26 @@ class GoogleSheets:
         )
         raise_google_error(response, self._account)
 
+    async def read_row(self, spreadsheet_id: str, tab: str, row_number: int) -> list[str]:
+        """Return the cells of ``row_number`` in ``tab`` as the sheet shows them (D264).
+
+        Raises:
+            GoogleError: Google refuses, or answers with a malformed body.
+        """
+        response = await self._http.get(
+            self._values_url(spreadsheet_id, a1_range(tab, f"A{row_number}:ZZ{row_number}")),
+            headers=await self._headers(),
+            timeout=self._timeout_s,
+        )
+        raise_google_error(response, self._account)
+        values = json_object(response).get("values", [])
+        if not isinstance(values, list):
+            raise GoogleError()
+        row = values[0] if values else []
+        if not isinstance(row, list):
+            raise GoogleError()
+        return [str(cell) for cell in row]
+
     async def row_link(self, spreadsheet_id: str, tab: str, row_number: int) -> str:
         """Return the browser link to ``row_number`` in ``tab`` (R-6.2).
 

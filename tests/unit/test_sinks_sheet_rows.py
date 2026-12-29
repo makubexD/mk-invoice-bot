@@ -48,6 +48,10 @@ class FakeSheets:
         """Record the row written over ``row_number``."""
         self.updates.append((spreadsheet_id, tab, row_number, row))
 
+    async def read_row(self, spreadsheet_id: str, tab: str, row_number: int) -> list[str]:
+        """Return an empty row: these tests never amend."""
+        return []
+
     async def row_link(self, spreadsheet_id: str, tab: str, row_number: int) -> str:
         """Record the link request and return a fake row link."""
         self.link_calls.append((spreadsheet_id, tab, row_number))

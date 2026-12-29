@@ -179,6 +179,10 @@ class RowSheet(Protocol):
         """Return the browser link to ``row_number`` in ``tab``."""
         ...
 
+    async def read_row(self, spreadsheet_id: str, tab: str, row_number: int) -> list[str]:
+        """Return the cells of ``row_number`` in ``tab`` as text, without trailing empty cells."""
+        ...
+
 
 class TokenSource(Protocol):
     """A bearer token for one account, fetched when needed (D84)."""
