@@ -8,11 +8,13 @@ read keeps D102's matching (:func:`settle_unreadable`).
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Collection
 from typing import Any, Final
 
 from psycopg import AsyncConnection
 
+from invoicebot.config.models import Config
 from invoicebot.pipeline.key_data import awaiting_key
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.steps import ATTACH_STEP
@@ -20,8 +22,10 @@ from invoicebot.pipeline.upload_choice_buttons import invoice_label, upload_choi
 from invoicebot.queue.jobs import enqueue
 from invoicebot.rules.messages_es import MESSAGES
 from invoicebot.states import CANCELLED, MANUAL_REQUIRED
-from invoicebot.store.invoices import lock_invoice, set_state
+from invoicebot.store.invoices import load_flow, lock_invoice, set_state
 from invoicebot.store.messages import list_open_invoices
+
+logger = logging.getLogger(__name__)
 
 #: Rule that asks which open invoice an ambiguous upload belongs to (BR-D14).
 RULE_AMBIGUOUS_UPLOAD: Final = "BR-D14"
@@ -77,18 +81,28 @@ async def all_wait_for_files(conn: AsyncConnection[Any], invoice_ids: list[int])
     return True
 
 
-async def holder_can_take_pdf(
-    conn: AsyncConnection[Any], holder_id: int, manual_uploads: Collection[str] | None
-) -> bool:
-    """Lock the holder and return whether it is a read receipt still waiting for a PDF (D262).
+def pdf_flow_ids(cfg: Config) -> frozenset[str]:
+    """Return the names of the flows whose ``manual_uploads`` lists ``pdf`` (R-1.5, D262)."""
+    return frozenset(name for name, flow in cfg.flows.items() if "pdf" in flow.manual_uploads)
 
-    ``manual_uploads`` is the holder's flow's list; ``None`` skips that check. A holder that
-    moved on, or whose flow takes no PDF, is no place for the file.
+
+async def holder_can_take_pdf(
+    conn: AsyncConnection[Any], holder_id: int, profile_id: str, pdf_flows: Collection[str]
+) -> bool:
+    """Lock the holder and return whether it is the profile's receipt still waiting for a PDF (D262).
+
+    ``pdf_flows`` are the flows whose ``manual_uploads`` lists ``pdf``. A holder that moved on,
+    belongs to another profile (a defensive check), or has a flow that takes no PDF (or none
+    yet) is no place for the file.
     """
     await lock_invoice(conn, holder_id)
+    cur = await conn.execute("SELECT profile_id FROM invoices WHERE id = %s", (holder_id,))
+    row = await cur.fetchone()
+    if row is None or row[0] != profile_id:
+        return False
     if not await all_wait_for_files(conn, [holder_id]):
         return False
-    return manual_uploads is None or "pdf" in manual_uploads
+    return await load_flow(conn, holder_id) in pdf_flows
 
 
 async def fold_into_holder(
@@ -102,22 +116,33 @@ async def fold_into_holder(
     the transaction and has checked :func:`holder_can_take_pdf`.
     """
     await set_state(conn, invoice_id, CANCELLED, rule_id=RULE_DUPLICATE, expected=expected)
+    logger.info(
+        "bare PDF folded into waiting receipt", extra={"invoice_id": invoice_id, "holder_id": holder_id}
+    )
     await conn.execute("UPDATE messages SET invoice_id = %s WHERE invoice_id = %s", (holder_id, invoice_id))
     await enqueue(conn, holder_id, ATTACH_STEP)
 
 
 async def settle_unreadable(
-    conn: AsyncConnection[Any], invoice_id: int, profile_id: str, addressee: Addressee, *, expected: str
+    conn: AsyncConnection[Any],
+    invoice_id: int,
+    profile_id: str,
+    addressee: Addressee,
+    pdf_flows: Collection[str],
+    *,
+    expected: str,
 ) -> bool:
     """Keep D102's matching for a bare PDF whose key cannot be read (D262).
 
     The profile's only other open invoice takes the PDF; with several, BR-D14 asks the
     sender and the PDF's own invoice is cancelled. Returns whether it was settled; with
-    no other open invoice the normal failure answer stands. The caller owns the transaction.
+    no other open invoice, or one that cannot take a PDF, the normal failure answer stands.
+    The caller owns the transaction.
     """
+    await lock_invoice(conn, invoice_id)
     others = [item for item in await list_open_invoices(conn, profile_id) if item[0] != invoice_id]
     if len(others) == 1:
-        if not await holder_can_take_pdf(conn, others[0][0], None):
+        if not await holder_can_take_pdf(conn, others[0][0], profile_id, pdf_flows):
             return False
         await fold_into_holder(conn, invoice_id, others[0][0], expected=expected)
         return True

@@ -70,8 +70,8 @@ from invoicebot.pipeline.unreadable import unreadable_text
 from invoicebot.queue.jobs import Job
 from invoicebot.ruc import is_valid_ruc
 from invoicebot.rules.messages_es import BUTTON_CANCEL, BUTTON_EDIT
-from invoicebot.store.flow_b import SENT_PDF_DIGITAL, load_flow_data
-from invoicebot.store.invoices import FileRecord, add_file, create_invoice, load_reading
+from invoicebot.store.flow_b import SENT_PDF_DIGITAL, load_flow_data, merge_flow_data
+from invoicebot.store.invoices import FileRecord, add_file, create_invoice, load_reading, set_state
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -281,11 +281,11 @@ def _add_pdf_text(page: pdfium.PdfPage, document: pdfium.PdfDocument, text: str,
     raw.FPDFPage_InsertObject(page.raw, text_object)
 
 
-def _write_text_pdf(path: Path) -> Path:
+def _write_text_pdf(path: Path, lines: tuple[str, ...] = PDF_TEXT_LINES) -> Path:
     """Write a one-page PDF whose lines are drawn with pdfium's text API (R-2.15)."""
     document = pdfium.PdfDocument.new()
     page = document.new_page(width=PDF_TEXT_PAGE[0], height=PDF_TEXT_PAGE[1])
-    for index, line in enumerate(PDF_TEXT_LINES):
+    for index, line in enumerate(lines):
         _add_pdf_text(page, document, line, PDF_FIRST_LINE_TOP - index * PDF_LINE_HEIGHT)
     page.gen_content()
     document.save(str(path))
@@ -2076,3 +2076,151 @@ async def test_a_receipt_read_whole_with_no_gap_writes_no_gap_or_issue_row(
     assert state[0] == "ROUTING"
     assert gaps == (0,)
     assert closes == []
+
+
+PDF_FLOW = "flow-takes-pdf"
+#: A stored reading with no fields: the receipt was read, so it is no key invoice (R-S12).
+EMPTY_READING = '{"fields": {}, "document_url": null}'
+
+
+async def _run_bare_handler(pool: AsyncConnectionPool[AsyncConnection[Any]], invoice_id: int) -> None:
+    """Run the extract handler once for a bare PDF, with ``PDF_FLOW`` the only flow taking a PDF (D262)."""
+    inputs = ExtractInputs(
+        _config(),
+        MEDIA,
+        RULES_PATH,
+        frozenset({OWNER_RUC, WORK_RUC}),
+        _no_routing(),
+        OWNER_RUC,
+        {},
+        data_dir=None,
+        pdf_flows=frozenset({PDF_FLOW}),
+    )
+    await make_extract_handler(pool, inputs, _gap_context(), helper_prefix=())(_job(invoice_id))
+
+
+def _bare_pdf_file(tmp_path: Path, lines: tuple[str, ...] | None) -> Path:
+    """Write the bare PDF: blank (unreadable) with no ``lines``, else a text layer of them."""
+    if lines is None:
+        return _write_blank_pdf(tmp_path / "bare.pdf", 1)
+    return _write_text_pdf(tmp_path / "bare.pdf", lines)
+
+
+async def _bare_unreadable_pdf(
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    waiting: int,
+    *,
+    holder_flow: str,
+    lines: tuple[str, ...] | None = None,
+) -> tuple[int, list[int], str]:
+    """Return a bare PDF with no readable key, its ``waiting`` MANUAL_REQUIRED receipts and profile (D262)."""
+    bare, profile_id = await _invoice_with_file(pool, _bare_pdf_file(tmp_path, lines), "pdf")
+    async with pool.connection() as conn, conn.transaction():
+        await merge_flow_data(conn, bare, {"bare_pdf": True})
+        holders = []
+        for _ in range(waiting):
+            holder = await create_invoice(conn, profile_id, "whatsapp")
+            await conn.execute(
+                "UPDATE invoices SET flow_id = %s, fields_json = %s WHERE id = %s",
+                (holder_flow, EMPTY_READING, holder),
+            )
+            await set_state(conn, holder, "MANUAL_REQUIRED", rule_id="BR-F07")
+            holders.append(holder)
+    return bare, holders, profile_id
+
+
+async def _outcome(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], invoice_id: int, profile_id: str
+) -> tuple[tuple[str, str | None], list[str]]:
+    """Return the invoice's ``(state, rule_id)`` and the rule ids the profile was sent, in order."""
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT state, rule_id FROM invoices WHERE id = %s", (invoice_id,))
+        row = await cur.fetchone()
+        cur = await conn.execute(
+            """SELECT payload_json->>'rule_id' FROM outbox WHERE "to" = %s ORDER BY id""", (profile_id,)
+        )
+        rules = [str(rule) for (rule,) in await cur.fetchall()]
+    assert row is not None
+    return (str(row[0]), row[1]), rules
+
+
+async def test_bare_pdf_with_unreadable_key_and_two_waiting_receipts_asks_which(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D262, BR-D14: an unreadable bare PDF with several waiting receipts asks; no BR-E01, copy cancelled."""
+    bare, _, profile_id = await _bare_unreadable_pdf(db_pool, tmp_path, 2, holder_flow=PDF_FLOW)
+
+    await _run_bare_handler(db_pool, bare)
+
+    state, rules = await _outcome(db_pool, bare, profile_id)
+    assert state == ("CANCELLED", "BR-D14")
+    assert rules == ["BR-D14"]
+
+
+async def test_bare_pdf_with_unreadable_key_and_one_waiting_receipt_attaches_to_it(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D262, D102: an unreadable bare PDF goes to the only waiting receipt; the copy is cancelled silently."""
+    bare, holders, profile_id = await _bare_unreadable_pdf(db_pool, tmp_path, 1, holder_flow=PDF_FLOW)
+
+    await _run_bare_handler(db_pool, bare)
+
+    state, rules = await _outcome(db_pool, bare, profile_id)
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT step FROM jobs WHERE invoice_id = %s", (holders[0],))
+        jobs = [str(step) for (step,) in await cur.fetchall()]
+    assert state == ("CANCELLED", "BR-E04")
+    assert rules == []
+    assert jobs == ["attach_upload"]
+
+
+async def test_bare_pdf_with_unreadable_key_and_a_holder_taking_no_pdf_fails_normally(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D262: a holder whose flow takes no PDF is no place for the file; BR-E01 answers, nothing is dropped."""
+    bare, holders, profile_id = await _bare_unreadable_pdf(db_pool, tmp_path, 1, holder_flow="flow-xml-only")
+
+    await _run_bare_handler(db_pool, bare)
+
+    state, rules = await _outcome(db_pool, bare, profile_id)
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM jobs WHERE invoice_id = %s", (holders[0],))
+        row = await cur.fetchone()
+    assert state == ("EXTRACT_FAILED", "BR-E01")
+    assert rules == ["BR-E01"]
+    assert row == (0,)
+
+
+async def test_bare_pdf_with_a_full_key_and_another_failure_takes_the_normal_path(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D262: a bare PDF whose key is read but whose total is missing fails as usual; it is not folded."""
+    lines = tuple(line for line in PDF_TEXT_LINES if "IMPORTE" not in line)
+    bare, holders, profile_id = await _bare_unreadable_pdf(
+        db_pool, tmp_path, 1, holder_flow=PDF_FLOW, lines=lines
+    )
+
+    await _run_bare_handler(db_pool, bare)
+
+    state, rules = await _outcome(db_pool, bare, profile_id)
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM jobs WHERE invoice_id = %s", (holders[0],))
+        row = await cur.fetchone()
+    assert state[0] != "CANCELLED"
+    assert rules != ["BR-D14"]
+    assert row == (0,)
+
+
+async def test_bare_pdf_fold_is_logged_once_at_info(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """D262: folding a bare PDF into its waiting receipt logs one INFO line."""
+    bare, _, _ = await _bare_unreadable_pdf(db_pool, tmp_path, 1, holder_flow=PDF_FLOW)
+
+    with caplog.at_level(logging.INFO, logger="invoicebot.pipeline.bare_pdf"):
+        await _run_bare_handler(db_pool, bare)
+
+    folds = [r for r in caplog.records if r.name == "invoicebot.pipeline.bare_pdf"]
+    assert [r.levelno for r in folds] == [logging.INFO]
+    assert folds[0].__dict__["invoice_id"] == bare

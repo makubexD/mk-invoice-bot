@@ -45,7 +45,6 @@ from invoicebot.rules.messages_es import (
     UNKNOWN_ISSUER,
     state_desc,
 )
-from invoicebot.states import StateMoved
 from invoicebot.store import captchas, learned_links, portal_candidates, taught_links
 from invoicebot.store.fetch_attempts import list_attempts, record_attempt
 from invoicebot.store.flow_b import merge_flow_data
@@ -53,7 +52,6 @@ from invoicebot.store.invoices import (
     FileRecord,
     add_file,
     create_invoice,
-    get_state,
     lock_invoice,
     mark_editing,
     save_reading,
@@ -2907,102 +2905,6 @@ async def test_edit_of_another_field_rechecks_a_bad_issuer_ruc(
     assert bad_ruc in replies[0][0]
 
 
-@pytest.mark.parametrize("waiting_count", [1, 2])
-async def test_bare_pdf_with_waiting_receipts_starts_a_new_invoice_flagged_bare(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]], waiting_count: int
-) -> None:
-    """D262, BR-D14: an unquoted PDF is read before it is matched, so waiting receipts are not asked about."""
-    profile_id = _profile()
-    waiting = [
-        await _invoice_in(
-            db_pool, profile_id, "MANUAL_REQUIRED", _reading(await _today(db_pool)), rule_id="BR-F07"
-        )
-        for _ in range(waiting_count)
-    ]
-    msg = _message(profile_id, external_id=_external_id(), attachments=[_upload("pdf")])
-
-    async with db_pool.connection() as conn:
-        result = await handle_inbound(
-            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
-        )
-        replies = await _replies(conn, profile_id)
-        waiting_jobs = [await _jobs(conn, invoice_id) for invoice_id in waiting]
-        assert result.invoice_id is not None
-        cur = await conn.execute(
-            "SELECT flow_data_json->>'bare_pdf' FROM invoices WHERE id = %s", (result.invoice_id,)
-        )
-        flag = await cur.fetchone()
-
-    assert result.status == "queued"
-    assert [rule for _, rule in replies if rule == "BR-D14"] == []
-    assert waiting_jobs == [[] for _ in waiting]
-    assert flag == ("true",)
-
-
-async def test_bare_pdf_with_an_unreadable_key_asks_which_receipt_when_several_wait(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
-) -> None:
-    """D262, D102, BR-D14: a bare PDF whose key cannot be read keeps the old matching: several waiting ask."""
-    profile_id = _profile()
-    for _ in range(2):
-        await _invoice_in(
-            db_pool, profile_id, "MANUAL_REQUIRED", _reading(await _today(db_pool)), rule_id="BR-F07"
-        )
-    async with db_pool.connection() as conn, conn.transaction():
-        bare = await create_invoice(conn, profile_id, "whatsapp")
-        await merge_flow_data(conn, bare, {"bare_pdf": True})
-        settled = await settle_unreadable(
-            conn, bare, profile_id, Addressee("whatsapp", profile_id), expected="RECEIVED"
-        )
-        replies = await _replies(conn, profile_id)
-        row = await get_state(conn, bare)
-
-    assert settled is True
-    assert [rule for _, rule in replies] == ["BR-D14"]
-    assert row is not None
-    assert row[0] == "CANCELLED"
-
-
-async def test_bare_pdf_with_an_unreadable_key_goes_to_the_only_waiting_receipt(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
-) -> None:
-    """D262, D102: a bare PDF whose key cannot be read is the only waiting receipt's file."""
-    profile_id = _profile()
-    waiting = await _invoice_in(
-        db_pool, profile_id, "MANUAL_REQUIRED", _reading(await _today(db_pool)), rule_id="BR-F07"
-    )
-    async with db_pool.connection() as conn, conn.transaction():
-        bare = await create_invoice(conn, profile_id, "whatsapp")
-        settled = await settle_unreadable(
-            conn, bare, profile_id, Addressee("whatsapp", profile_id), expected="RECEIVED"
-        )
-        jobs = await _jobs(conn, waiting)
-        row = await get_state(conn, bare)
-
-    assert settled is True
-    assert jobs == [ATTACH_STEP]
-    assert row is not None
-    assert row[0] == "CANCELLED"
-
-
-async def test_bare_pdf_whose_invoice_moved_on_is_not_settled(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
-) -> None:
-    """D95, D262: an invoice cancelled meanwhile keeps its state; nothing is moved or asked."""
-    profile_id = _profile()
-    waiting = await _invoice_in(
-        db_pool, profile_id, "MANUAL_REQUIRED", _reading(await _today(db_pool)), rule_id="BR-F07"
-    )
-    async with db_pool.connection() as conn, conn.transaction():
-        bare = await create_invoice(conn, profile_id, "whatsapp")
-        with pytest.raises(StateMoved):
-            await settle_unreadable(
-                conn, bare, profile_id, Addressee("whatsapp", profile_id), expected="EXTRACTING"
-            )
-    async with db_pool.connection() as conn:
-        assert await _jobs(conn, waiting) == []
-
-
 def _tap(profile_id: str, button: str) -> InboundMessage:
     """Build a press of a raw button id."""
     return InboundMessage(
@@ -3169,7 +3071,7 @@ async def test_a_tap_moves_the_pdf_off_the_copy_d262_cancelled(
         copy = await create_invoice(conn, profile_id, "whatsapp")
         await link_message_to_invoice(conn, msg.channel, msg.external_id, copy)
         await settle_unreadable(
-            conn, copy, profile_id, Addressee("whatsapp", profile_id), expected="RECEIVED"
+            conn, copy, profile_id, Addressee("whatsapp", profile_id), frozenset(), expected="RECEIVED"
         )
         [buttons] = await _reply_buttons(conn, profile_id)
     assert [button["id"] for button in buttons] == [f"w{waiting[1]}", f"w{waiting[0]}", "w0"]
