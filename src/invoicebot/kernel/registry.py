@@ -100,6 +100,10 @@ K_MODULE_FAILED = "K-001"
 
 #: The step of a focus that only keeps the pending file: no text or new file goes to its module (R-G26).
 PARKED_STEP = "k_parked"
+
+#: The step a person's open screen (R-K47) is read at: no module names it, so its way back is the default.
+SCREEN_STEP = "k_screen"
+
 #: R-G26: the ids of the file question's answer buttons.
 PRESS_PREFIX = "k_fq_"
 PRESS_ATTACH = "k_fq_att"

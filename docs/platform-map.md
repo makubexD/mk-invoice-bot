@@ -372,7 +372,7 @@ only canonical messages (`channels/base.py`); wiring is in `src/invoicebot/wirin
 
 ## 5. Gaps: where the code does not match the picture
 
-- **Idle conversations (R-K47, E-D873).** Every open focus of every module is warned after `idle_minutes` (2) of
+- **Idle conversations (R-K47, E-D873).** Every open focus of every module, and every screen a person opened and left (a card or menu with buttons and no focus), is warned after `idle_minutes` (2) of
   silence, warned again as the last time after two gaps and closed after three, by `kernel/question_sweep.py` (a loop
   run every minute). A pending file (K-010, K-011) goes to capture as "Es una factura" would send it at the close, or
   is dropped for a database person; any other step closes saying what was kept and that what was typed unconfirmed
@@ -384,6 +384,12 @@ only canonical messages (`channels/base.py`); wiring is in `src/invoicebot/wirin
   names the screen, not the record, and no module gives record buttons yet (follow-up).
   A way table's keys are checked against the module's own step strings (`tests/unit/test_way_back.py`). The place
   keeps the module name ("Gastos, esperando el total") because the close message has no heading and must stand alone.
+  A screen is stamped by one place, `FrontDoor._run` (`_keep_screen`): when the module answered the person's own
+  message with buttons and kept no focus, `k_screen` (one row per person, never read by the claim rules) holds its
+  last activity; a message that goes on to capture, or any focus, clears it; a message the bot starts (daily summary,
+  notices, reminders) never stamps. The sweep reads it as a focus at the reserved step `k_screen` (a module's
+  table gives its default place), and the close holds only the way back, nothing about unsaved work. The tax month
+  card names no record in its heading, so its warning says "Impuestos", not the month (open point).
 - **Waits outside `k_focus` (survey 2026-12-29; capture is not under R-K47).** Four waits take a typed or pressed
   answer without a focus. None is warned; each ends on its own clock: a question to the sender
   (`WAITING_FOR_USER`) is parked as `PENDING_USER` after `question_timeout_h` (24 h) with BR-S08 and a button to

@@ -192,6 +192,13 @@ async def context_for(
 
 
 @dataclass(eq=False)
+class ButtonsSent:
+    """Whether the message's handler answered the person with buttons: the mark of an open screen (R-K47)."""
+
+    shown: bool = False
+
+
+@dataclass(eq=False)
 class KernelContext:
     """The context for one claimed message; every write lands in the caller's transaction.
 
@@ -218,6 +225,8 @@ class KernelContext:
     after_jobs: list[tuple[Module, Callable[[TaskContext], Awaitable[None]]]] = field(default_factory=list)
     text_changes: dict[str, StoredText | None] = field(default_factory=dict)
     setting_changes: dict[str, StoredSetting | None] = field(default_factory=dict)
+    #: Set by ``reply``, shared with a hand-over's context: the front door reads it to find an open screen.
+    buttons_sent: ButtonsSent = field(default_factory=ButtonsSent)
 
     @property
     def timezone(self) -> str:
@@ -349,6 +358,7 @@ class KernelContext:
         to = Addressee(self.channel, self.person)
         body = self._headed(text_id, record, values)
         buttons = fit_buttons(buttons)
+        self.buttons_sent.shown = self.buttons_sent.shown or bool(buttons)
         await queue_message(self.conn, to, fit(body, buttons), rule_id=text_id, buttons=buttons)
 
     async def reply_file(self, text_id: str, document: Document) -> None:

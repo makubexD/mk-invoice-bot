@@ -279,6 +279,10 @@ class FrontDoor:
         msg = _open_archive(msg, self.registry, focus, self.focus_timeout)
         decision = decide(msg, self.registry, focus, self.focus_timeout, self.registry.bot_commands)
         if isinstance(decision, Pass | PassAndCloseFocus):
+            async with conn.transaction():
+                await store.clear_screen(
+                    conn, msg.profile_id
+                )  # a message sent on ends an open screen (R-K47)
             return await self._capture_or_hold(conn, msg, close_focus=isinstance(decision, PassAndCloseFocus))
         if isinstance(decision, held_files.OfferPress):
             return await self._held_press(conn, msg, decision)
@@ -613,6 +617,7 @@ class FrontDoor:
             return
         if await _handle_safely(ctx, msg) and ctx.focus is not None and ctx.focus.module == ctx.module.name:
             await ctx.set_focus(ctx.focus.step, ctx.focus.state)
+        await _keep_screen(ctx)
 
     async def _file_question(self, ctx: KernelContext, msg: InboundMessage, claim: Claim) -> None:
         """Ask what to do with a file (R-G26), or act on the answer: attach it or drop it (D3)."""
@@ -713,6 +718,17 @@ async def _guest_may_press(ctx: KernelContext, msg: InboundMessage, claim: Claim
             },
         )
         return False
+
+
+async def _keep_screen(ctx: KernelContext) -> None:
+    """Start the idle clock on the screen the handler left open, or end the old one (R-K47).
+
+    A screen is a reply with buttons from a module that kept no focus (the focus has its own clock). The
+    person's own message is what reaches here: a message the bot starts never starts a clock.
+    """
+    await store.clear_screen(ctx.conn, ctx.person)
+    if ctx.focus is None and ctx.buttons_sent.shown:
+        await store.stamp_screen(ctx.conn, ctx.person, ctx.module.name, ctx.now)
 
 
 async def _handle_safely(ctx: KernelContext, msg: InboundMessage, *, handler: Handler | None = None) -> bool:

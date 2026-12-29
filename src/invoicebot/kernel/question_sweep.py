@@ -1,6 +1,7 @@
 """Warn an idle conversation twice, then close it (R-K47): a file question hands its file on.
 
-The clock is the focus's last activity, kept by ``file_question.ask`` and ``KernelContext.set_focus``.
+The clock is the focus's last activity, kept by ``file_question.ask`` and ``KernelContext.set_focus``, or the
+last activity on a screen the person opened and left (``k_screen``, kept by the front door).
 ``sweep`` is the loop the wiring runs; it takes its dependencies (pool, services, texts, windows)
 as arguments.
 """
@@ -106,11 +107,17 @@ async def sweep(
     async with pool.connection() as conn:
         due = await store.questions_due(conn, windows.focus, windows.idle)
         idle = await store.idle_due(conn, windows.focus, windows.idle)
+        screens = await store.screens_due(conn, windows.focus, windows.idle)
     first: Exception | None = None
     settles = [partial(_settle, profile_id=profile_id) for profile_id in due]
     settles += [
         partial(_settle_idle, profile_id=item.profile_id)
         for item in idle
+        if services.registry.has(item.module)
+    ]
+    settles += [
+        partial(_settle_idle, profile_id=item.profile_id, screen=True)
+        for item in screens
         if services.registry.has(item.module)
     ]
     for settle in settles:
@@ -205,19 +212,20 @@ async def _settle_idle(
     windows: QuestionWindows,
     *,
     profile_id: str,
+    screen: bool = False,
 ) -> None:
-    """Under the person's lock, decide again about a module step: warn it twice, then close it (R-K47).
+    """Under the person's lock, decide again about a step or an open screen: warn twice, then close (R-K47).
 
-    Every module is covered, whatever step it is at. The close says nothing was saved when something may have
-    been left half done.
+    Every module is covered, whatever step or screen it is at. The close of a step says nothing was saved when
+    something may have been left half done; the close of a screen has nothing to drop, it says the way back.
     """
     await conn.execute(store.LOCK_SQL, (LOCK_PREFIX + profile_id,))
-    current = await store.idle_due(conn, windows.focus, windows.idle)
-    item = next((i for i in current if i.profile_id == profile_id), None)
+    listed = await (store.screens_due if screen else store.idle_due)(conn, windows.focus, windows.idle)
+    item = next((i for i in listed if i.profile_id == profile_id), None)
     if item is None or not services.registry.has(item.module):
         return
     module = services.registry.by_name(item.module)
-    focus = await store.get_focus(conn, profile_id)
+    focus = await (store.get_screen if screen else store.get_focus)(conn, profile_id)
     if focus is None:
         return
     channel = await store.last_inbound_channel(conn, profile_id) or services.recipient_channel(profile_id)
@@ -231,12 +239,13 @@ async def _settle_idle(
             await _close(conn, services, texts, question, focus)
             return
         way, back = await _back_line(conn, module, focus, texts)
-        text = texts[QUESTION_CLOSED].format(outcome=f"{texts[STEP_DROPPED]} {back}")
+        outcome = back if screen else f"{texts[STEP_DROPPED]} {back}"
+        text = texts[QUESTION_CLOSED].format(outcome=outcome)
         buttons = fit_buttons(way.buttons)
         await queue_message(
             conn, to, fit(f"{area}\n{text}", buttons), rule_id=QUESTION_CLOSED, buttons=buttons
         )
-        await store.close_focus(conn, profile_id)
+        await (store.clear_screen if screen else store.close_focus)(conn, profile_id)
         return
     warning = min(gaps, _CLOSE_GAPS - 1)
     rule = STEP_REMINDER if warning == 1 else STEP_LAST

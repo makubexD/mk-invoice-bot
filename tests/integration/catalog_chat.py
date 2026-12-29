@@ -419,7 +419,7 @@ async def clean_catalog_chat(db_pool: AsyncConnectionPool[AsyncConnection[Any]])
     """Give each test an empty catalog, no focus and clean kernel tables and outbox."""
     async with db_pool.connection() as conn:
         await clear_catalog(conn)
-        for table in ("outbox", "k_grants", "k_audit", "k_focus", "k_people"):
+        for table in ("outbox", "k_grants", "k_audit", "k_focus", "k_screen", "k_people"):
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608  fixed table names above
         # Nothing runs capture's jobs here: left behind, they fill a sender's queue (BR-S01).
         await conn.execute(

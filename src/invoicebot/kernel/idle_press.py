@@ -53,8 +53,8 @@ async def answer(
 ) -> None:
     """Restart the idle clock for the person, or say the conversation is already closed (R-K47).
 
-    The press is stale, and changes nothing, when the focus is gone or older than the focus timeout, so a
-    button of an old warning never brings a conversation back.
+    The press is stale, and changes nothing, when the focus (or the screen the person left open) is gone or
+    older than the focus timeout, so a button of an old warning never brings a conversation back.
     """
     async with conn.transaction():
         await conn.execute(store.LOCK_SQL, (LOCK_PREFIX + msg.profile_id,))
@@ -62,7 +62,7 @@ async def answer(
             return  # a redelivery of the press acts once
         await touch_window(conn, msg.channel, msg.profile_id, msg.received_at)
         to = Addressee(msg.channel, msg.profile_id)
-        focus = await store.get_focus(conn, msg.profile_id)
+        focus = await store.get_focus(conn, msg.profile_id) or await store.get_screen(conn, msg.profile_id)
         if (
             focus is None
             or focus.step == PARKED_STEP

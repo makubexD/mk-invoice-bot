@@ -13,7 +13,7 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from invoicebot.channels.base import ChannelName
-from invoicebot.kernel.registry import Focus
+from invoicebot.kernel.registry import SCREEN_STEP, Focus
 from invoicebot.store import whatsapp_ids
 
 #: The ``covers_profile_id`` of a person's own grant (not one held on behalf of another).
@@ -133,6 +133,43 @@ IDLE_DUE_SQL = """
       AND last_activity_at + make_interval(mins => coalesce((state ->> 'k_hold')::int, 0))
           <= now() - make_interval(mins => %(idle)s * (coalesce((state ->> 'k_warned')::int, 0) + 1))
     ORDER BY last_activity_at
+"""
+
+#: The screen a person opened and left (R-K47): one row, written by the front door when a module answered
+#: with buttons and kept no focus. Only the idle sweep and the two idle buttons read it, never a claim rule.
+SET_SCREEN_SQL = """
+    INSERT INTO k_screen (profile_id, module, state, last_activity_at)
+    VALUES (%s, %s, '{}'::jsonb, %s)
+    ON CONFLICT (profile_id) DO UPDATE
+    SET module = EXCLUDED.module, state = '{}'::jsonb, last_activity_at = EXCLUDED.last_activity_at
+"""
+
+CLEAR_SCREEN_SQL = "DELETE FROM k_screen WHERE profile_id = %s"
+
+GET_SCREEN_SQL = "SELECT module, state, last_activity_at FROM k_screen WHERE profile_id = %s"
+
+#: Who left a screen open that is due its next warning or the close, by the same test as ``IDLE_DUE_SQL``
+#: (R-K47). A person with a focus is the focus's: the screen is not counted twice.
+SCREEN_DUE_SQL = """
+    SELECT profile_id, module
+    FROM k_screen
+    WHERE NOT EXISTS (SELECT 1 FROM k_focus WHERE k_focus.profile_id = k_screen.profile_id)
+      AND last_activity_at > now() - make_interval(mins => %(focus)s)
+      AND last_activity_at + make_interval(mins => coalesce((state ->> 'k_hold')::int, 0))
+          <= now() - make_interval(mins => %(idle)s * (coalesce((state ->> 'k_warned')::int, 0) + 1))
+    ORDER BY last_activity_at
+"""
+
+RESTART_SCREEN_CLOCK_SQL = """
+    UPDATE k_screen
+    SET state = (state - 'k_warned' - 'k_hold') || CASE
+            WHEN %(hold)s::int > 0 THEN jsonb_build_object('k_hold', %(hold)s::int) ELSE '{}'::jsonb END,
+        last_activity_at = now()
+    WHERE profile_id = %(profile)s
+"""
+
+MARK_SCREEN_WARNED_SQL = """
+    UPDATE k_screen SET state = jsonb_set(state, '{k_warned}', to_jsonb(%s::int)) WHERE profile_id = %s
 """
 
 #: R-K47: "Sigo aquí" starts the clock again; "Necesito más tiempo" does too and holds it for ``%s`` minutes
@@ -687,8 +724,41 @@ async def idle_due(conn: AsyncConnection[Any], focus: int, idle: int) -> list[Id
 
 
 async def restart_clock(conn: AsyncConnection[Any], profile_id: str, hold_minutes: int) -> None:
-    """Restart the person's idle clock now, held ``hold_minutes`` first (0: no hold); no commit (R-K47)."""
-    await conn.execute(RESTART_CLOCK_SQL, {"hold": hold_minutes, "profile": profile_id})
+    """Restart the person's idle clock now, held ``hold_minutes`` first (0: no hold); no commit (R-K47).
+
+    The person's focus and their open screen each have a clock; the one they have is restarted.
+    """
+    args = {"hold": hold_minutes, "profile": profile_id}
+    await conn.execute(RESTART_CLOCK_SQL, args)
+    await conn.execute(RESTART_SCREEN_CLOCK_SQL, args)
+
+
+async def stamp_screen(conn: AsyncConnection[Any], profile_id: str, module: str, now: datetime) -> None:
+    """Note that the person left ``module``'s screen open at ``now``: the clock starts (R-K47). No commit."""
+    await conn.execute(SET_SCREEN_SQL, (profile_id, module, now))
+
+
+async def clear_screen(conn: AsyncConnection[Any], profile_id: str) -> None:
+    """Forget the person's open screen; no error when none is open (R-K47). No commit."""
+    await conn.execute(CLEAR_SCREEN_SQL, (profile_id,))
+
+
+async def get_screen(conn: AsyncConnection[Any], profile_id: str) -> Focus | None:
+    """Return the person's open screen as a ``Focus`` at the reserved ``SCREEN_STEP``, or None. No commit."""
+    cur = await conn.execute(GET_SCREEN_SQL, (profile_id,))
+    row = await cur.fetchone()
+    if row is None:
+        return None
+    return Focus(module=row[0], step=SCREEN_STEP, state=row[1], last_activity_at=row[2])
+
+
+async def screens_due(conn: AsyncConnection[Any], focus: int, idle: int) -> list[IdleFocus]:
+    """Return who left a screen open that is due a warning or the close, by the database clock (R-K47).
+
+    The arguments are minutes, as for ``idle_due``. No commit.
+    """
+    cur = await conn.execute(SCREEN_DUE_SQL, {"focus": focus, "idle": idle})
+    return [IdleFocus(row[0], row[1], SCREEN_STEP) for row in await cur.fetchall()]
 
 
 async def last_inbound_channel(conn: AsyncConnection[Any], profile_id: str) -> ChannelName | None:
@@ -702,8 +772,9 @@ async def last_inbound_channel(conn: AsyncConnection[Any], profile_id: str) -> C
 
 
 async def mark_idle_warned(conn: AsyncConnection[Any], profile_id: str, warned: int) -> None:
-    """Note on the focus how many warnings went out; the activity stamp stays (R-K47). No commit."""
+    """Note on the focus or open screen how many warnings went out; the stamp stays (R-K47). No commit."""
     await conn.execute(MARK_IDLE_WARNED_SQL, (warned, profile_id))
+    await conn.execute(MARK_SCREEN_WARNED_SQL, (warned, profile_id))
 
 
 async def close_focus(conn: AsyncConnection[Any], profile_id: str) -> None:
