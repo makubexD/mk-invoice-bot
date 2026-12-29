@@ -82,6 +82,11 @@ def _sources(registry: Registry, areas: frozenset[str]) -> Iterator[tuple[str, S
                 yield area, module.summary
 
 
+def _sentence(part: str) -> str:
+    """A summary part as a closed sentence, so the parts of one area never run together."""
+    return part if part.endswith((".", "!", "?")) else f"{part}."
+
+
 async def _area_lines(
     conn: AsyncConnection[Any],
     registry: Registry,
@@ -93,7 +98,7 @@ async def _area_lines(
     parts: dict[str, list[str]] = {}
     for area, source in _sources(registry, areas):
         for line in await source.lines(conn, scope):
-            parts.setdefault(area, []).append(texts[line.text_id].format(**line.values))
+            parts.setdefault(area, []).append(_sentence(texts[line.text_id].format(**line.values)))
     return {
         area: texts[texts_es.SUMMARY_AREA_LINE].format(area=AREA_TITLES[area], parts=" ".join(said))
         for area, said in parts.items()
