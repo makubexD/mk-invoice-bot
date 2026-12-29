@@ -1,6 +1,6 @@
 """The partner module's Spanish texts: its ``PD-`` catalog (specs/erp/partner)."""
 
-from invoicebot.kernel.text_check import LABEL, MENU_DESCRIPTION, VALUE_WORD
+from invoicebot.kernel.text_check import LABEL, MENU_DESCRIPTION, SUMMARY_LINE, VALUE_WORD
 from invoicebot.kernel.texts import Catalog
 
 #: Each constant below holds the id of its text, read from the effective texts (R-A3).
@@ -231,6 +231,14 @@ PARTNER = Catalog(
         "PD-133": "espera la aprobación",
         "PD-134": "aprobada",
         "PD-135": "rechazada",
+        "PD-136": "Colaborador",
+        "PD-137": "Colaborador, esperando el nombre del socio nuevo",
+        "PD-138": "Colaborador, esperando el nombre nuevo del socio",
+        "PD-139": "Colaborador, esperando la nota de la cotización",
+        "PD-140": "Colaborador, esperando el porcentaje",
+        "PD-141": "Colaborador, armando una cotización",
+        "PD-142": "Colaborador, esperando el ajuste de una línea",
+        "PD-143": "Colaborador, esperando el ajuste del total",
     },
     title="Colaborador",
     kinds={
@@ -249,6 +257,14 @@ PARTNER = Catalog(
         **{f"PD-{n}": LABEL for n in range(115, 132)},
         **{f"PD-{n:03d}": LABEL for n in range(53, 59)},
         **{f"PD-{n}": VALUE_WORD for n in range(132, 136)},
+        "PD-136": SUMMARY_LINE,
+        "PD-137": SUMMARY_LINE,
+        "PD-138": SUMMARY_LINE,
+        "PD-139": SUMMARY_LINE,
+        "PD-140": SUMMARY_LINE,
+        "PD-141": SUMMARY_LINE,
+        "PD-142": SUMMARY_LINE,
+        "PD-143": SUMMARY_LINE,
     },
     samples={
         "name": ("el nombre de la persona", "Pablo Ejemplo"),

@@ -87,6 +87,7 @@ INBOX = Catalog(
         "BZ-507": "{n}. {number} · {name}",
         "BZ-508": "No guardé: {files}.",
         "BZ-509": "Correo",
+        "BZ-510": "Correo",
     },
     title="Correo",
     kinds={
@@ -103,6 +104,7 @@ INBOX = Catalog(
         "BZ-507": SUMMARY_LINE,
         "BZ-508": SUMMARY_LINE,
         "BZ-509": VALUE_WORD,
+        "BZ-510": SUMMARY_LINE,
     },
     samples={
         "count": ("cuántos correos", "3"),

@@ -101,6 +101,9 @@ RECEIPTS = Catalog(
         BUTTON_BACK: "Volver",
         BUTTON_LATER: "Después",
         LATER: "Queda pendiente. Toca uno de los botones del mensaje cuando quieras.",
+        "RC-046": "Reembolsos",
+        "RC-047": "Reembolsos, esperando el motivo del rechazo",
+        "RC-048": "Reembolsos, esperando que confirmes el rechazo",
     },
     title="Recibos",
     kinds={
@@ -121,6 +124,9 @@ RECEIPTS = Catalog(
         **dict.fromkeys((ROW_ASKING, ROW_PENDING, ROW_TO_REPAY, ROW_TO_APPROVE), ROW_DESCRIPTION),
         **dict.fromkeys((SUMMARY_TO_REPAY, SUMMARY_TO_APPROVE), SUMMARY_LINE),
         COMMAND_LIST: MENU_DESCRIPTION,
+        "RC-046": SUMMARY_LINE,
+        "RC-047": SUMMARY_LINE,
+        "RC-048": SUMMARY_LINE,
     },
     samples={
         "documento": ("el comprobante", "Factura F001-12"),

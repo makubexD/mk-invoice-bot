@@ -150,6 +150,10 @@ TAX = Catalog(
         "IM-517": "sin importe",
         "IM-518": "{month} · pagado · falta la constancia",
         "IM-519": "{month} · por pagar S/ {amount} (falta la guía)",
+        "IM-520": "Impuestos",
+        "IM-521": "Impuestos, esperando el archivo de la constancia",
+        "IM-522": "Impuestos, esperando el monto pagado",
+        "IM-523": "Impuestos, esperando el monto de la devolución",
     },
     title="Impuestos",
     kinds={
@@ -159,6 +163,10 @@ TAX = Catalog(
         "IM-100": VALUE_WORD,
         **{f"IM-{n}": SUMMARY_LINE for n in (501, 502, 503, 504, 505, 506, 507, 509, 510, 511, 512, 518)},
         **{f"IM-{n}": VALUE_WORD for n in (508, 513, 514, 515, 516, 517)},
+        "IM-520": SUMMARY_LINE,
+        "IM-521": SUMMARY_LINE,
+        "IM-522": SUMMARY_LINE,
+        "IM-523": SUMMARY_LINE,
     },
     samples={
         "year": ("el año", "2026"),

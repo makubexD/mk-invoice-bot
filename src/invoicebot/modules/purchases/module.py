@@ -43,6 +43,7 @@ from invoicebot.modules.purchases.mail_events import PurchasesMail, tell_held
 from invoicebot.modules.purchases.settings import PurchasesSettings, missing_keys, purchases_section
 from invoicebot.modules.purchases.summary import PurchasesSummary
 from invoicebot.modules.purchases.texts_es import PURCHASES as CATALOG
+from invoicebot.modules.purchases.way import WAY_BACK
 
 NAME = ids.NAME
 _FILES_EVERY = timedelta(minutes=10)
@@ -118,6 +119,7 @@ def build(
             "invfile",
         ),
         catalog=CATALOG,
+        way_back=WAY_BACK,
         settings=settings,
         reads_igv=True,
         periodic=(

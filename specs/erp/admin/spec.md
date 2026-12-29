@@ -396,6 +396,13 @@ account's row name and refusal are `BA-015` and `BA-016` (mvp4a), the anexos' ar
 | AD-198 | Nueva cuenta                                                                                                                                                                                                                    |
 | AD-200 | Impuestos                                                                                                                                                                                                                       |
 | AD-201 | Carpeta de impuestos                                                                                                                                                                                                            |
+| AD-893 | Administración                                                                                                                                                                                                                 |
+| AD-894 | Administración, en los módulos                                                                                                                                                                                                 |
+| AD-895 | Administración, en los ajustes                                                                                                                                                                                                 |
+| AD-896 | Administración, en los textos de los mensajes                                                                                                                                                                                  |
+| AD-897 | Administración, en el ajuste de SUNAT                                                                                                                                                                                          |
+| AD-898 | Administración, esperando tu confirmación para quitar a una persona                                                                                                                                                            |
+| AD-899 | Administración, esperando el correo                                                                                                                                                                                            |
 
 ## 5. Decisions
 

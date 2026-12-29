@@ -50,6 +50,7 @@ from invoicebot.modules.sales import (
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.settings import SalesSettings, missing_keys, sales_section
 from invoicebot.modules.sales.texts_es import SALES as CATALOG
+from invoicebot.modules.sales.way import WAY_BACK
 
 NAME = ids.NAME
 #: How often an evidence Drive did not take is tried again.
@@ -142,6 +143,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         button_prefix=ids.PREFIX,
         handle=guides.WithGuide(handler.SalesHandler(seams), guides.SALES),
         catalog=CATALOG,
+        way_back=WAY_BACK,
         settings=settings,
         reads_igv=True,
         mail=mail_events.SalesMail(roles, erp.mail.account, deps.partner_mail),

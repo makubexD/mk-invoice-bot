@@ -62,6 +62,7 @@ from invoicebot.modules.bank.texts_es import (
     OFFER_YES,
     STATEMENTS,
 )
+from invoicebot.modules.bank.way import WAY_BACK
 
 OPEN_ANSWERS: Final = store.OPEN_ANSWERS
 
@@ -269,6 +270,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         button_prefix=ids.PREFIX,
         handle=handler,
         catalog=BANK,
+        way_back=WAY_BACK,
         daily=reminder_tasks(settings, deps.folders, mail_wired),
         periodic=tuple(periodic),
         files=FileSteps(

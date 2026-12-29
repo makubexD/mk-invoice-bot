@@ -24,6 +24,7 @@ from invoicebot.modules.inbox.intake import Intake
 from invoicebot.modules.inbox.screens_link import Linking
 from invoicebot.modules.inbox.screens_tax import TaxFiling
 from invoicebot.modules.inbox.summary import InboxSummary
+from invoicebot.modules.inbox.way import WAY_BACK
 
 NAME = ids.NAME
 logger = logging.getLogger(__name__)
@@ -80,6 +81,7 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
             | TaxFiling(deps.company_mail, deps.tax_seams).screens
         ),
         catalog=texts_es.INBOX,
+        way_back=WAY_BACK,
         mail=Intake(),
         summary=InboxSummary(),
         periodic=(PeriodicTask("release_stale", timedelta(minutes=10), _release_stale),),
