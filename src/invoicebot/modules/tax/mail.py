@@ -285,7 +285,7 @@ async def _record(
         month_name = bank_api.month_name(target[1])
         key = f"{target[0]:04d}{target[1]:02d}"
         if write is not None:
-            buttons = (button("amount", _task_text(task, texts_es.FIX_AMOUNT), key),)
+            buttons = (button("amount", task.texts[texts_es.FIX_AMOUNT], key),)
             await task.notify(
                 conn,
                 task.owner,
@@ -297,7 +297,7 @@ async def _record(
                 buttons=buttons,
             )
         elif typed is None:
-            buttons = (button("amount", _task_text(task, texts_es.TYPE_AMOUNT), key),)
+            buttons = (button("amount", task.texts[texts_es.TYPE_AMOUNT], key),)
             await task.notify(
                 conn,
                 task.owner,
@@ -319,22 +319,17 @@ async def _record(
         await mail_store.finish(conn, row.id, target)
 
 
-def _task_text(task: TaskContext, text_id: str) -> str:
-    """The effective text of ``text_id`` as the task sends it now."""
-    return str(task.texts[text_id])
-
-
 def _replace_buttons(task: TaskContext, row: mail_store.MailFile) -> tuple[Button, ...]:
     return (
-        button("mailrep", _task_text(task, texts_es.REPLACE), f"{row.id}_y"),
-        button("mailrep", _task_text(task, texts_es.KEEP_CURRENT), f"{row.id}_n"),
+        button("mailrep", task.texts[texts_es.REPLACE], f"{row.id}_y"),
+        button("mailrep", task.texts[texts_es.KEEP_CURRENT], f"{row.id}_n"),
     )
 
 
 def _amount_buttons(task: TaskContext, row: mail_store.MailFile) -> tuple[Button, ...]:
     return (
-        button("mailamt", _task_text(task, texts_es.USE_GUIDE_AMOUNT), f"{row.id}_g"),
-        button("mailamt", _task_text(task, texts_es.KEEP_TYPED_AMOUNT), f"{row.id}_t"),
+        button("mailamt", task.texts[texts_es.USE_GUIDE_AMOUNT], f"{row.id}_g"),
+        button("mailamt", task.texts[texts_es.KEEP_TYPED_AMOUNT], f"{row.id}_t"),
     )
 
 

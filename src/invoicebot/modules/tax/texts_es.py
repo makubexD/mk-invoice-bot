@@ -155,7 +155,7 @@ TAX = Catalog(
     kinds={
         "IM-040": SUMMARY_LINE,
         "IM-101": MENU_DESCRIPTION,
-        **{f"IM-{n}": LABEL for n in range(102, 116)},
+        **{f"IM-{n}": LABEL for n in (*range(102, 116), 129, 130, 131, 132, 133)},
         "IM-100": VALUE_WORD,
         **{f"IM-{n}": SUMMARY_LINE for n in (501, 502, 503, 504, 505, 506, 507, 509, 510, 511, 512, 518)},
         **{f"IM-{n}": VALUE_WORD for n in (508, 513, 514, 515, 516, 517)},
@@ -165,6 +165,8 @@ TAX = Catalog(
         "month": ("el mes", "noviembre"),
         "lines": ("la lista", "Noviembre · completo"),
         "amount": ("el importe", "1,240.00"),
+        "read": ("el importe que dice la guía", "1,240.00"),
+        "typed": ("el importe escrito antes", "1,200.00"),
         "guide": ("la guía", "Guia_11-2026.pdf · S/ 1,240.00"),
         "payment": ("el pago", "15/12 · S/ 1,240.00"),
         "proof": ("la constancia", "Constancia_11-2026.pdf"),
