@@ -177,7 +177,7 @@ async def test_a_file_drive_refuses_to_move_is_left_and_the_mark_cleared(
 ) -> None:
     """E-D882: no retry moves it, so it is logged once and not tried again; the other file still moves."""
     await _ready(world, copy=False, invoice_id=receipt, **_DROPPED)
-    await _in_inbox(world, receipt, PDF_KIND, PDF)
+    pdf_id = await _in_inbox(world, receipt, PDF_KIND, PDF)
     await _in_inbox(world, receipt, PHOTO_KIND, _PHOTO)
     world.folders.fail("move_file", 1, StorageRefused)
 
@@ -186,7 +186,8 @@ async def test_a_file_drive_refuses_to_move_is_left_and_the_mark_cleared(
     assert _files(world, _INBOX) == {_PDF_NAME: PDF}
     assert _files(world, _NO_EXPENSE) == {_PHOTO_NAME: _PHOTO}
     assert not await _marked(world, receipt)
-    assert f"Drive refused to move ['{_PDF_NAME}']" in caplog.text
+    assert f"Drive refused to move ['{pdf_id}']" in caplog.text
+    assert _PDF_NAME not in caplog.text  # the name carries the vendor's RUC
 
 
 async def test_a_sign_in_that_is_needed_keeps_the_mark(world: _World, receipt: int) -> None:

@@ -206,7 +206,7 @@ async def test_a_bin_drive_refuses_leaves_the_file_and_clears_the_mark(
     world: _World, receipt: int, caplog: pytest.LogCaptureFixture
 ) -> None:
     """E-D882: no retry bins it, so it is logged once and stays in the tray, with nothing owed."""
-    await _waiting_with_pdf(world, receipt)
+    pdf_id = await _waiting_with_pdf(world, receipt)
     await _vendor_invoice(world, PDF)
     world.folders.fail("trash_file", 1, StorageRefused)
 
@@ -216,20 +216,22 @@ async def test_a_bin_drive_refuses_leaves_the_file_and_clears_the_mark(
     assert _files(world, _INBOX) == {_PDF_NAME: PDF}
     assert _files(world, _NO_EXPENSE) == {}
     assert not await _marked(world, receipt)
-    assert f"Drive refused to bin ['{_PDF_NAME}']" in caplog.text
+    assert f"Drive refused to bin ['{pdf_id}']" in caplog.text
+    assert _PDF_NAME not in caplog.text  # the name carries the vendor's RUC
 
 
-async def test_a_binned_copy_is_logged_by_name(
+async def test_a_binned_copy_is_logged_by_its_drive_id(
     world: _World, receipt: int, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """E-D882: the one trace of a bin: which file went, once."""
-    await _waiting_with_pdf(world, receipt)
+    """E-D882: the one trace of a bin: which file went, once, by its Drive id and not its name."""
+    pdf_id = await _waiting_with_pdf(world, receipt)
     await _vendor_invoice(world, PDF)
 
     with caplog.at_level(logging.INFO, logger=drive.__name__):
         await _pass(world)
 
-    assert f"an expense already holds ['{_PDF_NAME}']" in caplog.text
+    assert f"an expense already holds ['{pdf_id}']" in caplog.text
+    assert _PDF_NAME not in caplog.text  # the name carries the vendor's RUC
 
 
 async def test_the_file_that_is_the_expenses_own_invoice_is_neither_binned_nor_moved(

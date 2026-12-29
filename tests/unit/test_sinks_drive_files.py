@@ -37,7 +37,7 @@ NUMERO = "123"
 
 @dataclass(frozen=True)
 class Upload:
-    """One recorded ``put_file`` call."""
+    """One file the fake holds: an upload it received, or one a test put there."""
 
     folder_id: str
     name: str
@@ -56,13 +56,20 @@ class FakeDrive:
         self._next_id = 0
 
     async def ensure_folder(self, parent_id: str, name: str) -> str:
-        """Record the folder and return a new id under its parent."""
+        """Return the folder's id, recording a new one only the first time, as the real client does."""
+        for parent, known_name, known_id in self.ensured:
+            if (parent, known_name) == (parent_id, name):
+                return known_id
         folder_id = self._new_id("folder")
         self.ensured.append((parent_id, name, folder_id))
         return folder_id
 
-    async def put_file(self, folder_id: str, name: str, data: bytes, mime: str) -> DriveFile:
-        """Record the upload and return a drive file with a new id and link."""
+    async def put_same_file(self, folder_id: str, name: str, data: bytes, mime: str) -> DriveFile:
+        """Return the live file of that name and bytes in the folder, or record a new upload."""
+        for upload in self.uploads:
+            same = (upload.folder_id, upload.name, upload.data) == (folder_id, name, data)
+            if same and upload.file_id not in self.gone:
+                return DriveFile(id=upload.file_id, link=f"https://drive.example/files/{upload.file_id}")
         file_id = self._new_id("file")
         self.uploads.append(Upload(folder_id, name, data, mime, file_id))
         return DriveFile(id=file_id, link=f"https://drive.example/files/{file_id}")
@@ -260,7 +267,7 @@ async def test_uploaded_reports_id_name_hash_and_folder_per_kind_and_position(
 async def test_a_known_alive_file_with_the_same_name_and_bytes_is_not_uploaded(
     example_sink: GoogleDriveSink, values: dict[str, object]
 ) -> None:
-    """D265: known, alive, same sha and name: no put_file, the link comes from the drive."""
+    """D265: known, alive, same sha and name: no upload, the link comes from the drive."""
     drive = FakeDrive()
     known = await _first_delivery(example_sink, drive, values, b"pdf")
     uploads_before = len(drive.uploads)
@@ -289,7 +296,7 @@ async def test_a_known_but_trashed_file_is_uploaded_again(
 async def test_a_replaced_pdf_with_another_sha_is_uploaded_again(
     example_sink: GoogleDriveSink, values: dict[str, object]
 ) -> None:
-    """D265: another sha256 means the bytes changed; upload."""
+    """D265: other bytes under the same name are a new file; the old one is not taken for it."""
     drive = FakeDrive()
     known = await _first_delivery(example_sink, drive, values, b"pdf")
 
@@ -297,6 +304,38 @@ async def test_a_replaced_pdf_with_another_sha_is_uploaded_again(
 
     assert len(drive.uploads) == 2
     assert result.uploaded[("pdf", 0)].sha256 == _sha(b"pdf v2")
+    assert result.uploaded[("pdf", 0)].file_id == drive.uploads[1].file_id != known[("pdf", 0)].file_id
+    assert drive.uploads[0].data == b"pdf"
+
+
+async def test_a_file_of_the_same_name_that_is_not_this_upload_is_never_taken_as_it(
+    example_sink: GoogleDriveSink, values: dict[str, object]
+) -> None:
+    """D265, R-G10: a file somebody else left under the receipt's name is not recorded as ours."""
+    drive = FakeDrive()
+    first = await file_to_drive(example_sink, drive, DriveInput([], b"pdf", None), values)
+    tray = first.uploaded[("pdf", 0)].folder_id
+    theirs = Upload(tray, f"{_expected_name(values)}.xml", b"<theirs/>", "text/xml", "file_of_a_person")
+    drive.uploads.append(theirs)
+
+    result = await file_to_drive(example_sink, drive, DriveInput([], None, b"<ours/>"), values)
+
+    assert result.uploaded[("xml", 0)].file_id != theirs.file_id
+    assert result.links[LINK_XML] != f"https://drive.example/files/{theirs.file_id}"
+    assert theirs in drive.uploads
+
+
+async def test_an_upload_repeated_before_its_row_was_saved_makes_no_second_file(
+    example_sink: GoogleDriveSink, values: dict[str, object]
+) -> None:
+    """D265: a delivery that died after uploading finds its own file by name and bytes, and records it."""
+    drive = FakeDrive()
+    first = await file_to_drive(example_sink, drive, DriveInput([], b"pdf", None), values)
+
+    again = await file_to_drive(example_sink, drive, DriveInput([], b"pdf", None), values)
+
+    assert len(drive.uploads) == 1
+    assert again.uploaded[("pdf", 0)] == first.uploaded[("pdf", 0)]
 
 
 async def test_a_corrected_date_renames_the_file_so_it_is_uploaded_again(

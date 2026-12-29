@@ -48,6 +48,8 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 EXAMPLE = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
 FLOW = "personal_google"
 ACCOUNT = "owner"
+#: The account of the example config's Drive sink (D265); the fake tokens serve both.
+DRIVE_ACCOUNT = "invoices_a"
 SPREADSHEET_ID = "SPREADSHEET_ID"
 TAB = "Compras"
 SHEET_ID = 123
@@ -256,7 +258,7 @@ async def _dispatch(
         drive = GoogleDrive(http, tokens, TIMEOUT_S, account=ACCOUNT)
         sheets = GoogleSheets(http, tokens, TIMEOUT_S, account=ACCOUNT, max_rows=MAX_ROWS)
         deliver = make_google_deliver_handler(
-            GoogleDeliverContext(pool, cfg, {ACCOUNT: drive}, {ACCOUNT: sheets}, cfg.profiles, data_dir)
+            GoogleDeliverContext(pool, cfg, {DRIVE_ACCOUNT: drive}, {ACCOUNT: sheets}, cfg.profiles, data_dir)
         )
         yield make_deliver_dispatch(pool, {FLOW: deliver})
 

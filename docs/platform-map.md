@@ -248,7 +248,8 @@ unchanged; its Drive files are not copied but moved (the first point below).
 - **One home for a receipt's files (D265, E-D882, `capture_rest.py`, `drive.py`).** Capture's Drive sink of the
   company's flow is set to the company's own tree: the account `invoices_a` and the month's tray,
   `Facturas/<YYYY>/<MM>/Compras - Pagos/00_Por registrar` (`config/example.yaml`). It remembers each file it
-  uploads (`capture_drive_files`) and uploads it once. At "Registrar", Gastos moves that same Drive file into the
+  uploads (`capture_drive_files`) and uploads it once; a file of the same name with other bytes is never taken
+  for its own. At "Registrar", Gastos moves that same Drive file into the
   expense's folder under its final name, in place of uploading its own copy: the PDF as the invoice, each photo as
   `Foto_<serie-número>.jpg` (`_2`, `_3`), the XML under its own name. The same happens when the receipt joins an
   expense that waits (R-G63), when the daily search or a GA-020 pick files a captured PDF (R-G20) and when a PDF

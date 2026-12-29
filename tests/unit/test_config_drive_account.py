@@ -35,7 +35,7 @@ def _drive_sink(cfg: Config) -> GoogleDriveSink:
 
 
 def test_example_sink_files_under_facturas_with_the_gastos_account(example_config: Config) -> None:
-    """The shipped example: the sink works in the owner's company tree, as the account that sees it."""
+    """D265: the shipped example: the sink works in the owner's company tree, as the account that sees it."""
     sink = _drive_sink(example_config)
 
     assert sink.account == "invoices_a"
@@ -43,7 +43,7 @@ def test_example_sink_files_under_facturas_with_the_gastos_account(example_confi
 
 
 def test_the_sink_account_asks_for_both_drive_scopes(example_config: Config) -> None:
-    """The account holds the whole Drive from the ERP; the sink adds ``drive.file`` to the request."""
+    """D265: the account holds the whole Drive from the ERP; the sink adds ``drive.file`` to the request."""
     scopes = google_scopes_for(example_config, "invoices_a", ERP_NEEDS)
 
     assert {DRIVE_FILE_SCOPE, DRIVE_SCOPE, SHEETS_SCOPE, GMAIL_READ_SCOPE} <= set(scopes)
@@ -65,7 +65,7 @@ class _Tokens:
 async def test_a_grant_of_the_whole_drive_covers_the_sink_without_a_new_sign_in(
     example_config: Config,
 ) -> None:
-    """The scope check counts ``drive`` as ``drive.file``: the existing grant needs nothing more."""
+    """D265: the scope check counts ``drive`` as ``drive.file``: the existing grant needs nothing more."""
     needed = google_scopes_for(example_config, "invoices_a", ERP_NEEDS)
     tokens: Any = _Tokens(frozenset({DRIVE_SCOPE, SHEETS_SCOPE, GMAIL_READ_SCOPE}))
 
@@ -75,7 +75,7 @@ async def test_a_grant_of_the_whole_drive_covers_the_sink_without_a_new_sign_in(
 
 
 async def test_a_grant_without_the_whole_drive_is_still_missing_drive_file(example_config: Config) -> None:
-    """The cover is only the whole Drive's: a ``drive.file`` grant alone misses what the ERP needs."""
+    """D265: the cover is only the whole Drive's: a ``drive.file`` grant alone misses what the ERP needs."""
     needed = google_scopes_for(example_config, "invoices_a", ERP_NEEDS)
     tokens: Any = _Tokens(frozenset({DRIVE_FILE_SCOPE, GMAIL_READ_SCOPE}))
 
@@ -86,13 +86,13 @@ async def test_a_grant_without_the_whole_drive_is_still_missing_drive_file(examp
 
 
 def test_the_drives_are_built_for_every_account_that_has_tokens(example_config: Config) -> None:
-    """``app.py`` builds one ``GoogleDrive`` per token account; ``invoices_a`` has a token."""
+    """D265: ``app.py`` builds one ``GoogleDrive`` per token account; ``invoices_a`` has a token."""
     assert "invoices_a" in google_accounts(example_config, ERP_NEEDS)
     assert "invoices_a" in google_accounts(example_config)  # its gmail inbox names it even without the ERP
 
 
 def test_a_sink_on_an_unknown_account_is_refused(tmp_path: Path) -> None:
-    """An account no ``google.accounts`` names fails config validation as before (R-6.5)."""
+    """R-6.5: an account no ``google.accounts`` names fails config validation as before."""
     text = EXAMPLE.read_text(encoding="utf-8").replace(
         "account: invoices_a              #", "account: nobody                  #", 1
     )

@@ -58,14 +58,17 @@ class _Stored:
 
 @dataclass
 class _Drive:
-    """A stateful FolderDrive: ``put_file`` always creates, ``get_file`` sees moves and the bin."""
+    """A stateful FolderDrive: a live file of the same folder, name and bytes is reused, as Google's is."""
 
     stored: list[_Stored] = field(default_factory=list)
 
     async def ensure_folder(self, parent_id: str, name: str) -> str:
         return f"{parent_id}/{name}"
 
-    async def put_file(self, folder_id: str, name: str, data: bytes, mime: str) -> DriveFile:
+    async def put_same_file(self, folder_id: str, name: str, data: bytes, mime: str) -> DriveFile:
+        for item in self.stored:
+            if (item.parent, item.name, item.data, item.trashed) == (folder_id, name, data, False):
+                return DriveFile(id=item.file_id, link=f"https://drive.example.test/{item.file_id}")
         file_id = f"file_{len(self.stored) + 1:010d}"
         self.stored.append(_Stored(file_id, folder_id, name, data))
         return DriveFile(id=file_id, link=f"https://drive.example.test/{file_id}")

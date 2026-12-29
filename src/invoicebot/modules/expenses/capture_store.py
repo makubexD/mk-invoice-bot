@@ -52,7 +52,6 @@ _PAID_STATES = frozenset({"ready", "opened", "done"})
 #: The state of a receipt a person said is no expense (R-G68).
 _DROPPED = "dropped"
 #: The states that close a receipt with no expense of its own: its files are left in the tray (E-D882).
-#: ``_SAVE`` names the same two.
 _LEAVES_FILES = frozenset({_DROPPED, "known"})
 _SELECT = "SELECT " + _COLUMNS + " FROM expenses_captured"  # noqa: S608  # nosec B608  # fixed text above
 _SAVE = """
@@ -71,10 +70,11 @@ _SAVE = """
         category_id = EXCLUDED.category_id, expense_id = EXCLUDED.expense_id, tapped = EXCLUDED.tapped,
         told = EXCLUDED.told, cash = EXCLUDED.cash, refused_expenses = EXCLUDED.refused_expenses,
         asked_expense = EXCLUDED.asked_expense, offered = EXCLUDED.offered, by_hand = EXCLUDED.by_hand,
-        -- Set when the row becomes dropped or known and cleared when it stops being either; else left
-        -- as it is: a row saved again keeps a move that is still owed, or already made (E-D882).
+        -- The new value says whether the new state leaves files; the parameter is those states. Set
+        -- when the row becomes one of them and cleared when it stops being one; else left as it is: a
+        -- row saved again keeps a move that is still owed, or already made (E-D882).
         pending_move = CASE
-            WHEN (EXCLUDED.state IN ('dropped', 'known')) = (expenses_captured.state IN ('dropped', 'known'))
+            WHEN EXCLUDED.pending_move = (expenses_captured.state = ANY(%s))
                 THEN expenses_captured.pending_move
             ELSE EXCLUDED.pending_move END
 """
@@ -279,6 +279,7 @@ async def save(conn: Conn, row: Captured) -> None:
             list(row.offered),
             row.by_hand and row.state in _PAID_STATES,
             row.state in _LEAVES_FILES,
+            sorted(_LEAVES_FILES),
         ),
     )
 

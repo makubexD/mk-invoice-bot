@@ -114,7 +114,9 @@ async def file_to_drive(
             alive = await drive.get_file(known.file_id)
             if alive is not None:
                 return alive.link
-        put = await drive.put_file(folder_id, file_name, data, mime)
+        # shortcut: a file of this name with other bytes stays in the folder beside the new one,
+        # whoever put it there; and two receipts with the same name and bytes share one file.
+        put = await drive.put_same_file(folder_id, file_name, data, mime)
         uploaded[(kind, position)] = UploadedFile(put.id, file_name, digest, folder_id)
         return put.link
 
@@ -138,6 +140,8 @@ async def file_to_drive(
 
 async def _ensure_folders(sink: GoogleDriveSink, drive: FolderDrive, values: Mapping[str, object]) -> str:
     """Return the id of the last folder in the rendered path (R-6.1)."""
+    # shortcut: the ERP makes the same month folders under its own lock, which this worker does not
+    # hold; the first receipt and the first expense of a month, at the same moment, can leave two (D265).
     folder_id = sink.root_folder_id
     for raw_part in render(sink.path, values).split(_PATH_SEPARATOR):
         part = raw_part.strip()

@@ -214,9 +214,9 @@ async def run_sinks(
 
     The natural key is claimed from the reading before the first call; a missing part is a
     ``RuntimeError``, like any other missing delivery input. A retry repeats both sinks, which
-    is safe because Drive reuses names and Sheets upserts by key (R-6.3). A flow with no Drive
-    sink skips the upload, so its row has no Drive links (D144). ``cells`` replaces values
-    after the Drive links and before the row is written (D251).
+    is safe because Drive reuses a file of the same name and bytes (D265) and Sheets upserts by
+    key (R-6.3). A flow with no Drive sink skips the upload, so its row has no Drive links (D144).
+    ``cells`` replaces values after the Drive links and before the row is written (D251).
     """
     key = natural_key(invoice.head.profile_id, invoice.reading)
     if key is None:

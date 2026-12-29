@@ -3,7 +3,8 @@
 Revision ID: 0100
 Revises: 0099
 
-Expand only: two new tables and one new column with a default. A previous image ignores them.
+Expand only: two new tables and one new column with a default. A previous image ignores them, and
+its delete of an invoice takes the invoice's rows here with it (``ON DELETE CASCADE``).
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ def upgrade() -> None:
     op.execute(
         """
         CREATE TABLE capture_drive_files (
-            invoice_id integer NOT NULL REFERENCES invoices (id),
+            invoice_id integer NOT NULL REFERENCES invoices (id) ON DELETE CASCADE,
             kind text NOT NULL CHECK (kind IN ('photo', 'pdf', 'xml')),
             position integer NOT NULL,
             account text NOT NULL,

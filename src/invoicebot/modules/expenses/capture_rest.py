@@ -84,7 +84,7 @@ async def file_rest(env: ExpensesEnv, conn: Conn, receipt: Receipt, expense_id: 
     documents = await expenses.documents(conn, expense_id)
     if _has_own_photo(documents, files) and _first_photo(files) is not None:
         await capture_store.mark_move(conn, receipt.invoice_id)
-    refused = []
+    refused = 0
     for extra in await _extras(env, receipt, files, documents):
         try:
             await api.file_document(
@@ -104,13 +104,13 @@ async def file_rest(env: ExpensesEnv, conn: Conn, receipt: Receipt, expense_id: 
                 file_name=extra.name,
             )
         except api.NoFileToSave:
-            logger.debug("receipt %s: %s is gone from Drive, not filed", receipt.invoice_id, extra.name)
+            logger.debug("receipt %s: a file is gone from Drive, not filed", receipt.invoice_id)
         except SignInNeeded:
             raise
         except StorageRefused:
-            refused.append(extra.name)
+            refused += 1
     if refused:
-        logger.warning("receipt %s: Drive refused its files %s; not filed", receipt.invoice_id, refused)
+        logger.warning("receipt %s: Drive refused %d of its files; not filed", receipt.invoice_id, refused)
 
 
 def _first_photo(files: Sequence[CapturedDriveFile]) -> CapturedDriveFile | None:

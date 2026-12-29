@@ -80,6 +80,8 @@ _COMPANY_SQL = """
 _RUC_SHAPE = "^[0-9]{11}$"
 #: The delivered invoices made out to another RUC than the company's that have Drive files Gastos has
 #: not moved yet (E-D882). One with no buyer RUC is left out: such a boleta may be the company's.
+#: shortcut: only delivered invoices; one cancelled after its photo was filed early (R-5.9) keeps that
+#: photo in the tray, and nothing moves it.
 _FOREIGN_SQL = """
     SELECT i.id, i.fecha
     FROM invoices i

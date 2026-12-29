@@ -7,6 +7,7 @@ Real Postgres and the fake Drive.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from typing import Any
 
@@ -122,6 +123,25 @@ async def test_the_pass_moves_the_files_and_clears_the_mark(world: _World, recei
         row = await capture_store.get(conn, receipt)
     assert row is not None
     assert row.state == "dropped"
+
+
+async def test_the_pass_moves_nothing_while_a_filing_holds_the_module_lock(
+    world: _World, receipt: int
+) -> None:
+    """R-G11, R-G20, E-D882: the search files a PDF under the module lock, so the pass waits for it."""
+    await _ready(world, copy=False, invoice_id=receipt, **_DROPPED)
+    await _in_inbox(world, receipt, PDF_KIND, PDF)
+    env = replace(world.env, company_ruc=COMPANY_RUC)
+
+    async with env.lock:
+        running = asyncio.create_task(capture_task._move_no_expense(env, world.task))
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(asyncio.shield(running), timeout=0.3)
+        assert _files(world, _INBOX) == {_PDF_NAME: PDF}
+    assert await running == []
+
+    assert _files(world, _NO_EXPENSE) == {_PDF_NAME: PDF}
+    assert not await _marked(world, receipt)
 
 
 async def test_a_saved_again_dropped_receipt_is_not_marked_again(world: _World, receipt: int) -> None:

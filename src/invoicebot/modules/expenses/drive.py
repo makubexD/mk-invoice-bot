@@ -302,7 +302,9 @@ async def move_no_expense(
 
     Raises:
         StorageUnavailable: a failure a retry may fix; that file was not moved, nor the ones after it.
-        SignInNeeded: the account has to sign in again; the same.
+        StorageRefused: Drive refuses the month's folder itself; nothing was moved, and the caller's
+            next try meets the same refusal until the folder is put right.
+        SignInNeeded: the account has to sign in again; that file was not moved, nor the ones after it.
     """
     folder_id = root_id
     for name in (*month_path(issued_on.year, issued_on.month), NO_EXPENSE_FOLDER):
@@ -316,7 +318,7 @@ async def move_no_expense(
         except SignInNeeded:
             raise
         except StorageRefused:
-            refused.append(file.name)
+            refused.append(file.file_id)  # the Drive id: a file's name carries a RUC
     if refused:
         logger.warning("Drive refused to move %s to %s; left where they are", refused, NO_EXPENSE_FOLDER)
 
@@ -387,9 +389,9 @@ async def bin_copies(folders: Folders, files: Sequence[CapturedDriveFile]) -> No
         except SignInNeeded:
             raise
         except StorageRefused:
-            refused.append(file.name)
+            refused.append(file.file_id)  # Drive ids, as in ``move_no_expense``
         else:
-            binned.append(file.name)
+            binned.append(file.file_id)
     if binned:
         logger.info("an expense already holds %s; the copies left in the tray went to the bin", binned)
     if refused:

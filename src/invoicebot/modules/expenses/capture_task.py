@@ -189,7 +189,9 @@ async def _move_no_expense(env: ExpensesEnv, task: TaskContext) -> list[str]:
     left: list[str] = []
     for invoice_id in invoice_ids:
         try:
-            async with task.transaction() as conn:
+            # The lock is what keeps a person, or the daily search, from filing this receipt's PDF
+            # on an expense (R-G20) between the read and the move: that path holds no captured row.
+            async with env.lock, task.transaction() as conn:
                 await _move_files(env, conn, invoice_id)
         except Exception as err:  # as in ``run``: one receipt that fails must not starve the next
             left.append(f"{invoice_id} ({type(err).__name__} at {error_where(err)})")
@@ -201,9 +203,9 @@ async def _move_files(env: ExpensesEnv, conn: Conn, invoice_id: int) -> None:
 
     Only the files Gastos' own account uploaded, and none that an expense's document holds: that file
     is the expense's now. A file whose bytes a file of an expense already holds goes to the bin,
-    every other one to ``00_No es gasto``. With nothing left over, Drive is not called. The row is held
-    meanwhile, so the receipt is not registered, and its file moved to an expense, between the read and
-    the move.
+    every other one to ``00_No es gasto``. With nothing left over, Drive is not called. The caller
+    holds the env lock and the row is held meanwhile, so no path registers the receipt or files its
+    PDF on an expense between the read and the move.
     """
     row = await capture_store.lock_move(conn, invoice_id)
     if row is None:
@@ -258,8 +260,7 @@ async def _move_foreign(env: ExpensesEnv, task: TaskContext) -> list[str]:
     left: list[str] = []
     for receipt in receipts:
         try:
-            # No row of Gastos stands for this receipt: the lock is what keeps a person from filing
-            # its PDF on an expense (R-G20) between the read and the move.
+            # As for a marked receipt; here no row of Gastos stands for the receipt at all.
             async with env.lock, task.transaction() as conn:
                 await _move_foreign_files(env, conn, receipt)
         except Exception as err:  # as in ``run``: one receipt that fails must not starve the next

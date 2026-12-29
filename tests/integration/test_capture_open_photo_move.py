@@ -182,7 +182,7 @@ async def test_a_photo_drive_refuses_to_move_does_not_undo_the_invoice(
     assert files == {_INVOICE_NAME: PDF}
     assert [kind for kind, _, _ in documents] == ["invoice"]
     assert world.folders.files_in(world.folders.mkdir(_INBOX)) == {f"{_READER}.jpg": _PHOTO}
-    assert _PHOTO_NAME in caplog.text
+    assert f"receipt {receipt}: Drive refused 1 of its files" in caplog.text
     assert sent[0] == "GA-617"
 
 

@@ -234,7 +234,7 @@ async def test_a_photo_drive_refuses_to_move_leaves_the_joined_invoice_filed(
     assert await _folder(search, expense) == ({_FILED_NAME: _COPY}, [])
     assert (await search.get(expense)).invoice_state == "filed"
     assert _inbox_files(search) == {f"{_READER}.jpg": _PHOTO}
-    assert _PHOTO_NAME in caplog.text
+    assert f"receipt {invoice_id}: Drive refused 1 of its files" in caplog.text
 
 
 async def test_a_receipt_the_reader_filed_nothing_of_files_only_its_invoice(search: _Search) -> None:

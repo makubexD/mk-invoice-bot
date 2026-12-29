@@ -56,7 +56,7 @@ async def test_upgrade_creates_the_tables_and_the_column(db_pool: Pool) -> None:
 
 
 async def test_a_drive_file_row_round_trips_and_its_key_is_unique(db_pool: Pool) -> None:
-    """One row per (receipt, kind, position); a kind outside photo, pdf, xml is refused."""
+    """D265: one row per (receipt, kind, position); a kind outside photo, pdf, xml is refused."""
     invoice = await _invoice(db_pool)
     async with db_pool.connection() as conn:
         await conn.execute(_FILE, (invoice, "pdf", 0))
@@ -73,8 +73,18 @@ async def test_a_drive_file_row_round_trips_and_its_key_is_unique(db_pool: Pool)
             await conn.execute(_FILE, (invoice, "zip", 0))
 
 
+async def test_deleting_an_invoice_takes_its_drive_file_rows(db_pool: Pool) -> None:
+    """D265: a previous image, which does not know the table, can still delete (forget) an invoice."""
+    invoice = await _invoice(db_pool)
+    async with db_pool.connection() as conn:
+        await conn.execute(_FILE, (invoice, "pdf", 0))
+        await conn.execute("DELETE FROM invoices WHERE id = %s", (invoice,))
+        cur = await conn.execute("SELECT count(*) FROM capture_drive_files WHERE invoice_id = %s", (invoice,))
+        assert await cur.fetchone() == (0,)
+
+
 async def test_default_of_the_new_column(db_pool: Pool) -> None:
-    """``pending_move`` is false unless set."""
+    """E-D882: ``pending_move`` is false unless set."""
     async with db_pool.connection() as conn:
         cur = await conn.execute(
             "SELECT column_default, is_nullable FROM information_schema.columns "
@@ -85,7 +95,7 @@ async def test_default_of_the_new_column(db_pool: Pool) -> None:
 
 
 async def test_downgrade_drops_them_and_upgrade_restores(db_pool: Pool) -> None:
-    """Downgrading to 0099 removes the tables and the column; the head brings them back."""
+    """D265, E-D882: downgrading to 0099 removes the tables and the column; the head brings them back."""
     try:
         await asyncio.to_thread(_run_alembic, db_pool.conninfo, "0099", downgrade=True)
         tables = await _names(db_pool, "SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
