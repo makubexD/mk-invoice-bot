@@ -86,7 +86,8 @@ async def _refresh_photo_rows(env: ExpensesEnv, conn: Conn) -> None:
             locked = await capture_store.get(conn, row.invoice_id, lock=True)
             if locked is not None and locked.state in _FORGOTTEN_WITH_ITS_INVOICE:
                 await capture_store.delete(conn, row.invoice_id)
-                await capture_store.release_document(conn, row.ruc, row.kind, row.doc)
+                if locked.state not in _RELEASES_NOTHING:
+                    await capture_store.release_document(conn, row.ruc, row.kind, row.doc)
 
 
 async def _take_one(env: ExpensesEnv, task: TaskContext, receipt: CompanyReceipt) -> None:

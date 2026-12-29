@@ -1015,8 +1015,10 @@ async def _exhausted(inputs: _Inputs, reading: Reading) -> _Outcome:
                 own_company,
             ),
             gap_line=_gap_line(gap),
-            # shortcut: Gastos also needs a kept photo and a factura or boleta; only the buyer is checked.
-            registered=own_company and await _registered_with_photo(conn, inputs.job.invoice_id),
+            # shortcut: Gastos also needs a kept photo; the buyer, the type and the total are checked here.
+            registered=own_company
+            and _is_factura_or_boleta(reading)
+            and await _registered_with_photo(conn, inputs.job.invoice_id),
         )
         await set_state(
             conn, inputs.job.invoice_id, MANUAL_REQUIRED, rule_id=RULE_EXHAUSTED, expected=FETCHING_DOCS
@@ -1030,6 +1032,12 @@ async def _exhausted(inputs: _Inputs, reading: Reading) -> _Outcome:
         await _notify(conn, inputs, RULE_EXHAUSTED, text, _exhausted_buttons(inputs), links)
         await _ask_for_portal(conn, inputs, gap, reading)
     return _Outcome(fetcher=None, portal_key=None, reason=RULE_EXHAUSTED)
+
+
+def _is_factura_or_boleta(reading: Reading) -> bool:
+    """Return True for a factura or boleta with a total, the receipts Gastos takes (R-G57)."""
+    total = reading.amount("total")
+    return reading.value("tipo") in {"01", "03"} and total is not None and total > 0
 
 
 async def _registered_with_photo(conn: AsyncConnection[Any], invoice_id: int) -> bool:
