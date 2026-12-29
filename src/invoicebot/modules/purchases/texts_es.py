@@ -341,7 +341,7 @@ PURCHASES = Catalog(
         "CP-540": "y {n} más",
         "CP-541": "Desde el último aviso hay mensajes nuevos de {supplier}: {n}.",
         "CP-542": "Compras",
-        "CP-543": "Compras, esperando el correo de un pago",
+        "CP-543": "Compras, esperando si envío el comprobante de pago al proveedor",
         "CP-544": "Compras, esperando la fecha de un precio",
         "CP-545": "Compras, esperando la categoría de un pedido",
         "CP-546": "Compras, armando un pedido",

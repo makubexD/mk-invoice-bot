@@ -151,7 +151,7 @@ TAX = Catalog(
         "IM-518": "{month} · pagado · falta la constancia",
         "IM-519": "{month} · por pagar S/ {amount} (falta la guía)",
         "IM-520": "Impuestos",
-        "IM-521": "Impuestos, esperando el archivo de la constancia",
+        "IM-521": "Impuestos, esperando un archivo del mes",
         "IM-522": "Impuestos, esperando el monto pagado",
         "IM-523": "Impuestos, esperando el monto de la devolución",
     },

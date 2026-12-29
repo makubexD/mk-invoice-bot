@@ -102,8 +102,8 @@ RECEIPTS = Catalog(
         BUTTON_LATER: "Después",
         LATER: "Queda pendiente. Toca uno de los botones del mensaje cuando quieras.",
         "RC-046": "Reembolsos",
-        "RC-047": "Reembolsos, esperando el motivo del rechazo",
-        "RC-048": "Reembolsos, esperando que confirmes el rechazo",
+        "RC-047": "Reembolsos, esperando para qué fue el gasto",
+        "RC-048": "Reembolsos, esperando el motivo del rechazo",
     },
     title="Recibos",
     kinds={

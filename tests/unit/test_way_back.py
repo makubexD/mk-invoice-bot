@@ -14,7 +14,12 @@ from invoicebot.kernel.texts import Catalog
 from invoicebot.kernel.way_back import by_step
 
 _NOCONN = cast("AsyncConnection[Any]", None)
-TEXTS = {"K-046": "escribe /{command}", "X-1": "la pantalla de venta", "X-2": "el inicio"}
+TEXTS = {
+    "K-046": "escribe /{command}",
+    "K-047": "abre el Menú",
+    "X-1": "la pantalla de venta",
+    "X-2": "el inicio",
+}
 
 
 def _focus(step: str) -> Focus:
@@ -71,3 +76,11 @@ def test_every_module_gives_its_places_from_its_own_catalog(name: str) -> None:
         assert text_id in catalog.entries
         assert catalog.kinds[text_id] is SUMMARY_LINE
         assert "\n" not in catalog.entries[text_id]
+
+
+def test_a_module_with_no_command_says_to_open_the_menu() -> None:
+    """R-K47: a module with no command (bank) sends the person to the Menú."""
+    give = by_step({}, "X-2", None)
+    way = asyncio.run(_ask(give, "any"))
+    assert way is not None
+    assert way.back == TEXTS["K-047"]

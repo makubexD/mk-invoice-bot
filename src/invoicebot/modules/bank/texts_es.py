@@ -175,7 +175,6 @@ BANK = Catalog(
         "BA-519": "Los que pides en la app los tomo del correo. También puedes enviarme el PDF.",
         "BA-520": "Banco",
         "BA-521": "Banco, esperando los estados de cuenta",
-        "BA-522": "Banco, esperando tu confirmación",
         "BA-503": ("{title}: entradas {amount_in} y salidas {amount_out}, igual que el estado de cuenta."),
         "BA-504": "✗ {title}: el libro difiere del estado de cuenta en {diffs}.",
         "BA-505": "✗ {title}: falta el estado de cuenta.",
@@ -217,7 +216,6 @@ BANK = Catalog(
         "BA-516": VALUE_WORD,
         "BA-520": SUMMARY_LINE,
         "BA-521": SUMMARY_LINE,
-        "BA-522": SUMMARY_LINE,
     },
     title=STATEMENTS,
     samples={
