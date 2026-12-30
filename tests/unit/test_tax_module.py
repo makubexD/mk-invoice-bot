@@ -26,7 +26,7 @@ def _deps(*, folders: bool = True, media: bool = True) -> ModuleDeps:
     seam = cast(Any, SimpleNamespace(look=_look))
     return cast(
         ModuleDeps,
-        SimpleNamespace(folders=seam if folders else None, media=seam if media else None),
+        SimpleNamespace(folders=seam if folders else None, media=seam if media else None, reader=None),
     )
 
 

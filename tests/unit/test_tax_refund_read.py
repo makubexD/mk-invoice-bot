@@ -59,3 +59,10 @@ def test_a_slash_period_is_read() -> None:
     got = read_resolution(PAGE.replace("SETIEMBRE 2026", "09/2026"), TODAY)
     assert got is not None
     assert (got.year, got.month) == (2026, 9)
+
+
+def test_a_period_in_words_wins_over_a_date_in_words() -> None:
+    page = PAGE + "Lima, 25 de noviembre de 2026\n"
+    got = read_resolution(page, TODAY)
+    assert got is not None
+    assert (got.year, got.month) == (2026, 9)

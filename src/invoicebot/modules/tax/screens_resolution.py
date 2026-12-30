@@ -116,7 +116,7 @@ async def _read_job(  # noqa: PLR0911 - one early answer for each way the page c
 
 
 @screen("resolutionyes")
-async def _yes(  # noqa: C901, PLR0911 - one early answer for each refusal
+async def _yes(  # noqa: C901 - one early answer for each refusal
     ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str
 ) -> None:
     """File the proposed request as approved on the resolution's day and record its page (R-TX22)."""

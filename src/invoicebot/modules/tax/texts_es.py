@@ -215,7 +215,7 @@ TAX = Catalog(
         "IM-101": MENU_DESCRIPTION,
         **{
             f"IM-{n}": LABEL
-            for n in (*range(102, 116), 129, 130, 131, 132, 133, 137, 138, 140, 142, 143, 146, 147)
+            for n in (*range(102, 116), 129, 130, 131, 132, 133, 137, 138, 140, 142, 143, 146, 147, 150)
         },
         "IM-100": VALUE_WORD,
         **{f"IM-{n}": SUMMARY_LINE for n in (501, 502, 503, 504, 505, 506, 507, 509, 510, 511, 512, 518)},
@@ -242,6 +242,8 @@ TAX = Catalog(
         "subject": ("el asunto del correo", "Impuesto Octubre 2026"),
         "file": ("el archivo", "Guia_11-2026.pdf"),
         "files": ("los archivos", "Guia_11-2026.pdf"),
+        "filed": ("el día de la presentación", "21/10/2026"),
+        "resolved": ("el día de la resolución", "05/11/2026"),
         "state": ("el estado", "presentada 10/11"),
         "date": ("la fecha", "15/12"),
         "account": ("la cuenta", "Banco Ejemplo"),
