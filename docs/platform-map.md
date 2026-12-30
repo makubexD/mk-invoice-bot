@@ -35,7 +35,7 @@ to its sender, and an entry learned only for an approved link), so a store whose
 
 **A store page only a person can use (D270).** An approved taught link whose probe of the same version ended in
 reCAPTCHA, hCaptcha or a refused `http` hop (`probe_protocol.person_only`; the guard's reason is in `report_json`) is
-*person-only*. Its BR-F07 and BR-F13 bullet says so (BR-F04's text) instead of "todavía no sé consultarlo"; BR-F13, with
+_person-only_. Its BR-F07 and BR-F13 bullet says so (BR-F04's text) instead of "todavía no sé consultarlo"; BR-F13, with
 the link button, also asks for the PDF. BR-F22 has a variant that names the reason and asks for the PDF when the flow
 takes a PDF upload, and goes only to the profile that proposed the link, or to anyone once the link is approved. The
 store's `PORTAL_MISSING` gap and issue close at the approval or the probe's end, and later receipts raise none.
@@ -252,6 +252,8 @@ depend on is refused (`kernel/module_control.py`).
 
 "RK side" means the company's own books (flow A's owner). The code does not tie a module to flow A: no module imports
 a flow, and `modules/admin/texts_es.py` is the only ERP module file that names `personal_google`. See the gaps.
+
+**A vendor's refund (R-G77, E-D885).** An expense paid above its invoice gets "Llegó devolución" on its card (`screens_refund.py`: amount, account, day, proof, then `add_refund`). An unknown inflow equal to the overpaid amount of exactly one expense is proposed as that refund before the plain question (`refunds.py`, `ask_next`; the line is held in `k_line_holds`; `screens_refund_line.py` takes the yes or no). Yes links the line to the refund's one book row; no asks the plain question once.
 
 **Unknown bank lines** (`modules/expenses/unknown.py`, `screens_unknown.py`) are asked one at a time. After **Cobro de
 cliente** the unlinked plain book rows of the same account, direction and amount dated within `sale_offer_days`
