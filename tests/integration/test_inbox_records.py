@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 import pytest_asyncio
+from psycopg import AsyncConnection
 from psycopg.errors import CheckViolation, UniqueViolation
 
 from invoicebot.modules.inbox import records
@@ -254,3 +256,149 @@ async def test_scan_columns_and_the_reads_ledger_hold_their_constraints(db_pool:
         await conn.execute(insert, ("m2", 0, "20000000001", "F001-1", "held"))
         row = await (await conn.execute("SELECT scan, scan_tries FROM inbox_open")).fetchone()
         assert row == (None, 0)
+
+
+async def _scan_of(conn: AsyncConnection[Any], message_id: str) -> tuple[Any, ...]:
+    row = await (
+        await conn.execute(
+            "SELECT scan, scan_tries, scan_note, state, capture_id FROM inbox_mail WHERE message_id = %s",
+            (message_id,),
+        )
+    ).fetchone()
+    assert row is not None
+    return row
+
+
+async def test_keep_marks_a_mail_for_the_scan_only_when_asked_and_not_when_ignored(db_pool: Pool) -> None:
+    """R-I14, R-I3: scan=True gives 'todo', the default none; an ignored sender is not kept at all."""
+    async with db_pool.connection() as conn:
+        assert await records.keep(conn, _mail("a"), scan=True)
+        assert await records.keep(conn, _mail("b"))
+        await records.ignore(conn, "avisos@banco.example", "x", verified=True)
+        assert not await records.keep(conn, _mail("c"), scan=True)
+        assert (await _scan_of(conn, "a"))[0] == "todo"
+        assert (await _scan_of(conn, "b"))[0] is None
+        assert (
+            await (await conn.execute("SELECT 1 FROM inbox_mail WHERE message_id = 'c'")).fetchone() is None
+        )
+
+
+async def test_claim_scan_takes_the_newest_scannable_mail_and_skips_the_rest(db_pool: Pool) -> None:
+    """R-I14: unverified, oversized, unmarked and recently tried mails are not claimed; the newest wins."""
+    now = datetime.now(UTC)
+    async with db_pool.connection() as conn:
+        await records.keep(conn, _mail("old", received_at=now - timedelta(hours=3)), scan=True)
+        await records.keep(conn, _mail("new", received_at=now), scan=True)
+        await records.keep(conn, _mail("unverified", verified=False), scan=True)
+        await records.keep(conn, _mail("big", oversized=True), scan=True)
+        await records.keep(conn, _mail("plain"))
+
+        first = await records.claim_scan(conn)
+        second = await records.claim_scan(conn)
+        third = await records.claim_scan(conn)
+
+        assert [r.message_id if r else None for r in (first, second)] == ["new", "old"]
+        assert third is None
+        assert (await _scan_of(conn, "new"))[0] == "busy"
+
+
+async def test_two_claims_at_once_give_one_winner(db_pool: Pool) -> None:
+    """R-I14: a mail is claimed by one scan only."""
+    async with db_pool.connection() as conn:
+        await records.keep(conn, _mail("only"), scan=True)
+    async with db_pool.connection() as one, db_pool.connection() as two, one.transaction(), two.transaction():
+        first = await records.claim_scan(one)
+        second = await records.claim_scan(two)
+    assert (first is None) != (second is None)
+
+
+async def test_a_busy_mail_is_claimable_again_after_half_an_hour(db_pool: Pool) -> None:
+    """R-I14: a restart that cut a scan off does not lose the mail."""
+    async with db_pool.connection() as conn:
+        await records.keep(conn, _mail("cut"), scan=True)
+        assert await records.claim_scan(conn) is not None
+        assert await records.claim_scan(conn) is None
+        await conn.execute("UPDATE inbox_mail SET scan_at = now() - interval '31 minutes'")
+
+        again = await records.claim_scan(conn)
+
+        assert again is not None
+        assert again.message_id == "cut"
+
+
+async def test_a_retried_mail_waits_ten_minutes_and_a_third_try_ends_it_with_the_note(db_pool: Pool) -> None:
+    """R-I16: no SUNAT answer retries ten minutes apart, then gives up with 'sunat_down'."""
+    async with db_pool.connection() as conn:
+        await records.keep(conn, _mail("m"), scan=True)
+        for tries in (1, 2, 3):
+            claimed = await records.claim_scan(conn)
+            assert claimed is not None
+            await records.retry_scan(conn, claimed.id, give_up_note="sunat_down")
+            await conn.execute("UPDATE inbox_mail SET scan_at = now() - interval '11 minutes'")
+            assert (await _scan_of(conn, "m"))[1] == tries
+        assert (await _scan_of(conn, "m"))[:3] == ("done", 3, "sunat_down")
+        assert await records.claim_scan(conn) is None
+
+
+async def test_a_retry_before_ten_minutes_is_not_claimed_and_a_defer_costs_no_try(db_pool: Pool) -> None:
+    """R-I16, R-I21: a mail just retried waits; a mail a limit stopped is claimable at once and uncounted."""
+    async with db_pool.connection() as conn:
+        await records.keep(conn, _mail("m"), scan=True)
+        claimed = await records.claim_scan(conn)
+        assert claimed is not None
+        await records.retry_scan(conn, claimed.id, give_up_note="sunat_down")
+        assert await records.claim_scan(conn) is None
+        await conn.execute("UPDATE inbox_mail SET scan_at = now() - interval '11 minutes'")
+        again = await records.claim_scan(conn)
+        assert again is not None
+        await records.defer_scan(conn, again.id)
+
+        assert (await _scan_of(conn, "m"))[:2] == ("todo", 1)
+        assert await records.claim_scan(conn) is not None
+
+
+async def test_a_registered_mail_leaves_the_list_but_can_still_be_read(db_pool: Pool) -> None:
+    """R-I19: off the list, with its capture id, and still found by get_any."""
+    async with db_pool.connection() as conn:
+        await records.keep(conn, _mail("m"), scan=True)
+        claimed = await records.claim_scan(conn)
+        assert claimed is not None
+        await records.close_registered(conn, claimed.id, 77)
+
+        assert await records.get_open(conn, claimed.id) is None
+        found = await records.get_any(conn, claimed.id)
+        assert found is not None
+        assert (found.capture_id, found.scan_note) == (77, None)
+        assert (await _scan_of(conn, "m"))[0] == "done"
+        assert (await records.page(conn, 0, 5))[1] == 0
+
+
+async def test_unconfirmed_is_noted_on_the_open_mail_and_the_scan_ends(db_pool: Pool) -> None:
+    """R-I16: the card note rides on the open mail."""
+    async with db_pool.connection() as conn:
+        await records.keep(conn, _mail("m"), scan=True)
+        claimed = await records.claim_scan(conn)
+        assert claimed is not None
+        await records.note_unconfirmed(conn, claimed.id)
+        await records.finish_scan(conn, claimed.id)
+
+        shown = await records.get_open(conn, claimed.id)
+
+        assert shown is not None
+        assert shown.scan_note == "unconfirmed"
+
+
+async def test_the_daily_counters_count_the_last_24_hours_only(db_pool: Pool) -> None:
+    """R-I21: a read 25 hours ago is not counted; only 'registered' counts as a registration."""
+    async with db_pool.connection() as conn:
+        await records.log_read(conn, records.ReadLog("a", 0, "registered", "20000000001", "F001-1", 5))
+        await records.log_read(conn, records.ReadLog("a", 1, "not_invoice"))
+        await records.log_read(conn, records.ReadLog("b", 0, "registered", "20000000001", "F001-2", 6))
+        await records.log_read(conn, records.ReadLog("a", 1, "held"))  # the same file again: ignored
+        await conn.execute(
+            "UPDATE inbox_invoice_reads SET at = now() - interval '25 hours' WHERE doc = 'F001-2'"
+        )
+
+        assert (await records.reads_today(conn), await records.registered_today(conn)) == (2, 1)
+        assert await records.registered_for(conn, "20000000001", "F001-1") == 5
+        assert await records.registered_for(conn, "20000000001", "F001-9") is None
