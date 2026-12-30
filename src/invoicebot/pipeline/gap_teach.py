@@ -1,4 +1,4 @@
-"""[✏️ Enseñar portal] on the portal gap alert: teach a store with no receipt question open (D275).
+"""[🔗 Enseñar el portal] on the portal gap alert: teach a store with no receipt question open (D275).
 
 The alert of a PORTAL_MISSING gap carries the button. A press by an admin whose store has no
 approved link asks for the link and remembers the store; the admin's next typed link goes through
@@ -21,7 +21,7 @@ from invoicebot.pipeline.gap_teach_button import BUTTON_PREFIX
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.teach import RULE_KNOWN, RULE_TEACH, STATE_APPROVED, TeachContext, TeachSetup, teach
 from invoicebot.rules.messages_es import MESSAGES, UNKNOWN_ISSUER
-from invoicebot.store import padron, portal_teach_asks, taught_links
+from invoicebot.store import learned_links, padron, portal_teach_asks, taught_links
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +45,10 @@ async def handle_press(conn: AsyncConnection[Any], msg: InboundMessage, setup: T
     ruc = int(match.group(1))
     addressee = Addressee(msg.channel, msg.profile_id)
     existing = await taught_links.get(conn, ruc)
-    if existing is not None and existing.state == STATE_APPROVED:
+    learned = await learned_links.get(conn, ruc)
+    if (existing is not None and existing.state == STATE_APPROVED) or (
+        learned is not None and learned.state == learned_links.APPROVED
+    ):
         await queue_message(conn, addressee, MESSAGES[RULE_KNOWN], rule_id=RULE_TEACH)
         return
     await portal_teach_asks.save(conn, msg.profile_id, ruc)
@@ -61,7 +64,8 @@ async def answer(conn: AsyncConnection[Any], setup: TeachSetup, msg: InboundMess
     Only a link typed within an hour of the press counts. A link the guard refuses repeats the
     ask and keeps it; an accepted one goes through :func:`teach.teach` and ends the ask.
     """
-    if not looks_like_url(msg.text):
+    profile = setup.profiles.get(msg.profile_id)
+    if profile is None or not profile.admin or not looks_like_url(msg.text):
         return False
     ruc = await portal_teach_asks.get(conn, msg.profile_id)
     if ruc is None:

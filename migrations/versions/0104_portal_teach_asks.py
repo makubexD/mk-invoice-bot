@@ -1,4 +1,4 @@
-"""The store an admin pressed [Enseñar portal] for, waiting for the typed link (D275).
+"""The store an admin pressed [🔗 Enseñar el portal] for, waiting for the typed link (D275).
 
 Revision ID: 0104
 Revises: 0103

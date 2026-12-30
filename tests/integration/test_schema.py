@@ -126,6 +126,7 @@ EXPECTED_TABLES = {
     "portal_candidates",
     "portal_captchas",
     "portal_probes",
+    "portal_teach_asks",
     "taught_links",
     "upload_rejections",
     "purchases_credit_notes",

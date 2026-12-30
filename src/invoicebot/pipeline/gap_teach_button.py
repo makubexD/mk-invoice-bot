@@ -1,14 +1,15 @@
 """The portal gap alert's [🔗 Enseñar el portal] button and its id (D275).
 
-A leaf module: the alert (``gaps``) builds the button and the press handler (``gap_teach``,
-which imports ``teach`` and so ``gaps``) reads the id, so neither can hold it.
+The id stays outside the admin module's ``ad_`` button namespace, or its handler would take the press.
+A leaf module: the alert (``gaps``) builds the button and the press handler (``gap_teach``, which
+imports ``teach`` and so ``gaps``) reads the id, so neither can hold it.
 """
 
 from invoicebot.channels.base import Button
 from invoicebot.rules.messages_es import BUTTON_TEACH_PORTAL
 
-#: The button id of the alert: ``ad_gt_<ruc>`` (D275).
-BUTTON_PREFIX = "ad_gt_"
+#: The button id of the alert: ``g:<ruc>`` (D275).
+BUTTON_PREFIX = "g:"
 
 
 def teach_button(ruc_emisor: int) -> Button:

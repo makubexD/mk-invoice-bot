@@ -17,13 +17,13 @@ from invoicebot.config.models import MediaMaxBytes
 from invoicebot.gaps.kinds import fingerprint
 from invoicebot.net.guard import Resolver
 from invoicebot.pipeline import gap_teach
-from invoicebot.pipeline.gaps import issue_opened
+from invoicebot.pipeline.gaps import _alert_buttons, issue_opened
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import IntakeRoles, handle_inbound
-from invoicebot.pipeline.steps import PORTAL_PROBE_STEP
 from invoicebot.pipeline.teach import TeachSetup
 from invoicebot.rules.messages_es import BUTTON_TEACH_PORTAL, MESSAGES
 from invoicebot.store import portal_teach_asks, taught_links
+from invoicebot.store.invoices import create_invoice
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -34,7 +34,7 @@ ADMIN = "yo"
 SENDER = "asistente"
 ISSUE_URL = "https://github.com/owner/mk-invoice-bot-ops/issues/7"
 GAP_FINGERPRINT = fingerprint("PORTAL_MISSING", str(ISSUER_RUC))
-BUTTON_ID = f"ad_gt_{ISSUER_RUC}"
+BUTTON_ID = f"g:{ISSUER_RUC}"
 MEDIA_MAX_BYTES = MediaMaxBytes(image=10 * MEGABYTE, pdf=10 * MEGABYTE, xml=MEGABYTE, zip=10 * MEGABYTE)
 
 
@@ -115,7 +115,7 @@ async def test_press_then_typed_link_proposes_it_with_no_receipt_waiting(
         link = await taught_links.get(conn, ISSUER_RUC)
         rows = await _rows(conn, ADMIN)
         asks = await portal_teach_asks.get(conn, ADMIN)
-        cur = await conn.execute("SELECT count(*) FROM jobs WHERE step = %s", (PORTAL_PROBE_STEP,))
+        cur = await conn.execute("SELECT count(*) FROM portal_probes WHERE ruc_emisor = %s", (ISSUER_RUC,))
         probes = cast(tuple[int], await cur.fetchone())[0]
     assert handled
     assert link is not None
@@ -169,14 +169,34 @@ async def test_a_refused_link_repeats_the_ask_and_keeps_it(
 async def test_a_link_with_no_press_is_left_to_the_other_paths(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D275: with no ask, or an expired one, the typed link is not taken."""
-    setup = _setup()
+    """D275: with no ask the typed link is not taken."""
     async with db_pool.connection() as conn, conn.transaction():
-        assert not await gap_teach.answer(conn, setup, _msg(ADMIN, text=GOOD_URL))
+        assert not await gap_teach.answer(conn, _setup(), _msg(ADMIN, text=GOOD_URL))
+
+
+async def test_an_expired_ask_is_not_taken(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
+    """D275: an ask older than an hour leaves the link to the other paths."""
+    async with db_pool.connection() as conn, conn.transaction():
         await portal_teach_asks.save(conn, ADMIN, ISSUER_RUC)
         await conn.execute("UPDATE portal_teach_asks SET asked_at = now() - interval '2 hours'")
-        assert not await gap_teach.answer(conn, setup, _msg(ADMIN, text=GOOD_URL))
-        assert not await gap_teach.answer(conn, setup, _msg(ADMIN, text="hola"))
+        assert not await gap_teach.answer(conn, _setup(), _msg(ADMIN, text=GOOD_URL))
+
+
+async def test_a_live_ask_ignores_text_that_is_no_link(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D275: plain text is not taken and the ask stays."""
+    async with db_pool.connection() as conn, conn.transaction():
+        await portal_teach_asks.save(conn, ADMIN, ISSUER_RUC)
+        assert not await gap_teach.answer(conn, _setup(), _msg(ADMIN, text="hola"))
+        assert await portal_teach_asks.get(conn, ADMIN) == ISSUER_RUC
+
+
+@pytest.mark.parametrize(("kind", "via_chat"), [("PORTAL_MISSING", False), ("PARSER_MISS", True)])
+async def test_other_alerts_carry_no_teach_button(kind: str, via_chat: bool) -> None:
+    """D275: no button when chat teaching is off or the gap is another kind."""
+    gaps_cfg = load_config(EXAMPLE).gaps.model_copy(update={"teach_via_chat": via_chat})
+    assert _alert_buttons(gaps_cfg, kind, GAP_FINGERPRINT) == []
 
 
 async def test_intake_routes_the_press_and_the_typed_link(
@@ -198,3 +218,20 @@ async def test_intake_routes_the_press_and_the_typed_link(
         link = await taught_links.get(conn, ISSUER_RUC)
     assert link is not None
     assert link.state == "proposed"
+
+
+async def test_a_newer_receipt_question_gets_the_typed_link(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D275: a BR-F02 asked for a receipt after the press is the newest question, so the ask yields."""
+    setup = _setup()
+    async with db_pool.connection() as conn, conn.transaction():
+        await gap_teach.handle_press(conn, _msg(ADMIN, button_id=BUTTON_ID), setup)
+        invoice_id = await create_invoice(conn, ADMIN, "whatsapp")
+        await conn.execute("UPDATE portal_teach_asks SET asked_at = now() - interval '1 minute'")
+        await conn.execute(
+            """INSERT INTO outbox (channel, "to", invoice_id, payload_json, state)
+               VALUES ('whatsapp', %s, %s, '{"rule_id": "BR-F02", "text": "x"}'::jsonb, 'pending')""",
+            (ADMIN, invoice_id),
+        )
+        assert await portal_teach_asks.get(conn, ADMIN) is None
