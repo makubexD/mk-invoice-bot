@@ -219,6 +219,8 @@ def _check_link(link: Any) -> None:
     # Checked on the written form, not on the text as received, where a digit can hide as ``\u0031``.
     text = canonical(link)
     _require(len(text) <= MAX_FILE_CHARS and not _has_person_ruc(text))
+    # A backtick could close the markdown fence of the issue body; the bot refuses it too.
+    _require("`" not in text)
 
 
 def _check_facts(link: dict[str, Any]) -> None:

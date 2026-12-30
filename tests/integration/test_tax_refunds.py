@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -31,7 +33,7 @@ from invoicebot.kernel.files import FileText
 from invoicebot.kernel.pdf_unlock import PdfLocked, UnlockedPdf
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
-from invoicebot.modules.tax import files
+from invoicebot.modules.tax import files, screens_resolution
 from invoicebot.modules.tax import records as tax_records
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -783,3 +785,99 @@ async def test_find_same_reuses_the_unrecorded_page_of_an_earlier_attempt(tmp_pa
     second = await files.upload(folders, "root", 2026, 9, "refund", data)
     assert second.name == "Devolucion_09-2026_2.jpg"
     assert await files.find_same(folders, "root", 2026, 9, "refund", data, {first.drive_id}) == second
+
+
+async def test_a_second_page_while_a_proposal_waits_gets_a_reminder_with_its_buttons(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-TX22: a photo (or text) sent before the Sí or No is answered, and the same two buttons still work."""
+    folders = FakeFolders("root")
+    chat = _chat(db_pool, tmp_path, folders, reader=FakeReader({_PHOTO: FileText(_RESOLUTION)}))
+    proposed = await _send_resolution(chat)
+
+    second = await _send_file(chat, "res2.jpg", "image/jpeg", b"\xff\xd8\xff\xe0 another photo")
+    typed = await _send(chat, "hola")
+
+    for replies in (second, typed):
+        assert replies.texts_with("IM-155")
+        assert _titles(replies) == ["Sí, registrar", "No es eso"]
+    assert list(folders.files_in(folders.mkdir("root/Impuestos 2026"))) == ["Devolucion_09-2026.jpg"]
+    done = await _press(chat, _button(proposed, "Sí, registrar"))
+    assert "Estado: aprobada 05/11" in done.texts_with("IM-021")[0]
+
+
+class _Ctx:
+    """The little of a message context that ``_read_job`` and ``_remind`` use."""
+
+    def __init__(self, step: str | None, held: str | None) -> None:
+        self.focus = SimpleNamespace(step=step, state={"drive_id": held}) if step else None
+        self.texts = {"IM-137": "Sí, registrar", "IM-138": "No es eso"}
+        self.replies: list[str] = []
+
+    async def reply(self, text_id: str, **_values: object) -> None:
+        self.replies.append(text_id)
+
+    async def set_focus(self, *_args: object) -> None:
+        raise AssertionError("a page read after another was proposed must not take the focus")
+
+
+async def _late_read(db_pool: Pool, step: str | None, *, same_bytes: bool) -> tuple[_Ctx, FakeFolders, str]:
+    """Run ``_read_job`` for a page whose read finished while ``step`` was the focus; page A is proposed."""
+    folders = FakeFolders("root")
+    first = await files.upload(folders, "root", 2026, 9, "refund", _PHOTO)
+    data = _PHOTO if same_bytes else b"\xff\xd8\xff\xe0 second photo"
+    media = FakeMedia()
+    media.put("m1", data, "image/jpeg", "b.jpg")
+    reader = FakeReader({data: FileText(_RESOLUTION)})
+    ctx = _Ctx(step, first.drive_id)
+
+    @asynccontextmanager
+    async def transaction() -> AsyncIterator[AsyncConnection[Any]]:
+        async with db_pool.connection() as conn:
+            yield conn
+
+    async def message_context(_conn: object, _msg: object) -> _Ctx:
+        return ctx
+
+    task = SimpleNamespace(
+        now=lambda: datetime(2026, 12, 20, 15, tzinfo=UTC),
+        timezone="America/Lima",
+        transaction=transaction,
+        message_context=message_context,
+    )
+    seams = SimpleNamespace(
+        media=media,
+        reader=reader,
+        folders=folders,
+        settings=SimpleNamespace(folder_id="root", first=(2026, 1)),
+    )
+    msg = SimpleNamespace(channel="telegram", attachments=[SimpleNamespace(media_ref="m1")], profile_id="p")
+
+    await screens_resolution._read_job(msg, seams, task)  # type: ignore[arg-type]
+
+    return ctx, folders, first.drive_id
+
+
+async def test_a_page_read_after_another_was_proposed_is_reminded_and_binned(db_pool: Pool) -> None:
+    """R-TX22: page B finishes reading while page A waits for its Sí: B gets IM-155 and is binned, A stays."""
+    ctx, folders, first_id = await _late_read(db_pool, screens_resolution.CONFIRM_STEP, same_bytes=False)
+
+    assert ctx.replies == ["IM-155"]
+    assert len(folders.trashed) == 1
+    assert first_id not in folders.trashed
+
+
+async def test_the_same_page_read_again_while_it_waits_is_not_binned(db_pool: Pool) -> None:
+    """R-TX22: the very bytes of the waiting page reuse its file (find_same): nothing is binned."""
+    ctx, folders, _first_id = await _late_read(db_pool, screens_resolution.CONFIRM_STEP, same_bytes=True)
+
+    assert ctx.replies == ["IM-155"]
+    assert folders.trashed == []
+
+
+async def test_a_page_read_after_the_admin_left_the_flow_is_binned_silently(db_pool: Pool) -> None:
+    """R-TX22: when the focus is gone, the page read last is not proposed, not answered, and binned."""
+    ctx, folders, _first_id = await _late_read(db_pool, None, same_bytes=False)
+
+    assert ctx.replies == []
+    assert len(folders.trashed) == 1

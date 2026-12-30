@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -97,8 +98,12 @@ class _Sheet:
     async def update(self, spreadsheet_id: str, tab: str, row_number: int, row: list[str]) -> None:
         self.rows[row_number - 2] = row
 
-    async def read_row(self, spreadsheet_id: str, tab: str, row_number: int) -> list[str]:
-        return list(self.rows[row_number - 2])
+    async def update_cells(
+        self, spreadsheet_id: str, tab: str, row_number: int, cells: Mapping[int, str]
+    ) -> None:
+        row = self.rows[row_number - 2]
+        for column, text in cells.items():
+            row[column] = text
 
     async def row_link(self, spreadsheet_id: str, tab: str, row_number: int) -> str:
         return f"https://sheets.example.test/{row_number}"

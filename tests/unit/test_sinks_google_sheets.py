@@ -164,6 +164,56 @@ async def test_update_writes_raw_to_the_rows_range() -> None:
     assert update.headers["Authorization"] == f"Bearer {BEARER}"
 
 
+async def test_update_cells_sends_one_raw_batch_with_one_range_per_cell() -> None:
+    """D264, R-6.6: only the named cells are sent, escaped, as RAW in one batchUpdate."""
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={})
+
+    async with _make_sheets(handler) as sheets:
+        await sheets.update_cells(SPREADSHEET_ID, TAB, 7, {6: "-5.00", 27: "@x"})
+
+    assert len(requests) == 1
+    call = requests[0]
+    assert call.method == "POST"
+    assert call.url.path == f"/v4/spreadsheets/{SPREADSHEET_ID}/values:batchUpdate"
+    assert call.headers["Authorization"] == f"Bearer {BEARER}"
+    assert json.loads(call.content) == {
+        "valueInputOption": RAW,
+        "data": [
+            {"range": "'Facturas'!G7", "values": [["'-5.00"]]},
+            {"range": "'Facturas'!AB7", "values": [["'@x"]]},
+        ],
+    }
+
+
+async def test_update_cells_with_no_cells_sends_nothing() -> None:
+    """D264: an empty change is no request."""
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={})
+
+    async with _make_sheets(handler) as sheets:
+        await sheets.update_cells(SPREADSHEET_ID, TAB, 7, {})
+
+    assert requests == []
+
+
+async def test_update_cells_raises_a_google_error_on_a_refusal() -> None:
+    """D264, R-6.4: a 403 from the batch maps through raise_google_error."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, json={})
+
+    async with _make_sheets(handler) as sheets:
+        with pytest.raises(GoogleError):
+            await sheets.update_cells(SPREADSHEET_ID, TAB, 7, {1: "x"})
+
+
 async def test_a_quote_in_a_tab_is_doubled_and_the_range_is_path_encoded() -> None:
     """R-6.2: a tab named O'Brien is quoted as 'O''Brien' and encoded in the path."""
     requests: list[httpx.Request] = []

@@ -103,8 +103,9 @@ texts are the `IM-` catalog in `src/invoicebot/modules/tax/texts_es.py`, their o
   that month already has a `filed` request of the same amount, Sí approves that one and attaches the page. The
   buttons carry the proposal's page, so a button of an older proposal answers IM-030. No, or a page not read in
   full, goes back to the month question and the typed request; a No also puts the page the bot filed in the Drive
-  bin (E-D884). The period is read from the words after its "Periodo" label up to the first year there, so a date
-  in words after it is not read. The page's text is untrusted: nothing is
+  bin (E-D884). A page or text sent while a proposal waits for its Sí or No is answered IM-155 with the same two
+  buttons, and a second page read meanwhile is binned. The period is read from the words after its "Periodo" label
+  up to the first year there, so a date in words after it is not read. The page's text is untrusted: nothing is
   computed, and an ambiguous field refuses the whole read.
 
 ## Decisions

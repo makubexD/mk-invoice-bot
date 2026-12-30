@@ -63,20 +63,20 @@ class _Google:
         self.appended = 0
         self.drive_calls = 0
 
-    def handler(self, request: httpx.Request) -> httpx.Response:  # noqa: PLR0911 - one return per fake route
+    def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if request.url.host == "www.googleapis.com":
             self.drive_calls += 1
             return httpx.Response(404)
         if request.method == "GET" and path == f"/v4/spreadsheets/{SPREADSHEET_ID}":
             return httpx.Response(200, json={"sheets": [{"properties": {"sheetId": SHEET_ID, "title": TAB}}]})
-        if request.method == "GET" and "ZZ" in path:
-            return httpx.Response(200, json={"values": [self.rows[0]]})
         if request.method == "GET" and "/values/" in path:
             return httpx.Response(200, json={"values": [["Clave"], *[[row[0]] for row in self.rows]]})
-        if request.method == "PUT":
+        if request.method == "POST" and path.endswith("/values:batchUpdate"):
             self.updates += 1
-            self.rows[0] = json.loads(request.content)["values"][0]
+            for item in json.loads(request.content)["data"]:
+                column = item["range"].split("!")[1].rstrip("0123456789")
+                self.rows[0][ord(column) - ord("A")] = item["values"][0][0]
             return httpx.Response(200, json={})
         if request.method == "POST" and path.endswith(":append"):
             self.appended += 1
