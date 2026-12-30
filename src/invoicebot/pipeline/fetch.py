@@ -1035,10 +1035,9 @@ async def _exhausted(inputs: _Inputs, reading: Reading) -> _Outcome:
         if inputs.perunio_chosen:
             # BR-F33: the chosen round is over; later rounds use the flow as configured, with no Perunio.
             updates |= {PERUNIO_CHOSEN: False, PERUNIO_TRIED: True}
-        if any(attempt.fetcher == PERUNIO_FETCHER for attempt in inputs.attempts):
-            updates[PERUNIO_UNCONFIRMED] = unconfirmed
-        if updates:
-            await merge_flow_data(conn, inputs.job.invoice_id, updates)
+        # a round where Perunio did not run clears the fact, so the message and /perunio agree (R-S5)
+        updates[PERUNIO_UNCONFIRMED] = unconfirmed
+        await merge_flow_data(conn, inputs.job.invoice_id, updates)
         if unconfirmed:
             text = f"{text}\n{PERUNIO_RETRY_LINE}"
         elif inputs.perunio_offer:

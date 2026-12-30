@@ -80,7 +80,13 @@ from invoicebot.rules.messages_es import (
 from invoicebot.states import StateMoved
 from invoicebot.store import captchas, learned_links, learned_portals
 from invoicebot.store.fetch_attempts import list_attempts, record_attempt
-from invoicebot.store.flow_b import PERUNIO_CHOSEN, SENT_PDF_DIGITAL, load_flow_data, merge_flow_data
+from invoicebot.store.flow_b import (
+    PERUNIO_CHOSEN,
+    PERUNIO_UNCONFIRMED,
+    SENT_PDF_DIGITAL,
+    load_flow_data,
+    merge_flow_data,
+)
 from invoicebot.store.gaps import get_gap
 from invoicebot.store.invoices import (
     CpStatus,
@@ -1472,7 +1478,10 @@ class _OfferCase:
 
 
 async def _br_f07_after_flow_b_miss(
-    pool: AsyncConnectionPool[AsyncConnection[Any]], data_dir: Path, case: _OfferCase | None = None
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    data_dir: Path,
+    case: _OfferCase | None = None,
+    ids: list[int] | None = None,
 ) -> tuple[list[str], str]:
     """Run flow B until BR-F07; return the buttons' ids and the text of that message."""
     case = case or _OfferCase()
@@ -1485,6 +1494,8 @@ async def _br_f07_after_flow_b_miss(
     )
     profile_id = f"fetch-{uuid4().hex}"
     invoice_id = await _fetching_invoice(pool, profile_id)
+    if ids is not None:
+        ids.append(invoice_id)
     await _store_sent_pdf(pool, invoice_id, digital=digital)
     await _sunat_says(pool, invoice_id, code)
     if chosen:
@@ -1518,10 +1529,41 @@ async def test_br_f07_offers_one_more_perunio_press_after_an_unconfirmed_try(
 ) -> None:
     """R-S5: a Perunio try that failed, maybe charged, adds the retry line and button, not a silent retry."""
     case = _OfferCase(listed=True, perunio_reason=FetchReason.MISSING_DOCS)
-    buttons, text = await _br_f07_after_flow_b_miss(db_pool, tmp_path, case)
+    ids: list[int] = []
+    buttons, text = await _br_f07_after_flow_b_miss(db_pool, tmp_path, case, ids)
 
     assert [button.split(" ")[0] for button in buttons] == ["/reprocesar", "/perunio", "/cancelar"]
     assert text.endswith(PERUNIO_RETRY_LINE)
+    async with db_pool.connection() as conn:
+        assert (await load_flow_data(conn, ids[0]))[PERUNIO_UNCONFIRMED] is True
+
+
+async def test_a_chosen_perunio_round_ending_unconfirmed_offers_one_more_press(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5: flow B's chosen round that ends `missing_docs` spends the choice and offers the press again."""
+    case = _OfferCase(chosen=True, perunio_reason=FetchReason.MISSING_DOCS)
+    ids: list[int] = []
+    buttons, text = await _br_f07_after_flow_b_miss(db_pool, tmp_path, case, ids)
+
+    assert [button.split(" ")[0] for button in buttons] == ["/reprocesar", "/perunio", "/cancelar"]
+    assert text.endswith(PERUNIO_RETRY_LINE)
+    async with db_pool.connection() as conn:
+        data = await load_flow_data(conn, ids[0])
+    assert (data[PERUNIO_CHOSEN], data[PERUNIO_UNCONFIRMED]) == (False, True)
+
+
+async def test_a_round_where_perunio_did_not_run_clears_the_unconfirmed_fact(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5: the fact is rewritten each BR-F07, so a stale one never offers a press the message omits."""
+    case = _OfferCase(code=0)
+    ids: list[int] = []
+    buttons, _ = await _br_f07_after_flow_b_miss(db_pool, tmp_path, case, ids)
+
+    assert [button.split(" ")[0] for button in buttons] == ["/reprocesar", "/cancelar"]
+    async with db_pool.connection() as conn:
+        assert (await load_flow_data(conn, ids[0]))[PERUNIO_UNCONFIRMED] is False
 
 
 @pytest.mark.parametrize(

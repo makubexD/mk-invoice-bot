@@ -764,7 +764,7 @@ async def _perunio(
 
 
 async def _stopped_for_the_xml(conn: AsyncConnection[Any], invoice_id: int, head: InvoiceHead) -> bool:
-    """Return whether BR-F07 stopped the invoice for the XML and still offers Perunio (BR-F32, D261)."""
+    """Return whether BR-F07 stopped the invoice and still offers Perunio, or one more press (BR-F32, R-S5)."""
     waiting = await get_state_rule(conn, invoice_id)
     return (
         head.state == MANUAL_REQUIRED
