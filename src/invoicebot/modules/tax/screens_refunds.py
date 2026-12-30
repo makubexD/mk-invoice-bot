@@ -170,14 +170,18 @@ async def _refund(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: 
     await show_refund(ctx, int(arg))
 
 
-async def ask_month(ctx: ModuleContext, seams: Seams, today: date) -> None:
-    """Ask which closed month the new request is for, or wait for the resolution's page (R-TX7, R-TX22)."""
-    await ctx.set_focus(RESOLUTION_STEP, {})
-    buttons = tuple(
+def month_buttons(seams: Seams, today: date) -> tuple[Button, ...]:
+    """One button for each of the latest closed months, to pick the month of a new request."""
+    return tuple(
         button("newrefundmonth", month_label(month), month_key(year, month))
         for year, month in closed(seams, today)[:_MONTHS]
     )
-    await ctx.reply("IM-023", buttons=buttons)
+
+
+async def ask_month(ctx: ModuleContext, seams: Seams, today: date) -> None:
+    """Ask which closed month the new request is for, or wait for the resolution's page (R-TX7, R-TX22)."""
+    await ctx.set_focus(RESOLUTION_STEP, {})
+    await ctx.reply("IM-023", buttons=month_buttons(seams, today))
 
 
 @screen("newrefund")
