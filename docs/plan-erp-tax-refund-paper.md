@@ -46,10 +46,10 @@ Then ruff, mypy, lint-imports; open PR B.
 
 ## Step 4: the approval day `[inline: worker unavailable]`
 
-Files: `modules/tax/records.py`, `modules/tax/screens_refunds.py`, `tests/integration/test_tax_records.py`.
+Files (as built): `modules/tax/records.py`, `modules/tax/screens_refunds.py`, `tests/integration/test_tax_refunds.py`.
 "Aprobada" waits for the resolution day typed as `dd/mm` (today when nothing is typed) before it decides, as the
 filing day is typed; `decide_refund` keeps `decided_on` as the resolution day (R-TX7 amended).
-Test: `uv run pytest -q tests/integration/test_tax_records.py tests/integration/test_tax_screens.py -k refund`.
+Test: `uv run pytest -q tests/integration/test_tax_records.py tests/integration/test_tax_refunds.py`.
 
 ## Step 5: read a resolution `[inline: worker unavailable]`
 
@@ -57,13 +57,15 @@ Files: `modules/tax/refund_read.py`, `tests/unit/test_tax_refund_read.py`.
 Pure functions over the page's text: period, amount, day filed and resolution day, each only when exactly one
 distinct value fits a strict pattern; amounts and dates validated at the boundary (R-I5). Read the receipt reader's
 photo and PDF text paths first and say here how a photo is read and what it costs; a new paid service stops the plan.
-Test: `uv run pytest -q tests/unit/test_tax_refund_read.py` (the synthetic page; two amounts gives None; bad date;
+As built: a photo is read by the receipt reader's local Tesseract and a PDF by its text layer, so a read costs nothing
+(no paid service). Test: `uv run pytest -q tests/unit/test_tax_refund_read.py` (the synthetic page; two amounts gives None; bad date;
 no period).
 
 ## Step 6: send the resolution, get the proposal `[inline: worker unavailable]`
 
-Files: `modules/tax/screens_refunds.py`, `modules/tax/texts_es.py`, `specs/erp/tax/spec.md`,
-`tests/integration/test_tax_screens.py`.
+Files (as built): `modules/tax/screens_resolution.py` (new; the page read and the Sí / No), `modules/tax/screens_refunds.py`
+(the `RESOLUTION_STEP` and the month question), `modules/tax/texts_es.py`, `specs/erp/tax/spec.md`,
+`tests/integration/test_tax_refunds.py`.
 A photo or PDF sent in "Devoluciones" is read; a full read proposes the record in one message (Sí / No), then files
 the page; an unreadable or doubtful one says so and falls back to the typed path (R-TX22).
-Test: `uv run pytest -q tests/integration/test_tax_screens.py -k refund_paper`. Then ruff, mypy, lint-imports; open PR C.
+Test: `uv run pytest -q tests/integration/test_tax_refunds.py -k resolution`. Then ruff, mypy, lint-imports; open PR C.

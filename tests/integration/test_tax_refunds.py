@@ -30,6 +30,8 @@ from invoicebot.kernel.files import FileText
 from invoicebot.kernel.pdf_unlock import PdfLocked, UnlockedPdf
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
+from invoicebot.modules.tax import files
+from invoicebot.modules.tax import records as tax_records
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -618,3 +620,90 @@ async def test_a_resolution_media_error_answers_and_files_nothing(db_pool: Pool,
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT count(*) FROM tax_refunds")
         assert await cur.fetchone() == (0,)
+
+
+def _audit_actions(rows: list[tuple[str]]) -> list[str]:
+    return [row[0] for row in rows]
+
+
+async def _tax_audit(pool: Pool) -> list[str]:
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT action FROM k_audit WHERE module = 'tax' ORDER BY id")
+        return _audit_actions(await cur.fetchall())
+
+
+async def test_a_resolution_that_files_the_request_audits_both_steps(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX22: a resolution with no earlier request audits the filing and the approval."""
+    chat = _chat(db_pool, tmp_path, reader=FakeReader({_PHOTO: FileText(_RESOLUTION)}))
+    proposed = await _send_resolution(chat)
+
+    await _press(chat, _button(proposed, "Sí, registrar"))
+
+    assert await _tax_audit(db_pool) == ["tax_refund", "tax_refund_approved"]
+
+
+async def test_a_resolution_of_a_typed_request_audits_only_the_approval(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-TX22: the request was typed (and audited) before; the resolution adds only its approval."""
+    await _seed_refund(db_pool, month=9, amount="78526.00", filed_on=date(2026, 10, 21))
+    chat = _chat(db_pool, tmp_path, reader=FakeReader({_PHOTO: FileText(_RESOLUTION)}))
+    proposed = await _send_resolution(chat)
+
+    await _press(chat, _button(proposed, "Sí, registrar"))
+
+    assert await _tax_audit(db_pool) == ["tax_refund_approved"]
+
+
+async def test_a_resolution_dated_before_the_typed_filing_is_refused(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX22: a resolution day before the typed filing day answers IM-030 and changes nothing."""
+    await _seed_refund(db_pool, month=9, amount="78526.00", filed_on=date(2026, 11, 20))
+    chat = _chat(db_pool, tmp_path, reader=FakeReader({_PHOTO: FileText(_RESOLUTION)}))
+    proposed = await _send_resolution(chat)
+
+    refused = await _press(chat, _button(proposed, "Sí, registrar"))
+
+    assert refused.texts_with("IM-030")
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT state FROM tax_refunds")
+        assert await cur.fetchall() == [("filed",)]
+        cur = await conn.execute("SELECT count(*) FROM tax_files")
+        assert await cur.fetchone() == (0,)
+
+
+async def test_a_lost_decide_race_answers_im030_and_files_nothing(
+    db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-TX22: when the typed request was decided meanwhile, the Sí answers IM-030 and records no page."""
+    await _seed_refund(db_pool, month=9, amount="78526.00", filed_on=date(2026, 10, 21))
+    chat = _chat(db_pool, tmp_path, reader=FakeReader({_PHOTO: FileText(_RESOLUTION)}))
+    proposed = await _send_resolution(chat)
+
+    async def _lost(*_args: object, **_kwargs: object) -> bool:
+        return False
+
+    monkeypatch.setattr(tax_records, "decide_refund", _lost)
+    refused = await _press(chat, _button(proposed, "Sí, registrar"))
+
+    assert refused.texts_with("IM-030")
+    assert await _tax_audit(db_pool) == []
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM tax_files")
+        assert await cur.fetchone() == (0,)
+
+
+async def test_find_same_reuses_the_unrecorded_page_of_an_earlier_attempt(tmp_path: Path) -> None:
+    """R-TX6: the same bytes are found again; other bytes, a taken id, another month or name are not."""
+    folders = FakeFolders("root")
+    data = b"\xff\xd8\xff\xe0 page"
+    first = await files.upload(folders, "root", 2026, 9, "refund", data)
+
+    again = await files.find_same(folders, "root", 2026, 9, "refund", data, set())
+
+    assert again == first
+    assert await files.find_same(folders, "root", 2026, 9, "refund", data, {first.drive_id}) is None
+    assert await files.find_same(folders, "root", 2026, 9, "refund", data + b"x", set()) is None
+    assert await files.find_same(folders, "root", 2026, 10, "refund", data, set()) is None
+    second = await files.upload(folders, "root", 2026, 9, "refund", data)
+    assert second.name == "Devolucion_09-2026_2.jpg"
+    assert await files.find_same(folders, "root", 2026, 9, "refund", data, {first.drive_id}) == second
