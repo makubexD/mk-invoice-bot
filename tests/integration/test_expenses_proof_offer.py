@@ -29,7 +29,7 @@ from integration.test_expenses_attach_channels import (  # noqa: F401  _no_expen
 )
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.modules.expenses import changes, proof_offer
-from invoicebot.modules.expenses.records import Expense
+from invoicebot.modules.expenses.records import Expense, NewDocument
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -136,10 +136,21 @@ async def _late(pool: Pool, chat: CatalogChat, expense: Expense) -> None:
         await conn.execute("UPDATE outbox SET created_at = now() - interval '1 day'")
 
 
-async def _proof_filed(pool: Pool, chat: CatalogChat, expense: Expense) -> None:
+async def _proof_dropped(pool: Pool, chat: CatalogChat, expense: Expense) -> None:
     (waiting,) = await _proofs(pool, expense)
     async with pool.connection() as conn:
         assert await changes.drop_expected(conn, expense.id, waiting.id, actor=OWNER, now=OPENED)
+
+
+async def _proof_filed(pool: Pool, chat: CatalogChat, expense: Expense) -> None:
+    async with pool.connection() as conn:
+        document = NewDocument(expense.id, "payment_proof", False, file_id="f1", file_name="proof.jpg")
+        await changes.file_document(conn, document, actor=OWNER, now=OPENED)
+
+
+async def _cancelled(pool: Pool, chat: CatalogChat, expense: Expense) -> None:
+    async with pool.connection() as conn:
+        await changes.cancel(conn, expense.id, actor=OWNER, now=OPENED)
 
 
 async def _another_message(pool: Pool, chat: CatalogChat, expense: Expense) -> None:
@@ -149,7 +160,7 @@ async def _another_message(pool: Pool, chat: CatalogChat, expense: Expense) -> N
 
 
 @pytest.mark.parametrize(
-    "arrange", [_late, _proof_filed, _another_message], ids=["late", "no-proof", "other"]
+    "arrange", [_late, _proof_dropped, _another_message], ids=["late", "no-proof", "other"]
 )
 async def test_outside_its_conditions_a_photo_goes_to_capture_as_before(
     db_pool: Pool, tmp_path: Path, arrange: Any
@@ -250,11 +261,13 @@ async def test_a_second_photo_after_the_question_goes_to_capture(db_pool: Pool, 
     assert await _invoices(db_pool) == before + 1
 
 
-@pytest.mark.parametrize("arrange", [_proof_filed], ids=["proof-dropped"])
+@pytest.mark.parametrize(
+    "arrange", [_proof_dropped, _proof_filed, _cancelled], ids=["proof-dropped", "proof-filed", "cancelled"]
+)
 async def test_a_tap_after_the_proof_stopped_being_expected_says_so_and_captures(
     db_pool: Pool, tmp_path: Path, arrange: Any
 ) -> None:
-    """R-G69: the proof was dropped between the question and the tap: GA-730, then a receipt."""
+    """R-G69: proof dropped, filed or expense cancelled before the tap: GA-730, then a receipt."""
     chat, expense, fakes = await _ready(db_pool, tmp_path)
     asked = await chat.send_file("voucher.jpg", "image/jpeg", PHOTO)
     await arrange(db_pool, chat, expense)
