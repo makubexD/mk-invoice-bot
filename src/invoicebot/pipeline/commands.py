@@ -122,6 +122,7 @@ from invoicebot.store.invoices import (
     load_flow,
     load_invoice_head,
     load_reading,
+    lock_invoice,
     set_state,
 )
 from invoicebot.store.mail_jobs import has_mail_job
@@ -749,12 +750,17 @@ async def _perunio(
     if target is None:
         return
     invoice_id, head = target
-    if not context.perunio_runs or not await _stopped_for_the_xml(conn, invoice_id, head):
+    await lock_invoice(conn, invoice_id)  # two presses at once: the second sees the first's choice (R-S5)
+    started = (
+        context.perunio_runs
+        and await _stopped_for_the_xml(conn, invoice_id, head)
+        and await retry_documents(conn, invoice_id, head.state)
+    )
+    if not started:
         text = MESSAGES[RULE_PERUNIO_NOT_ALLOWED].format(id=invoice_id)
         await _reply(conn, msg, RULE_PERUNIO_NOT_ALLOWED, text, invoice_id=invoice_id)
         return
     await merge_flow_data(conn, invoice_id, {PERUNIO_CHOSEN: True})
-    await retry_documents(conn, invoice_id, head.state)
     wanted = docs_desc(["xml"] if await holds_digital_pdf(conn, invoice_id) else ["pdf"])
     await _reply(
         conn,

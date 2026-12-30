@@ -310,6 +310,10 @@ def make_fetch_handler(
                 and PERUNIO_FETCHER not in resolved.fetchers
                 and await perunio_offerable(conn, job.invoice_id)
             )
+            # A press that committed while the reads above ran leaves this job stale: it must not call
+            # Perunio on what it half-read, or the paid call would happen twice (R-S5).
+            if await is_superseded(conn, job):
+                return
         if reading is None:
             raise RuntimeError(f"invoice {job.invoice_id} has no reading")
         if flow_name is None:
