@@ -140,6 +140,19 @@ def paid_dir(invoice_dir: Path, key: DocKey) -> Path:
     return invoice_dir / PAID_DIRECTORY / doc_key_text(key)
 
 
+def paid_files_kept(invoice_dir: Path, invoice: FetchInvoice, kinds: frozenset[str]) -> bool:
+    """Return whether ``invoice_dir`` keeps a readable paid file of every one of ``kinds`` (R-S5).
+
+    A blocking read; call it off the event loop.
+    """
+    try:
+        key = _key(invoice)
+    except SunatInvalid:
+        return False
+    found = load_paid(paid_dir(invoice_dir, key), kinds, {})
+    return bool(kinds) and kinds <= {file.kind for file in found}
+
+
 def load_paid(kept_dir: Path, kinds: frozenset[str], where: Mapping[str, str]) -> tuple[DocFile, ...]:
     """Return the kept files of ``kinds`` in stored order, skipping one that cannot be read (E-D055).
 

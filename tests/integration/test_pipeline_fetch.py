@@ -37,6 +37,7 @@ from invoicebot.config.models import (
     StoreDirectory,
 )
 from invoicebot.extract.fields import Field, Reading
+from invoicebot.fetchers import perunio as perunio_module
 from invoicebot.fetchers.base import FetchedFile, Fetcher, FetchInvoice, FetchReason, FetchResult
 from invoicebot.fetchers.browser.protocol import CaptchaForm
 from invoicebot.fetchers.link_template import FollowedLink, LinkFormat, LinkParam, LinkTemplate
@@ -4370,6 +4371,71 @@ async def test_a_perunio_call_whose_commit_failed_keeps_its_try_so_the_retry_pay
     assert perunio.calls == 1
 
 
+async def _chosen_perunio_ok_with_a_failed_commit(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    keep_works: bool,
+) -> tuple[Any, FakeSunat, Any, int, str]:
+    """Run a chosen round whose Perunio `ok` commit fails; return what the retry needs."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")
+    await _sunat_says(db_pool, invoice_id, 1)
+    async with db_pool.connection() as conn, conn.transaction():
+        await merge_flow_data(conn, invoice_id, {PERUNIO_CHOSEN: True})
+        await start_fetch_round(conn, invoice_id)
+    key = doc_key_text(DocKey(STORE_RUC, "01", SERIE, int(NUMERO), "recibido"))
+    fake = FakeSunat({}, {key: {"pdf": b"%PDF-1.4 synthetic"}})
+    cfg = _config(("perunio",), required_docs=("pdf",))
+    fetcher = PerunioFetcher(fake, frozenset({"pdf"}), cfg.limits.media.max_bytes)
+    handler = make_fetch_handler(db_pool, cfg, _directory(), {FLOW: {"perunio": fetcher}}, tmp_path)
+    if not keep_works:
+        monkeypatch.setattr(perunio_module, "keep_paid", lambda *_args, **_kwargs: False)
+
+    async def failing_record_run(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("the commit failed")
+
+    real_record_run = fetch_module._record_run
+    monkeypatch.setattr(fetch_module, "_record_run", failing_record_run)
+    with pytest.raises(RuntimeError, match="the commit failed"):
+        await handler(_job(invoice_id))
+    monkeypatch.setattr(fetch_module, "_record_run", real_record_run)
+    return handler, fake, db_pool, invoice_id, key
+
+
+async def test_a_perunio_ok_whose_commit_failed_with_its_files_kept_pays_no_second_call(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-S5: an `ok` whose commit fails and whose files are kept records no try; the retry reads them free."""
+    handler, fake, pool, invoice_id, key = await _chosen_perunio_ok_with_a_failed_commit(
+        db_pool, tmp_path, monkeypatch, keep_works=True
+    )
+    async with pool.connection() as conn:
+        assert await _attempts(conn, invoice_id) == []
+        assert (await load_flow_data(conn, invoice_id))[PERUNIO_CHOSEN] is True
+
+    await _drain(pool, handler, invoice_id)
+
+    assert fake.calls == [("fetch", key)]
+    async with pool.connection() as conn:
+        assert [attempt[3] for attempt in await _attempts(conn, invoice_id)] == ["ok"]
+
+
+async def test_a_perunio_ok_whose_commit_failed_and_whose_keep_failed_is_kept_as_a_try(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-S5: with no kept file the retry would pay again, so the commit failure records `missing_docs`."""
+    _handler, fake, pool, invoice_id, key = await _chosen_perunio_ok_with_a_failed_commit(
+        db_pool, tmp_path, monkeypatch, keep_works=False
+    )
+    async with pool.connection() as conn:
+        assert [attempt[0::3] for attempt in await _attempts(conn, invoice_id)] == [
+            ("perunio", "missing_docs")
+        ]
+    await _drain(pool, _handler, invoice_id)
+    assert fake.calls == [("fetch", key)]
+
+
 async def test_a_failed_fallback_surfaces_the_original_commit_error(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -5134,16 +5200,15 @@ class _ArmsTheFailure(FakeFetcher):
         return result
 
 
-@pytest.mark.parametrize("reason", [FetchReason.MISSING_DOCS, FetchReason.OK], ids=["missing-docs", "ok"])
 async def test_a_paid_perunio_call_whose_commit_fails_is_kept_so_the_retry_pays_no_second_call(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, reason: FetchReason
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
-    """R-S5: a paid call (an `ok` surely) whose commit rolled back is recorded apart; no second call."""
+    """R-S5: a `missing_docs` call whose commit rolled back is recorded apart; no second call."""
     profile_id = f"fetch-{uuid4().hex}"
     invoice_id = await _fetching_invoice(db_pool, profile_id, reading=_reading_for(UNKNOWN_RUC))
     await _sunat_says(db_pool, invoice_id, 1)
     flaky = _FirstCommitFails(db_pool)
-    perunio = _ArmsTheFailure(reason, flaky)
+    perunio = _ArmsTheFailure(FetchReason.MISSING_DOCS, flaky)
     registry: dict[str, Fetcher] = {"portal_registry": FakeFetcher(FetchReason.NO_PORTAL), "perunio": perunio}
     handler = make_fetch_handler(
         cast("AsyncConnectionPool[AsyncConnection[Any]]", flaky),

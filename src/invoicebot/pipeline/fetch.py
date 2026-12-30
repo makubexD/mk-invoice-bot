@@ -66,6 +66,7 @@ from invoicebot.fetchers.chain import (
     technical_retry_delay,
 )
 from invoicebot.fetchers.link_template import FollowedLink
+from invoicebot.fetchers.perunio import paid_files_kept
 from invoicebot.fetchers.portal_draft import LEARNED_KEY_PREFIX, learned_ruc
 from invoicebot.fetchers.provider_portals import (
     BIZLINKS_URL,
@@ -670,14 +671,18 @@ _KEEP_TRY_TIMEOUT_S = 10
 
 
 async def _keep_perunio_try_after_failed_commit(inputs: _Inputs, call: _Call, ran: _Ran) -> None:
-    """Best effort: keep a failed-commit Perunio try (`missing_docs` or `ok`) on its own connection (R-S5).
+    """Best effort: keep a failed-commit Perunio try on its own connection (R-S5).
 
-    The call was made and maybe charged (an `ok` surely), but its transaction rolled back, so the retried job
-    would find no attempt and call Perunio again; it is written as an unconfirmed `missing_docs` try.
+    The call was made and maybe charged, but its transaction rolled back, so the retried job would find no
+    attempt and call Perunio again; it is written as an unconfirmed `missing_docs` try. An `ok` whose files
+    are all kept in ``perunio-paid/`` is not: the retry reads them without a second call. An `ok` whose
+    keep failed is still written, or the retry would pay again.
     Never raises over the original error. It cannot cover a database that is down right now; a commit that
     did go through before the error leaves a second attempt row, which is harmless.
     """
     if call.fetcher != PERUNIO_FETCHER or ran.result.reason not in _PAID_REASONS:
+        return
+    if ran.result.reason is FetchReason.OK and await _files_are_kept(inputs, ran):
         return
     try:
         async with asyncio.timeout(_KEEP_TRY_TIMEOUT_S), inputs.pool.connection() as conn, conn.transaction():
@@ -693,13 +698,28 @@ async def _keep_perunio_try_after_failed_commit(inputs: _Inputs, call: _Call, ra
         )
 
 
+async def _files_are_kept(inputs: _Inputs, ran: _Ran) -> bool:
+    """Return whether every kind of an ``ok`` result waits in ``perunio-paid/``; any error means no (R-S5)."""
+    # The kinds the fetcher may have asked for, not only those it returned: a held PDF hides "pdf" from the
+    # chain's flow but not from Perunio, and a missing kept kind would be paid for again on the retry.
+    kinds = frozenset(file.kind for file in ran.result.files) | {"pdf"}
+    if inputs.invoice.xml_required:
+        kinds |= {"xml"}
+    folder = inputs.data_dir / TMP_DIRECTORY / str(inputs.job.invoice_id)
+    try:
+        return await asyncio.to_thread(paid_files_kept, folder, inputs.invoice, kinds)
+    except Exception:
+        logger.warning("kept Perunio files not checked", extra={"invoice_id": inputs.job.invoice_id})
+        return False
+
+
 async def _record_lost_perunio_try(
     conn: AsyncConnection[Any], inputs: _Inputs, call: _Call, ran: _Ran
 ) -> None:
     """Keep the attempt of a paid Perunio call whose result is not stored, as ``missing_docs`` (R-S5).
 
     That is a call ended by ``missing_docs`` or ``ok`` whose job was superseded, whose invoice moved on, or
-    whose commit failed. It may have been charged (an ``ok`` surely, its files are dropped), so it is
+    whose commit failed. It may have been charged (an ``ok`` surely), so it is
     recorded as an unconfirmed try: the next round asks no second call and only a press can pay again. A
     chosen round's choice is spent with it. If a newer round began meanwhile its press asked its own call:
     that choice stays and the old try is dated before the round, so the round does not count it. Nothing
