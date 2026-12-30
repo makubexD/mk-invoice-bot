@@ -40,6 +40,7 @@ from invoicebot.rules.messages_es import (
     PROBE_DRAFT_KEPT,
     PROBE_LEARNED_APPROVED,
     PROBE_LEARNED_WORKED,
+    PROBE_LOOKED,
 )
 from invoicebot.states import BATCHED, CANCELLED, DELIVERING, DONE, FETCHING_DOCS, MANUAL_REQUIRED
 from invoicebot.store import learned_portals, portal_probes, taught_links
@@ -1023,6 +1024,10 @@ async def test_probe_on_a_done_receipt_that_works_saves_the_entry(
     async with db_pool.connection() as conn:
         assert await _state(conn, invoice_id) == DONE
         assert await _file_kinds(conn, invoice_id) == []
+        texts = await _texts(conn)
+    assert texts == [
+        PROBE_LOOKED.format(ruc_emisor=ISSUER_RUC, id=invoice_id) + "\n" + PROBE_LEARNED_APPROVED
+    ]
 
 
 async def test_busy_look_at_a_done_receipt_is_tried_again_later(

@@ -289,7 +289,8 @@ async def _apply_decision(
     probe on the issuer's newest waiting invoice, else a filed one (BR-S06_approved_probe, D273), or, with
     none, releases the issue (BR-S06_approved). A probe already at the link's version (started by
     :func:`teach`, D219) is not started again and answers BR-S06_approved; the probe's own
-    end releases the issue. The caller owns the transaction.
+    end releases the issue, unless it is a look queued on a filed receipt while another waits: it is queued
+    again on the waiting one (D273). The caller owns the transaction.
 
     An approval also queues the report a finished probe held back (§3).
     """

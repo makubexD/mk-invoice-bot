@@ -67,6 +67,7 @@ from invoicebot.rules.messages_es import (
     PROBE_FIELD_DESC,
     PROBE_LEARNED_APPROVED,
     PROBE_LEARNED_WORKED,
+    PROBE_LOOKED,
     PROBE_OUTCOME_DESC,
     UNKNOWN_ISSUER,
 )
@@ -293,6 +294,8 @@ async def _conclude(
     # A look at a filed receipt files nothing but still teaches the fetch what worked (D273).
     learned = await _learn(conn, target, current, report) if covered else None
     rule_id, text = _answer(ruc, invoice_id, report, filed=filed, posted=posted, learned=learned)
+    if covered and waiting_state is None:
+        rule_id, text = RULE_PROBE_FORM, _looked_text(ruc, invoice_id, learned)
     await queue_admin_alert(conn, deps.cfg.profiles, rule_id, text)
     link = await taught_links.get(conn, ruc)
     if link is not None:
@@ -458,6 +461,12 @@ def _answer(
     if learned is not None:
         text = f"{text}\n{learned}"
     return rule_id, text
+
+
+def _looked_text(ruc_emisor: int, invoice_id: int, learned: str | None) -> str:
+    """Return the admins' answer to a look whose files cover the flow on a receipt already filed (D273)."""
+    text = PROBE_LOOKED.format(ruc_emisor=ruc_emisor, id=invoice_id)
+    return text if learned is None else f"{text}\n{learned}"
 
 
 def _outcome_desc(report: ProbeReport) -> str:
