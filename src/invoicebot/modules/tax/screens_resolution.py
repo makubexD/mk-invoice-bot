@@ -20,7 +20,7 @@ from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.tax import files, records, refund_read, texts_es
-from invoicebot.modules.tax.screens import Seams, amount_text, button, month_key, screen, step
+from invoicebot.modules.tax.screens import Seams, amount_text, button, closed, month_key, screen, step
 from invoicebot.modules.tax.screens_refunds import RESOLUTION_STEP, ask_month, show_refund
 
 #: The focus step that waits for the Sí or No (the one for the page itself is ``RESOLUTION_STEP``).
@@ -67,11 +67,16 @@ async def _read_job(msg: InboundMessage, seams: Seams, task: TaskContext) -> Non
         return
     today = task.now().astimezone(ZoneInfo(task.timezone)).date()
     read = refund_read.read_resolution((await seams.reader.read(file)).text, today)
-    if read is None:
+    if read is None or (read.year, read.month) not in closed(seams, today):
         await _answer(task, msg, texts_es.RESOLUTION_UNREAD)
         return
     try:
-        uploaded = await files.upload(
+        async with task.transaction() as conn:
+            taken = await records.recorded_drive_ids(conn)
+        # An earlier unrecorded attempt (a No, a second tap) left this very page there: reuse it.
+        uploaded = await files.find_same(
+            seams.folders, seams.settings.folder_id, read.year, read.month, "refund", file.data, taken
+        ) or await files.upload(
             seams.folders, seams.settings.folder_id, read.year, read.month, "refund", file.data
         )
     except StorageUnavailable:
@@ -106,7 +111,7 @@ async def _read_job(msg: InboundMessage, seams: Seams, task: TaskContext) -> Non
 
 
 @screen("resolutionyes")
-async def _yes(ctx: ModuleContext, _seams: Seams, msg: InboundMessage, _arg: str) -> None:
+async def _yes(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _arg: str) -> None:
     """File the proposed request as approved on the resolution's day and record its page (R-TX22)."""
     held = ctx.focus.state if ctx.focus is not None and ctx.focus.step == CONFIRM_STEP else None
     if held is None:
@@ -132,11 +137,15 @@ async def _yes(ctx: ModuleContext, _seams: Seams, msg: InboundMessage, _arg: str
         await ctx.reply("IM-030")
         return
     await ctx.close_focus()
+    if (year, month) not in closed(seams, kernel_screens.today(ctx)):
+        await ctx.reply("IM-030")
+        return
     refund_id = await records.add_refund(ctx.conn, year, month, amount, filed_on)
     if refund_id is None:
         await ctx.reply("IM-028")
         return
-    await records.decide_refund(ctx.conn, refund_id, "approved", resolved_on)
+    if not await records.decide_refund(ctx.conn, refund_id, "approved", resolved_on):
+        raise RuntimeError("a refund just added could not be approved")
     uploaded = files.Uploaded("refund", drive_id, name)
     await files.record(ctx.conn, uploaded, msg.profile_id, year=year, month=month, refund_id=refund_id)
     await ctx.audit(
@@ -144,6 +153,7 @@ async def _yes(ctx: ModuleContext, _seams: Seams, msg: InboundMessage, _arg: str
         month_key(year, month),
         {"amount": str(amount), "filed_on": filed_on.isoformat(), "resolved_on": resolved_on.isoformat()},
     )
+    await ctx.audit("tax_refund_approved", str(refund_id), {"decided_on": resolved_on.isoformat()})
     await show_refund(ctx, refund_id)
 
 

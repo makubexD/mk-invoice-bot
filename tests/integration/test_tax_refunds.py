@@ -545,3 +545,14 @@ async def test_a_resolution_for_a_month_that_has_a_request_is_not_filed_twice(
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT count(*) FROM tax_refunds")
         assert await cur.fetchone() == (1,)
+
+
+async def test_a_resolution_of_an_open_month_is_not_proposed(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX22: the read path keeps the typed path's closed-month rule."""
+    page = _RESOLUTION.replace("SETIEMBRE 2026", "DICIEMBRE 2026").replace("21/10/2026", "02/12/2026")
+    page = page.replace("05/11/2026", "10/12/2026")
+    chat = _chat(db_pool, tmp_path, reader=FakeReader({_PHOTO: FileText(page)}))
+
+    replies = await _send_resolution(chat)
+
+    assert replies.texts_with("IM-153")
