@@ -97,6 +97,7 @@ SEARCH = {"GA-019", "GA-020"}
 HAND_ROW = 7
 CASH_PAID = "Pago: Efectivo el 29/10/2026: S/ 112.80. "
 SOLES, DOLLARS = "Efectivo en soles", "Efectivo en dólares"
+BANK, BANK_SOLES = "Pagada por el banco", "Banco en soles"
 HOME = ["GA-001"]
 ATTACH, OTHER = "Sí, adjuntarla", "No, es otro gasto"
 #: The last button of every text about a receipt with no expense yet (R-G68).
@@ -908,7 +909,7 @@ async def test_a_tap_on_the_first_notice_names_the_book_row_first(db_pool: Pool,
 
     assert (_rules(told), _rules(named)) == (["GA-623"], ["GA-627"])
     assert f"una fila de S/ 112.80 del 29/10/2026 (fila {HAND_ROW})" in named[0].text
-    assert [button.title for button in named[0].buttons] == [SOLES, DOLLARS, DROP]
+    assert [button.title for button in named[0].buttons] == [BANK_SOLES, SOLES, DOLLARS, DROP]
     assert (between[0].state, between[0].told, between[1]) == ("waiting", "GA-627", 1)
     assert set(_rules(opened)) == {"GA-617"}
     assert len(await company.expenses()) == 2
@@ -1588,7 +1589,7 @@ async def test_a_new_vendors_boleta_paid_in_cash_is_an_expense_with_its_row_and_
 
     assert _rules(told) == ["GA-623"]
     assert "Llegó la boleta B001-457 de RESTAURANTE EJEMPLO SAC: S/ 112.80, del 29/10/2026." in told[0].text
-    assert [button.title for button in told[0].buttons] == ["Fue en efectivo", DROP]
+    assert [button.title for button in told[0].buttons] == [BANK, "Fue en efectivo", DROP]
     assert (_rules(category), _rules(name)) == (["GA-661"], ["GA-614"])
     assert set(_rules(opened)) == {"GA-617"}
     assert CASH_PAID in opened.texts_with("GA-617")[0]

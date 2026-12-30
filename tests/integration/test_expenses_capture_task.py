@@ -923,7 +923,11 @@ async def test_a_receipt_is_told_of_the_missing_statement_then_of_no_payment_the
         OWNER,
         NO_STATEMENT,
     )
-    cash = [(f"gas_capcash_{invoice_id}_PEN", "Fue en efectivo"), _drop(invoice_id)]
+    cash = [
+        (f"gas_capbank_{invoice_id}_PEN", "Pagada por el banco"),
+        (f"gas_capcash_{invoice_id}_PEN", "Fue en efectivo"),
+        _drop(invoice_id),
+    ]
     assert _buttons(no_statement) == cash
     assert (no_payment.rule_id, _body(no_payment)) == ("GA-615", NO_PAYMENT)
     assert _buttons(no_payment) == [(f"gas_capmore_{invoice_id}_0", "Elegir el pago"), *cash]
@@ -981,6 +985,7 @@ async def test_a_sender_who_is_an_admin_gets_elegir_el_pago(world: _World) -> No
     assert (told.rule_id, told.profile_id) == ("GA-615", SENDER)
     assert [button.title for button in told.buttons] == [
         "Elegir el pago",
+        "Pagada por el banco",
         "Fue en efectivo",
         "No es un gasto",
     ]
@@ -1001,7 +1006,11 @@ async def test_a_sender_who_is_not_an_admin_gets_no_elegir_el_pago(world: _World
         "No encuentro en el banco un pago que coincida. Si aparece, la registro. "
         "Si fue en efectivo, toca el botón."
     )
-    assert [button.title for button in told.buttons] == ["Fue en efectivo", "No es un gasto"]
+    assert [button.title for button in told.buttons] == [
+        "Pagada por el banco",
+        "Fue en efectivo",
+        "No es un gasto",
+    ]
     assert again == []
 
 
@@ -1111,6 +1120,7 @@ async def test_an_unknown_currency_gets_a_cash_button_for_each(world: _World) ->
 
     assert told.rule_id == "GA-623"
     assert _buttons(told) == [
+        (f"gas_capbank_{invoice_id}_PEN", "Banco en soles"),
         (f"gas_capcash_{invoice_id}_PEN", "Efectivo en soles"),
         (f"gas_capcash_{invoice_id}_USD", "Efectivo en dólares"),
         _drop(invoice_id),
@@ -1128,6 +1138,7 @@ async def test_no_payment_for_an_unknown_currency_carries_four_buttons(world: _W
     assert told.rule_id == "GA-615"
     assert _buttons(told) == [
         (f"gas_capmore_{invoice_id}_0", "Elegir el pago"),
+        (f"gas_capbank_{invoice_id}_PEN", "Banco en soles"),
         (f"gas_capcash_{invoice_id}_PEN", "Efectivo en soles"),
         (f"gas_capcash_{invoice_id}_USD", "Efectivo en dólares"),
         _drop(invoice_id),
@@ -1144,7 +1155,11 @@ async def test_the_notice_of_a_book_row_carries_the_cash_button(world: _World) -
 
     assert (told.rule_id, _buttons(told)) == (
         "GA-627",
-        [(f"gas_capcash_{invoice_id}_PEN", "Fue en efectivo"), _drop(invoice_id)],
+        [
+            (f"gas_capbank_{invoice_id}_PEN", "Pagada por el banco"),
+            (f"gas_capcash_{invoice_id}_PEN", "Fue en efectivo"),
+            _drop(invoice_id),
+        ],
     )
 
 
@@ -1548,6 +1563,7 @@ async def test_a_list_whose_lines_are_all_gone_is_followed_by_the_no_payment_tex
     assert (told.rule_id, _body(told)) == ("GA-615", NO_PAYMENT)
     assert _buttons(told) == [
         (f"gas_capmore_{invoice_id}_0", "Elegir el pago"),
+        (f"gas_capbank_{invoice_id}_PEN", "Pagada por el banco"),
         (f"gas_capcash_{invoice_id}_PEN", "Fue en efectivo"),
         _drop(invoice_id),
     ]

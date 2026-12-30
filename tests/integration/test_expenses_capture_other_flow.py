@@ -61,6 +61,7 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 OTHER_CURRENCY = "Pagos en otra moneda"
 CASH = "Fue en efectivo"
+BANK = "Pagada por el banco"
 #: The last button of every text about a receipt with no expense yet (R-G68).
 DROP = "No es un gasto"
 USD_TOTAL = Decimal("100.00")
@@ -425,7 +426,7 @@ async def test_a_book_row_typed_since_is_named_before_the_other_currency_is_list
     in_book = await company.chat.press(_other(invoice_id))
 
     assert _rules(in_book) == ["GA-627"]
-    assert _titles(in_book) == [CASH, DROP]
+    assert _titles(in_book) == [BANK, CASH, DROP]
     row = await company.captured(invoice_id)
     assert (row.state, row.line, row.told) == ("waiting", None, "GA-627")
 
@@ -661,7 +662,7 @@ async def test_a_book_row_typed_since_is_named_before_registrar_takes_the_line(
     in_book = await company.chat.press(_button(confirm, REGISTER))
 
     assert (_rules(confirm), _rules(in_book)) == (["GA-651"], ["GA-627"])
-    assert _titles(in_book) == [CASH, DROP]
+    assert _titles(in_book) == [BANK, CASH, DROP]
     row = await company.captured(invoice_id)
     assert (row.state, row.line, row.told) == ("waiting", None, "GA-627")
     assert await company.expenses() == []

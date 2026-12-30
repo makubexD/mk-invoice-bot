@@ -491,7 +491,7 @@ async def _tell_no_payment(
     GA-615 "Elegir el pago" before them (R-G65). That button lists the bank's open lines, which only an
     admin sees (R-G44): anyone else is told GA-647, the same without it.
     """
-    buttons = cash_buttons(task.texts, row)
+    buttons = paid_buttons(task.texts, row, env.settings.accounts)
     if not capture_pick.covered(
         row.issued_on, capture_open.wanted_of(env, row).codes, await _months_in(conn)
     ):
@@ -518,6 +518,30 @@ async def _tell_no_payment(
 async def _sees_bank(task: TaskContext, conn: Conn, person: str) -> bool:
     """Say whether ``person`` sees the bank's lines: the owner, or a holder of the bank's area (R-G44)."""
     return person == task.owner or person in await task.holders(conn, bank_api.AREA)
+
+
+def paid_buttons(texts: Mapping[str, str], row: Captured, accounts: Sequence[Account]) -> tuple[Button, ...]:
+    """The "paid by the bank" buttons, when an account takes them, then the cash ones (R-G76, R-G62)."""
+    return (*bank_buttons(texts, row, accounts), *cash_buttons(texts, row))
+
+
+def bank_buttons(texts: Mapping[str, str], row: Captured, accounts: Sequence[Account]) -> tuple[Button, ...]:
+    """The "Pagada por el banco" button of a receipt whose currency an active bank account holds (R-G76).
+
+    One when the receipt's currency is known, else one for each currency that has an account.
+    """
+    held = {account.currency for account in accounts if account.active}
+    if row.currency is not None:
+        found = [("capture_bank", row.currency)] if row.currency in held else []
+    else:
+        found = [
+            (piece, cur)
+            for piece, cur in (("capture_bank_pen", "PEN"), ("capture_bank_usd", "USD"))
+            if cur in held
+        ]
+    return tuple(
+        screens.button("capbank", texts[PIECES[piece]], f"{row.invoice_id}_{cur}") for piece, cur in found
+    )
 
 
 def cash_buttons(texts: Mapping[str, str], row: Captured) -> tuple[Button, ...]:

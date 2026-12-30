@@ -28,6 +28,7 @@ from integration.expenses_fakes import SETTINGS
 from integration.test_expenses_after import Pool
 from integration.test_expenses_capture_flow import (  # noqa: F401  _clean is autouse once imported
     ACCOUNT,
+    BANK_SOLES,
     BOOK,
     DOC,
     DOLLARS,
@@ -646,7 +647,7 @@ async def test_a_book_row_typed_since_is_named_before_a_payment_is_picked(
     in_book = await company.chat.press(_button(told if tapped == CHOOSE else confirm, tapped))
 
     assert _rules(in_book) == ["GA-627"]
-    assert _titles(in_book) == [SOLES, DOLLARS, DROP]
+    assert _titles(in_book) == [BANK_SOLES, SOLES, DOLLARS, DROP]
     row = await company.captured(invoice_id)
     assert (row.state, row.line, row.told) == ("waiting", None, "GA-627")
     assert await company.expenses() == []
@@ -749,7 +750,7 @@ async def test_the_sender_who_is_not_an_admin_still_says_it_was_cash(db_pool: Po
     told = await company.task("capture")
     category = await company.chat.press(_button(told, SOLES))
 
-    assert (_rules(told), _titles(told)) == (["GA-647"], [SOLES, DOLLARS, DROP])
+    assert (_rules(told), _titles(told)) == (["GA-647"], [BANK_SOLES, SOLES, DOLLARS, DROP])
     assert _rules(category) == ["GA-661"]
 
 
