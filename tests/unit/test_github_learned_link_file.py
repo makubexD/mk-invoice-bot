@@ -106,6 +106,14 @@ def test_render_link_issue_gives_the_title_the_marker_and_one_json_block() -> No
     assert body.split("```json\n")[1].split("```")[0] == file_text(link)
 
 
+def test_render_link_issue_golden_body_is_unchanged() -> None:
+    """R-5.11, D256: a normal link renders byte for byte as before."""
+    _, body = render_link_issue(_approved())
+
+    assert body == f"<!-- learned-link:{RUC} -->\n\n```json\n{file_text(_approved())}```\n"
+    assert body.count("`") == 6
+
+
 @pytest.mark.parametrize(
     ("changes", "reason"),
     [
@@ -129,6 +137,9 @@ def test_render_link_issue_gives_the_title_the_marker_and_one_json_block() -> No
         ({"changed_at": "2026-12-24T22:20:00.123456+00:00"}, "not the UTC form"),
         ({"changed_at": "2026-13-24T22:20:00.123456Z"}, "does not match format"),
         ({"last_receipt": "01-F001-119\n"}, "not a receipt number"),
+        ({"template": _template(LinkParam(name="a", literal="x`y"))}, "a backtick"),
+        ({"template": _template(LinkParam(name="a`b", literal="x"))}, "a backtick"),
+        ({"template": _template(base="https://portal.example.pe/d`oc")}, "a backtick"),
         ({"template": _template(base="https://user@portal.example.pe/doc")}, "plain https host"),
         ({"template": _template(base="https://portal.example.pe:8443/doc")}, "plain https host"),
         ({"template": _template(base="https://portal.example.pe/doc\\x")}, "plain https host"),
@@ -151,6 +162,9 @@ def test_render_link_issue_gives_the_title_the_marker_and_one_json_block() -> No
         "offset",
         "month-13",
         "receipt-ends-in-a-newline",
+        "backtick-in-a-literal",
+        "backtick-in-a-name",
+        "backtick-in-the-base",
         "user-info",
         "port",
         "backslash",
