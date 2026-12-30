@@ -639,6 +639,9 @@ def _pdf_page(pages: list[str], gray: np.ndarray, read: QrRead, options: _Option
     return _payload(reading, read, ocr_ran=text is not None)
 
 
+LOW_TOTAL_SLACK = Decimal("0.05")
+
+
 def _pdf_reading(pages: list[str], rules: ParsingRules) -> Reading:
     """Parse a text layer and mark every field it yields as read from the page (D122, R-2.15, D272).
 
@@ -659,7 +662,16 @@ def _pdf_reading(pages: list[str], rules: ParsingRules) -> Reading:
             document_url=reading.document_url,
             printed_url=reading.printed_url or whole.printed_url,
         )
-    return reading
+    return _without_low_total(reading)
+
+
+def _without_low_total(reading: Reading) -> Reading:
+    """Return ``reading`` without a ``total`` below its own ``base`` + ``igv`` - ``discounts``: a misread."""
+    total, base, igv = (reading.amount(name) for name in ("total", "base", "igv"))
+    discounts = reading.amount("discounts") or Decimal(0)
+    if total is None or base is None or igv is None or total >= base + igv - discounts - LOW_TOTAL_SLACK:
+        return reading
+    return replace(reading, fields={n: f for n, f in reading.fields.items() if n != "total"})
 
 
 def _parse_layer(text: str, rules: ParsingRules) -> Reading:

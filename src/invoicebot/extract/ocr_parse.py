@@ -75,12 +75,14 @@ AMOUNT_SEPARATOR_OFFSET = AMOUNT_DECIMALS + 1
 AMOUNT_SEPARATORS_PATTERN = re.compile(r"[.,]")
 #: A line starting with this is the value of a label on the line before: a buyer's name or address (D272).
 VALUE_LINE_MARK = ":"
+#: Colon lines above the RUC that make a buyer block with no label (a lone ":" is OCR noise)
+MIN_COLON_LINES = 2
 BUYER_WORD_LABEL = re.compile(
     r"\W*(?:SE[ÑN]OR(?:\(?ES\)?)?|SR(?:\(?ES\)?)?|CLIENTE|ADQUIRIENTE)\W*", re.IGNORECASE
 )
 ADDRESS_LABEL = re.compile(r"\W*DIRECCI[OÓ]N\W*", re.IGNORECASE)
 #: How many lines under an "IMPORTE TOTAL" label its value may sit (D272).
-LATE_TOTAL_LINES = 3
+LATE_TOTAL_LINES = 5
 LATE_TOTAL_LABEL = re.compile(r"IMPORTE\s+TOTAL|TOTAL\s+A\s+PAGAR", re.IGNORECASE)
 _AMOUNT_FORM = r"\d{1,3}(?:[.,\x20]\d{3})*[.,]\d{1,2}|\d+[.,]\d{1,2}"
 LINE_AMOUNT = re.compile(rf"(?:S/?\.?\s*)?(?P<value>{_AMOUNT_FORM})")
@@ -311,6 +313,8 @@ def _read_issuer_name(
     starts = list(itertools.accumulate((len(line) + len(LINE_SEPARATOR) for line in lines), initial=0))
     first = max((number + 1 for number in buyer_labels if number < ruc_line), default=0)
     first = max(first, _buyer_values_end(lines, buyer_labels, ruc_line))
+    if _colon_block_then_text(lines, first, ruc_line):
+        first = ruc_line  # ":" values with text after them and no label above: a buyer block, not a name
     above = [number for number in range(first, ruc_line) if lines[number].strip()][-ISSUER_NAME_LINES:]
     if not above:
         return None
@@ -439,6 +443,18 @@ def _ruc_matches(
             confidence = _confidence(spans, *match.span("value"))
             found.append(_RucMatch(value, confidence, line in buyer_lines, repaired, line))
     return found
+
+
+def _colon_block_then_text(lines: list[str], first: int, ruc_line: int) -> bool:
+    """Return whether a ":" line above the RUC is followed by a line that is not one before the RUC (D272).
+
+    The value column of labels printed elsewhere ("Señor(es)", "Dirección") reads this way; an issuer's own
+    ":" value right above its RUC ("RAZON SOCIAL" / ": ACME SAC") does not.
+    """
+    marked = [
+        number for number in range(first, ruc_line) if lines[number].strip().startswith(VALUE_LINE_MARK)
+    ]
+    return len(marked) >= MIN_COLON_LINES and any(lines[n].strip() for n in range(marked[-1] + 1, ruc_line))
 
 
 def _buyer_values_end(lines: list[str], buyer_labels: list[int], ruc_line: int) -> int:
@@ -581,8 +597,9 @@ def _read_amounts(
 def _read_late_total(searched: str, spans: tuple[_WordSpan, ...]) -> Field | None:
     """Return the total whose value is a few lines under its label, only when it is unambiguous (D272).
 
-    The first amount within :data:`LATE_TOTAL_LINES` lines after an "IMPORTE TOTAL" or "TOTAL A PAGAR" label
-    counts only when it equals the last amount printed in the text. Anything else leaves the total unread.
+    The first line holding only an amount within :data:`LATE_TOTAL_LINES` lines after an "IMPORTE TOTAL" or
+    "TOTAL A PAGAR" label counts only when it equals the last amount printed in the text; other lines
+    ("ICBPER S/ 0.00", "PERCEPCION S/") are skipped; a zero total is never read this way.
     """
     lines = searched.split(LINE_SEPARATOR)
     starts = list(itertools.accumulate((len(line) + len(LINE_SEPARATOR) for line in lines), initial=0))
@@ -598,10 +615,8 @@ def _read_late_total(searched: str, spans: tuple[_WordSpan, ...]) -> Field | Non
             under = lines[number + offset].strip()
             candidate = LINE_AMOUNT.fullmatch(under)
             if candidate is None:
-                if LAST_AMOUNT.search(under):
-                    return None
                 continue
-            if _amount_of([candidate.group("value")]) != last:
+            if last == 0 or _amount_of([candidate.group("value")]) != last:
                 return None
             at = number + offset
             return _ocr_field(str(last), _confidence(spans, starts[at], starts[at] + len(lines[at])))

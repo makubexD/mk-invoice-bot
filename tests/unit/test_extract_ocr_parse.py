@@ -1160,3 +1160,63 @@ def test_issuer_name_skips_buyer_values_with_an_address_label(rules: ParsingRule
     )
 
     assert _fields(text, rules)["nombre_emisor"] == "TIENDA DEMO SAC"
+
+
+VEGA_PAGE_TWO = (
+    "OP. EXONERADAS S/ 31.20\r",
+    "OP. INAFECTAS S/ 48.90\r",
+    "OP. GRAVADAS S/ 359.07\r",
+    "TOTAL DSCTO S/ 0.00\r",
+    "I.G.V. (18%) S/ 64.63\r",
+    "IMPORTE TOTAL S/\r",
+    "ICBPER S/ 0.00\r",
+    "TOTAL CON\r",
+    "PERCEPCION S/\r",
+    "503.8\r",
+    "QUINIENTOS TRES CON 80/100 SOLES\r",
+    "PERCEPCION S/ 0.00\r",
+    "503.80\r",
+)
+
+
+def test_parse_ocr_discount_total_is_never_the_total(rules: ParsingRules) -> None:
+    """D272: TOTAL DSCTO / DCTO / DESCUENTO are no invoice total."""
+    for label in ("TOTAL DSCTO", "TOTAL DCTO", "TOTAL DESCUENTOS"):
+        assert "total" not in _fields(_ocr(f"{label} S/ 0.00"), rules)
+
+
+def test_parse_ocr_total_under_label_skips_lines_with_their_own_label(rules: ParsingRules) -> None:
+    """D272: the lone amount under IMPORTE TOTAL is the total when it is last, past labelled lines."""
+    assert _fields(_ocr(*VEGA_PAGE_TWO), rules)["total"] == "503.80"
+
+
+def test_parse_ocr_total_under_label_not_the_last_amount_stays_unread(rules: ParsingRules) -> None:
+    """D272: a lone amount that is not the text's last amount is not taken."""
+    assert "total" not in _fields(
+        _ocr("IMPORTE TOTAL S/", "ICBPER S/ 0.00", "503.8", "SON: CIEN", "9.00"), rules
+    )
+
+
+def test_parse_ocr_issuer_name_skips_colon_lines_without_a_label(rules: ParsingRules) -> None:
+    """D272: ':' value lines and what follows them up to the RUC are never the issuer's name."""
+    text = _ocr(
+        "ACME SAC",
+        "FACTURA",
+        ": AV UNO 123",
+        ": COMPRADOR DEMO SAC",
+        "LIMA",
+        "PERU",
+        f"R.U.C. {SYNTHETIC_RUC}",
+    )
+    assert "nombre_emisor" not in _fields(text, rules)
+
+
+def test_parse_ocr_zero_total_under_label_is_never_read(rules: ParsingRules) -> None:
+    """D274: a bare 0.00 under IMPORTE TOTAL is no total even when it is the last amount."""
+    assert "total" not in _fields(_ocr("IMPORTE TOTAL S/", "ICBPER S/ 0.00", "0.00"), rules)
+
+
+def test_parse_ocr_issuer_name_survives_a_lone_colon_line(rules: ParsingRules) -> None:
+    """D274: one ":" line above the RUC is noise and keeps the issuer's name."""
+    text = _ocr("ACME SAC", ": AV UNO 123", "LIMA", f"R.U.C. {SYNTHETIC_RUC}")
+    assert _fields(text, rules)["nombre_emisor"] == "ACME SAC : AV UNO 123 LIMA"
