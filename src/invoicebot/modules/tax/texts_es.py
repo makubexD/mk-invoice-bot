@@ -55,6 +55,8 @@ RESOLUTION_ASK = "IM-152"
 RESOLUTION_UNREAD = "IM-153"
 RESOLUTION_PROPOSAL = "IM-154"
 RESOLUTION_WAITING = "IM-155"
+REFUND_NOT_YET = "IM-156"
+REFUND_OTHER_INFLOWS = "IM-157"
 
 DUE_LINE = "IM-501"
 NO_PROOF_LINE = "IM-502"
@@ -153,6 +155,11 @@ TAX = Catalog(
             "Ya tengo una resolución esperando tu respuesta: elige uno de los dos botones de abajo. "
             "Si enviaste otro archivo, no lo guardé; envíalo de nuevo después."
         ),
+        "IM-156": (
+            "Todavía no hay en el libro un ingreso de S/ {amount} desde que se presentó la solicitud. "
+            "Cuando cargues el estado de cuenta con el abono, te lo propongo yo."
+        ),
+        "IM-157": "Ver otros ingresos",
         "IM-154": (
             "Leí la resolución: devolución de {month} {year} por S/ {amount}, presentada el {filed} "
             "y resuelta el {resolved}. ¿La registro como aprobada?"
@@ -220,7 +227,7 @@ TAX = Catalog(
         "IM-101": MENU_DESCRIPTION,
         **{
             f"IM-{n}": LABEL
-            for n in (*range(102, 116), 129, 130, 131, 132, 133, 137, 138, 140, 142, 143, 146, 147, 150)
+            for n in (*range(102, 116), 129, 130, 131, 132, 133, 137, 138, 140, 142, 143, 146, 147, 150, 157)
         },
         "IM-100": VALUE_WORD,
         **{f"IM-{n}": SUMMARY_LINE for n in (501, 502, 503, 504, 505, 506, 507, 509, 510, 511, 512, 518)},

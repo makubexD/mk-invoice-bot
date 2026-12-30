@@ -93,8 +93,11 @@ texts are the `IM-` catalog in `src/invoicebot/modules/tax/texts_es.py`, their o
   (`filed` or `approved`), is proposed as its credit: "Es el abono de la devolución de <mes> (S/ <monto>). ¿Lo
   registro?" with "Sí, registrar" and "No es eso". Sí answers the line, marks the book row and sets the request paid
   on the line's day; No asks the line plainly and the line is never proposed again. While open, the line is held.
-- **R-TX21** "Marcar abono" of a request that exactly one offered inflow matches by amount shows that row alone with
-  "Sí, es ese"; "Otro" lists the rest as before.
+- **R-TX21** "Marcar abono" of a request that exactly one offered inflow matches by amount, dated on or after the
+  day filed, shows that row alone with "Sí, es ese"; "Otro" lists the rest as before. When no offered inflow matches
+  so, no numbered row is shown: the answer says the credit is not in the book yet and that it will be proposed when
+  its statement is loaded (R-TX20), with "Ver otros ingresos" for the list of R-TX8 and "Volver". Several matches
+  show the list.
 - **R-TX22** A resolution sent as a photo or PDF at "Nueva solicitud" is read with the receipt reader (local OCR for
   a photo, the text layer for a PDF; no paid service). Only a page with exactly one soles amount, one period (a
   closed month from the first one on) and two days (the earlier is the filing, the later the resolution, not after

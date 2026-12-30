@@ -337,7 +337,18 @@ async def _credit(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: 
     if not moves:
         await ctx.reply("IM-025", buttons=(button("refund", ctx.texts[texts_es.BACK], refund_id),))
         return
-    same = [move for move in moves if move.amount == refund.amount]
+    same = [move for move in moves if move.amount == refund.amount and move.day >= refund.filed_on]
+    if found[2] is None and not same:
+        # No inflow can be the credit yet: say so and keep the full list behind a button (R-TX21).
+        await ctx.reply(
+            texts_es.REFUND_NOT_YET,
+            amount=amount_text(refund.amount),
+            buttons=(
+                button("refundcredit", ctx.texts[texts_es.REFUND_OTHER_INFLOWS], f"{refund_id}_all"),
+                button("refund", ctx.texts[texts_es.BACK], refund_id),
+            ),
+        )
+        return
     if found[2] is None and len(same) == 1:
         # One inflow has the request's amount: offer it alone, the full list stays behind "Otro" (R-TX21).
         await ctx.reply(
