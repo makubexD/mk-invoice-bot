@@ -451,6 +451,8 @@ EXPENSES = Catalog(
         "GA-716": "Gastos, esperando el total de la factura",
         "GA-717": "{step}, en el gasto {number}",
         "GA-718": "Abrir {number}",
+        "GA-719": '"{description}"\nEs {answer} ({amount}). ¿Lo anoto?',
+        "GA-720": "No es eso",
     },
     title=AREA_TITLES["gastos"],
     kinds={
@@ -535,6 +537,7 @@ EXPENSES = Catalog(
         "GA-716": SUMMARY_LINE,
         "GA-717": SUMMARY_LINE,
         "GA-718": LABEL,
+        "GA-720": LABEL,
     },
     samples={
         "length": ("cuántos dígitos tiene", "10"),
@@ -743,6 +746,7 @@ PIECES = {
     "offer_undo": "GA-608",
     "something_else": "GA-588",
     "own_yes": "GA-590",
+    "not_that": "GA-720",
     "own_no": "GA-591",
     "own_exchange_said": "GA-600",
     # R-G60: the answers to a captured receipt's questions.

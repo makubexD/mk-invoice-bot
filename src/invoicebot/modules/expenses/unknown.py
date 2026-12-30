@@ -24,6 +24,7 @@ _BODY = "GA-037"
 _RECORD = "GA-579"
 _QUESTION = "GA-580"
 _REMEMBERED = "GA-581"
+_PROPOSED = "GA-719"
 _PREFIX = "gas_lin_"
 _CHOICES = ("x", "xo", "xn", "loan", "exp", "sale", "oth", "later", "skip", "again", "ask", "none")
 _CHOICE_ARG = re.compile(rf"({'|'.join(_CHOICES)}):{reconcile.KEY_ARG.pattern}")
@@ -32,6 +33,8 @@ _UNDO_ARG = re.compile(rf"undo:{reconcile.KEY_ARG.pattern}:([0-9]+)")
 #: At most this many book rows get a pick button; the rest wait for another pass (E-D824).
 _MAX_OFFER = 8
 _LETTERS = re.compile(r"[^\W\d_]+")
+#: A leading token of letters then at least six digits: a payee code such as a phone line's (E-D883).
+_PAYEE_CODE = re.compile(r"[^\W\d_]+(\d{6,})")
 _QUESTION_BUTTONS = (
     ("x", "exchange"),
     ("loan", "loan"),
@@ -188,8 +191,10 @@ async def send_question(
     if not people:
         return
     account = _account(env, open_line.code)
-    prior = await remembered(conn, open_line.line.direction, open_line.line.description)
-    record, lines, buttons = question(task.texts, account, open_line, prior)
+    line = open_line.line
+    prior = await remembered(conn, line.direction, line.description)
+    proposed = await payee_name(conn, line.direction, line.description) is not None
+    record, lines, buttons = question(task.texts, account, open_line, prior, proposed=proposed)
     for person in people:
         await task.notify(conn, person, _BODY, record=record, lines=lines, buttons=buttons)
     if mark:
@@ -260,10 +265,13 @@ def question(
     account: Account,
     open_line: bank_api.OpenLine,
     prior: tuple[str, str | None] | None,
+    *,
+    proposed: bool = False,
 ) -> tuple[str, str, tuple[Button, ...]]:
-    """Return the GA-579 record, lines and buttons of ``open_line``'s question (R-G45, E-D741).
+    """Return the GA-579 record, lines and buttons of ``open_line``'s question (R-G45, E-D741, E-D883).
 
     ``prior`` is the remembered answer and counterpart, or None for the plain question with seven buttons.
+    ``proposed`` says the counterpart is a name typed for the same payee code: it is offered as a yes or no.
     """
     line = open_line.line
     key = _key(open_line)
@@ -278,6 +286,13 @@ def question(
     if prior is None:
         lines = texts[_QUESTION].format(description=line.description)
         buttons = _question_buttons(texts, key)
+    elif proposed:
+        lines = texts[_PROPOSED].format(
+            description=line.description,
+            answer=prior[1],
+            amount=names.money(line.amount, account.currency),
+        )
+        buttons = _proposed_buttons(texts, key)
     else:
         answer, counterpart = prior
         lines = texts[_REMEMBERED].format(
@@ -293,8 +308,40 @@ def memory_key(direction: str, description: str) -> tuple[str, str]:
     return direction, " ".join(_LETTERS.findall(description.casefold()))
 
 
+def payee_code(description: str) -> str | None:
+    """Return the line's first token when it is a payee code, else None (E-D883).
+
+    A code is letters then at least six digits, not all zeros, as ``TELE000123456789``. A token with a
+    dot or a space, or with no digits (``TRAN.CTAS.TERC.BM``), is not one.
+    """
+    token = description.split(maxsplit=1)[0] if description.strip() else ""
+    found = _PAYEE_CODE.fullmatch(token)
+    if found is None or not found[1].strip("0"):
+        return None
+    return token.casefold()
+
+
+async def payee_name(conn: Conn, direction: str, description: str) -> str | None:
+    """Return the name typed for the latest earlier line with the same payee code, or None (E-D883)."""
+    code = payee_code(description)
+    if code is None:
+        return None
+    for other_direction, other_description, answer, counterpart in await bank_api.answered_lines(conn):
+        if (
+            answer == "other"
+            and counterpart
+            and other_direction == direction
+            and payee_code(other_description) == code
+        ):
+            return counterpart
+    return None
+
+
 async def remembered(conn: Conn, direction: str, description: str) -> tuple[str, str | None] | None:
-    """Return the latest remembered answer and counterpart for a line, or None (E-D741)."""
+    """Return the latest remembered answer and counterpart for a line, or None (E-D741, E-D883)."""
+    name = await payee_name(conn, direction, description)
+    if name is not None:
+        return "other", name
     key = memory_key(direction, description)
     if not key[1]:
         return None
@@ -427,6 +474,14 @@ def _remembered_buttons(
     return (
         Button(id=button_id("again", key), title=title),
         Button(id=button_id("ask", key), title=texts[PIECES["something_else"]]),
+        Button(id=button_id("later", key), title=texts[PIECES["later"]]),
+    )
+
+
+def _proposed_buttons(texts: Mapping[str, str], key: reconcile.DifferenceKey) -> tuple[Button, ...]:
+    return (
+        Button(id=button_id("again", key), title=texts[PIECES["own_yes"]]),
+        Button(id=button_id("ask", key), title=texts[PIECES["not_that"]]),
         Button(id=button_id("later", key), title=texts[PIECES["later"]]),
     )
 

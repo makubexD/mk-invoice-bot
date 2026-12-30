@@ -475,6 +475,32 @@ async def test_again_applies_the_remembered_answer_and_name(db_pool: Pool, tmp_p
     assert await _line(db_pool) == ("loan", "Ana", row.id, False)
 
 
+async def test_yes_on_a_proposal_writes_the_typed_name_of_the_same_payee_code(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """E-D883: Sí (again) on a line with a known payee code writes the plain row with the typed name."""
+    sheet, folders = FakeSheet(), FakeFolders("root")
+    chat = _chat(db_pool, tmp_path, sheet=sheet, folders=folders)
+    await _matched(
+        db_pool,
+        (Line(date(2026, 10, 14), "TELE000123456789 BPI 654321 BMO123", "out", Decimal("45.00")),),
+        month=10,
+    )
+    async with db_pool.connection() as conn:
+        assert await bank_api.answer_line(
+            conn, ("BA-PEN", 2026, 10, 1), "other", counterpart="Pago celular", row_id=901
+        )
+        await conn.commit()
+    await _matched(db_pool, (Line(DAY, "TELE000123456789 BPI 987654 BMOB45", "out", Decimal("47.50")),))
+
+    replies = await chat.press(_id("again"))
+
+    assert _texts(replies) == [("GA-594", "Gastos\nAnotado en el libro: Pago celular.")]
+    (row,) = await _rows(db_pool)
+    assert (row.kind, row.concept, row.out_pen) == ("movement", "Pago celular", Decimal("47.50"))
+    assert await _line(db_pool) == ("other", "Pago celular", row.id, False)
+
+
 async def test_again_uses_a_newer_answer_when_one_arrived(db_pool: Pool, tmp_path: Path) -> None:
     """R-G45, E-D741: a newer remembered answer wins at the time of the tap."""
     sheet, folders = FakeSheet(), FakeFolders("root")
