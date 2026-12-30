@@ -468,6 +468,10 @@ miss (D260), with [📎 send_pdf] and [⏳ wait_mail], plus
 issuer has no portal entry and no taught link; any other fetcher's wait keeps
 `FETCH_WAITING`. Either way the same fetcher runs again at `run_after`.
 
+A taught link whose probe says only a person can use the page (reCAPTCHA, hCaptcha or a refused `http` hop, D270) puts
+BR-F04's bullet in BR-F07 and BR-F13; BR-F13 adds the request for the PDF when it carries [🔗 Abrir el portal]. The
+store raises no `PORTAL_MISSING` gap.
+
 The buttons are `pipeline/docs_help.py`'s. [📎] moves `FETCHING_DOCS` →
 `MANUAL_REQUIRED` under BR-F13 and asks for the PDF; [⏳] only answers and
 changes no state; [🔗] offers the printed URL as BR-F14, or asks BR-F02 when

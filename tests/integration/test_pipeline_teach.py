@@ -283,7 +283,7 @@ async def test_propose_newer_different_link_replaces_the_waiting_one(
 async def test_propose_link_for_approved_issuer_changes_nothing(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """BR-S06: a link for an approved RUC answers BR-S06 and changes nothing."""
+    """BR-S06 (D270): a link for an approved RUC answers that one is approved and changes nothing."""
     ctx = _context()
     async with db_pool.connection() as conn:
         await conn.execute(
@@ -299,7 +299,7 @@ async def test_propose_link_for_approved_issuer_changes_nothing(
         owner_rows = await _outbox(conn, "yo")
 
     assert link == TaughtLink(ISSUER_RUC, GOOD_URL, SENDER, "approved", 1)
-    assert sender_rows == [(MESSAGES["BR-S06"], "BR-S06", [])]
+    assert sender_rows == [(MESSAGES["BR-S06_known"], "BR-S06", [])]
     assert owner_rows == []
 
 

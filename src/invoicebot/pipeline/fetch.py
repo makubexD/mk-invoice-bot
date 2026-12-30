@@ -107,8 +107,9 @@ from invoicebot.pipeline.manual_message import (
     portal_for,
 )
 from invoicebot.pipeline.outgoing import Addressee, outbound, queue_admin_alert, queue_outbound
+from invoicebot.pipeline.person_only import person_only_reason
 from invoicebot.pipeline.portal_guess import candidate_urls
-from invoicebot.pipeline.portal_link import portal_offer
+from invoicebot.pipeline.portal_link import open_portal_link, portal_offer
 from invoicebot.pipeline.questions import (
     RULE_DOCS_NEEDED,
     RULE_LINK_BLOCKED,
@@ -174,6 +175,7 @@ from invoicebot.store.invoices import (
     set_state,
     sunat_answer,
 )
+from invoicebot.store.taught_links import TaughtLink
 from invoicebot.sunat.verdict import accepted
 
 logger = logging.getLogger(__name__)
@@ -1256,15 +1258,15 @@ async def _wait_notice(
     last_at = next_at + sum(inbox_schedule[1:], timedelta())
     today = await owner_today(conn, inputs.cfg.owner.timezone)
     looks = LookTimes(last_at.astimezone(owner_timezone), today)
-    taught_url = await _approved_link_url(conn, reading)
-    text = docs_needed_text(
-        invoice_id,
-        reading,
-        inputs.flow,
-        inputs.attempts,
-        StoreFacts(inputs.directory, taught_url is not None),
-        looks,
+    taught = await _approved_link(conn, reading)
+    taught_url = None if taught is None else taught.url
+    facts = StoreFacts(
+        inputs.directory,
+        taught_url is not None,
+        person_only=await person_only_reason(conn, taught) is not None,
+        ask_pdf=_open_link(inputs, reading, taught_url) is not None,
     )
+    text = docs_needed_text(invoice_id, reading, inputs.flow, inputs.attempts, facts, looks)
     offer_portal = await _offer_portal(conn, inputs, reading)
     retry_perunio = await perunio_unconfirmed(conn, invoice_id)
     if retry_perunio:
@@ -1274,22 +1276,31 @@ async def _wait_notice(
     await _notify(conn, inputs, RULE_DOCS_NEEDED, text, buttons, links)
 
 
-async def _approved_link_url(conn: AsyncConnection[Any], reading: Reading) -> str | None:
-    """Return the URL of the issuer's approved taught link, or None when it has none (D208)."""
+async def _approved_link(conn: AsyncConnection[Any], reading: Reading) -> TaughtLink | None:
+    """Return the issuer's approved taught link, or None when it has none (D208)."""
     ruc_emisor = reading.value("ruc_emisor")
     if ruc_emisor is None:
         return None
     link = await taught_links.get(conn, int(ruc_emisor))
-    return link.url if link is not None and link.state == "approved" else None
+    return link if link is not None and link.state == "approved" else None
+
+
+def _store_portal(inputs: _Inputs, reading: Reading) -> Portal | None:
+    """Return the issuer's configured portal, or None when it has none (R-5.8)."""
+    ruc_emisor = reading.value("ruc_emisor")
+    return None if ruc_emisor is None else portal_for(ruc_emisor, inputs.directory)
+
+
+def _open_link(inputs: _Inputs, reading: Reading, taught_url: str | None) -> Link | None:
+    """Return the "open the portal" link D208 offers, or None when it offers none."""
+    return open_portal_link(inputs.attempts, _store_portal(inputs, reading), taught_url)
 
 
 def _portal_links(
     text: str, inputs: _Inputs, reading: Reading, taught_url: str | None
 ) -> tuple[str, Sequence[Link]]:
     """Return ``text`` and the "open the portal" link D208 offers, with BR-F21's line when there is one."""
-    ruc_emisor = reading.value("ruc_emisor")
-    portal = None if ruc_emisor is None else portal_for(ruc_emisor, inputs.directory)
-    return portal_offer(text, inputs.attempts, portal, taught_url, reading)
+    return portal_offer(text, inputs.attempts, _store_portal(inputs, reading), taught_url, reading)
 
 
 async def _offer_portal(conn: AsyncConnection[Any], inputs: _Inputs, reading: Reading) -> bool:
@@ -1337,8 +1348,10 @@ async def _exhausted(inputs: _Inputs, reading: Reading) -> _Outcome:
         if not await _is_current(conn, inputs.job):
             return _Outcome(fetcher=None, portal_key=None, reason=RULE_EXHAUSTED)
         await post_summary(conn, inputs.cfg, inputs.job.invoice_id)
-        gap = await _raise_portal_gap(conn, inputs, reading)
-        taught_url = await _approved_link_url(conn, reading)
+        taught = await _approved_link(conn, reading)
+        taught_url = None if taught is None else taught.url
+        person_only = await person_only_reason(conn, taught) is not None
+        gap = None if person_only else await _raise_portal_gap(conn, inputs, reading)
         own_company = reading.value("num_doc_adq") == inputs.cfg.owner.ruc
         text = manual_message(
             reading,
@@ -1349,6 +1362,7 @@ async def _exhausted(inputs: _Inputs, reading: Reading) -> _Outcome:
                 taught_url is not None,
                 await _portal_is_broken(conn, reading, inputs.directory),
                 own_company,
+                person_only,
             ),
             gap_line=_gap_line(gap),
             # shortcut: Gastos also needs a kept photo; the buyer, the type and the total are checked here.
@@ -1465,6 +1479,8 @@ async def _raise_early_gap(
     ruc_emisor = reading.value("ruc_emisor")
     if not inputs.perunio_may_go_early or result.reason is not FetchReason.NO_PORTAL or ruc_emisor is None:
         return
+    if await person_only_reason(conn, await _approved_link(conn, reading)) is not None:
+        return  # D270: nobody can add this portal, so no gap is raised for it
     ctx = GapContext(profiles=inputs.cfg.profiles, gaps_cfg=inputs.cfg.gaps)
     await raise_gap(conn, ctx, _portal_sighting(inputs, reading, ruc_emisor))
 

@@ -29,6 +29,13 @@ links after a lost database. `qr_link` stands aside only for an issuer whose sto
 `manual`; a card on a `todo` or `broken` portal leaves the issuer to it. A receipt fetched by its issuer's approved
 link closes that issuer's `PORTAL_MISSING` gap and its issue (D257).
 
+**A store page only a person can use (D270).** An approved taught link whose probe of the same version ended in
+reCAPTCHA, hCaptcha or a refused `http` hop (`probe_protocol.person_only`; the guard's reason is in `report_json`) is
+*person-only*. Its BR-F07 and BR-F13 bullet says so (BR-F04's text) instead of "todavía no sé consultarlo"; BR-F13, with
+the link button, also asks for the PDF. BR-F22 has a variant that names the reason and asks for the PDF when the flow
+takes a PDF upload, and goes only to the profile that proposed the link, or to anyone once the link is approved. The
+store's `PORTAL_MISSING` gap and issue close at the approval or the probe's end, and later receipts raise none.
+
 **Perunio on the sender's choice (BR-F32, D261).** In flow B, when a digital PDF is in hand and the XML is not found, BR-F07 offers [🔎 Probar con Perunio] after SUNAT code 1; a press runs one new round with Perunio alone, asking for the XML only. After a Perunio try that ended `missing_docs` (maybe charged, R-S5), flow A's first notice (BR-F13) and BR-F07 add the retry line and the button too (with SUNAT code 1; a later `not_found` or `timeout` does not hide the try, and the button survives [📎 Te envío el PDF]), the press works while the receipt is still `FETCHING_DOCS` (the round that runs Perunio alone ends the mailbox looks of the old round, and the reply says so), and rounds started by /reprocesar, [🔄 Reintentar] or an edit leave Perunio out. A press belongs to the round it starts: any later round (a retry, [📎 Te envío el PDF], an edit, a taught portal's retry) ends the sender's choice first and runs the flow as configured, so a call that ended in a timeout leaves no press behind that could pay without a new one (the same press then works again). A press or an edit that is still committing makes a running fetch job write nothing, and a paid call whose job was superseded still records its `missing_docs` once it returns (a round that starts while the call is still running can reach Perunio, noted in security-notes). Every edit that routes again ends the sender's choice, and so does every later round (a retry, [📎 Te envío el PDF], a taught portal's retry, a round with nothing to fetch). A chosen round's choice is spent when its call ends `missing_docs`. A Perunio call that ended `missing_docs` or `ok` but whose result is not stored (its job was superseded, the invoice moved on, or its commit failed) is recorded as an unconfirmed `missing_docs` try, so only a press pays again; when a newer round began meanwhile, the try is dated before that round and its own press still pays its call (two presses, two calls). A file the free fetchers found while a press landed, with the reading unchanged, is kept and filed and the press's job then exits on the state: no paid call, but the reply "Pido … a Perunio" has already gone and Perunio never runs (accepted). Flow B's `fetchers` never list it.
 
 **A QR link not followed (BR-F31).** When nothing followed the link (`qr_url` blocked it and `qr_link` did not run or
@@ -404,7 +411,7 @@ the clone, so a bad card stops the deploy before anything changes. This repo hol
 **Gaps that end by themselves (D257).** The daily digest lists the digest kinds and, every `realert_days`, each open
 gap of another kind, so an open gap is never silent. Besides the re-check at a start (D157), a `PORTAL_MISSING` gap
 closes when a receipt is fetched by its issuer's approved learned link, and a `PARSER_MISS` gap when a receipt of its
-issuer is read whole.
+issuer is read whole; a person-only store's `PORTAL_MISSING` gap closes too (D270).
 
 Channels (`src/invoicebot/channels/`): `telegram`, `whatsapp`, `console` (rehearsal), `fake` (tests). The pipeline sees
 only canonical messages (`channels/base.py`); wiring is in `src/invoicebot/wiring/`.

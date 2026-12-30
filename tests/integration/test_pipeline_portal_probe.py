@@ -21,6 +21,7 @@ from invoicebot.fetchers.base import FetchedFile, FetchInvoice
 from invoicebot.fetchers.browser.probe_protocol import ProbedField, ProbeOutcome, ProbeReport
 from invoicebot.fetchers.portal_probe import Probe
 from invoicebot.gaps.kinds import GAP_KINDS, fingerprint
+from invoicebot.net.guard import GuardReason
 from invoicebot.pipeline import portal_probe
 from invoicebot.pipeline.fetch import FETCH_STEP
 from invoicebot.pipeline.portal_probe import (
@@ -34,13 +35,14 @@ from invoicebot.queue.jobs import Job
 from invoicebot.queue.worker import Handler
 from invoicebot.rules.messages_es import (
     MESSAGES,
+    PERSON_ONLY_REQUEST,
     PROBE_DRAFT_KEPT,
     PROBE_LEARNED_APPROVED,
     PROBE_LEARNED_WORKED,
 )
 from invoicebot.states import CANCELLED, DELIVERING, FETCHING_DOCS, MANUAL_REQUIRED
 from invoicebot.store import learned_portals, portal_probes, taught_links
-from invoicebot.store.gaps import upsert_gap
+from invoicebot.store.gaps import get_gap, upsert_gap
 from invoicebot.store.invoices import create_invoice, save_reading, set_flow, set_state
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -132,6 +134,7 @@ class FakeProber:
         error: Exception | None = None,
         stopped_at: str | None = None,
     ) -> None:
+        self.guard_reason: GuardReason | None = None
         self.draftable = False
         self.captcha: dict[str, Any] = {}
         self.outcome = outcome
@@ -155,7 +158,13 @@ class FakeProber:
         shape: dict[str, Any] = (
             _DRAFTABLE if self.draftable else {"fields": _FIELDS if self.with_fields else ()}
         )
-        report = ProbeReport(outcome=self.outcome, stopped_at=self.stopped_at, **shape, **self.captcha)
+        report = ProbeReport(
+            outcome=self.outcome,
+            stopped_at=self.stopped_at,
+            guard_reason=self.guard_reason,
+            **shape,
+            **self.captcha,
+        )
         return Probe(report, files)
 
 
@@ -179,8 +188,11 @@ async def _world(
     rule_id: str | None = "BR-F07",
     gap: bool = True,
     approved: bool = True,
+    proposer: str = SENDER,
 ) -> int:
     """Create a routed invoice, a link (approved unless ``approved`` is False) and a queued probe.
+
+    ``proposer`` is the profile that taught the link.
 
     With ``gap`` it also creates the gap and the held issue.
     """
@@ -189,7 +201,7 @@ async def _world(
         await save_reading(conn, invoice_id, _reading())
         await set_flow(conn, invoice_id, FLOW)
         await set_state(conn, invoice_id, state, rule_id=rule_id)
-        version = await taught_links.propose(conn, ISSUER_RUC, LINK_URL, SENDER)
+        version = await taught_links.propose(conn, ISSUER_RUC, LINK_URL, proposer)
         assert version is not None
         if approved:
             await taught_links.decide(conn, ISSUER_RUC, version, True)
@@ -892,3 +904,140 @@ async def test_busy_probe_sends_the_sender_nothing(
     await _handler(db_pool, FakeProber(ProbeOutcome.BUSY), tmp_path)(_job(invoice_id))
     async with db_pool.connection() as conn:
         assert await _sender_rows(conn) == []
+
+
+_NO_PDF_UPLOAD = {"manual_uploads": []}
+
+
+def _blocked(reason: GuardReason) -> FakeProber:
+    """Return a prober whose probe was ended by the guard for ``reason`` (D270)."""
+    prober = FakeProber(ProbeOutcome.GUARD_BLOCKED, ())
+    prober.guard_reason = reason
+    return prober
+
+
+def _person_prober(motivo: str) -> FakeProber:
+    """Return a prober whose probe ended on a page only a person can use, for ``motivo`` (D270)."""
+    if motivo == "captcha":
+        return _captcha_prober(captcha="recaptcha")
+    return _blocked(GuardReason.HTTP_NOT_ALLOWED)
+
+
+@pytest.mark.parametrize(
+    ("motivo", "words"), [("captcha", "pide un captcha"), ("no_https", "su página no usa conexión segura")]
+)
+async def test_person_only_probe_tells_the_sender_the_reason_and_asks_for_the_pdf(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, motivo: str, words: str
+) -> None:
+    """BR-F22 (D270): a page only a person can use is named with its reason, and the PDF is asked for."""
+    invoice_id = await _world(db_pool)
+    await _handler(db_pool, _person_prober(motivo), tmp_path)(_job(invoice_id))
+    async with db_pool.connection() as conn:
+        rows = await _sender_rows(conn)
+    assert len(rows) == 1
+    head = f"👤 El portal de este emisor solo lo puede usar una persona ({words}). {PERSON_ONLY_REQUEST}"
+    assert rows[0]["text"].startswith(head)
+    assert rows[0]["text"].endswith("S/ 49.90")  # BR-F21's line follows
+    assert [link["url"] for link in rows[0]["links"]] == [LINK_URL]
+
+
+async def test_person_only_probe_asks_nothing_when_the_flow_takes_no_pdf_upload(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F22 (D270): a flow whose manual_uploads lacks pdf gets the statement without the request."""
+    cfg = _config()
+    flow = cfg.flows[FLOW].model_copy(update=_NO_PDF_UPLOAD)
+    cfg = cfg.model_copy(update={"flows": {**cfg.flows, FLOW: flow}})
+    invoice_id = await _world(db_pool)
+    await _handler(db_pool, _person_prober("captcha"), tmp_path, cfg=cfg)(_job(invoice_id))
+    async with db_pool.connection() as conn:
+        rows = await _sender_rows(conn)
+    assert PERSON_ONLY_REQUEST not in rows[0]["text"]
+    assert rows[0]["text"].startswith(
+        "👤 El portal de este emisor solo lo puede usar una persona (pide un captcha)."
+    )
+
+
+@pytest.mark.parametrize(
+    "prober",
+    [
+        FakeProber(ProbeOutcome.LOGIN_ONLY),
+        _blocked(GuardReason.UNRESOLVABLE),
+        FakeProber(ProbeOutcome.NO_SUBMIT),
+    ],
+)
+async def test_a_not_yet_probe_keeps_the_plain_sender_text(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, prober: FakeProber
+) -> None:
+    """BR-F22 (D270): login_only, a DNS failure and any other outcome stay "not yet", as before."""
+    invoice_id = await _world(db_pool)
+    await _handler(db_pool, prober, tmp_path, matching=False)(_job(invoice_id))
+    async with db_pool.connection() as conn:
+        rows = await _sender_rows(conn)
+    assert rows[0]["text"].startswith(MESSAGES["BR-F22"].format(razon_social="este emisor"))
+
+
+async def test_the_probe_does_not_write_to_another_profile_before_approval(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F22 (D270): before approval only the profile that proposed the link hears the probe's result."""
+    invoice_id = await _world(db_pool, approved=False, proposer="asistente")
+    await _handler(db_pool, FakeProber(ProbeOutcome.NO_SUBMIT), tmp_path)(_job(invoice_id))
+    async with db_pool.connection() as conn:
+        assert await _sender_rows(conn) == []
+
+
+async def test_the_probe_writes_to_the_proposer_before_approval(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F22 (D270): the invoice's sender who proposed the link hears it even before approval."""
+    invoice_id = await _world(db_pool, approved=False)
+    await _handler(db_pool, FakeProber(ProbeOutcome.NO_SUBMIT), tmp_path, matching=False)(_job(invoice_id))
+    async with db_pool.connection() as conn:
+        assert len(await _sender_rows(conn)) == 1
+
+
+async def test_the_probe_writes_to_anyone_once_the_link_is_approved(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F22 (D270): an approved link is the store's, so the sender hears it whoever proposed it."""
+    invoice_id = await _world(db_pool, approved=True, proposer="asistente")
+    await _handler(db_pool, FakeProber(ProbeOutcome.NO_SUBMIT), tmp_path, matching=False)(_job(invoice_id))
+    async with db_pool.connection() as conn:
+        assert len(await _sender_rows(conn)) == 1
+
+
+async def test_a_person_only_probe_of_an_approved_link_closes_the_gap(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-11.9, D257, D270: nobody can add a person-only portal, so its gap closes, not ignored."""
+    invoice_id = await _world(db_pool)
+    await _handler(db_pool, _person_prober("captcha"), tmp_path)(_job(invoice_id))
+    async with db_pool.connection() as conn:
+        gap = await get_gap(conn, GAP_FINGERPRINT)
+    assert gap is not None
+    assert gap.state == "closed"
+
+
+async def test_a_not_yet_probe_leaves_the_gap_open(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-11.9, D257, D270: a login-only page is "not yet", so its gap stays as before."""
+    invoice_id = await _world(db_pool)
+    await _handler(db_pool, FakeProber(ProbeOutcome.LOGIN_ONLY), tmp_path)(_job(invoice_id))
+    async with db_pool.connection() as conn:
+        gap = await get_gap(conn, GAP_FINGERPRINT)
+    assert gap is not None
+    assert gap.state == "open"
+
+
+async def test_a_person_only_probe_of_a_link_not_yet_approved_keeps_the_gap(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D270: the verdict counts only for an approved link, so the gap waits for the owner's press."""
+    invoice_id = await _world(db_pool, approved=False)
+    await _handler(db_pool, _person_prober("captcha"), tmp_path)(_job(invoice_id))
+    async with db_pool.connection() as conn:
+        gap = await get_gap(conn, GAP_FINGERPRINT)
+    assert gap is not None
+    assert gap.state == "open"

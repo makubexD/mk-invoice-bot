@@ -31,6 +31,7 @@ from invoicebot.pipeline.outgoing import (
     Addressee,
     queue_message,
 )
+from invoicebot.pipeline.person_only import close_gap_if_person_only
 from invoicebot.pipeline.probe_report import add_probe_report
 from invoicebot.pipeline.questions import RULE_DOCS_NEEDED, RULE_LINK_BLOCKED, RULE_REPROCESS
 from invoicebot.pipeline.steps import PORTAL_PROBE_STEP
@@ -47,6 +48,8 @@ logger = logging.getLogger(__name__)
 
 #: The sender's message and the rule that owns the proposal (BR-S06).
 RULE_TEACH = "BR-S06"
+#: BR-S06's answer to a link taught for an issuer whose link is already approved (D270).
+RULE_KNOWN = "BR-S06_known"
 #: The question an invalid link repeats (BR-F02, R-11.4).
 RULE_ASK_PORTAL = "BR-F02"
 #: The answer when the sender does not know the issuer's portal, while the invoice still
@@ -146,14 +149,15 @@ async def teach(
 ) -> None:
     """Propose a taught portal link and ask the owner to approve it (BR-S06).
 
-    An approved link only thanks the sender; an invalid one raises ``TaughtUrlError``.
+    An approved link answers that one is already approved and changes nothing (D270); an invalid
+    one raises ``TaughtUrlError``.
     A newer, different link replaces the one waiting for the owner and asks the owner
     again, while the same link again only thanks the sender. The caller owns the
     transaction, so the link and both messages commit together.
     """
     existing = await taught_links.get(conn, ruc_emisor)
     if existing is not None and existing.state == STATE_APPROVED:
-        await queue_message(conn, ctx.sender, MESSAGES[RULE_TEACH], rule_id=RULE_TEACH)
+        await queue_message(conn, ctx.sender, MESSAGES[RULE_KNOWN], rule_id=RULE_TEACH)
         return
     url = await check_taught_url(raw_url, ctx.resolver)
     proposed = await taught_links.propose(conn, ruc_emisor, url, ctx.sender.profile_id)
@@ -296,6 +300,7 @@ async def _apply_decision(
     await _record_hint(conn, setup, ruc_emisor, link.url)
     await _approve_learned_entry(conn, link)
     await _post_probe_report(conn, setup, link)
+    await close_gap_if_person_only(conn, link, setup.github_repo or "")
     invoice_id = await newest_waiting_invoice(conn, ruc_emisor)
     if invoice_id is None:
         await outbox.release_issue(conn, portal_gap_fingerprint(ruc_emisor))
