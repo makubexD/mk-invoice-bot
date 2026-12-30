@@ -142,3 +142,17 @@ guard (`check_taught_url`), so no link reaches the network that the guard did no
 | Low      | `pipeline/upload_choice.py`: a BR-D14 button acts on the profile's newest waiting upload, not the one its question was about (D263); with fetching receipts (D271) a stale tap can hand a newer PDF to the receipt it names. Needs the pending upload's id in the button id. |
 | Note     | `pipeline/intake.py` quote path (D271): the flow's `manual_uploads` is not checked (intake has no config), so a quoted PDF for a flow with no PDF upload stays linked and is skipped by `attach_upload`, with no reply. |
 | Note     | `pipeline/bare_pdf.py` BR-D14 still lists a `MANUAL_REQUIRED` receipt whose flow takes no PDF; a tap links the PDF and `attach_upload` skips it. |
+
+## Weekly audit 2026-12-30 (evening)
+
+Scope: whole input surface, first the D272 PDF text read, the D273 probe on a saved receipt and the bare-PDF code (Opus auditor).
+No Critical or High. `pip-audit`: only the pillow advisory CI already ignores (id confirmed, GHSA-rr9w-vmjp-9cg9).
+
+| Severity | Item |
+| -------- | ---- |
+| Fixed    | `extract/ocr_parse.py` `LAST_AMOUNT` ran over a whole joined text: a line of 80 000 grouped digits took about 20 s (a 4 KB, 5-page PDF 35 s) while it held the single extraction slot. The label is looked for first and the last amount only on lines of at most `MAX_AMOUNT_LINE` characters. Test added. |
+| Fixed    | `_buyer_values_end` was quadratic in the number of `:CLIENTE`-style lines (6000 lines about 9 s). One backward pass now. Test added. |
+| Fixed    | `pipeline/portal_probe.py`: a look at a saved receipt saved a `worked` entry for a link nobody approved, which the fetch then used for every profile. It learns only for an approved link or a receipt that waited (D273). Test added. |
+| Fixed    | `extract/pdf.py` `document_pages` stops reading pages once the text budget is spent. |
+| Low      | `extract/__main__.py` `_pdf_reading` parses the joined pages in full a second time and keeps only the amounts; bounded by the page cap and the helper timeout. Calling `_read_amounts` alone would halve the cost. |
+| Note     | `store/invoices.py` `probe_invoice`: a proposed (unapproved) link is probed on the issuer's newest waiting receipt of any profile (D193, D273); only the filed fallback is limited to the proposer. |

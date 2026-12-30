@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -1220,3 +1221,24 @@ def test_parse_ocr_issuer_name_survives_a_lone_colon_line(rules: ParsingRules) -
     """D274: one ":" line above the RUC is noise and keeps the issuer's name."""
     text = _ocr("ACME SAC", ": AV UNO 123", "LIMA", f"R.U.C. {SYNTHETIC_RUC}")
     assert _fields(text, rules)["nombre_emisor"] == "ACME SAC : AV UNO 123 LIMA"
+
+
+#: The old quadratic scans took tens of seconds on these inputs; the linear ones meet this easily.
+TIME_BUDGET_S = 3.0
+
+
+def test_late_total_on_one_huge_line_of_grouped_digits_is_fast(rules: ParsingRules) -> None:
+    """R-9.2 (audit 2026-12-30): a line of 80 000 characters of grouped digits does not stall the parse."""
+    text = _ocr("IMPORTE TOTAL", "x " + "234 " * 20_000)
+    started = time.perf_counter()
+    parse_ocr(text, rules)
+    assert time.perf_counter() - started < TIME_BUDGET_S
+
+
+def test_thousands_of_buyer_label_lines_are_parsed_fast(rules: ParsingRules) -> None:
+    """R-9.2 (audit 2026-12-30): 6000 ``:CLIENTE`` lines before the RUC line do not stall the parse."""
+    ruc = _with_check_digit("2000000000")
+    text = _ocr(*[":CLIENTE"] * 6_000, *["gracias"] * 10, f"RUC {ruc}")
+    started = time.perf_counter()
+    parse_ocr(text, rules)
+    assert time.perf_counter() - started < TIME_BUDGET_S

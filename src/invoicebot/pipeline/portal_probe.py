@@ -292,12 +292,15 @@ async def _conclude(
     if filed and waiting_state is not None:
         await _file(conn, invoice_id, probe.files, waiting_state)
     # A look at a filed receipt files nothing but still teaches the fetch what worked (D273).
-    learned = await _learn(conn, target, current, report) if covered else None
+    # An unapproved link is learned only from a receipt that waited: a look must not make the fetch use a
+    # host nobody approved (security audit 2026-12-30).
+    link = await taught_links.get(conn, ruc)
+    may_learn = waiting_state is not None or (link is not None and link.state == "approved")
+    learned = await _learn(conn, target, current, report) if covered and may_learn else None
     rule_id, text = _answer(ruc, invoice_id, report, filed=filed, posted=posted, learned=learned)
     if covered and waiting_state is None:
         rule_id, text = RULE_PROBE_FORM, _looked_text(ruc, invoice_id, learned)
     await queue_admin_alert(conn, deps.cfg.profiles, rule_id, text)
-    link = await taught_links.get(conn, ruc)
     if link is not None:
         github = deps.cfg.gaps.github
         await close_gap_if_person_only(conn, link, github.repo if github.enabled else None)

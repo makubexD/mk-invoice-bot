@@ -1030,6 +1030,15 @@ async def test_probe_on_a_done_receipt_that_works_saves_the_entry(
     ]
 
 
+async def test_look_on_an_unapproved_link_learns_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D273 (audit 2026-12-30): a look at a filed receipt saves no entry for a link nobody approved."""
+    invoice_id = await _world(db_pool, state=DONE, rule_id=None, approved=False)
+    await _handler(db_pool, _draftable_prober(), tmp_path)(_job(invoice_id))
+    assert await _learned(db_pool) is None
+
+
 async def test_busy_look_at_a_done_receipt_is_tried_again_later(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:

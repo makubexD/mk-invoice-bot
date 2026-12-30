@@ -82,6 +82,8 @@ def document_pages(document: PdfDocument) -> list[str]:
     pages: list[str] = []
     budget = MAX_TEXT_LAYER_CHARS
     for index in range(len(document)):
+        if index and budget == 0:
+            break  # the later pages would be cut to nothing: do not read them at all
         try:
             text = cast(str, document[index].get_textpage().get_text_range())
         except PdfiumError as err:
