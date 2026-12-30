@@ -63,8 +63,10 @@ class Handler:
 
 async def _offer_all(task: TaskContext, slot: SeamSlot, searcher: MailSearcher | None) -> None:
     """The periodic pass: the tax payments (R-TX16), then the refund credits (R-TX20)."""
-    await proposal.offer(task, slot, searcher)
-    await refund_proposal.offer(task, slot)
+    try:
+        await refund_proposal.offer(task, slot)  # first: a failed mail search must not starve it
+    finally:
+        await proposal.offer(task, slot, searcher)
 
 
 def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:

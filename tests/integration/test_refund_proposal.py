@@ -174,8 +174,16 @@ async def test_an_inflow_equal_to_one_open_request_is_proposed_and_held(
         (_inflow(), [(9, AMOUNT, "paid")]),
         (_inflow(), [(9, AMOUNT, "rejected")]),
         (_inflow(), [(9, AMOUNT, "filed"), (8, AMOUNT, "approved")]),
+        (_inflow(day=date(2026, 8, 30)), [(9, AMOUNT, "filed")]),
     ],
-    ids=["a cent off", "outflow", "already paid", "rejected", "two requests of that amount"],
+    ids=[
+        "a cent off",
+        "outflow",
+        "already paid",
+        "rejected",
+        "two requests of that amount",
+        "before the request month",
+    ],
 )
 async def test_a_line_that_does_not_fit_is_not_proposed(
     db_pool: Pool, tmp_path: Path, line: Line, refunds: list[tuple[int, Decimal, str]]
@@ -214,6 +222,8 @@ async def test_yes_writes_the_row_links_it_and_pays_the_request_on_the_line_day(
     await chat.press(YES)
 
     assert await _scalars(db_pool, "SELECT concept FROM expenses_book_rows") == ["Devolución SUNAT"]
+    assert await _scalars(db_pool, "SELECT in_pen FROM expenses_book_rows") == [AMOUNT]
+    assert await _scalars(db_pool, "SELECT out_pen FROM expenses_book_rows") == [None]
     assert await _scalars(db_pool, "SELECT refund_id FROM tax_links") == [refund_id]
     assert await _scalars(db_pool, "SELECT state FROM tax_refunds") == ["paid"]
     assert await _scalars(db_pool, "SELECT paid_on FROM tax_refunds") == [LINE_DAY]
@@ -253,7 +263,7 @@ async def test_no_asks_the_plain_question_and_never_proposes_again(db_pool: Pool
         assert await line_holds.held(conn) == frozenset()
 
 
-async def test_an_amount_changed_before_the_tap_falls_back_to_the_plain_question(
+async def test_a_request_rejected_before_the_tap_falls_back_to_the_plain_question(
     db_pool: Pool, tmp_path: Path
 ) -> None:
     """R-TX20: the request was rejected meanwhile; Sí answers stale and the line is asked plainly."""

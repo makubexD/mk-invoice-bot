@@ -80,6 +80,7 @@ async def _answer_refund(ctx: ModuleContext, seams: Seams, _msg: InboundMessage,
         expenses_api.ask_line_again(ctx, seams.expenses, key)
         return
     day = line.line.day
+    await ctx.audit("tax_refund_credit_accepted", str(proposed.refund_id), {"line": proposal.key_text(key)})
 
     async def on_row(conn: AsyncConnection[Any], row_id: int) -> None:
         if not await refund_proposal.close(conn, key, "done"):

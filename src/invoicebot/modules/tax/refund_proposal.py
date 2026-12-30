@@ -9,6 +9,7 @@ caller's connection and never commits.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
@@ -21,7 +22,7 @@ from invoicebot.kernel.wiring import SeamSlot
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.tax import ids, texts_es
-from invoicebot.modules.tax.proposal import HOLDER, key_text
+from invoicebot.modules.tax.proposal import HOLDER, State, key_text
 from invoicebot.modules.tax.screens import amount_text, button
 
 Conn = AsyncConnection[Any]
@@ -52,17 +53,17 @@ def is_inflow(line: bank_api.OpenLine, sol_codes: frozenset[str]) -> bool:
     )
 
 
-async def refund_fitting(conn: Conn, amount: Decimal) -> tuple[int, int, int] | None:
+async def refund_fitting(conn: Conn, amount: Decimal, day: date) -> tuple[int, int, int] | None:
     """The one open request of ``amount`` with no open proposal, as ``(id, year, month)``, else None."""
     cur = await conn.execute(
         """
         SELECT r.id, r.year, r.month FROM tax_refunds r
-        WHERE r.amount = %s AND r.state = ANY(%s)
+        WHERE r.amount = %s AND r.state = ANY(%s) AND make_date(r.year, r.month, 1) <= %s
           AND NOT EXISTS (
               SELECT 1 FROM tax_refund_proposals p WHERE p.state = 'open' AND p.refund_id = r.id
           )
         """,
-        (amount, list(_OPEN_STATES)),
+        (amount, list(_OPEN_STATES), day),
     )
     found = await cur.fetchall()
     return (int(found[0][0]), int(found[0][1]), int(found[0][2])) if len(found) == 1 else None
@@ -88,7 +89,7 @@ async def open_one(conn: Conn, key: LineKey) -> RefundProposal | None:
     return None if row is None else RefundProposal(key, int(row[0]))
 
 
-async def close(conn: Conn, key: LineKey, state: str) -> bool:
+async def close(conn: Conn, key: LineKey, state: State) -> bool:
     """Set the state of the line's open proposal and let the line go; False when it was not open."""
     cur = await conn.execute(
         "UPDATE tax_refund_proposals SET state = %s "
@@ -123,7 +124,7 @@ async def propose(
     key = (line.code, line.year, line.month, line.line.nn)
     if key in receipt_held or await _known(conn, key):
         return False
-    fit = await refund_fitting(conn, line.line.amount)
+    fit = await refund_fitting(conn, line.line.amount, line.line.day)
     if fit is None or not await line_holds.hold(conn, key, HOLDER):
         return False
     refund_id, year, month = fit
