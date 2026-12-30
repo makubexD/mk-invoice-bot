@@ -265,11 +265,13 @@ async def test_approved_request_lists_credit_inflows_and_becomes_paid(db_pool: P
 
     paid = await _press(chat, _button(offered, "1"))
     [after] = paid.texts_with("IM-021")
-    assert "Estado: abonada 20/12" in after
+    assert "Estado: abonada 15/10" in after
     assert _titles(paid) == ["Adjuntar archivo", "Volver"]
     async with db_pool.connection() as conn:
-        cur = await conn.execute("SELECT state, decided_on FROM tax_refunds WHERE id = %s", (refund_id,))
-        assert await cur.fetchone() == ("paid", date(2026, 12, 20))
+        cur = await conn.execute(
+            "SELECT state, decided_on, paid_on FROM tax_refunds WHERE id = %s", (refund_id,)
+        )
+        assert await cur.fetchone() == ("paid", date(2026, 12, 20), date(2026, 10, 15))
         cur = await conn.execute(
             "SELECT book_row_id, refund_id FROM tax_links WHERE book_row_id = %s", (inflow,)
         )

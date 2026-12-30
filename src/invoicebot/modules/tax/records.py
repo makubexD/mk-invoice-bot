@@ -40,6 +40,7 @@ class Refund:
     filed_on: date
     state: State
     decided_on: date | None
+    paid_on: date | None = None
 
 
 async def month_id(conn: Conn, year: int, month: int) -> int:
@@ -210,7 +211,7 @@ async def add_refund(conn: Conn, year: int, month: int, amount: Decimal, filed_o
 async def refunds(conn: Conn) -> list[Refund]:
     """Every refund request, newest month first."""
     cur = await conn.execute(
-        "SELECT id, year, month, amount, filed_on, state, decided_on FROM tax_refunds "
+        "SELECT id, year, month, amount, filed_on, state, decided_on, paid_on FROM tax_refunds "
         "ORDER BY year DESC, month DESC, id DESC"
     )
     return [Refund(*row) for row in await cur.fetchall()]
@@ -219,7 +220,7 @@ async def refunds(conn: Conn) -> list[Refund]:
 async def get_refund(conn: Conn, refund_id: int) -> Refund | None:
     """The refund request with that id, or None."""
     cur = await conn.execute(
-        "SELECT id, year, month, amount, filed_on, state, decided_on FROM tax_refunds WHERE id = %s",
+        "SELECT id, year, month, amount, filed_on, state, decided_on, paid_on FROM tax_refunds WHERE id = %s",
         (refund_id,),
     )
     row = await cur.fetchone()
@@ -229,7 +230,7 @@ async def get_refund(conn: Conn, refund_id: int) -> Refund | None:
 async def lock_refund(conn: Conn, refund_id: int) -> Refund | None:
     """The refund request with that id locked for this transaction, or None."""
     cur = await conn.execute(
-        "SELECT id, year, month, amount, filed_on, state, decided_on FROM tax_refunds "
+        "SELECT id, year, month, amount, filed_on, state, decided_on, paid_on FROM tax_refunds "
         "WHERE id = %s FOR UPDATE",
         (refund_id,),
     )
@@ -253,12 +254,21 @@ _TRANSITIONS: dict[str, tuple[str, ...]] = {
 
 
 async def decide_refund(conn: Conn, refund_id: int, state: str, on: date) -> bool:
-    """Move the refund to ``state`` on ``on``; False when that transition is not allowed."""
+    """Move the refund to ``state`` on ``on``; False when that transition is not allowed.
+
+    ``paid`` records ``on`` as the credit day and keeps the decision day an earlier approval set.
+    """
     from_states = _TRANSITIONS.get(state)
     if from_states is None:
         return False
-    cur = await conn.execute(
-        "UPDATE tax_refunds SET state = %s, decided_on = %s WHERE id = %s AND state = ANY(%s)",
-        (state, on, refund_id, list(from_states)),
-    )
+    if state == "paid":
+        sql = (
+            "UPDATE tax_refunds SET state = %s, decided_on = COALESCE(decided_on, %s), paid_on = %s "
+            "WHERE id = %s AND state = ANY(%s)"
+        )
+        args: tuple[object, ...] = (state, on, on, refund_id, list(from_states))
+    else:
+        sql = "UPDATE tax_refunds SET state = %s, decided_on = %s WHERE id = %s AND state = ANY(%s)"
+        args = (state, on, refund_id, list(from_states))
+    cur = await conn.execute(sql, args)
     return cur.rowcount == 1
