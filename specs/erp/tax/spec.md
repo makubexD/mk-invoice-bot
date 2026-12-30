@@ -29,7 +29,8 @@ texts are the `IM-` catalog in `src/invoicebot/modules/tax/texts_es.py`, their o
 - **R-TX8** A filed request can be approved, rejected or marked paid; an approved one can be rejected or marked
   paid. "Marcar abono" lists the book's soles inflows from the request's month on. A refund is income and is never
   subtracted from the tax paid. A request marked paid shows the day of the book row that was marked, not the
-  day of the tap, and keeps the day an earlier approval set.
+  day of the tap, and keeps the day an earlier approval set. "Aprobada" waits for the day the
+  resolution came out (`dd/mm`, or "Hoy"): a past day, not before the filing; it is the approval day shown.
 - **R-TX9** The 08:00 summary has a line for each month with a guide amount and no payment, for the admin.
 - **R-TX10** `/correo`'s card offers "Un mes de impuestos" while the module is on: the mail's files are saved as the
   month's guide or proof. A mail whose files were not saved goes back on the list, and filing it
@@ -93,6 +94,15 @@ texts are the `IM-` catalog in `src/invoicebot/modules/tax/texts_es.py`, their o
   on the line's day; No asks the line plainly and the line is never proposed again. While open, the line is held.
 - **R-TX21** "Marcar abono" of a request that exactly one offered inflow matches by amount shows that row alone with
   "Sí, es ese"; "Otro" lists the rest as before.
+- **R-TX22** A resolution sent as a photo or PDF at "Nueva solicitud" is read with the receipt reader (local OCR for
+  a photo, the text layer for a PDF; no paid service). Only a page with exactly one soles amount, one period (a
+  closed month from the first one on) and two days (the earlier is the filing, the later the resolution, not after
+  today, the filing not before the period) is proposed: "Leí la resolución: ... ¿La registro como aprobada?" with
+  "Sí, registrar" and "No es eso". Sí files the request approved on the resolution day and records the page; when
+  that month already has a `filed` request of the same amount, Sí approves that one and attaches the page. The
+  buttons carry the proposal's page, so a button of an older proposal answers IM-030. No, or a page not read in
+  full, goes back to the month question and the typed request. The page's text is untrusted: nothing is
+  computed, and an ambiguous field refuses the whole read.
 
 ## Decisions
 

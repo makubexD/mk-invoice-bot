@@ -48,6 +48,12 @@ REFUND_PROPOSAL = "IM-145"
 REFUND_YES_THAT = "IM-146"
 REFUND_OTHER = "IM-147"
 REFUND_SINGLE = "IM-148"
+APPROVE_ASK = "IM-149"
+TODAY = "IM-150"
+APPROVE_BAD = "IM-151"
+RESOLUTION_ASK = "IM-152"
+RESOLUTION_UNREAD = "IM-153"
+RESOLUTION_PROPOSAL = "IM-154"
 
 DUE_LINE = "IM-501"
 NO_PROOF_LINE = "IM-502"
@@ -87,7 +93,7 @@ TAX = Catalog(
         "IM-020": "Devoluciones de IGV\n{lines}",
         "IM-021": "Devolución · {month} {year} · S/ {amount}\nEstado: {state}\nArchivos: {files}",
         "IM-022": "Devoluciones de IGV\nTodavía no hay solicitudes.",
-        "IM-023": "¿De qué mes es la solicitud?",
+        "IM-023": "¿De qué mes es la solicitud? También puedes enviar la resolución (foto o PDF) y la leo.",
         "IM-024": (
             "Escribe el importe solicitado en soles, por ejemplo 8500.00. "
             "Si la presentaron otro día, añade la fecha: 8500.00 10/11."
@@ -137,6 +143,15 @@ TAX = Catalog(
         "IM-146": "Sí, es ese",
         "IM-147": "Otro",
         "IM-148": "Devoluciones · ¿Es este el abono?\n{lines}",
+        "IM-149": "¿Qué día salió la resolución? Escribe la fecha, por ejemplo 05/11, o toca Hoy.",
+        "IM-150": "Hoy",
+        "IM-151": "No entendí la fecha, o es anterior a la presentación. Escribe por ejemplo 05/11.",
+        "IM-152": "Elige el mes, o envía la resolución como foto o PDF.",
+        "IM-153": "No pude leer la resolución con seguridad. Elige el mes y escribe el importe como siempre.",
+        "IM-154": (
+            "Leí la resolución: devolución de {month} {year} por S/ {amount}, presentada el {filed} "
+            "y resuelta el {resolved}. ¿La registro como aprobada?"
+        ),
         "IM-139": "Busco la guía en el correo. Si la encuentro, te aviso.",
         "IM-140": "Buscar en el correo",
         "IM-137": "Sí, registrar",
@@ -200,7 +215,7 @@ TAX = Catalog(
         "IM-101": MENU_DESCRIPTION,
         **{
             f"IM-{n}": LABEL
-            for n in (*range(102, 116), 129, 130, 131, 132, 133, 137, 138, 140, 142, 143, 146, 147)
+            for n in (*range(102, 116), 129, 130, 131, 132, 133, 137, 138, 140, 142, 143, 146, 147, 150)
         },
         "IM-100": VALUE_WORD,
         **{f"IM-{n}": SUMMARY_LINE for n in (501, 502, 503, 504, 505, 506, 507, 509, 510, 511, 512, 518)},
@@ -227,6 +242,8 @@ TAX = Catalog(
         "subject": ("el asunto del correo", "Impuesto Octubre 2026"),
         "file": ("el archivo", "Guia_11-2026.pdf"),
         "files": ("los archivos", "Guia_11-2026.pdf"),
+        "filed": ("el día de la presentación", "21/10/2026"),
+        "resolved": ("el día de la resolución", "05/11/2026"),
         "state": ("el estado", "presentada 10/11"),
         "date": ("la fecha", "15/12"),
         "account": ("la cuenta", "Banco Ejemplo"),
