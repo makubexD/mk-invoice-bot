@@ -40,12 +40,14 @@ from invoicebot.fetchers.browser.protocol import CaptchaForm
 from invoicebot.fetchers.link_template import FollowedLink, LinkFormat, LinkParam, LinkTemplate
 from invoicebot.fetchers.perunio import PerunioFetcher
 from invoicebot.gaps.kinds import fingerprint
+from invoicebot.pipeline import fetch as fetch_module
 from invoicebot.pipeline.captcha_timeout import make_captcha_timeout_handler
 from invoicebot.pipeline.edits import apply_fields, parse_field
 from invoicebot.pipeline.fetch import FETCH_STEP, PORTAL_FETCHER, FetchOptions, Schedule, make_fetch_handler
 from invoicebot.pipeline.flow_docs import perunio_offerable, with_chosen_perunio
 from invoicebot.pipeline.handlers import MEGABYTE
-from invoicebot.pipeline.intake import handle_inbound
+from invoicebot.pipeline.intake import IntakeRoles, handle_inbound
+from invoicebot.pipeline.intake_config import field_ask_setup
 from invoicebot.pipeline.manual_message import portal_for
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.questions import (
@@ -4108,7 +4110,14 @@ async def _press_perunio(
     media = MediaMaxBytes(image=MEGABYTE, pdf=MEGABYTE, xml=MEGABYTE, zip=MEGABYTE)
     async with pool.connection() as conn:
         await handle_inbound(
-            conn, msg, max_queued_per_sender=10, media_max_bytes=media, timezone="America/Lima"
+            conn,
+            msg,
+            max_queued_per_sender=10,
+            media_max_bytes=media,
+            timezone="America/Lima",
+            roles=IntakeRoles(
+                reprocess_min_interval_s=0, field_ask=field_ask_setup(_config(required_docs=("pdf",)))
+            ),
         )
 
 
@@ -4281,6 +4290,80 @@ async def test_a_perunio_call_whose_job_was_superseded_still_records_its_missing
     await _drain(db_pool, handler, invoice_id, press_job)
 
     assert perunio.calls == 1
+
+
+async def test_a_perunio_call_whose_commit_failed_keeps_its_try_so_the_retry_pays_no_second_call(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-S5, D261: a paid `missing_docs` whose commit fails is kept; the retry pays no second call."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}", reading=_reading_for(UNKNOWN_RUC))
+    await _sunat_says(db_pool, invoice_id, 1)
+    async with db_pool.connection() as conn, conn.transaction():
+        await merge_flow_data(conn, invoice_id, {PERUNIO_CHOSEN: True})
+        await start_fetch_round(conn, invoice_id)
+    perunio = FakeFetcher(FetchReason.MISSING_DOCS, kinds=("pdf",))
+    portal = FakeFetcher(FetchReason.NO_PORTAL)
+    registry: dict[str, Fetcher] = {"portal_registry": portal, "perunio": perunio}
+    handler = make_fetch_handler(
+        db_pool,
+        _config(("portal_registry", "perunio"), required_docs=("pdf",)),
+        _directory(),
+        {FLOW: registry},
+        tmp_path,
+    )
+
+    async def failing_record_run(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("the commit failed")
+
+    real_record_run = fetch_module._record_run
+    monkeypatch.setattr(fetch_module, "_record_run", failing_record_run)
+    with pytest.raises(RuntimeError, match="the commit failed"):
+        await handler(_job(invoice_id))
+    monkeypatch.setattr(fetch_module, "_record_run", real_record_run)
+
+    async with db_pool.connection() as conn:
+        kept = [attempt[0::3] for attempt in await _attempts(conn, invoice_id)]
+        data = await load_flow_data(conn, invoice_id)
+    assert kept == [("perunio", "missing_docs")]
+    assert data[PERUNIO_CHOSEN] is False
+
+    await _drain(db_pool, handler, invoice_id)
+
+    assert perunio.calls == 1
+
+
+async def test_a_failed_fallback_surfaces_the_original_commit_error(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-S5: when keeping the try fails too, the commit error still surfaces and nothing is written."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}", reading=_reading_for(UNKNOWN_RUC))
+    await _sunat_says(db_pool, invoice_id, 1)
+    async with db_pool.connection() as conn, conn.transaction():
+        await merge_flow_data(conn, invoice_id, {PERUNIO_CHOSEN: True})
+        await start_fetch_round(conn, invoice_id)
+    perunio = FakeFetcher(FetchReason.MISSING_DOCS, kinds=("pdf",))
+    registry: dict[str, Fetcher] = {"portal_registry": FakeFetcher(FetchReason.NO_PORTAL), "perunio": perunio}
+    handler = make_fetch_handler(
+        db_pool,
+        _config(("portal_registry", "perunio"), required_docs=("pdf",)),
+        _directory(),
+        {FLOW: registry},
+        tmp_path,
+    )
+
+    async def failing(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("the commit failed")
+
+    async def failing_too(*_args: object, **_kwargs: object) -> None:
+        raise ConnectionError("the pool is gone")
+
+    monkeypatch.setattr(fetch_module, "_record_run", failing)
+    monkeypatch.setattr(fetch_module, "_record_lost_perunio_try", failing_too)
+    with pytest.raises(RuntimeError, match="the commit failed"):
+        await handler(_job(invoice_id))
+
+    async with db_pool.connection() as conn:
+        assert await _attempts(conn, invoice_id) == []
 
 
 async def test_a_chosen_round_that_found_the_file_spends_the_choice(

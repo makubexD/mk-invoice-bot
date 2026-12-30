@@ -19,11 +19,12 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.channels.buttons import command_button_id
 from invoicebot.config.checks import BUTTON_TITLE_MAX
+from invoicebot.config.models import Flow
 from invoicebot.extract.fields import REQUIRED
 from invoicebot.net.taught_url import TaughtUrlError
-from invoicebot.pipeline.actions import cancel_invoice
+from invoicebot.pipeline.actions import FieldAskSetup, cancel_invoice
 from invoicebot.pipeline.deliver import DELIVER_STEP
-from invoicebot.pipeline.flow_docs import holds_digital_pdf, perunio_offerable, perunio_retryable
+from invoicebot.pipeline.flow_docs import perunio_offerable, perunio_retryable, without_held_pdf
 from invoicebot.pipeline.manual_message import RULE_EXHAUSTED
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.payments import pagado
@@ -207,6 +208,8 @@ class CommandContext:
     failing: Callable[[], list[str]] | None = None
     #: Perunio can run: a real port and its key, the owner's SUNAT switch off (BR-F32, E-D660).
     perunio_runs: bool = False
+    #: The flows and resolver the fetch round uses: /perunio names its documents from them (R-S5).
+    field_ask: FieldAskSetup | None = None
 
 
 #: A command applied in the caller's transaction: its connection, sender, argument and context.
@@ -753,21 +756,38 @@ async def _perunio(
     invoice_id, head = target
     await lock_invoice(conn, invoice_id)  # two presses at once: the second sees the first's choice (R-S5)
     head = await load_invoice_head(conn, invoice_id) or head  # the state may have moved before the lock
+    flow = await _round_flow(conn, invoice_id, context.field_ask)
     started = (
         context.perunio_runs
+        and flow is not None  # no flow or nothing left to ask: retry_documents below must not start a round
         and await _stopped_for_the_xml(conn, invoice_id, head)
         and await retry_documents(conn, invoice_id, head.state)
     )
-    if not started:
+    if flow is None or not started:
         text = MESSAGES[RULE_PERUNIO_NOT_ALLOWED].format(id=invoice_id)
         await _reply(conn, msg, RULE_PERUNIO_NOT_ALLOWED, text, invoice_id=invoice_id)
         return
     await merge_flow_data(conn, invoice_id, {PERUNIO_CHOSEN: True})
-    wanted = docs_desc(["xml"] if await holds_digital_pdf(conn, invoice_id) else ["pdf"])
+    wanted = docs_desc(flow.required_docs)
     text = MESSAGES[RULE_PERUNIO_ASKED].format(id=invoice_id, docs=wanted)
     if head.state == FETCHING_DOCS and await _promised_mailbox_looks(conn, invoice_id):
         text = f"{text}\n{PERUNIO_MAIL_STOPPED_LINE}"
     await _reply(conn, msg, RULE_PERUNIO_ASKED, text, invoice_id=invoice_id)
+
+
+async def _round_flow(
+    conn: AsyncConnection[Any], invoice_id: int, setup: FieldAskSetup | None
+) -> Flow | None:
+    """Return the flow the Perunio round runs from, less the held PDF, or None when it asks for nothing.
+
+    The same resolution as the fetch round's (the owner's saved documents, ``without_held_pdf``), so the
+    reply and the round name the same documents (R-S5).
+    """
+    name = await load_flow(conn, invoice_id)
+    if setup is None or name is None or name not in setup.flows:
+        return None
+    flow = await without_held_pdf(conn, invoice_id, await setup.flow_resolver(conn, name, setup.flows[name]))
+    return flow if flow.required_docs else None
 
 
 async def _promised_mailbox_looks(conn: AsyncConnection[Any], invoice_id: int) -> bool:

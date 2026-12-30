@@ -546,11 +546,39 @@ async def _commit_run(inputs: _Inputs, reading: Reading, call: _Call, ran: _Ran,
         # False and removes out_dir; rare against local Postgres, accepted (D228).
         if not committed:
             shutil.rmtree(out_dir, ignore_errors=True)
+            await _keep_perunio_try_after_failed_commit(inputs, call, ran)
         raise
     if ran.result.challenge is not None:
         shutil.rmtree(out_dir, ignore_errors=True)
     if call.answered is not None:
         await drop_image(inputs.data_dir, call.answered.image_path)
+
+
+#: How long the failed-commit fallback may wait for a connection and its write before it gives up.
+_KEEP_TRY_TIMEOUT_S = 10
+
+
+async def _keep_perunio_try_after_failed_commit(inputs: _Inputs, call: _Call, ran: _Ran) -> None:
+    """Best effort: keep a failed-commit Perunio `missing_docs` try on its own connection (R-S5).
+
+    Never raises over the original error. It cannot cover a database that is down right now; a commit that did
+    go through before the error leaves a second attempt row, which is harmless.
+    """
+    # shortcut: an `ok` Perunio call whose commit fails is not kept here; only `missing_docs` is (R-S5).
+    if call.fetcher != PERUNIO_FETCHER or ran.result.reason is not FetchReason.MISSING_DOCS:
+        return
+    try:
+        async with asyncio.timeout(_KEEP_TRY_TIMEOUT_S), inputs.pool.connection() as conn, conn.transaction():
+            await lock_invoice(
+                conn, inputs.job.invoice_id
+            )  # as the superseded path: a newer press commits first
+            await _record_lost_perunio_try(conn, inputs, call, ran)
+    # shortcut: log and go on outside a boundary, since the caller re-raises the original error right after.
+    except Exception:
+        logger.exception(
+            "could not keep the Perunio try after a failed commit (R-S5)",
+            extra={"invoice_id": inputs.job.invoice_id, "job_id": inputs.job.id},
+        )
 
 
 async def _record_lost_perunio_try(
