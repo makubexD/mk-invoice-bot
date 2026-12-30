@@ -106,9 +106,10 @@ def test_an_exception_prints_only_its_class(
 @pytest.mark.parametrize("outcome", [ProbeOutcome.TECHNICAL, ProbeOutcome.BUSY, ProbeOutcome.NO_DOWNLOAD])
 def test_a_block_promotes_three_outcomes(outcome: ProbeOutcome) -> None:
     """D193, R-9.16: a block turns technical, busy and no_download into guard_blocked."""
-    promoted = guarded_report(ProbeReport(outcome=outcome), GuardReason.PRIVATE_ADDRESS)
+    promoted = guarded_report(ProbeReport(outcome=outcome), GuardReason.HTTP_NOT_ALLOWED)
 
     assert promoted.outcome is ProbeOutcome.GUARD_BLOCKED
+    assert promoted.guard_reason is GuardReason.HTTP_NOT_ALLOWED  # D270: the report keeps why
 
 
 def test_a_block_keeps_a_captcha_and_no_block_keeps_all() -> None:
