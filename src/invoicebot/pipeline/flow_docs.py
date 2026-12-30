@@ -111,7 +111,7 @@ async def without_unconfirmed_perunio(conn: AsyncConnection[Any], invoice_id: in
 
 
 async def perunio_inflight_of_another_job(conn: AsyncConnection[Any], invoice_id: int, job_id: int) -> bool:
-    """Return whether another job's Perunio call is still running: its marker is set and not past ``until``."""
+    """Return whether another job's Perunio call runs: its marker is set and not past ``until``."""
     marker = (await load_flow_data(conn, invoice_id)).get(PERUNIO_INFLIGHT)
     if not isinstance(marker, dict) or marker.get("job") == job_id:
         return False
