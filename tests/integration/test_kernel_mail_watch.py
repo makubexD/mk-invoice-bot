@@ -10,7 +10,7 @@ import pytest_asyncio
 from mail_rig import FakeMail, Records, clear_mail_tables, sales_task
 
 from invoicebot.kernel.mail_send import MAX_ATTEMPTS, MailSender, SendPolicy
-from invoicebot.kernel.mail_watch import MAX_ROUTE_ATTEMPTS, MailWatch
+from invoicebot.kernel.mail_watch import MAX_ROUTE_ATTEMPTS, MailWatch, thread_is_registered, unseen_ids
 from invoicebot.kernel.registry import TaskDegraded
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.store.db import Pool
@@ -330,3 +330,21 @@ async def test_a_send_that_cannot_be_given_up_fails_the_check(rig: Rig) -> None:
 
     await rig.execute("UPDATE k_mail_sends SET attempts = %s", MAX_ATTEMPTS)
     await rig.watch.tick()
+
+
+async def test_unseen_ids_keeps_the_messages_the_watcher_never_saw_in_order(rig: Rig) -> None:
+    """Inbox R-I20: a message in k_mail_seen is left out; the rest keep their order."""
+    await rig.execute("INSERT INTO k_mail_seen (message_id, thread_id) VALUES ('m2', 't2')")
+
+    async with rig.pool.connection() as conn:
+        assert await unseen_ids(conn, ["m3", "m2", "m1"]) == ["m3", "m1"]
+        assert await unseen_ids(conn, []) == []
+
+
+async def test_a_registered_thread_is_known(rig: Rig) -> None:
+    """Inbox R-I20: a thread a module registered belongs to it; another does not."""
+    await rig.thread("t-reg", "rec-1")
+
+    async with rig.pool.connection() as conn:
+        assert await thread_is_registered(conn, "t-reg")
+        assert not await thread_is_registered(conn, "t-other")
