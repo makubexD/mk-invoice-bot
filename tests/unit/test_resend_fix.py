@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+import pytest
+
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.pipeline.resend_fix import Correction, correction
 
@@ -34,17 +36,16 @@ def _reading(source: str = "pdf", **values: str) -> Reading:
 
 def test_an_amount_the_stored_reading_lacks_is_filled_in() -> None:
     """D264: the new read gives a base the stored one has none of."""
-    fix = _fix(_reading(icbper="1.00"), _reading(base="179.19", icbper="1.00"))
+    fix = _fix(_reading(igv="18.81"), _reading(base="179.19", igv="18.81"))
 
     assert fix is not None
     assert fix.changed == ("base",)
     assert fix.reading.value("base") == "179.19"
-    assert fix.reading.value("icbper") == "1.00"
 
 
 def test_an_amount_held_differently_is_changed() -> None:
     """D264: icbper 1.00 stored, 0.00 read: the new value replaces it."""
-    fix = _fix(_reading(icbper="1.00"), _reading(icbper="0.00"))
+    fix = _fix(_reading(base="179.19", igv="18.81", icbper="1.00"), _reading(icbper="0.00"))
 
     assert fix is not None
     assert fix.changed == ("icbper",)
@@ -108,3 +109,42 @@ def test_a_qr_amount_is_never_replaced() -> None:
     stored = Reading(fields=fields, document_url=None)
 
     assert _fix(stored, _reading(igv="18.00")) is None
+
+
+def _with_source(reading: Reading, source: str) -> Reading:
+    """Return ``reading`` with every field carried from ``source``."""
+    fields = {n: Field(value=f.value, source=source, confidence=1.0) for n, f in reading.fields.items()}  # type: ignore[arg-type]
+    return Reading(fields=fields, document_url=None)
+
+
+def test_a_photo_or_model_read_never_replaces_an_amount_from_the_pdf() -> None:
+    """D264: a stored PDF amount is replaced only by an equal or stronger source, never by ocr or llm."""
+    stored = _reading(base="167.80", igv="30.20")
+    for weak in ("ocr", "llm"):
+        assert _fix(stored, _with_source(_reading(base="150.00", igv="48.00"), weak)) is None
+
+
+def test_an_amount_from_a_weaker_source_is_replaced_by_the_pdf() -> None:
+    """D264: the reverse holds: a stored ocr amount is replaced by the PDF's own read."""
+    stored = _with_source(_reading(base="150.00", igv="48.00"), "ocr")
+    fix = _fix(stored, _reading(base="167.80", igv="30.20"))
+    assert fix is not None
+    assert fix.changed == ("base", "igv")
+
+
+def test_an_equal_source_resend_with_the_same_amounts_is_no_change() -> None:
+    """D264: the same amounts from the same source leave the receipt and its row alone."""
+    assert _fix(_reading(base="179.19", igv="18.81"), _reading(base="179.19", igv="18.81")) is None
+
+
+@pytest.mark.parametrize("name", ["icbper", "discounts", "service_charge"])
+def test_a_negative_amount_is_refused(name: str) -> None:
+    """D264: a negative charge or discount would bend the total; the old amounts stay."""
+    stored = _reading(base="179.19", igv="18.81")
+    assert _fix(stored, _reading(base="179.19", igv="18.81", **{name: "-5.00"})) is None
+
+
+def test_a_correction_without_base_or_igv_is_refused() -> None:
+    """D264, R-2.4: with base or IGV missing the totals check bounds nothing, so the old amounts stay."""
+    assert _fix(_reading(), _reading(icbper="1.00")) is None
+    assert _fix(_reading(base="179.19"), _reading(base="179.19", icbper="1.00")) is None

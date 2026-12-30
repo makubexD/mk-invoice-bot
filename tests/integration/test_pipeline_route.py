@@ -1616,7 +1616,7 @@ async def test_byte_identical_resend_corrects_the_receipt_found_by_its_file(
     assert stored is not None
     assert stored.value("base") == "42.29"
     assert jobs == [CORRECT_ROW_STEP]
-    assert data["correct_row"] == {"receipt": first, "changed": ["base"]}
+    assert data["correct_row"] == {"receipt": first, "changed": ["base"], "before": {"base": None}}
 
 
 async def test_resend_of_a_receipt_that_had_an_xml_is_not_a_correction(
