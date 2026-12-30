@@ -33,6 +33,7 @@ from invoicebot.channels.media_limits import MediaRejected
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MediaLimits, MediaMaxBytes
 from invoicebot.extract.fields import Field, Reading
+from invoicebot.pipeline.bare_pdf import FOLDED_PDF_KEY
 from invoicebot.pipeline.flow_docs import without_held_pdf
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import IntakeResult, IntakeRoles, handle_inbound
@@ -43,7 +44,7 @@ from invoicebot.pipeline.uploads import make_attach_handler
 from invoicebot.queue.jobs import Job
 from invoicebot.rules.messages_es import MESSAGES, UPLOAD_XML_INVALID, UPLOAD_XML_MISMATCH
 from invoicebot.store import captchas
-from invoicebot.store.flow_b import merge_flow_data
+from invoicebot.store.flow_b import load_flow_data, merge_flow_data
 from invoicebot.store.invoices import (
     FileKind,
     FileRecord,
@@ -1097,7 +1098,7 @@ async def _fetching_with_pdf_upload(
     invoice_id = await _invoice(pool, profile_id, state)
     ref = f"ref-{uuid4().hex}"
     async with pool.connection() as conn, conn.transaction():
-        await merge_flow_data(conn, invoice_id, {"sent_pdf_digital": True})
+        await merge_flow_data(conn, invoice_id, {FOLDED_PDF_KEY: ref})
         if state == "WAITING_CAPTCHA":
             await captchas.put(conn, invoice_id, "portal", {}, str(Path("c.png")), 600)
     await _link_upload(
@@ -1157,10 +1158,10 @@ async def test_a_pdf_of_a_receipt_that_still_needs_the_xml_keeps_it_fetching(
     assert looks.required_docs == ["xml"]
 
 
-async def test_a_pdf_of_a_receipt_waiting_for_a_captcha_that_needs_the_xml_goes_back_to_fetching(
+async def test_a_pdf_of_a_receipt_waiting_for_a_captcha_that_needs_the_xml_leaves_the_ask_alone(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
-    """D269: the captcha ask is dropped and the fetch job runs again, for the XML alone."""
+    """D269: the PDF is held, the captcha ask and the state stay, no new fetch job, nothing is said."""
     profile_id = f"uploads-{uuid4().hex}"
     invoice_id, ref = await _fetching_with_pdf_upload(db_pool, profile_id, "WAITING_CAPTCHA")
 
@@ -1169,17 +1170,50 @@ async def test_a_pdf_of_a_receipt_waiting_for_a_captcha_that_needs_the_xml_goes_
     async with db_pool.connection() as conn:
         moved = await _state(conn, invoice_id)
         captcha = await captchas.get(conn, invoice_id)
+        files = await _files(conn, invoice_id)
+        outbox = await _outbox(conn, profile_id)
+        flow_data = await load_flow_data(conn, invoice_id)
         cur = await conn.execute(
             "SELECT count(*) FROM jobs WHERE invoice_id = %s AND step = 'fetch'", (invoice_id,)
         )
         row = await cur.fetchone()
-    assert moved == "FETCHING_DOCS"
-    assert captcha is None
+    assert moved == "WAITING_CAPTCHA"
+    assert captcha is not None
+    assert [kind for kind, _path, _ref in files] == ["pdf"]
+    assert outbox == []
+    assert flow_data["sent_pdf_digital"] is True
     assert row is not None
-    assert row[0] == 1
+    assert row[0] == 0
 
 
-async def test_the_fetch_job_after_the_pdf_took_the_receipt_does_nothing(
+async def test_a_fetching_receipt_takes_only_the_pdf_folded_into_it(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D269: an upload linked earlier, not the folded one, is left alone while the receipt fetches."""
+    profile_id = f"uploads-{uuid4().hex}"
+    invoice_id, ref = await _fetching_with_pdf_upload(db_pool, profile_id, "FETCHING_DOCS")
+    other = f"ref-{uuid4().hex}"
+    await _link_upload(
+        db_pool,
+        invoice_id,
+        profile_id,
+        _Upload("pdf", other, PDF_BYTES, datetime(2026, 11, 14, 9, tzinfo=UTC)),
+    )
+
+    await _run(
+        db_pool,
+        tmp_path,
+        invoice_id,
+        {ref: (MIME["pdf"], PDF_BYTES), other: (MIME["pdf"], PDF_BYTES)},
+        options=_RunOptions(cfg=_cfg_requiring("pdf")),
+    )
+
+    async with db_pool.connection() as conn:
+        files = await _files(conn, invoice_id)
+    assert [remote for _kind, _path, remote in files] == [ref]
+
+
+async def test_a_second_attach_job_after_the_pdf_delivered_the_receipt_stores_nothing(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
     """D269, D95: once the PDF delivered the receipt, a second attach job stores and queues nothing."""

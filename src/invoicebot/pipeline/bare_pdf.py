@@ -23,7 +23,7 @@ from invoicebot.pipeline.upload_choice_buttons import invoice_label, upload_choi
 from invoicebot.queue.jobs import enqueue
 from invoicebot.rules.messages_es import MESSAGES
 from invoicebot.states import CANCELLED, FETCHING_DOCS, MANUAL_REQUIRED, WAITING_CAPTCHA
-from invoicebot.store.flow_b import SENT_PDF_DIGITAL, merge_flow_data
+from invoicebot.store.flow_b import merge_flow_data
 from invoicebot.store.invoices import get_file_path, load_flow, lock_invoice, set_state
 from invoicebot.store.messages import list_open_invoices
 
@@ -109,6 +109,8 @@ async def holder_can_take_pdf(
 
 #: States of a receipt that waits for its documents while the bot still fetches them (D269).
 FETCHING_STATES: Final = (FETCHING_DOCS, WAITING_CAPTCHA)
+#: Flow-data key holding the media ref of the PDF folded into a fetching receipt (D269).
+FOLDED_PDF_KEY: Final = "folded_pdf_ref"
 
 
 async def holder_fetches_for_pdf(
@@ -116,16 +118,19 @@ async def holder_fetches_for_pdf(
 ) -> bool:
     """Lock the holder and return whether it is the profile's read receipt still fetching its PDF (D269).
 
-    ``FETCHING_DOCS`` and ``WAITING_CAPTCHA`` count; a key invoice (R-S12) does not, nor does a flow
-    whose ``manual_uploads`` lacks ``pdf``.
+    ``FETCHING_DOCS`` and ``WAITING_CAPTCHA`` count, and ``MANUAL_REQUIRED`` too, since the receipt may
+    have moved there while the PDF was read; a key invoice (R-S12) does not, nor does a flow whose
+    ``manual_uploads`` lacks ``pdf``, nor a receipt that already holds a digital PDF (a resend is BR-E04).
     """
     await lock_invoice(conn, holder_id)
     cur = await conn.execute(
         "SELECT profile_id, state = ANY(%s) AND fields_json IS NOT NULL FROM invoices WHERE id = %s",
-        (list(FETCHING_STATES), holder_id),
+        ([*FETCHING_STATES, MANUAL_REQUIRED], holder_id),
     )
     row = await cur.fetchone()
     if row is None or row[0] != profile_id or not row[1] or await awaiting_key(conn, holder_id):
+        return False
+    if await holds_digital_pdf(conn, holder_id):
         return False
     return await load_flow(conn, holder_id) in pdf_flows
 
@@ -145,12 +150,18 @@ async def take_digital_pdf(
 ) -> None:
     """Give a fetching holder the digital PDF message of ``invoice_id`` (D269).
 
-    As :func:`fold_into_holder`, and the holder is marked as having been sent a digital PDF, so its
-    next look asks only for what is still missing. The holder's ``attach_upload`` job stores the file
-    and moves the receipt on.
+    As :func:`fold_into_holder`, and the PDF's media ref is noted on the holder: ``attach_upload`` takes
+    only that upload on a receipt that is not ``MANUAL_REQUIRED``, and marks the receipt as holding the
+    sender's digital PDF once it is stored, so its next look asks only for what is still missing.
     """
+    cur = await conn.execute(
+        "SELECT payload_json->'attachments'->0->>'media_ref' FROM messages WHERE invoice_id = %s",
+        (invoice_id,),
+    )
+    row = await cur.fetchone()
     await fold_into_holder(conn, invoice_id, holder_id, expected=expected)
-    await merge_flow_data(conn, holder_id, {SENT_PDF_DIGITAL: True})
+    if row is not None and row[0] is not None:
+        await merge_flow_data(conn, holder_id, {FOLDED_PDF_KEY: row[0]})
 
 
 async def fold_into_holder(

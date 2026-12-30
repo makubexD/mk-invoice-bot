@@ -37,6 +37,7 @@ from invoicebot.config.models import Config, Flow, MediaLimits
 from invoicebot.extract.fields import Reading
 from invoicebot.extract.ubl import XmlRejected, matches_invoice, parse_invoice_xml
 from invoicebot.fetchers.base import is_pdf
+from invoicebot.pipeline.bare_pdf import FOLDED_PDF_KEY
 from invoicebot.pipeline.fetch_exit import deliver_with_pdf
 from invoicebot.pipeline.flow_docs import FlowResolver, as_configured, without_held_pdf
 from invoicebot.pipeline.handlers import (
@@ -47,7 +48,7 @@ from invoicebot.pipeline.handlers import (
 from invoicebot.pipeline.intake import UPLOAD_KINDS
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.questions import RULE_MISSING_DOCS
-from invoicebot.pipeline.steps import DELIVER_STEP, FETCH_STEP
+from invoicebot.pipeline.steps import DELIVER_STEP
 from invoicebot.queue.jobs import Job, enqueue
 from invoicebot.queue.worker import Handler
 from invoicebot.rules.messages_es import (
@@ -57,8 +58,8 @@ from invoicebot.rules.messages_es import (
     docs_desc,
 )
 from invoicebot.states import DELIVERING, FETCHING_DOCS, MANUAL_REQUIRED, WAITING_CAPTCHA
-from invoicebot.store import captchas
 from invoicebot.store.db import Pool
+from invoicebot.store.flow_b import SENT_PDF_DIGITAL, load_flow_data, merge_flow_data
 from invoicebot.store.invoices import (
     FileRecord,
     InvoiceHead,
@@ -68,6 +69,7 @@ from invoicebot.store.invoices import (
     load_flow,
     load_invoice_head,
     load_reading,
+    lock_invoice,
     missing_docs,
     record_upload_rejection,
     set_state,
@@ -97,6 +99,7 @@ class _Inputs:
     flow: Flow
     reading: Reading
     uploads: Sequence[StoredUpload]
+    folded_ref: str | None
     serie: str
     numero: str
 
@@ -131,9 +134,10 @@ def make_attach_handler(
 
     ``media`` maps a channel name to the source that downloads its uploads; each upload's
     own message channel picks one, not the invoice's origin (D102, D165). An invoice
-    outside ``MANUAL_REQUIRED`` is left untouched, and so is one whose linked uploads are
-    all stored already, so a redelivered job writes nothing (D101). A missing reading, flow
-    or media source raises, so the queue retries the job.
+    outside ``MANUAL_REQUIRED`` and the fetching states is left untouched, and so is one whose linked
+    uploads are all stored already, so a redelivered job writes nothing (D101). A receipt still
+    fetching (D269) takes only the one PDF folded into it. A missing reading, flow or media source
+    raises, so the queue retries the job.
     """
 
     async def handle(job: Job) -> None:
@@ -145,6 +149,7 @@ def make_attach_handler(
             if not uploads:
                 return
             reading = await load_reading(conn, job.invoice_id)
+            folded = (await load_flow_data(conn, job.invoice_id)).get(FOLDED_PDF_KEY)
             flow_name = await load_flow(conn, job.invoice_id)
             configured = None if flow_name is None else cfg.flows.get(flow_name)
             flow = (
@@ -168,6 +173,7 @@ def make_attach_handler(
             flow=flow,
             reading=reading,
             uploads=uploads,
+            folded_ref=folded if isinstance(folded, str) else None,
             serie=serie,
             numero=numero,
         )
@@ -201,6 +207,8 @@ async def _collect(
     replies: list[_Rejection] = []
     for stored in inputs.uploads:
         upload = stored.attachment
+        if inputs.head.state != MANUAL_REQUIRED and upload.media_ref != inputs.folded_ref:
+            continue  # a receipt still fetching takes only the PDF folded into it (D269)
         if upload.kind not in inputs.flow.manual_uploads:
             logger.debug(
                 "upload kind not allowed",
@@ -319,6 +327,7 @@ async def _commit(conn: AsyncConnection[Any], inputs: _Inputs, outcome: _Outcome
     moved on writes nothing (D95). A run that stored no file records its rejections and
     returns without the missing-docs check or the move to ``DELIVERING`` (D103).
     """
+    await lock_invoice(conn, inputs.job.invoice_id)  # a fetch job's commit finishes first (D269)
     head = await load_invoice_head(conn, inputs.job.invoice_id)
     if head is None or head.state not in _TAKES_UPLOADS:
         return False
@@ -360,19 +369,16 @@ async def _commit(conn: AsyncConnection[Any], inputs: _Inputs, outcome: _Outcome
 async def _settle_fetching(
     conn: AsyncConnection[Any], inputs: _Inputs, state: str, missing: Sequence[str]
 ) -> None:
-    """Move on a receipt that was still fetching when its sender's digital PDF was stored (D269).
+    """Record the sender's digital PDF on a receipt that was still fetching, and move it on (D269).
 
-    With nothing missing it goes to ``DELIVERING``; with the XML still missing the fetch goes on for
-    that alone, so a receipt that waited for a captcha is fetching again and says nothing (the PDF
-    needs no reply: BR-D09 would ask for what the bot is already looking for).
+    The receipt now holds the PDF, so the next look asks only for what is missing. With nothing missing
+    it goes to ``DELIVERING``; with the XML still missing it stays as it is, a captcha ask included,
+    and nothing is said: the round goes on for the XML alone.
     """
     invoice_id = inputs.job.invoice_id
+    await merge_flow_data(conn, invoice_id, {SENT_PDF_DIGITAL: True})
     if not missing:
         await deliver_with_pdf(conn, inputs.cfg, invoice_id, expected=state)
-    elif state == WAITING_CAPTCHA:
-        await captchas.delete(conn, invoice_id)
-        await set_state(conn, invoice_id, FETCHING_DOCS, expected=WAITING_CAPTCHA)
-        await enqueue(conn, invoice_id, FETCH_STEP)
 
 
 async def _reply_missing(

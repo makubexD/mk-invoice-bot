@@ -25,6 +25,7 @@ async def end_round(conn: AsyncConnection[Any], invoice_id: int) -> None:
     """Clear the editing pin, end a Perunio choice and remove an open captcha; does not commit."""
     await clear_editing(conn, invoice_id)
     await end_perunio_choice(conn, invoice_id)  # an unfinished chosen call keeps no press (R-S5)
+    # shortcut: the captcha image stays until housekeeping removes the invoice's folder (as edits.py does).
     await captchas.delete(conn, invoice_id)
 
 

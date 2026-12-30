@@ -392,6 +392,8 @@ stateDiagram-v2
     WAITING_CAPTCHA --> FETCHING_DOCS: answered or timed out
     FETCHING_DOCS --> MANUAL_REQUIRED: fetcher chain exhausted (BR-F07)
     FETCHING_DOCS --> MANUAL_REQUIRED: BR-F13 [📎]
+    FETCHING_DOCS --> DELIVERING: the sender's digital PDF was the last document (D269)
+    WAITING_CAPTCHA --> DELIVERING: the same, the captcha ask is dropped (D269)
     MANUAL_REQUIRED --> DELIVERING: user uploads the files, or template fixed
     MANUAL_REQUIRED --> FETCHING_DOCS: gap fixed or /reprocesar
     DELIVERING --> PENDING_AUTH: token expired (BR-D01)
