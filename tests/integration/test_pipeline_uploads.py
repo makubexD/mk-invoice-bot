@@ -33,6 +33,7 @@ from invoicebot.channels.media_limits import MediaRejected
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MediaLimits, MediaMaxBytes
 from invoicebot.extract.fields import Field, Reading
+from invoicebot.pipeline.flow_docs import without_held_pdf
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import IntakeResult, IntakeRoles, handle_inbound
 from invoicebot.pipeline.intake_config import field_ask_setup
@@ -41,6 +42,7 @@ from invoicebot.pipeline.steps import ATTACH_STEP
 from invoicebot.pipeline.uploads import make_attach_handler
 from invoicebot.queue.jobs import Job
 from invoicebot.rules.messages_es import MESSAGES, UPLOAD_XML_INVALID, UPLOAD_XML_MISMATCH
+from invoicebot.store import captchas
 from invoicebot.store.flow_b import merge_flow_data
 from invoicebot.store.invoices import (
     FileKind,
@@ -209,7 +211,7 @@ async def _invoice(
         invoice_id = await create_invoice(conn, profile_id, channel)
         await save_reading(conn, invoice_id, _reading())
         await set_flow(conn, invoice_id, FLOW)
-        rule_id = "BR-F07" if state == "MANUAL_REQUIRED" else None
+        rule_id = {"MANUAL_REQUIRED": "BR-F07", "WAITING_CAPTCHA": "BR-F18"}.get(state)
         await set_state(conn, invoice_id, state, rule_id=rule_id)
     return invoice_id
 
@@ -1079,3 +1081,117 @@ async def test_xml_ok_with_no_pdf_waits_for_it_then_delivers(
     async with db_pool.connection() as conn:
         assert await _state(conn, invoice_id) == "DELIVERING"
         assert await _deliver_jobs(conn, invoice_id) == 1
+
+
+def _cfg_requiring(*docs: str) -> Config:
+    """Return the test config with the work flow requiring exactly ``docs`` (D269)."""
+    cfg = _config()
+    flow = cfg.flows[FLOW].model_copy(update={"required_docs": list(docs)})
+    return cfg.model_copy(update={"flows": {**cfg.flows, FLOW: flow}})
+
+
+async def _fetching_with_pdf_upload(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str, state: str
+) -> tuple[int, str]:
+    """Return a receipt in ``state`` and the media ref of the digital PDF folded into it (D269)."""
+    invoice_id = await _invoice(pool, profile_id, state)
+    ref = f"ref-{uuid4().hex}"
+    async with pool.connection() as conn, conn.transaction():
+        await merge_flow_data(conn, invoice_id, {"sent_pdf_digital": True})
+        if state == "WAITING_CAPTCHA":
+            await captchas.put(conn, invoice_id, "portal", {}, str(Path("c.png")), 600)
+    await _link_upload(
+        pool, invoice_id, profile_id, _Upload("pdf", ref, PDF_BYTES, datetime(2026, 11, 14, 10, tzinfo=UTC))
+    )
+    return invoice_id, ref
+
+
+@pytest.mark.parametrize("state", ["FETCHING_DOCS", "WAITING_CAPTCHA"])
+async def test_a_pdf_that_is_the_only_missing_document_moves_a_fetching_receipt_to_delivering(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, state: str
+) -> None:
+    """D269: the digital PDF of a fetching receipt delivers it, closing the captcha, with no BR-D09."""
+    profile_id = f"uploads-{uuid4().hex}"
+    invoice_id, ref = await _fetching_with_pdf_upload(db_pool, profile_id, state)
+
+    await _run(
+        db_pool,
+        tmp_path,
+        invoice_id,
+        {ref: (MIME["pdf"], PDF_BYTES)},
+        options=_RunOptions(cfg=_cfg_requiring("pdf")),
+    )
+
+    async with db_pool.connection() as conn:
+        files = await _files(conn, invoice_id)
+        outbox = await _outbox(conn, profile_id)
+        deliver_jobs = await _deliver_jobs(conn, invoice_id)
+        captcha = await captchas.get(conn, invoice_id)
+        moved = await _state(conn, invoice_id)
+    assert moved == "DELIVERING"
+    assert [kind for kind, _path, _ref in files] == ["pdf"]
+    assert deliver_jobs == 1
+    assert captcha is None
+    assert "BR-D09" not in [rule for _, rule in outbox]
+
+
+async def test_a_pdf_of_a_receipt_that_still_needs_the_xml_keeps_it_fetching(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D269: with the XML still missing, the PDF is stored, nothing is asked, the state stays."""
+    profile_id = f"uploads-{uuid4().hex}"
+    invoice_id, ref = await _fetching_with_pdf_upload(db_pool, profile_id, "FETCHING_DOCS")
+
+    await _run(db_pool, tmp_path, invoice_id, {ref: (MIME["pdf"], PDF_BYTES)})
+
+    async with db_pool.connection() as conn:
+        files = await _files(conn, invoice_id)
+        outbox = await _outbox(conn, profile_id)
+        deliver_jobs = await _deliver_jobs(conn, invoice_id)
+        moved = await _state(conn, invoice_id)
+        looks = await without_held_pdf(conn, invoice_id, _config().flows[FLOW])
+    assert moved == "FETCHING_DOCS"
+    assert [kind for kind, _path, _ref in files] == ["pdf"]
+    assert deliver_jobs == 0
+    assert "BR-D09" not in [rule for _, rule in outbox]
+    assert looks.required_docs == ["xml"]
+
+
+async def test_a_pdf_of_a_receipt_waiting_for_a_captcha_that_needs_the_xml_goes_back_to_fetching(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D269: the captcha ask is dropped and the fetch job runs again, for the XML alone."""
+    profile_id = f"uploads-{uuid4().hex}"
+    invoice_id, ref = await _fetching_with_pdf_upload(db_pool, profile_id, "WAITING_CAPTCHA")
+
+    await _run(db_pool, tmp_path, invoice_id, {ref: (MIME["pdf"], PDF_BYTES)})
+
+    async with db_pool.connection() as conn:
+        moved = await _state(conn, invoice_id)
+        captcha = await captchas.get(conn, invoice_id)
+        cur = await conn.execute(
+            "SELECT count(*) FROM jobs WHERE invoice_id = %s AND step = 'fetch'", (invoice_id,)
+        )
+        row = await cur.fetchone()
+    assert moved == "FETCHING_DOCS"
+    assert captcha is None
+    assert row is not None
+    assert row[0] == 1
+
+
+async def test_the_fetch_job_after_the_pdf_took_the_receipt_does_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D269, D95: once the PDF delivered the receipt, a second attach job stores and queues nothing."""
+    profile_id = f"uploads-{uuid4().hex}"
+    invoice_id, ref = await _fetching_with_pdf_upload(db_pool, profile_id, "FETCHING_DOCS")
+    options = _RunOptions(cfg=_cfg_requiring("pdf"))
+    await _run(db_pool, tmp_path, invoice_id, {ref: (MIME["pdf"], PDF_BYTES)}, options=options)
+
+    await _run(db_pool, tmp_path, invoice_id, {ref: (MIME["pdf"], PDF_BYTES)}, job_id=2, options=options)
+
+    async with db_pool.connection() as conn:
+        files = await _files(conn, invoice_id)
+        deliver_jobs = await _deliver_jobs(conn, invoice_id)
+    assert len(files) == 1
+    assert deliver_jobs == 1
