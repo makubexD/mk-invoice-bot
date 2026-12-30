@@ -306,7 +306,6 @@ _DATA_TITLES = frozenset(
         "modules.inbox.screens_link: str(n)",
         "modules.inbox.screens_tax: one.title",
         "modules.tax.screens: label",
-        "modules.tax.screens: month_label(month)",
         "modules.tax.screens_pay: str(n)",
         "modules.tax.screens_refunds: month_label(month)",
         "modules.tax.screens_refunds: str(n)",
