@@ -28,6 +28,7 @@ from invoicebot.rules.messages_es import (
     FETCH_TECHNICAL_LINE,
     MAILBOX_DESC,
     MESSAGES,
+    PERSON_ONLY_REQUEST,
     SEARCHED_HEADER,
     STORE_FALLBACK,
     STORE_FALLBACK_OF,
@@ -65,6 +66,10 @@ class StoreFacts:
     portal_broken: bool = False
     #: The invoice is the owner's own company's: the SUNAT line is left out (BR-F01, D153).
     own_company: bool = False
+    #: The approved taught link's page only a person can use: its bullet is BR-F04's (D270).
+    person_only: bool = False
+    #: BR-F13 offers [🔗 Abrir el portal], so a person-only bullet also asks for the PDF (D270).
+    ask_pdf: bool = False
 
 
 def manual_message(
@@ -83,7 +88,8 @@ def manual_message(
     With ``facts.portal_broken``, the portal fetcher's technical failure bullet is
     BR-F03's line instead of the plain technical one (BR-F03). With
     ``facts.taught_portal``, a missing portal reads as taught but unsupported (D208).
-    With ``facts.own_company``, BR-F01's SUNAT line is left out (D153).
+    With ``facts.own_company``, BR-F01's SUNAT line is left out (D153). A taught link only a person
+    can use reads as BR-F04's bullet (``facts.person_only``, D270).
     """
     store = _store_for(reading, facts.directory)
     lines = fetcher_lines(attempts, store, facts)
@@ -176,11 +182,11 @@ def _reason_line(
     if reason is FetchReason.NO_URL:
         return ""
     if reason is FetchReason.NO_PORTAL and facts.taught_portal:
-        return FETCH_TAUGHT_PORTAL_LINE
+        return _person_only_line(store, facts) if facts.person_only else FETCH_TAUGHT_PORTAL_LINE
     if facts.portal_broken and fetcher == PORTAL_FETCHER and reason in TECHNICAL_REASONS:
         return MESSAGES["BR-F03"].format(portal=_portal_desc(store))
     if reason in PORTAL_REASON_RULES:
-        return _portal_line(reason, store)
+        return _portal_line(reason, store, facts)
     if reason is FetchReason.NO_WEBSITE:
         return MESSAGES["BR-F11"].format(comercio=_comercio(store))
     return _fetcher_line(fetcher, reason)
@@ -196,11 +202,19 @@ PORTAL_REASON_RULES: dict[FetchReason, str | None] = {
 }
 
 
-def _portal_line(reason: FetchReason, store: Store | None) -> str:
+def _portal_line(reason: FetchReason, store: Store | None, facts: StoreFacts) -> str:
     """Return a BR-F07 bullet that names the store's portal (BR-F07)."""
+    if reason is FetchReason.CAPTCHA_UNSOLVABLE:
+        return _person_only_line(store, facts)
     rule_id = PORTAL_REASON_RULES[reason]
     template = FETCH_PORTAL_TODO_LINE if rule_id is None else MESSAGES[rule_id]
     return template.format(portal=_portal_desc(store))
+
+
+def _person_only_line(store: Store | None, facts: StoreFacts) -> str:
+    """Return BR-F04's bullet, with the request for the PDF when BR-F13 offers the link (BR-F04, D270)."""
+    line = MESSAGES["BR-F04"].format(portal=_portal_desc(store))
+    return f"{line}. {PERSON_ONLY_REQUEST}" if facts.ask_pdf else line
 
 
 def _fetcher_line(fetcher: str, reason: FetchReason) -> str:

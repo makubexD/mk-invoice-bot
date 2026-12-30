@@ -13,12 +13,16 @@ from pydantic import ValidationError
 from invoicebot.config.models import MediaMaxBytes
 from invoicebot.fetchers.base import FetchInvoice
 from invoicebot.fetchers.browser.probe_protocol import (
+    CaptchaKind,
+    PersonOnly,
     ProbedField,
     ProbeOutcome,
     ProbeReport,
     ProbeRequest,
+    person_only,
 )
 from invoicebot.fetchers.browser.protocol import HelperFile
+from invoicebot.net.guard import GuardReason
 
 
 def _invoice() -> FetchInvoice:
@@ -214,3 +218,55 @@ def test_probe_report_rejects_an_error_class_with_a_space() -> None:
     """D193, R-11.12: an error class that is not an identifier is refused."""
     with pytest.raises(ValidationError):
         ProbeReport(outcome="technical", error_class="a b")
+
+
+@pytest.mark.parametrize(
+    ("outcome", "captcha", "expected"),
+    [
+        (ProbeOutcome.CAPTCHA, "recaptcha", PersonOnly.CAPTCHA),
+        (ProbeOutcome.CAPTCHA, "hcaptcha", PersonOnly.CAPTCHA),
+        (ProbeOutcome.CAPTCHA, "image", None),
+        (ProbeOutcome.CAPTCHA, "none", None),
+        (ProbeOutcome.OK, "recaptcha", None),
+        (ProbeOutcome.LOGIN_ONLY, "none", None),
+        (ProbeOutcome.UNMATCHED_FIELD, "none", None),
+        (ProbeOutcome.NO_FORM, "none", None),
+        (ProbeOutcome.NOT_FOUND, "none", None),
+        (ProbeOutcome.BUSY, "none", None),
+        (ProbeOutcome.TECHNICAL, "none", None),
+    ],
+)
+def test_person_only_reads_the_outcome_and_the_captcha_kind(
+    outcome: ProbeOutcome, captcha: CaptchaKind, expected: PersonOnly | None
+) -> None:
+    """D270: only a reCAPTCHA or hCaptcha outcome is person-only; every other outcome stays "not yet"."""
+    assert person_only(ProbeReport(outcome=outcome, captcha=captcha)) is expected
+
+
+@pytest.mark.parametrize(
+    ("reason", "expected"),
+    [
+        (GuardReason.HTTP_NOT_ALLOWED, PersonOnly.NO_HTTPS),
+        (GuardReason.UNRESOLVABLE, None),
+        (GuardReason.PRIVATE_ADDRESS, None),
+        (GuardReason.SCHEME_BLOCKED, None),
+        (GuardReason.BAD_URL, None),
+        (None, None),
+    ],
+)
+def test_person_only_reads_the_guard_reason(reason: GuardReason | None, expected: PersonOnly | None) -> None:
+    """D270: a guard_blocked probe is person-only only for http_not_allowed, not DNS or other reasons."""
+    report = ProbeReport(outcome=ProbeOutcome.GUARD_BLOCKED, guard_reason=reason)
+
+    assert person_only(report) is expected
+
+
+def test_the_guard_reason_survives_the_stored_report() -> None:
+    """D270: the reason is saved in report_json and read back, and an old row without it still loads."""
+    report = ProbeReport(outcome=ProbeOutcome.GUARD_BLOCKED, guard_reason=GuardReason.HTTP_NOT_ALLOWED)
+
+    stored = report.model_dump(mode="json")
+
+    assert person_only(ProbeReport.model_validate(stored)) is PersonOnly.NO_HTTPS
+    del stored["guard_reason"]
+    assert person_only(ProbeReport.model_validate(stored)) is None

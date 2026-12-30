@@ -22,6 +22,7 @@ from invoicebot.rules.messages_es import (
     FETCH_TAUGHT_PORTAL_LINE,
     FETCH_TECHNICAL_LINE,
     MESSAGES,
+    PERSON_ONLY_REQUEST,
     fetcher_desc,
 )
 
@@ -387,3 +388,73 @@ def test_perunio_missing_docs_says_technical_and_maybe_charged_not_not_found() -
 def test_a_portal_missing_docs_stays_not_found() -> None:
     """BR-F07: only Perunio's missing_docs gets the charged-maybe bullet."""
     assert _bullets(FetchReason.MISSING_DOCS) == [FETCH_NOT_FOUND_LINE.format(**_placeholders())]
+
+
+def _br_f13(facts: StoreFacts, reason: FetchReason = FetchReason.NO_PORTAL) -> str:
+    """Return BR-F13's text for one portal attempt that ended in ``reason``."""
+    return docs_needed_text(
+        7,
+        _reading(),
+        _flow(inbox=_inbox()),
+        [Attempt(PORTAL_FETCHER, reason)],
+        facts,
+        LookTimes(datetime(2026, 1, 2, 14, 5, tzinfo=UTC), date(2026, 1, 1)),
+    )
+
+
+def test_a_person_only_taught_portal_says_so_in_br_f07() -> None:
+    """BR-F04, D270: an approved link whose page only a person can use reads as BR-F04, not "todavía"."""
+    facts = StoreFacts(_directory(), taught_portal=True, person_only=True)
+    text = manual_message(_reading(), _flow(), [Attempt(PORTAL_FETCHER, FetchReason.NO_PORTAL)], facts)
+
+    assert [line for line in text.splitlines() if line.startswith("•")] == [
+        "• Portal del comercio: solo lo puede usar una persona"
+    ]
+    assert "todavía" not in text
+    assert PERSON_ONLY_REQUEST not in text
+
+
+def test_a_not_yet_taught_portal_keeps_the_todavia_bullet() -> None:
+    """D208, D270: a taught link that is not person-only still reads "todavía no sé consultarlo"."""
+    facts = StoreFacts(_directory(), taught_portal=True, person_only=False, ask_pdf=True)
+    text = _br_f13(facts)
+
+    assert FETCH_TAUGHT_PORTAL_LINE in text.splitlines()
+    assert PERSON_ONLY_REQUEST not in text
+
+
+def test_a_person_only_taught_portal_asks_for_the_pdf_in_br_f13_with_the_link() -> None:
+    """BR-F13, D270: with the link button the bullet also asks to open it and send the PDF."""
+    text = _br_f13(StoreFacts(_directory(), taught_portal=True, person_only=True, ask_pdf=True))
+
+    assert (
+        f"• Portal del comercio: solo lo puede usar una persona. {PERSON_ONLY_REQUEST}" in text.splitlines()
+    )
+
+
+def test_a_person_only_taught_portal_asks_nothing_in_br_f13_without_the_link() -> None:
+    """BR-F13, D270: with no link button the request has nothing to point at, so it is left out."""
+    text = _br_f13(StoreFacts(_directory(), taught_portal=True, person_only=True, ask_pdf=False))
+
+    assert "• Portal del comercio: solo lo puede usar una persona" in text.splitlines()
+    assert PERSON_ONLY_REQUEST not in text
+
+
+def test_a_card_with_recaptcha_reads_like_a_person_only_taught_link() -> None:
+    """BR-F04, D270: a store card's reCAPTCHA gives the same bullet wording, with the request in BR-F13."""
+    assert _bullets(FetchReason.CAPTCHA_UNSOLVABLE) == [MESSAGES["BR-F04"].format(portal=f"de {COMERCIO}")]
+    text = _br_f13(StoreFacts(_with_store(), False, ask_pdf=True), FetchReason.CAPTCHA_UNSOLVABLE)
+
+    expected = f"{MESSAGES['BR-F04'].format(portal=f'de {COMERCIO}')}. {PERSON_ONLY_REQUEST}"
+    assert expected in text.splitlines()
+
+
+def test_the_photo_text_keeps_asking_nothing_for_a_person_only_store() -> None:
+    """BR-F07_photo, D260, D270: the registered text never asks for the PDF, even for a person-only page."""
+    facts = StoreFacts(_directory(), taught_portal=True, person_only=True, own_company=True)
+    text = manual_message(
+        _reading(), _flow(), [Attempt(PORTAL_FETCHER, FetchReason.NO_PORTAL)], facts, registered=True
+    )
+
+    assert "solo lo puede usar una persona" in text
+    assert PERSON_ONLY_REQUEST not in text

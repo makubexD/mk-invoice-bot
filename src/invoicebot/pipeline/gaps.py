@@ -188,8 +188,10 @@ async def close_if_fixed(conn: AsyncConnection[Any], invoice_id: int, kind: str,
         await close_gap(conn, gap, repo)
 
 
-async def close_open(conn: AsyncConnection[Any], gap_fingerprint: str, repo: str) -> None:
+async def close_open(conn: AsyncConnection[Any], gap_fingerprint: str, repo: str | None) -> None:
     """Close the gap when it is open or reported, and its issue with it (D257).
+
+    With no ``repo`` (GitHub is off) the gap closes and no close row is queued.
 
     Does not commit; the caller owns the transaction.
     """
@@ -200,7 +202,7 @@ async def close_open(conn: AsyncConnection[Any], gap_fingerprint: str, repo: str
         "gap_closed_by_itself",
         extra={"kind": gap.kind, "had_issue": gap.issue_url is not None},
     )
-    if gap.issue_url is not None:
+    if gap.issue_url is not None and repo is not None:
         await _queue_close(conn, gap.issue_url, repo)
 
 

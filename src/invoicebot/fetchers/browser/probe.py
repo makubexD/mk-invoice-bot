@@ -32,7 +32,7 @@ def guarded_report(report: ProbeReport, block: GuardReason | None) -> ProbeRepor
     """Promote a technical, busy or no-download report to ``guard_blocked`` after a block (R-5.10, D193)."""
     if block is None or report.outcome not in BLOCKABLE_OUTCOMES:
         return report
-    return ProbeReport(outcome=ProbeOutcome.GUARD_BLOCKED)
+    return ProbeReport(outcome=ProbeOutcome.GUARD_BLOCKED, guard_reason=block)
 
 
 def main() -> int:

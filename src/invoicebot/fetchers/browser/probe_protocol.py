@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from invoicebot.config.models import MediaMaxBytes
 from invoicebot.fetchers.base import FetchInvoice
 from invoicebot.fetchers.browser.protocol import ERROR_CLASS_PATTERN, HelperFile
+from invoicebot.net.guard import GuardReason
 
 #: A form control found by id, by name, as the page's one unnamed submit, as a link or button by its
 #: short visible text, or (an image captcha) as its one ``img`` whose ``src`` holds ``captcha``,
@@ -176,3 +177,29 @@ class ProbeReport(BaseModel):
     files: tuple[HelperFile, ...] = ()
     error_class: str | None = Field(default=None, pattern=ERROR_CLASS_PATTERN)
     stopped_at: SafeText | None = None
+    guard_reason: GuardReason | None = None
+
+
+class PersonOnly(StrEnum):
+    """Why a store's page can only be used by a person, the word BR-F22 names (D270)."""
+
+    CAPTCHA = "captcha"
+    NO_HTTPS = "no_https"
+
+
+#: The captcha kinds no solver or sender can pass: a person must open the page (D270).
+_PERSON_CAPTCHAS = frozenset({"recaptcha", "hcaptcha"})
+
+
+def person_only(report: ProbeReport) -> PersonOnly | None:
+    """Return why the probed page can only be used by a person, or None (D270).
+
+    A ``captcha`` outcome of kind reCAPTCHA or hCaptcha, or a ``guard_blocked`` outcome the guard
+    refused as ``http_not_allowed`` (the page leaves the secure connection). Every other outcome,
+    ``login_only`` and the other guard reasons included, stays "not yet".
+    """
+    if report.outcome is ProbeOutcome.CAPTCHA and report.captcha in _PERSON_CAPTCHAS:
+        return PersonOnly.CAPTCHA
+    if report.outcome is ProbeOutcome.GUARD_BLOCKED and report.guard_reason is GuardReason.HTTP_NOT_ALLOWED:
+        return PersonOnly.NO_HTTPS
+    return None

@@ -36,7 +36,7 @@ from invoicebot.config.models import (
     PortalCaptcha,
 )
 from invoicebot.fetchers.base import FetchedFile, FetchInvoice
-from invoicebot.fetchers.browser.probe_protocol import ProbeOutcome, ProbeReport
+from invoicebot.fetchers.browser.probe_protocol import ProbeOutcome, ProbeReport, person_only
 from invoicebot.fetchers.portal_draft import draft_portal
 from invoicebot.fetchers.portal_probe import Probe
 from invoicebot.gaps.kinds import portal_gap_fingerprint
@@ -46,6 +46,7 @@ from invoicebot.pipeline.fetch import fetch_invoice, run_after_delay
 from invoicebot.pipeline.flow_docs import FlowResolver, as_configured
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
 from invoicebot.pipeline.outgoing import Addressee, outbound, queue_admin_alert, queue_outbound, safe_links
+from invoicebot.pipeline.person_only import close_gap_if_person_only
 from invoicebot.pipeline.portal_link import with_values_line
 from invoicebot.pipeline.probe_files import PdfReader, pdf_matches
 from invoicebot.pipeline.probe_report import add_probe_report
@@ -57,6 +58,9 @@ from invoicebot.queue.worker import Handler
 from invoicebot.rules.messages_es import (
     LINK_OPEN_PORTAL,
     MESSAGES,
+    PERSON_ONLY_MOTIVO,
+    PERSON_ONLY_REQUEST,
+    PERSON_ONLY_SENDER,
     PROBE_DRAFT_KEPT,
     PROBE_DRAFT_POSTED,
     PROBE_FIELD_DESC,
@@ -287,30 +291,51 @@ async def _conclude(
         learned = await _learn(conn, target, current, report)
     rule_id, text = _answer(ruc, invoice_id, report, filed=filed, posted=posted, learned=learned)
     await queue_admin_alert(conn, deps.cfg.profiles, rule_id, text)
+    link = await taught_links.get(conn, ruc)
+    if link is not None:
+        github = deps.cfg.gaps.github
+        await close_gap_if_person_only(conn, link, github.repo if github.enabled else None)
     if head is not None and waiting_state is not None and not filed:
-        await _offer_to_sender(conn, invoice_id, target.url, head, report.outcome)
+        await _offer_to_sender(conn, invoice_id, target, head, report)
     return filed
 
 
 async def _offer_to_sender(
-    conn: AsyncConnection[Any], invoice_id: int, url: str, head: InvoiceHead, outcome: ProbeOutcome
+    conn: AsyncConnection[Any], invoice_id: int, target: _Target, head: InvoiceHead, report: ProbeReport
 ) -> None:
     """Send the sender BR-F22 with the portal link and BR-F21's line after a probe that filed nothing (D219).
 
-    Does nothing for an outcome in :data:`_QUIET_OUTCOMES`. Does not commit.
+    Does nothing for an outcome in :data:`_QUIET_OUTCOMES`, nor for a link its proposer's profile did not
+    send while the owner has not approved it (D270). A page only a person can use says so and, when the
+    flow takes a PDF upload, asks for the PDF. Does not commit.
     """
     reading = await load_reading(conn, invoice_id)
-    portal_links = safe_links([(LINK_OPEN_PORTAL, url)])
-    if outcome in _QUIET_OUTCOMES or reading is None or not portal_links:
+    portal_links = safe_links([(LINK_OPEN_PORTAL, target.url)])
+    if report.outcome in _QUIET_OUTCOMES or reading is None or not portal_links:
+        return
+    if not await _may_hear(conn, target.probe.ruc_emisor, head):
         return
     razon_social = reading.value("razon_social") or UNKNOWN_ISSUER
-    text, links = with_values_line(
-        MESSAGES[RULE_PROBE_SENDER].format(razon_social=razon_social), portal_links, reading
-    )
+    text, links = with_values_line(_sender_text(razon_social, report, target.flow), portal_links, reading)
     message = outbound(
         Addressee(head.origin_channel, head.profile_id), text, rule_id=RULE_PROBE_SENDER, links=links
     )
     await queue_outbound(conn, message, invoice_id=invoice_id)
+
+
+async def _may_hear(conn: AsyncConnection[Any], ruc_emisor: int, head: InvoiceHead) -> bool:
+    """Return True when the link is approved or the invoice's sender proposed it (BR-F22, D270)."""
+    link = await taught_links.get(conn, ruc_emisor)
+    return link is not None and (link.state == "approved" or link.profile_id == head.profile_id)
+
+
+def _sender_text(razon_social: str, report: ProbeReport, flow: Flow) -> str:
+    """Return BR-F22's text for the sender: the person-only variant when the report says so (D270)."""
+    only = person_only(report)
+    if only is None:
+        return MESSAGES[RULE_PROBE_SENDER].format(razon_social=razon_social)
+    text = PERSON_ONLY_SENDER.format(razon_social=razon_social, motivo=PERSON_ONLY_MOTIVO[only.value])
+    return f"{text} {PERSON_ONLY_REQUEST}" if "pdf" in flow.manual_uploads else text
 
 
 async def _learn(

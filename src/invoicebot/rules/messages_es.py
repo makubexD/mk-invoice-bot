@@ -142,7 +142,7 @@ MESSAGES: dict[str, str] = {
     ),
     "BR-F02_dont_know_filed": "Entendido. Ya avisé al administrador para agregar este portal.",
     "BR-F03": "• Portal {portal}: con fallas, ya avisé para arreglarlo",
-    "BR-F04": "• Portal {portal}: captcha que no puedo resolver",
+    "BR-F04": "• Portal {portal}: solo lo puede usar una persona",
     "BR-F05": "Se venció el tiempo del captcha; sigo con otras opciones.",
     "BR-F06": "• {fetcher}: el XML no coincide",
     "BR-F08": "• {fetcher}: enlace no permitido",
@@ -350,10 +350,11 @@ MESSAGES: dict[str, str] = {
     "BR-S06_probe_filed": "✅ Abrí el portal de RUC {ruc_emisor} y archivé el comprobante #{id}.",
     "BR-S06_probe_form": ("🔎 Abrí el portal de RUC {ruc_emisor}: {outcome_desc}. {draft_note}"),
     "BR-S06_probe_failed": "⚠️ No pude revisar el portal de RUC {ruc_emisor}: {outcome_desc}.",
+    "BR-S06_known": "Ya tengo un enlace aprobado para este comercio.",
     "BR-S06_rejected": "Descarté el portal propuesto para RUC {ruc_emisor}.",
     "BR-S06_sender_approved": (
         "✅ El administrador aprobó el portal que enviaste para RUC {ruc_emisor}. "
-        "Cuando quede configurado, retomo tus comprobantes y te aviso."
+        "Si puedo consultarlo, retomo tus comprobantes y te aviso."
     ),
     "BR-S06_sender_rejected": (
         "El administrador no aprobó el portal que enviaste para RUC {ruc_emisor}. "
@@ -422,6 +423,16 @@ UNREADABLE_PARTIAL = (
 )
 #: BR-E01's ``{doubtful_line}``: the printed fields read below the review threshold (D212).
 UNREADABLE_DOUBTFUL_LINE = "⚠️ Dudoso (revísalo): {doubtful_desc}\n"
+
+#: The request BR-F04's bullet (in BR-F13) and BR-F22 add when only a person can use the page (D270).
+PERSON_ONLY_REQUEST = "Ábrelo, descarga el PDF y envíamelo aquí."
+#: BR-F22's text for a page only a person can use; ``{motivo}`` comes from ``PERSON_ONLY_MOTIVO`` (D270).
+PERSON_ONLY_SENDER = "👤 El portal de {razon_social} solo lo puede usar una persona ({motivo})."
+#: ``{motivo}`` of ``PERSON_ONLY_SENDER``, by ``PersonOnly`` value (D270).
+PERSON_ONLY_MOTIVO = {
+    "captcha": "pide un captcha",
+    "no_https": "su página no usa conexión segura",
+}
 
 #: BR-F07's ``{gap_line}`` when a PORTAL_MISSING gap is linked to the invoice (spec 06 §1).
 GAP_LINE_PORTAL = "Ya avisé para agregar este portal; cuando esté listo lo reintento solo."
@@ -731,7 +742,8 @@ FETCH_WAITING = "⏳ Comprobante #{id}: esperando al portal. Lo vuelvo a buscar 
 FETCH_NOT_FOUND_LINE = "• {fetcher}: no encontré el comprobante"
 #: BR-F07 bullet: the store has no known portal to fetch from (S7.4).
 FETCH_NO_PORTAL_LINE = "• Portal del comercio: no lo conozco"
-#: BR-F07 and BR-F13 bullet: the issuer has an approved taught link no fetcher reads yet (D208).
+#: BR-F07 and BR-F13 bullet: the issuer has an approved taught link no fetcher reads yet (D208). A link
+#: whose probe says only a person can use it reads as BR-F04's bullet instead (D270).
 FETCH_TAUGHT_PORTAL_LINE = "• Portal del comercio: me lo enseñaste, pero todavía no sé consultarlo"
 #: BR-F07 bullet: the store's portal is configured but not implemented yet (S7.4).
 FETCH_PORTAL_TODO_LINE = "• Portal {portal}: todavía no sé consultarlo"
