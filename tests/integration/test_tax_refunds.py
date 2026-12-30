@@ -317,14 +317,11 @@ async def test_one_inflow_of_the_amount_is_offered_alone_and_one_tap_credits_it(
         assert await cur.fetchone() == (inflow,)
 
 
-@pytest.mark.parametrize("same_amount", [0, 2], ids=["no inflow matches", "two inflows match"])
-async def test_without_exactly_one_match_the_full_list_is_shown(
-    db_pool: Pool, tmp_path: Path, same_amount: int
-) -> None:
-    """R-TX21: none or several inflows of the amount: the list of every unmarked inflow, as before."""
+async def test_several_inflows_of_the_amount_show_the_full_list(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX21: several inflows of the amount: the list of every unmarked inflow, as before."""
     await _seed_refund(db_pool, month=10, amount="8500.00")
-    for day in range(same_amount):
-        await _book_row(db_pool, day=date(2026, 10, 15 + day), in_pen="8500.00")
+    for day in (15, 16):
+        await _book_row(db_pool, day=date(2026, 10, day), in_pen="8500.00")
     await _book_row(db_pool, day=date(2026, 10, 20), in_pen="320.00")
     chat = _chat(db_pool, tmp_path)
 
@@ -333,6 +330,94 @@ async def test_without_exactly_one_match_the_full_list_is_shown(
 
     assert offered.texts_with("IM-029")
     assert not offered.texts_with("IM-148")
+    assert not offered.texts_with("IM-156")
+
+
+async def test_no_inflow_of_the_amount_says_the_credit_is_not_in_the_book_yet(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-TX21: no inflow of the amount since the filing: no numbered row, the list stays behind a button."""
+    await _seed_refund(db_pool, month=10, amount="8500.00", filed_on=date(2026, 10, 10))
+    await _book_row(db_pool, day=date(2026, 10, 5), in_pen="8500.00", concept="Antes de presentar")
+    await _book_row(db_pool, day=date(2026, 10, 20), in_pen="320.00", concept="Cambio de moneda")
+    chat = _chat(db_pool, tmp_path)
+
+    card = await _open_card(chat)
+    not_yet = await _press(chat, _button(card, "Marcar abono"))
+
+    [text] = not_yet.texts_with("IM-156")
+    assert "S/ 8,500.00" in text
+    assert "10/10/2026" in text
+    assert "Antes de presentar" not in text
+    assert "Cambio de moneda" not in text
+    assert _titles(not_yet) == ["Ver otros ingresos", "Volver"]
+    assert not not_yet.texts_with("IM-029")
+    assert not not_yet.texts_with("IM-148")
+
+    offered = await _press(chat, _button(not_yet, "Ver otros ingresos"))
+    [lines] = offered.texts_with("IM-029")
+    assert "Cambio de moneda" in lines
+    assert "Antes de presentar" in lines
+    assert _titles(offered) == ["1", "2", "No está", "Volver"]
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM tax_links")
+        assert await cur.fetchone() == (0,)
+
+
+async def test_a_book_with_no_inflow_says_not_yet_and_then_that_there_is_none(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-TX21: no inflow at all: the same first answer; "Ver otros ingresos" then says the book has none."""
+    await _seed_refund(db_pool, month=10, amount="8500.00")
+    chat = _chat(db_pool, tmp_path)
+
+    card = await _open_card(chat)
+    not_yet = await _press(chat, _button(card, "Marcar abono"))
+    assert not_yet.texts_with("IM-156")
+    assert _titles(not_yet) == ["Ver otros ingresos", "Volver"]
+
+    none = await _press(chat, _button(not_yet, "Ver otros ingresos"))
+    assert none.texts_with("IM-025")
+    assert _titles(none) == ["Volver"]
+
+
+async def test_the_list_behind_the_button_pages_with_mas(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX8, R-TX21: with no match, "Ver otros ingresos" lists eight rows and "Más" shows the rest."""
+    await _seed_refund(db_pool, month=10, amount="8500.00")
+    for day in range(11, 20):
+        await _book_row(db_pool, day=date(2026, 10, day), in_pen="320.00", concept=f"Ingreso {day}")
+    chat = _chat(db_pool, tmp_path)
+
+    card = await _open_card(chat)
+    not_yet = await _press(chat, _button(card, "Marcar abono"))
+    first = await _press(chat, _button(not_yet, "Ver otros ingresos"))
+    [lines] = first.texts_with("IM-029")
+    assert "Ingreso 19" in lines
+    assert "Ingreso 11" not in lines
+    assert "Más" in _titles(first)
+
+    second = await _press(chat, _button(first, "Más"))
+    [rest] = second.texts_with("IM-029")
+    assert "Ingreso 11" in rest
+    assert not second.texts_with("IM-156")
+    assert _titles(second) == ["1", "No está", "Volver"]
+
+
+async def test_an_inflow_of_the_amount_on_the_filing_day_is_offered_alone(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-TX21: the day filed counts: an inflow of the amount on that day is the single row offered."""
+    await _seed_refund(db_pool, month=10, amount="8500.00", filed_on=date(2026, 10, 10))
+    await _book_row(db_pool, day=date(2026, 10, 10), in_pen="8500.00", concept="Devolucion SUNAT")
+    await _book_row(db_pool, day=date(2026, 10, 5), in_pen="8500.00", concept="Antes de presentar")
+    chat = _chat(db_pool, tmp_path)
+
+    card = await _open_card(chat)
+    single = await _press(chat, _button(card, "Marcar abono"))
+
+    [text] = single.texts_with("IM-148")
+    assert "Devolucion SUNAT" in text
+    assert "Antes de presentar" not in text
 
 
 async def test_a_rejected_request_has_no_decision_buttons(db_pool: Pool, tmp_path: Path) -> None:
