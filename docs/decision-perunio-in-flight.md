@@ -24,7 +24,7 @@ old call has not recorded one yet, so Perunio stays in the new chain and a secon
   after it was written, longer than the fetcher's own limit). A marker of the job itself is ignored, so a retried job is
   not blocked by its own crashed call.
 - Cleared in the commit transaction of the call (by the same job only), in the superseded branch too. A call that
-  raises leaves it to `until`.
+  raises or fails to commit clears it best effort, else `until` does.
 - Effect on the new round: it runs without Perunio, so the sender sees the result without it (and its BR-F07 has no press; the next one has); when the old call ends
   `missing_docs`, the lost-try path records it and the unconfirmed press is offered (R-S5). A chosen press made in the
   window runs an empty chain and ends as "not found"; accepted, the window is the length of one call.

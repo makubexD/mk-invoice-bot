@@ -504,9 +504,10 @@ async def _run(
     started = time.perf_counter()
     try:
         result = await call.start(out_dir)
-    except BaseException:
+    except BaseException as error:
         # R-9.2: a fetcher that raises leaves no partial files behind.
         shutil.rmtree(out_dir, ignore_errors=True)
+        await _drop_perunio_inflight(inputs, call, error)
         raise
     duration_ms = int((time.perf_counter() - started) * 1000)
     xml_seen = await asyncio.to_thread(_dropped_buyer, result, inputs.flow.required_docs, inputs.cfg, reading)
@@ -555,12 +556,13 @@ async def _commit_run(inputs: _Inputs, reading: Reading, call: _Call, ran: _Ran,
                 await _record_run(conn, inputs, reading, call, ran)
             # D228: set once the COMMIT went through, before the connection goes back to the pool.
             committed = True
-    except BaseException:
+    except BaseException as error:
         # R-9.2: a run that did not commit leaves no files behind; a committed run keeps them.
         # shortcut: a connection that drops during COMMIT after the server committed leaves `committed`
         # False and removes out_dir; rare against local Postgres, accepted (D228).
         if not committed:
             shutil.rmtree(out_dir, ignore_errors=True)
+            await _drop_perunio_inflight(inputs, call, error)
         raise
     if ran.result.challenge is not None:
         shutil.rmtree(out_dir, ignore_errors=True)
@@ -580,6 +582,18 @@ async def _mark_perunio_inflight(inputs: _Inputs) -> bool:
         marker = {"job": inputs.job.id, "until": time.time() + PERUNIO_INFLIGHT_SECONDS}
         await merge_flow_data(conn, inputs.job.invoice_id, {PERUNIO_INFLIGHT: marker})
     return True
+
+
+async def _drop_perunio_inflight(inputs: _Inputs, call: _Call, error: BaseException) -> None:
+    """Clear the marker of a Perunio call that raised or failed to commit, so the next run may call (D268).
+
+    Best effort: a cancelled run, or a database that is down, leaves it to its expiry.
+    """
+    if call.fetcher != PERUNIO_FETCHER or not isinstance(error, Exception):
+        return
+    with contextlib.suppress(Exception):
+        async with inputs.pool.connection() as conn, conn.transaction():
+            await _clear_perunio_inflight(conn, inputs)
 
 
 async def _clear_perunio_inflight(conn: AsyncConnection[Any], inputs: _Inputs) -> None:
