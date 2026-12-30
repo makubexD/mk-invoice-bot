@@ -700,11 +700,16 @@ async def _keep_perunio_try_after_failed_commit(inputs: _Inputs, call: _Call, ra
 
 async def _files_are_kept(inputs: _Inputs, ran: _Ran) -> bool:
     """Return whether every kind of an ``ok`` result waits in ``perunio-paid/``; any error means no (R-S5)."""
-    kinds = frozenset(file.kind for file in ran.result.files)
+    # The kinds the fetcher may have asked for, not only those it returned: a held PDF hides "pdf" from the
+    # chain's flow but not from Perunio, and a missing kept kind would be paid for again on the retry.
+    kinds = frozenset(file.kind for file in ran.result.files) | {"pdf"}
+    if inputs.invoice.xml_required:
+        kinds |= {"xml"}
     folder = inputs.data_dir / TMP_DIRECTORY / str(inputs.job.invoice_id)
     try:
         return await asyncio.to_thread(paid_files_kept, folder, inputs.invoice, kinds)
     except Exception:
+        logger.warning("kept Perunio files not checked", extra={"invoice_id": inputs.job.invoice_id})
         return False
 
 

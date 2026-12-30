@@ -4432,6 +4432,7 @@ async def test_a_perunio_ok_whose_commit_failed_and_whose_keep_failed_is_kept_as
         assert [attempt[0::3] for attempt in await _attempts(conn, invoice_id)] == [
             ("perunio", "missing_docs")
         ]
+    await _drain(pool, _handler, invoice_id)
     assert fake.calls == [("fetch", key)]
 
 
