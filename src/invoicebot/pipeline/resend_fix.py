@@ -59,8 +59,9 @@ def correction(
     merged = dataclasses.replace(stored, fields={**stored.fields, **updates})
     if merged.amount("base") is None or merged.amount("igv") is None:
         return None  # R-2.4 bounds nothing without both: the filed amounts stay
-    if {"total", *updates} & set(doubtful_fields(merged, threshold, rates)):
-        return None
+    doubtful = set(doubtful_fields(merged, threshold, rates))
+    if {"total", *updates} & doubtful or doubtful - set(doubtful_fields(stored, threshold, rates)):
+        return None  # a field the stored reading held cleanly (the IGV rate, say) must stay clean
     return Correction(reading=merged, changed=tuple(updates))
 
 
@@ -68,8 +69,11 @@ def _taken(name: str, stored: Reading, new: Reading, threshold: float) -> Field 
     """Return ``new``'s ``name`` amount when it may replace the stored one, else None (D264)."""
     read = new.amount(name)
     kept = stored.amount(name)
-    if read is None or read == kept or (kept is None and read == 0) or read < 0:
+    if read is None or read == kept or (kept is None and read == 0) or read.is_signed():
         return None
+    total = stored.amount("total")
+    if total is not None and read > total:
+        return None  # no part of a receipt is more than its total
     field = new.fields[name]
     if field.flag is not None or field.confidence < threshold:
         return None

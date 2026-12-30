@@ -36,11 +36,11 @@ def _reading(source: str = "pdf", **values: str) -> Reading:
 
 def test_an_amount_the_stored_reading_lacks_is_filled_in() -> None:
     """D264: the new read gives a base the stored one has none of."""
-    fix = _fix(_reading(igv="18.81"), _reading(base="179.19", igv="18.81"))
+    fix = _fix(_reading(igv="30.20"), _reading(base="167.80", igv="30.20"))
 
     assert fix is not None
     assert fix.changed == ("base",)
-    assert fix.reading.value("base") == "179.19"
+    assert fix.reading.value("base") == "167.80"
 
 
 def test_an_amount_held_differently_is_changed() -> None:
@@ -121,7 +121,8 @@ def test_a_photo_or_model_read_never_replaces_an_amount_from_the_pdf() -> None:
     """D264: a stored PDF amount is replaced only by an equal or stronger source, never by ocr or llm."""
     stored = _reading(base="167.80", igv="30.20")
     for weak in ("ocr", "llm"):
-        assert _fix(stored, _with_source(_reading(base="150.00", igv="48.00"), weak)) is None
+        assert _fix(stored, _with_source(_reading(base="167.79", igv="30.21"), weak)) is None
+    assert _fix(stored, _reading(base="167.79", igv="30.21")) is not None
 
 
 def test_an_amount_from_a_weaker_source_is_replaced_by_the_pdf() -> None:
@@ -137,11 +138,35 @@ def test_an_equal_source_resend_with_the_same_amounts_is_no_change() -> None:
     assert _fix(_reading(base="179.19", igv="18.81"), _reading(base="179.19", igv="18.81")) is None
 
 
-@pytest.mark.parametrize("name", ["icbper", "discounts", "service_charge"])
+@pytest.mark.parametrize("name", ["icbper", "service_charge", "discounts", "-0.00"])
 def test_a_negative_amount_is_refused(name: str) -> None:
-    """D264: a negative charge or discount would bend the total; the old amounts stay."""
-    stored = _reading(base="179.19", igv="18.81")
-    assert _fix(stored, _reading(base="179.19", igv="18.81", **{name: "-5.00"})) is None
+    """D264: a negative charge or discount (even minus zero) is never taken; the sums below would pass."""
+    stored = _reading(base="167.80", igv="30.20")
+    if name == "-0.00":
+        assert (
+            _fix(
+                _reading(base="167.80", igv="30.20", icbper="1.00"),
+                _reading(base="167.80", igv="30.20", icbper="-0.00"),
+            )
+            is None
+        )
+    elif name == "discounts":
+        assert _fix(stored, _reading(base="167.80", igv="30.20", discounts="-5.00", icbper="-5.00")) is None
+    else:
+        other = "icbper" if name == "service_charge" else "service_charge"
+        assert _fix(stored, _reading(base="167.80", igv="30.20", **{name: "-5.00", other: "5.00"})) is None
+
+
+def test_a_correction_that_breaks_the_igv_rate_is_refused() -> None:
+    """D264, R-2.4: base and a charge change so IGV is no longer 18% of base: the old amounts stay."""
+    stored = _reading(base="167.80", igv="30.20")
+    assert _fix(stored, _reading(base="84.00", igv="30.20", service_charge="83.80")) is None
+
+
+def test_an_amount_above_the_total_is_refused() -> None:
+    """D264: charges and discounts that cancel out each other do not re-split the total."""
+    stored = _reading(base="167.80", igv="30.20")
+    assert _fix(stored, _reading(base="167.80", igv="30.20", icbper="10000.00", discounts="10000.00")) is None
 
 
 def test_a_correction_without_base_or_igv_is_refused() -> None:

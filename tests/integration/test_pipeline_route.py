@@ -1619,6 +1619,22 @@ async def test_byte_identical_resend_corrects_the_receipt_found_by_its_file(
     assert data["correct_row"] == {"receipt": first, "changed": ["base"], "before": {"base": None}}
 
 
+async def test_resend_keeps_the_replaced_amount_in_the_copys_flow_data(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D264: a replaced base is kept in correct_row.before, so a wrong fix can be undone by hand."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    reading = _reading(await _today(db_pool), buyer=OWNER_RUC)
+    first = await _done_receipt(db_pool, profile_id, cfg, _with_amounts(reading, base="40.00"))
+
+    second = await _resend(db_pool, cfg, profile_id, _with_amounts(reading, base="42.29"))
+
+    async with db_pool.connection() as conn:
+        data = await load_flow_data(conn, second)
+    assert data["correct_row"] == {"receipt": first, "changed": ["base"], "before": {"base": "40.00"}}
+
+
 async def test_resend_of_a_receipt_that_had_an_xml_is_not_a_correction(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
