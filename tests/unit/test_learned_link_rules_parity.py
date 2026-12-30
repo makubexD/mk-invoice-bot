@@ -198,6 +198,8 @@ REFUSED: dict[str, str] = {
     "base with a query": _text(_with_base(BASE + "?a=1")),
     "base with a fragment": _text(_with_base(BASE + "#top")),
     "base with user info": _text(_with_base("https://user@portal.example.pe/doc")),
+    "base with a backtick": _text(_with_base("https://portal.example.pe/d`oc")),
+    "literal with a backtick": _text(_with_params(SERIE, NUMERO, _kept("x`y"))),
     "base with a port": _text(_with_base("https://portal.example.pe:8443/doc")),
     "base with a backslash": _text(_with_base(BASE + "\\x")),
     "base with a non-ASCII character": _text(_with_base(BASE + "/ñ"), escaped=False),

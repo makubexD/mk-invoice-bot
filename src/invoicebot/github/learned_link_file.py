@@ -41,6 +41,7 @@ _BASE_REFUSED = ("?", "#", "\\")
 _DNI = re.compile(r"(?<![0-9])[0-9]{8}(?![0-9])")
 #: In a value kept as read it can only mean a mail address.
 _MAIL_SIGN = "@"
+_FENCE_CHAR = "`"
 _TEMPLATE_KEYS = frozenset(LinkTemplate.model_fields)
 _PARAM_KEYS = frozenset(LinkParam.model_fields)
 
@@ -116,6 +117,11 @@ class LinkFile(BaseModel):
             raise ValueError("base is not a plain https host and path")
         if not is_learnable(value):
             raise ValueError("no serie or no number")
+        # Keep the issue body of ``render_link_issue`` free of backticks (defense in depth).
+        params = value.params
+        shown = (value.base, *(param.name for param in params), *(param.literal or "" for param in params))
+        if any(_FENCE_CHAR in text for text in shown):
+            raise ValueError("a backtick")
         literals = [unquote(param.literal) for param in value.params if param.literal is not None]
         names = [unquote(param.name) for param in value.params]
         # Read as a browser sends them: a percent-encoded digit is still that digit.

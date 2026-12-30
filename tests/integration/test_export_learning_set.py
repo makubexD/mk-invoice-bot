@@ -380,3 +380,18 @@ async def test_qr_status_in_the_record_sets_has_qr(
 
     assert load_expected(case.golden()).has_qr
     assert "check has_qr: 0" in capsys.readouterr().out
+
+
+async def test_usage_text_names_the_synced_folders(capsys: pytest.CaptureFixture[str]) -> None:
+    """R-2.16: the usage text warns that a synced folder would upload the real photos."""
+    spec = importlib.util.spec_from_file_location("export_learning_set_usage", SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+
+    with pytest.raises(SystemExit):
+        script.main(["--help"])
+
+    usage = " ".join(capsys.readouterr().out.split())
+    assert "synced folder (Drive, OneDrive, Dropbox)" in usage
