@@ -517,6 +517,14 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | GA-728 | Es otro comprobante                                                                                                                                                                                                                                                                                                 |
 | GA-729 | No respondiste: traté el archivo como un comprobante nuevo. Si era la constancia de pago del gasto {number}, toca "Enviar constancia" y envíala otra vez.                                                                                                                                                           |
 | GA-730 | La constancia del gasto {number} ya no falta: traté el archivo como un comprobante nuevo.                                       |
+| GA-731 | Llegó devolución |
+| GA-732 | Devolución del gasto {number}: se pagó {over} de más. ¿Cuánto llegó? Toca el monto o escribe otro. |
+| GA-733 | Ese monto no puede pasar de lo pagado de más ({over}). Escribe otro. |
+| GA-734 | ¿Qué día llegó la devolución? Escribe la fecha, por ejemplo 26/12. |
+| GA-735 | Envíame la constancia de la devolución (foto o PDF). Si no la tienes, toca Sin constancia. |
+| GA-736 | Sin constancia |
+| GA-737 | Devolución de {amount} registrada en el gasto {number} ({account}, {date}). Fila agregada al libro de bancos. |
+| GA-738 | El gasto {number} ya no está pagado de más. |
 | BA-001 | Faltan por enviar ({n}):\n{lines}\nEnvíamelos como PDF o juntos en un .zip, en cualquier orden.                                                                                                                                                                                                                     |
 | BA-002 | {account} · {month} {year}. {action} {name}.\nPor enviar: {n}.                                                                                                                                                                                                                                                      |
 | BA-003 | Faltan estados de cuenta de meses anteriores ({n}){also}:\n{lines}                                                                                                                                                                                                                                                  |

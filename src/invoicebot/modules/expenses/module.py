@@ -39,6 +39,7 @@ from invoicebot.modules.expenses import (
     screens_attach,
     screens_card,
     screens_new,
+    screens_refund,
     sync,
 )
 from invoicebot.modules.expenses.format import record_name
@@ -150,7 +151,14 @@ def build(
         catalog=EXPENSES,
         way_back=WAY_BACK,
         files=FileSteps(
-            frozenset({screens_new.PROOF_STEP, screens_actions.PAY_STEP, screens_attach.ATTACH_STEP}),
+            frozenset(
+                {
+                    screens_new.PROOF_STEP,
+                    screens_actions.PAY_STEP,
+                    screens_attach.ATTACH_STEP,
+                    screens_refund.PROOF_STEP,
+                }
+            ),
             _record,
             screens_attach.ATTACH_STEP,
             named=record_name,

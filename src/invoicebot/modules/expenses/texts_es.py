@@ -472,6 +472,22 @@ EXPENSES = Catalog(
             'Si era la constancia de pago del gasto {number}, toca "Enviar constancia" y envíala otra vez.'
         ),
         "GA-730": "La constancia del gasto {number} ya no falta: traté el archivo como un comprobante nuevo.",
+        "GA-731": "Llegó devolución",
+        "GA-732": (
+            "Devolución del gasto {number}: se pagó {over} de más. ¿Cuánto llegó? "
+            "Toca el monto o escribe otro."
+        ),
+        "GA-733": "Ese monto no puede pasar de lo pagado de más ({over}). Escribe otro.",
+        "GA-734": "¿Qué día llegó la devolución? Escribe la fecha, por ejemplo 26/12.",
+        "GA-735": (
+            "Envíame la constancia de la devolución (foto o PDF). Si no la tienes, toca Sin constancia."
+        ),
+        "GA-736": "Sin constancia",
+        "GA-737": (
+            "Devolución de {amount} registrada en el gasto {number} ({account}, {date}). "
+            "Fila agregada al libro de bancos."
+        ),
+        "GA-738": "El gasto {number} ya no está pagado de más.",
     },
     title=AREA_TITLES["gastos"],
     kinds={
@@ -517,6 +533,8 @@ EXPENSES = Catalog(
         "GA-105": LABEL,
         "GA-106": LABEL,
         "GA-107": LABEL,
+        "GA-731": LABEL,
+        "GA-736": LABEL,
         "GA-108": LABEL,
         "GA-109": LABEL,
         "GA-110": LABEL,
@@ -663,6 +681,7 @@ TITLES = {
     "other_category": "GA-105",
     "no_ruc": "GA-106",
     "add_payment": "GA-107",
+    "add_refund": "GA-731",
     "attach": "GA-108",
     "change_category": "GA-109",
     "no_invoice": "GA-110",
@@ -762,6 +781,7 @@ PIECES = {
     "other_line": "GA-586",
     "later": "GA-587",
     "skip": "GA-604",
+    "no_proof": "GA-736",
     "offer_none": "GA-606",
     "offer_undo": "GA-608",
     "something_else": "GA-588",
