@@ -199,8 +199,8 @@ async def _tell_unseen_payments(task: TaskContext) -> list[str]:
 async def _tell_unseen(task: TaskContext, conn: Conn, invoice_id: int) -> None:
     """Send GA-723 for one receipt still unlinked with its months in; the owner if the sender lost Gastos."""
     months_in = await _months_in(conn)
-    for row, number, paid_on in await capture_store.bank_paid_unlined(conn):
-        if row.invoice_id != invoice_id or row.bank_account is None:
+    for row, number, paid_on in await capture_store.bank_paid_unlined(conn, invoice_id):
+        if row.bank_account is None:
             continue
         if not capture_pick.covered(paid_on, (row.bank_account,), months_in):
             return

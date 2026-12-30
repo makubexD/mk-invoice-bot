@@ -20,6 +20,7 @@ from integration.test_expenses_capture_flow import (  # noqa: F401  _clean is au
     BANK,
     BOLETA,
     BOOK,
+    DB_CHATTER,
     DROP,
     ISSUED,
     MONTH,
@@ -250,3 +251,21 @@ async def test_a_bank_tap_naming_an_account_that_is_not_active_is_an_old_button(
 
     assert "GA-617" not in _rules(answer)
     assert await company.expenses() == []
+
+
+async def test_the_notice_goes_to_the_owner_when_the_person_does_not_hold_gastos(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G76: a person without the area is not told about an expense; the owner is."""
+    company = _with_bank(_Company(db_pool, tmp_path))
+    invoice_id, told = await _told(company)
+    await _register(company, told)
+    await company.change(invoice_id, person=DB_CHATTER)
+    await _statement(company, 10, (Line(date(2026, 10, 2), "OTRO", "out", Decimal("9.99")),))
+    await _statement(company, 11, (Line(date(2026, 11, 20), "OTRO", "out", Decimal("4.44")),))
+    await company.task("sync")
+
+    sent = await company.task("capture")
+
+    assert _rules(sent) == ["GA-723"]
+    assert sent[0].profile_id == OWNER

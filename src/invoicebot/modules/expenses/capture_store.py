@@ -391,6 +391,7 @@ _UNLINED = """
     ) AS paid_on FROM expenses_captured c
     JOIN expenses_expenses e ON e.id = c.expense_id
     WHERE c.state = 'done' AND c.bank_account IS NOT NULL AND c.told IS DISTINCT FROM %s
+      AND (%s::bigint IS NULL OR c.capture_id = %s)
       AND e.state <> 'cancelled'
       AND EXISTS (
           SELECT 1 FROM expenses_payments p JOIN expenses_book_rows b ON b.payment_id = p.id
@@ -401,17 +402,20 @@ _UNLINED = """
 """
 
 
-async def bank_paid_unlined(conn: Conn) -> list[tuple[Captured, str, date]]:
+async def bank_paid_unlined(conn: Conn, invoice_id: int | None = None) -> list[tuple[Captured, str, date]]:
     """Return the opened receipts a person said the bank paid, whose payment no bank line holds yet (R-G76).
 
     Each comes with its expense's number and the day of its oldest unlinked payment. A receipt already
     told ``NOT_IN_STATEMENT`` is left out. The caller says whether the statements of that day's months
-    are in.
+    are in. With ``invoice_id`` only that receipt is read, and its row is held first, so the unlinked test
+    is read under the hold.
     """
-    cur = await conn.execute(_UNLINED, (NOT_IN_STATEMENT,))
+    if invoice_id is not None:
+        await get(conn, invoice_id, lock=True)
+    cur = await conn.execute(_UNLINED, (NOT_IN_STATEMENT, invoice_id, invoice_id))
     found = []
-    for invoice_id, number, paid_on in await cur.fetchall():
-        row = await get(conn, int(invoice_id), lock=True)
+    for found_id, number, paid_on in await cur.fetchall():
+        row = await get(conn, int(found_id))
         if row is not None:
             found.append((row, str(number), paid_on))
     return found

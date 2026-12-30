@@ -47,5 +47,11 @@ async def test_upgrade_clears_told_of_waiting_receipts_with_the_cash_button_only
                 await conn.execute(_ROW, (ids[-1], state, told))
     finally:
         await asyncio.to_thread(_run_alembic, db_pool.conninfo, "head")
+    try:
+        told = [await _told(db_pool, invoice_id) for invoice_id in ids]
+    finally:
+        async with db_pool.connection() as conn:
+            await conn.execute("DELETE FROM expenses_captured WHERE capture_id = ANY(%s)", (ids,))
+            await conn.execute("DELETE FROM invoices WHERE id = ANY(%s)", (ids,))
 
-    assert [await _told(db_pool, invoice_id) for invoice_id in ids] == [None, "GA-636", "GA-623"]
+    assert told == [None, "GA-636", "GA-623"]
