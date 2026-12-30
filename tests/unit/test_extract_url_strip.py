@@ -17,6 +17,7 @@ from invoicebot.extract.url_strip import (
     Anchor,
     clean_strip,
     find_anchor,
+    find_enlarged_anchor,
     read_url_strip,
     strip_boxes,
 )
@@ -148,7 +149,7 @@ def test_read_url_strip_boxed_anchor_returns_the_read(rules: ParsingRules) -> No
 def test_read_url_strip_no_anchor_returns_none_without_running_ocr(
     rules: ParsingRules, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """D191: without an anchor the strip is not read and the OCR command is never run."""
+    """D191: without an anchor a wide photo's strip is not read and the OCR command is never run."""
 
     def fail(*args: object, **kwargs: object) -> None:
         raise AssertionError("read_text must not run without an anchor")
@@ -156,7 +157,8 @@ def test_read_url_strip_no_anchor_returns_none_without_running_ocr(
     monkeypatch.setattr(url_strip_module, "read_text", fail)
     text = OcrText(lines=((OcrWord(text="TOTAL", confidence=0.9, box=OcrBox(10, 10, 60, 20)),),))
 
-    assert read_url_strip(np.full((HEIGHT, WIDTH), WHITE, dtype=np.uint8), text, rules, OCR_CONFIG) is None
+    wide = np.full((HEIGHT, url_strip_module.NARROW_MAX_WIDTH + 1), WHITE, dtype=np.uint8)
+    assert read_url_strip(wide, text, rules, OCR_CONFIG) is None
 
 
 def test_read_url_strip_tallest_crop_with_highest_confidence_wins(rules: ParsingRules) -> None:
@@ -230,3 +232,64 @@ def test_find_anchor_giant_words_returns_none(rules: ParsingRules) -> None:
     )
 
     assert find_anchor(text, rules.anchor_pattern) is None
+
+
+#: The consult sentence as an enlarged read of a 598 px ticket gave it (receipt #121); the link line under it
+#: is the garbled `hxto ll Eesiuracionelesuonica Cono Sn` (no address shape, so no strip).
+ENLARGED_SCRIPT = (
+    "import sys\n"
+    "sys.stdin.buffer.read()\n"
+    f"print({TSV_HEADER!r})\n"
+    f"print({('5\t1\t1\t1\t1\t1\t10\t300\t80\t24\t90\tEste')!r})\n"
+    f"print({('5\t1\t1\t1\t1\t2\t100\t300\t80\t24\t90\tcomprobante')!r})\n"
+    f"print({('5\t1\t1\t1\t1\t3\t190\t300\t80\t24\t90\tconsultado')!r})\n"
+    f"print({('5\t1\t1\t1\t1\t4\t280\t300\t30\t24\t90\ten')!r})\n"
+)
+NARROW = np.full((1280, 598), WHITE, dtype=np.uint8)
+#: Answers a tall image (the enlarged lower part) with the sentence and a band with an address.
+ENLARGED_THEN_ADDRESS_SCRIPT = (
+    "import sys\n"
+    "import cv2\n"
+    "import numpy as np\n"
+    "data = sys.stdin.buffer.read()\n"
+    "image = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)\n"
+    "tall = image.shape[0] > 500\n"
+    "word, top, conf = ('consultado en', 300, 90) if tall else ('hitps.//portal.example', 0, 50)\n"
+    f"print({TSV_HEADER!r})\n"
+    "print(f'5\\t1\\t1\\t1\\t1\\t1\\t10\\t{top}\\t80\\t24\\t{conf}\\t{word}')\n"
+)
+
+
+def test_find_enlarged_anchor_narrow_photo_maps_the_anchor_back_to_the_photo(rules: ParsingRules) -> None:
+    """R-2.10: a narrow ticket's enlarged anchor is given in the photo's own pixels."""
+    anchor = find_enlarged_anchor(NARROW, rules, OCR_CONFIG, (sys.executable, "-c", ENLARGED_SCRIPT))
+
+    top = round(1280 * 0.4)
+    assert anchor == Anchor(bottom=top + round(324 / 3), word_height=8)
+
+
+def test_find_enlarged_anchor_wide_photo_runs_no_read(rules: ParsingRules) -> None:
+    """R-2.10: a photo wider than the narrow limit gives no anchor and runs no OCR."""
+    wide = np.full((1280, url_strip_module.NARROW_MAX_WIDTH + 1), WHITE, dtype=np.uint8)
+
+    command = (sys.executable, "-c", "raise SystemExit(9)")
+    assert find_enlarged_anchor(wide, rules, OCR_CONFIG, command) is None
+
+
+def test_find_enlarged_anchor_read_without_the_sentence_gives_none(rules: ParsingRules) -> None:
+    """R-2.10: an enlarged read with no consult line gives no anchor."""
+    command = (sys.executable, "-c", FAKE_ONE_WORD_SCRIPT)
+    assert find_enlarged_anchor(NARROW, rules, OCR_CONFIG, command) is None
+
+
+def test_read_url_strip_narrow_photo_without_an_anchor_in_the_text_uses_the_enlarged_one(
+    rules: ParsingRules,
+) -> None:
+    """R-2.10: no anchor in the text, a narrow photo: the strip is read under the enlarged anchor."""
+    text = OcrText(lines=((OcrWord(text="TOTAL", confidence=0.9, box=OcrBox(10, 10, 60, 20)),),))
+
+    result = read_url_strip(
+        NARROW, text, rules, OCR_CONFIG, (sys.executable, "-c", ENLARGED_THEN_ADDRESS_SCRIPT)
+    )
+
+    assert result == "hitps.//portal.example"
