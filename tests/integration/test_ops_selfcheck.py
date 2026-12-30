@@ -149,13 +149,17 @@ async def test_held_rows_do_not_count_as_a_backlog(
 
 
 async def _schedule_old_row(
-    pool: AsyncConnectionPool[AsyncConnection[Any]], run_after: str, attempts: int
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    run_after: str,
+    attempts: int,
+    last_error: str | None = None,
 ) -> None:
     """Insert one pending row created 6 hours ago, due ``run_after`` from now, tried ``attempts`` times."""
     await _queue_pending(pool, rows=1, age=timedelta(hours=6))
     async with pool.connection() as conn:
         await conn.execute(
-            "UPDATE outbox SET run_after = now() + %s::interval, attempts = %s", (run_after, attempts)
+            "UPDATE outbox SET run_after = now() + %s::interval, attempts = %s, last_error = %s",
+            (run_after, attempts, last_error),
         )
 
 
@@ -174,9 +178,23 @@ async def test_a_row_scheduled_for_later_and_never_tried_does_not_alert(
 async def test_a_row_tried_and_put_back_still_alerts(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """BR-O01: a row that failed and was put back for later counts, so a GitHub outage is seen."""
+    """BR-O01: a row whose send failed and that waits its backoff counts."""
     cfg = load_config(EXAMPLE)
-    await _schedule_old_row(db_pool, "1 hour", attempts=2)
+    await _schedule_old_row(db_pool, "1 hour", attempts=2, last_error="TransportError")
+
+    await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0)
+
+    texts = await _alert_texts(db_pool, RULE_OUTBOX_BACKLOG)
+    assert len(texts) == 1
+    assert "6 h" in texts[0]
+
+
+async def test_a_row_the_channel_postponed_still_alerts(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-O01: a send the channel postponed keeps attempts at 0 and counts: a GitHub outage is seen."""
+    cfg = load_config(EXAMPLE)
+    await _schedule_old_row(db_pool, "15 minutes", attempts=0, last_error="SendLater")
 
     await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0)
 

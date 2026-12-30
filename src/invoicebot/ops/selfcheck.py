@@ -1,9 +1,10 @@
 """The self-alerts: outbox backlog (BR-O01), disk usage (BR-O02) and overdue jobs (BR-O07) (S15.2).
 
 Gap ``github`` rows waiting on a ``SendLater`` stay ``pending`` in the outbox, so
-they count toward BR-O01 once tried and put back or past their ``run_after``: a
-backlog that grows while GitHub is down is exactly the signal BR-O01 exists to
-raise. A row never tried and not yet due is held on purpose and does not count. Both alerts share the
+they count toward BR-O01 once a send was tried (failed, or postponed by the channel)
+or once past their ``run_after``: a backlog that grows while GitHub is down is exactly
+the signal BR-O01 exists to raise. A row never tried and not yet due is held on purpose
+and does not count. Both alerts share the
 ``ops_state`` rate limit with the other self-alerts (BR-O01 to BR-O04, D114).
 """
 
@@ -45,14 +46,15 @@ PENDING = "pending"
 
 #: The unsent messages (BR-O01): those waiting, and those given up after failed sends since the last
 #: alert, or within one alert window before any. A row closed because its person lost the area was
-#: never meant to go, and a pending row never tried and not yet due is scheduled for later.
+#: never meant to go, and a pending row never tried and not yet due is scheduled for later. A
+#: postponed send leaves ``attempts`` at 0 and sets ``last_error``, so both tell a tried row.
 UNSENT_SQL = """
     SELECT count(*) FILTER (WHERE state = 'pending'),
            now() - min(created_at) FILTER (WHERE state = 'pending'),
            count(*),
            now() - min(created_at)
     FROM outbox
-    WHERE (state = 'pending' AND NOT (attempts = 0 AND run_after > now()))
+    WHERE (state = 'pending' AND NOT (attempts = 0 AND last_error IS NULL AND run_after > now()))
        OR (state = 'dead' AND attempts > 0 AND last_error IS DISTINCT FROM %(area_lost)s
            AND run_after > coalesce(%(told_at)s, now() - %(every)s))
 """
@@ -118,8 +120,8 @@ async def check(
 
     The unsent counts and ages come from one query on the database clock; a message
     given up raises BR-O01 too, whatever the thresholds. Gap ``github`` rows waiting
-    on a ``SendLater`` count toward BR-O01 once tried or due, not while never tried and
-    scheduled for later; held rows wait for their person and do not (E-D220). Both alerts
+    on a ``SendLater`` count toward BR-O01 once a send was tried or they are due, not while
+    never tried and scheduled for later; held rows wait for their person and do not (E-D220). Both alerts
     are queued in one transaction per check run. ``disk_usage`` returns the used
     percentage of the volume and is called off the event loop.
     """
