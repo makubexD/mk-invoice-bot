@@ -8,31 +8,27 @@ their own GA ids (GA-731 and up). Tests run only their own files plus ruff, mypy
 
 Order: the card path and the later link (points 1, 3, 4 of the brief) first; the statement proposal (point 2) last.
 
-## Step 1: overpaid candidates and the card button `[inline: new expenses flow, owner's worker is off]`
+## Step 1: the card button and the refund flow `[inline: new expenses flow, owner's worker is off]`
 
-Files: `modules/expenses/refunds.py` (new: `overpaid_by_amount`, the SQL of `changes.paid_over`'s definition), `screens_card.py`
-(button "Llegó devolución" when `changes.paid_over` and the person may change), `texts_es.py` (GA-731, PIECES key).
-Test: `tests/integration/test_expenses_refund.py` (b) no button on an expense not overpaid, button on an overpaid one.
+Files: `screens_card.py` (button "Llegó devolución" when `changes.paid_over` and the person may change),
+`screens_refund.py` (new: amount with the overpaid amount as one tap, account via `FLOWS`, day, proof with a skip
+button, write with `add_refund` under the expense lock, capped at the overpaid amount), `module.py`, `handler.py`,
+`texts_es.py` (GA-731 to GA-738). Test `tests/integration/test_expenses_vendor_refund.py`: (a) one tap writes a payment
+in and one book row in, the card no longer paid over; (b) no button on an expense not overpaid; (f) a person with no
+right cannot record it; a typed amount over the overpaid amount is refused; the proof is filed `Devolucion_01`.
 
-## Step 2: the refund flow from the card `[inline: new expenses flow, owner's worker is off]`
+## Step 2: the statement line links to a recorded refund `[inline: proof by test]`
 
-Files: `modules/expenses/screens_refund.py` (new: amount with the overpaid amount as one tap, account via `FLOWS`,
-day, proof with a skip button, write with `add_refund` under the expense lock, capped at the overpaid amount),
-`texts_es.py`. Test (a) card button → payment in, one book row in, state no longer overpaid; (f) a person without
-the right cannot record it; a typed amount over the overpaid amount is refused.
-
-## Step 3: the statement line links to a recorded refund `[inline: proof by test]`
-
-Test only: (c) a statement of the same account, amount and day ± 3 links to the row of step 2 with no question;
+Test only: (c) a statement of the same account, amount and day ± 3 links to the row of step 1 with no question;
 after the refund the month check no longer lists GA-514.
 
-## Step 4: the statement inflow proposal `[inline: new expenses flow, owner's worker is off]`
+## Step 3: the statement inflow proposal `[inline: new expenses flow, owner's worker is off]`
 
 Files: `modules/expenses/refunds.py` (the proposal), `unknown.py` (send the proposal in place of the plain question),
 `screens_unknown.py` (yes / no), `texts_es.py`. A "no" is remembered so the line is not proposed twice (an expand-only
 migration). Test (d) one overpaid candidate: yes links and writes one row, no falls back to R-G45; (e) two candidates:
 R-G45 only; a different amount: R-G45 only.
 
-## Step 5: spec and platform map `[inline: docs]`
+## Step 4: spec and platform map `[inline: docs]`
 
 Files: `specs/erp/mvp4a/spec.md` (R-G77, E-D885), `docs/platform-map.md`.
