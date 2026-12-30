@@ -139,7 +139,7 @@ async def read_result(
     files = [
         await _download_one(page, kind, selector, out_dir, max_bytes, saved)
         for kind, selector in selectors
-        if await page.locator(selector).count() > 0
+        if await page.locator(selector).filter(visible=True).count() > 0
     ]
     if len(files) != len(selectors):
         raise TechnicalFailure
@@ -232,7 +232,7 @@ async def _download_one(
         return Path(download.suggested_filename).suffix.lower() != _OTHER_KIND_SUFFIX[kind]
 
     async with page.expect_download(predicate=is_this_kind) as info:
-        await page.locator(selector).click()
+        await page.locator(selector).filter(visible=True).first.click()
     download = await info.value
     path = out_dir / kind
     saved.append(path)

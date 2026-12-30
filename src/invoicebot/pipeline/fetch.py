@@ -1305,7 +1305,7 @@ def _provider_page(reading: Reading) -> str | None:
     for text in (reading.printed_url, reading.url_strip):
         if text is None:
             continue
-        for url in candidate_urls(text, None, frozenset())[:1]:
+        for url in candidate_urls(text, None, frozenset()):
             if is_provider_page(url):
                 return BIZLINKS_URL
     return None

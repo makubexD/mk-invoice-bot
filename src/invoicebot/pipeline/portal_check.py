@@ -106,7 +106,7 @@ def _candidates(check: _Check) -> tuple[str, ...]:
         if not is_provider_page(url)
     )
     printed = check.reading.printed_url
-    if printed is None or taught_url_refusal(printed) is not None:
+    if printed is None or is_provider_page(printed) or taught_url_refusal(printed) is not None:
         return candidates
     return tuple(dict.fromkeys((printed, *candidates)))[:MAX_CANDIDATES]
 

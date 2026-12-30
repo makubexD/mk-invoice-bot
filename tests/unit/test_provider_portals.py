@@ -85,3 +85,21 @@ def test_a_providers_own_page_is_never_a_candidate_for_the_sender_to_confirm() -
     check = _Check(1, Addressee("whatsapp", "p"), Reading(fields={}, document_url=None), strip, frozenset())
 
     assert BIZLINKS_URL not in _candidates(check)
+
+
+def test_a_printed_provider_page_is_not_a_candidate_either() -> None:
+    reading = Reading(fields={}, document_url=None, printed_url=BIZLINKS_URL)
+    check = _Check(1, Addressee("whatsapp", "p"), reading, "", frozenset())
+
+    assert BIZLINKS_URL not in _candidates(check)
+
+
+def test_a_misread_host_in_the_strip_still_finds_the_provider_page() -> None:
+    """The look-alike repair (`1` for `l`) gives the page, as portal_check drops it (D267)."""
+    from invoicebot.pipeline.fetch import _provider_page
+
+    reading = Reading(
+        fields={}, document_url=None, url_strip="sfe.biz1inks.com.pe/sfeperu/public/loginAnonimo.jsf"
+    )
+
+    assert _provider_page(reading) == BIZLINKS_URL
