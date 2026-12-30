@@ -116,7 +116,9 @@ async def test_allowed_refund_transition_returns_true(
     refund = await records.get_refund(conn, refund_id)
     assert refund is not None
     assert refund.state == target
-    assert refund.decided_on == date(2026, 11, 12)
+    keeps_approval = initial == "approved" and target == "paid"
+    assert refund.decided_on == (date(2026, 11, 11) if keeps_approval else date(2026, 11, 12))
+    assert refund.paid_on == (date(2026, 11, 12) if target == "paid" else None)
 
 
 @pytest.mark.parametrize(

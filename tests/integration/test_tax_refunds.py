@@ -377,3 +377,15 @@ async def test_a_credit_row_for_a_closed_refund_gets_no_link(
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT count(*) FROM tax_links")
         assert await cur.fetchone() == (0,)
+
+
+async def test_a_paid_refund_without_paid_on_shows_its_decision_day(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX8: a refund an older image marked paid has no paid_on, so the card shows its decision day."""
+    refund_id = await _seed_refund(db_pool, month=10, amount="8500.00")
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE tax_refunds SET state = 'paid', decided_on = %s, paid_on = NULL WHERE id = %s",
+            (date(2026, 11, 3), refund_id),
+        )
+    card = await _open_card(_chat(db_pool, tmp_path))
+    assert "Estado: abonada 03/11" in card.texts_with("IM-021")[0]

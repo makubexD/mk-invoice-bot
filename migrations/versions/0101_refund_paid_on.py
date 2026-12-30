@@ -24,14 +24,17 @@ def upgrade() -> None:
     op.execute("ALTER TABLE tax_refunds ADD COLUMN paid_on date")
     op.execute(
         """
-        UPDATE tax_refunds SET decided_on = DATE '2026-11-05', paid_on = DATE '2026-11-09'
+        UPDATE tax_refunds SET decided_on = DATE '2026-11-05',
+            paid_on = COALESCE(
+                (SELECT b.row_date FROM tax_links l JOIN expenses_book_rows b ON b.id = l.book_row_id
+                 WHERE l.refund_id = tax_refunds.id LIMIT 1),
+                DATE '2026-11-09')
         WHERE year = 2026 AND month = 9 AND amount = 78526.00 AND state = 'paid'
           AND decided_on = DATE '2026-12-29'
         """
     )
-    op.execute("UPDATE tax_refunds SET paid_on = decided_on WHERE state = 'paid' AND paid_on IS NULL")
 
 
 def downgrade() -> None:
-    """Drop ``paid_on``."""
+    """Drop ``paid_on``; the corrected ``decided_on`` stays."""
     op.execute("ALTER TABLE tax_refunds DROP COLUMN paid_on")
