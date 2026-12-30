@@ -92,9 +92,8 @@ def _provider_pairs(
     host_part: str, host: str, paths: tuple[tuple[str, ...], ...], known_hosts: frozenset[str]
 ) -> Iterator[tuple[str, tuple[str, ...]]]:
     """Yield the provider's own page first when the host reads as a known provider, then the rest."""
-    provider = _closest_known_host(host, frozenset(PROVIDER_PAGES))
-    if provider in PROVIDER_PAGES:
-        yield provider, PROVIDER_PAGES[provider]
+    if host in PROVIDER_PAGES and host not in known_hosts:
+        yield host, PROVIDER_PAGES[host]
     yield from _candidate_pairs(host_part, host, paths, known_hosts)
 
 

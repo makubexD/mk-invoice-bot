@@ -232,3 +232,19 @@ BIZLINKS_PAGE = "https://sfe.bizlinks.com.pe/sfeperu/public/loginAnonimo.jsf"
 def test_candidate_urls_snaps_a_bizlinks_host_to_its_query_page(strip: str) -> None:
     """A host that repairs to Bizlinks gives its one query page, whatever path was read."""
     assert candidate_urls(strip, "ELSOL", EMPTY_HOSTS)[0] == BIZLINKS_PAGE
+
+
+@pytest.mark.parametrize(
+    ("strip", "known_hosts"),
+    [
+        ("https://tienda.pe/x", EMPTY_HOSTS),
+        ("https://fe.bizlinks.com.pe/x", EMPTY_HOSTS),
+        ("https://sfe.zinks.com.pe/x", EMPTY_HOSTS),
+        ("https://sfe.bizlinks.com.pe/x", frozenset({"sfe.bizlinks.com.pe"})),
+    ],
+)
+def test_candidate_urls_does_not_snap_other_hosts_to_the_bizlinks_page(
+    strip: str, known_hosts: frozenset[str]
+) -> None:
+    """Only the exact Bizlinks host, and not an approved one, gives the provider page first."""
+    assert candidate_urls(strip, None, known_hosts)[:1] != (BIZLINKS_PAGE,)

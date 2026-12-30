@@ -262,7 +262,7 @@ def _read_photo(
     ocr_reading = _fill_from_tilted(ocr_reading, straight, read_image, deadline, qr_reading)
     if text is not None and ocr_reading is not None and ocr_reading.printed_url is None:
         source, text, ocr_reading = _gray_anchor_read(
-            source, straight, text, ocr_cfg, rules, ocr_reading, deadline
+            source, straight, text, read_image, rules, ocr_reading, deadline
         )
         if ocr_reading.printed_url is None:
             ocr_reading = _with_url_strip(source, text, ocr_cfg, rules, ocr_reading)
@@ -553,7 +553,7 @@ def _gray_anchor_read(  # noqa: PLR0913 - the image, its text, the reading and t
     source: np.ndarray,
     straight: np.ndarray,
     text: OcrText,
-    ocr_cfg: Ocr,
+    read_image: _CandidateReader,
     rules: ParsingRules,
     reading: Reading,
     deadline: float,
@@ -562,19 +562,20 @@ def _gray_anchor_read(  # noqa: PLR0913 - the image, its text, the reading and t
 
     The binarized read can break the line with the printed address (a real ticket gave
     ``ESTE DOCUMENTO E`` and a garbled address), while the gray read keeps it. The pass runs only
-    when no anchor was found and the time budget has room; its printed address is kept when it has
-    one, and its text and image replace the others for the strip read.
+    when no anchor was found and at least ``MIN_RETRY_S`` is left before ``deadline``, with that
+    time as its limit; ``read_image`` records it. Its printed address is kept when it has one, and
+    its text and image replace the others for the strip read.
     """
-    if find_anchor(text, rules.anchor_pattern) is not None or time.monotonic() >= deadline:
+    if find_anchor(text, rules.anchor_pattern) is not None:
         return source, text, reading
-    try:
-        gray_text = read_text(straight, ocr_cfg)
-    except MemoryError:
+    left = _left(deadline)
+    if left < MIN_RETRY_S:
         return source, text, reading
-    if gray_text is None or find_anchor(gray_text, rules.anchor_pattern) is None:
+    read = read_image(straight, left, None)
+    if read is None or read[0] is None or find_anchor(read[0], rules.anchor_pattern) is None:
         return source, text, reading
-    printed = parse_ocr(gray_text, rules).reading.printed_url
-    return straight, gray_text, reading if printed is None else replace(reading, printed_url=printed)
+    printed = None if read[1] is None else read[1].printed_url
+    return straight, read[0], reading if printed is None else replace(reading, printed_url=printed)
 
 
 def _with_url_strip(

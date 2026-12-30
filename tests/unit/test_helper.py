@@ -69,6 +69,7 @@ def _fake_ocr(monkeypatch: pytest.MonkeyPatch, reading: Reading) -> None:
     monkeypatch.setattr(helper, "read_invoice_qr", lambda _gray: NO_QR)
     monkeypatch.setattr(helper, "read_text", lambda _image, _cfg, **_kwargs: OCR_TEXT)
     monkeypatch.setattr(helper, "parse_ocr", lambda _text, _rules: OcrReading(reading=reading))
+    monkeypatch.setattr(helper, "find_anchor", lambda _text, _pattern: object())
 
 
 def _tuning_argv(threshold: str, rates: str) -> list[str]:
@@ -1178,3 +1179,15 @@ def test_tilted_numero_is_not_paired_with_another_serie_of_an_untrusted_qr() -> 
     filled = helper._with_views(reading, [view], qr)
 
     assert not {"serie", "numero"} & set(filled.fields)
+
+
+def test_passes_hold_the_extra_gray_read_when_no_anchor_was_found(
+    monkeypatch: pytest.MonkeyPatch, rules: ParsingRules
+) -> None:
+    """D191: a complete first read with no consult anchor runs and records one more gray read."""
+    _fake_ocr(monkeypatch, _reading_with(FULL_FIELDS))
+    monkeypatch.setattr(helper, "find_anchor", lambda _text, _pattern: None)
+
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
+
+    assert len(payload["passes"]) == 2
