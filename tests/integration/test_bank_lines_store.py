@@ -462,6 +462,21 @@ async def test_link_line_links_an_open_line_once(conn: Conn) -> None:
     assert [line.line.nn for line in await store.open_lines(conn)] == [2]
 
 
+async def test_a_row_held_by_one_line_is_never_given_to_a_second_line(conn: Conn) -> None:
+    """R-G45, E-D824: link_line and answer_line refuse a row another line holds; a freed row can be taken."""
+    await _matched(conn)
+    assert await store.answer_line(conn, _key(1), "sale", row_id=821) is True
+
+    assert await store.link_line(conn, _key(2), 821) is False
+    assert await store.answer_line(conn, _key(2), "sale", row_id=821) is False
+    assert (await _stored_links(conn))[1] == (2, None, None, None)
+
+    assert await store.link_line(conn, _key(2), 822) is True
+    assert await store.unlink_line(conn, _key(1), 821) is True
+    assert await store.answer_line(conn, _key(1), "sale", row_id=822) is False
+    assert await store.answer_line(conn, _key(1), "sale", row_id=821) is True
+
+
 async def test_unlink_line_unlinks_a_sale_line_and_opens_it_again(conn: Conn) -> None:
     """E-D824: unlink_line removes the link of a linked sale line and open_line returns it."""
     await _matched(conn)
