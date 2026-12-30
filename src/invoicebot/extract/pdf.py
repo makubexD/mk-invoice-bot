@@ -68,6 +68,20 @@ def page_text(document: PdfDocument) -> str:
         raise ValueError(UNREADABLE_MESSAGE) from err
 
 
+def document_text(document: PdfDocument) -> str:
+    """Return the text layer of every page, joined in page order, empty when no page has text (D122, D272).
+
+    The page cap was already applied by :func:`open_pdf`, so at most ``max_pages`` pages are read.
+
+    Raises:
+        ValueError: when pdfium cannot read a page.
+    """
+    try:
+        return "\n".join(cast(str, page.get_textpage().get_text_range()) for page in document)
+    except PdfiumError as err:
+        raise ValueError(UNREADABLE_MESSAGE) from err
+
+
 def render_gray(document: PdfDocument, max_px: int, dpi: int = DEFAULT_RENDER_DPI) -> np.ndarray:
     """Render page 1 as a detached grayscale ``uint8`` array at ``dpi`` (D122, R-9.1).
 

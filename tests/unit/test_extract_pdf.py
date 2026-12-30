@@ -328,3 +328,33 @@ def test_pdf_memory_error_is_reported_unreadable(
     payload = _run_helper(monkeypatch, capsys, pdf)
 
     assert payload == helper._unreadable(ocr=False)
+
+
+def test_text_pdf_of_two_pages_reads_the_amounts_on_page_two(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D272: the text layer of every page is read, in page order."""
+    document = pdfium.PdfDocument.new()
+    pages = (
+        (f"RUC: {SYNTHETIC_RUC}", "FACTURA ELECTRONICA", "F001 - Nº 00001234"),
+        ("OP. GRAVADAS S/ 100.00", "I.G.V. (18%) S/ 18.00", "IMPORTE TOTAL S/ 118.00"),
+    )
+    for lines in pages:
+        page = document.new_page(width=TEXT_PAGE[0], height=TEXT_PAGE[1])
+        for index, line in enumerate(lines):
+            _add_text(page, document, line, FIRST_LINE_TOP - index * LINE_HEIGHT)
+        page.gen_content()
+    pdf = tmp_path / "two.pdf"
+    document.save(str(pdf))
+    document.close()
+
+    payload = _run_helper(monkeypatch, capsys, pdf)
+
+    fields = payload["reading"]["fields"]
+    assert (fields["serie"]["value"], fields["numero"]["value"]) == ("F001", "1234")
+    assert (fields["base"]["value"], fields["igv"]["value"], fields["total"]["value"]) == (
+        "100.00",
+        "18.00",
+        "118.00",
+    )
+    assert fields["total"]["source"] == "pdf"

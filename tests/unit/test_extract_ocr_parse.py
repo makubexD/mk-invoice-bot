@@ -1088,3 +1088,45 @@ def test_parse_ocr_sunat_printed_pdf_item_table_header_with_the_quantity_is_not_
     lines[2:4] = [lines[2] + " 1.00 UNIDAD 1JARRA"]
 
     assert _fields(_ocr(*lines), rules)["icbper"] == "0.00"
+
+
+# D272: a two-page store invoice, number as "<serie> - Nº <zero-padded>", total's value under its label.
+@pytest.mark.parametrize(
+    "form", ["FC64 - Nº 00005869", "FC64 - N° 00005869", "FC64 - No. 00005869", "FC64-Nº00005869"]
+)
+def test_serie_numero_takes_the_n_degree_form_and_drops_zeros(form: str, rules: ParsingRules) -> None:
+    """D272: "<serie> - Nº <number>" reads as serie and number, zeros dropped."""
+    fields = _fields(_ocr(f"RUC: {SYNTHETIC_RUC}", form), rules)
+
+    assert fields["serie"] == "FC64"
+    assert fields["numero"] == "5869"
+
+
+def test_total_under_its_label_is_read_when_it_is_the_last_amount(rules: ParsingRules) -> None:
+    """D272: the value two lines under "IMPORTE TOTAL S/" counts when it equals the last amount printed."""
+    text = _ocr("OP. GRAVADAS S/ 359.07", "IMPORTE TOTAL S/", "ICBPER", "503.8", "Gracias", "503.80")
+
+    assert _fields(text, rules)["total"] == "503.80"
+
+
+def test_total_under_its_label_is_left_unread_when_it_differs(rules: ParsingRules) -> None:
+    """D272: a value that is not the last amount is no total, never a wrong one."""
+    text = _ocr("IMPORTE TOTAL S/", "ICBPER", "503.8", "Gracias", "12.50")
+
+    assert "total" not in _fields(text, rules)
+
+
+def test_issuer_name_never_takes_the_buyers_colon_lines(rules: ParsingRules) -> None:
+    """D272: lines starting with ": " are the buyer's name and address, not the issuer's."""
+    text = _ocr("Señor(es)", ": JUAN PEREZ", ": AV LIMA 123", f"RUC: {SYNTHETIC_RUC}")
+
+    assert "nombre_emisor" not in _fields(text, rules)
+
+
+def test_printed_url_after_validado_en_on_the_next_line(rules: ParsingRules) -> None:
+    """D272: "puede ser validado en:" with the link on the next line sets the printed URL."""
+    text = _ocr("Este documento puede ser validado en:", "https://facturas.tienda.example.pe/consulta")
+
+    reading = parse_ocr(text, rules).reading
+
+    assert reading.printed_url == "https://facturas.tienda.example.pe/consulta"

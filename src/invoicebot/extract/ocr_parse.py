@@ -12,6 +12,7 @@ import itertools
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
+from decimal import Decimal
 
 from invoicebot.extract.fields import (
     BUYER_DNI_ANCHORED,
@@ -72,6 +73,13 @@ AMOUNT_SEPARATORS = frozenset(".,")
 AMOUNT_DECIMALS = 2
 AMOUNT_SEPARATOR_OFFSET = AMOUNT_DECIMALS + 1
 AMOUNT_SEPARATORS_PATTERN = re.compile(r"[.,]")
+#: A line starting with this is the value of a label on the line before: a buyer's name or address (D272).
+VALUE_LINE_MARK = ":"
+#: How many lines under an "IMPORTE TOTAL" label its value may sit (D272).
+LATE_TOTAL_LINES = 3
+LATE_TOTAL_LABEL = re.compile(r"IMPORTE\s+TOTAL|TOTAL\s+A\s+PAGAR", re.IGNORECASE)
+LINE_AMOUNT = re.compile(r"(?:S/?\.?\s*)?(?P<value>\d+[.,]\d{1,2})")
+LAST_AMOUNT = re.compile(r"(?<![\d.,])(\d+[.,]\d{1,2})(?![\d.,])")
 #: A letter or digit before a buyer label means the label does not start its line (D213).
 _WORD_CHAR = re.compile(r"\w")
 NO_CONFIDENCE = 0.0
@@ -291,11 +299,15 @@ def _read_issuer_name(
 
     The lines are joined by a space and cut to :data:`MAX_ISSUER_NAME_CHARS`; the confidence is that of
     their words and the field is flagged ``inferred``. A RUC on the first line has no name above it, and
-    a buyer-label line and everything above it are the buyer's, never the issuer's name (D222).
+    a buyer-label line and everything above it are the buyer's, never the issuer's name (D222); so is a line
+    starting with ``:``, the value of a "Señor(es)" or "Dirección" label (D272).
     """
     lines = searched.split(LINE_SEPARATOR)
     starts = list(itertools.accumulate((len(line) + len(LINE_SEPARATOR) for line in lines), initial=0))
-    first = max((number + 1 for number in buyer_labels if number < ruc_line), default=0)
+    value_lines = (
+        number for number, line in enumerate(lines[:ruc_line]) if line.lstrip().startswith(VALUE_LINE_MARK)
+    )
+    first = max((number + 1 for number in (*buyer_labels, *value_lines) if number < ruc_line), default=0)
     above = [number for number in range(first, ruc_line) if lines[number].strip()][-ISSUER_NAME_LINES:]
     if not above:
         return None
@@ -536,7 +548,48 @@ def _read_amounts(
         amount = _read_amount(searched, spans, patterns)
         if amount is not None:
             fields[name] = amount
+    if "total" not in fields:
+        late = _read_late_total(searched, spans)
+        if late is not None:
+            fields["total"] = late
     return fields
+
+
+def _read_late_total(searched: str, spans: tuple[_WordSpan, ...]) -> Field | None:
+    """Return the total whose value is a few lines under its label, only when it is unambiguous (D272).
+
+    The first amount within :data:`LATE_TOTAL_LINES` lines after an "IMPORTE TOTAL" or "TOTAL A PAGAR" label
+    counts only when it equals the last amount printed in the text. Anything else leaves the total unread.
+    """
+    lines = searched.split(LINE_SEPARATOR)
+    starts = list(itertools.accumulate((len(line) + len(LINE_SEPARATOR) for line in lines), initial=0))
+    last = _amount_of(LAST_AMOUNT.findall(searched)[-1:])
+    if last is None:
+        return None
+    for number, line in enumerate(lines):
+        if not LATE_TOTAL_LABEL.search(line):
+            continue
+        for offset in range(1, LATE_TOTAL_LINES + 1):
+            if number + offset >= len(lines):
+                break
+            candidate = LINE_AMOUNT.fullmatch(lines[number + offset].strip())
+            if candidate is None:
+                continue
+            if _amount_of([candidate.group("value")]) != last:
+                return None
+            at = number + offset
+            return _ocr_field(str(last), _confidence(spans, starts[at], starts[at] + len(lines[at])))
+    return None
+
+
+def _amount_of(texts: list[str]) -> Decimal | None:
+    """Return the amount of the first of ``texts``, accepting one decimal ("503.8"), or None."""
+    if not texts:
+        return None
+    compact = "".join(texts[0].split())
+    if len(compact) > 1 and compact[-2] in AMOUNT_SEPARATORS:
+        compact += "0"
+    return parse_amount(_normalise_amount(compact))
 
 
 def _read_amount(

@@ -59,7 +59,7 @@ from invoicebot.extract.names import QrStatus
 from invoicebot.extract.ocr import WHITE_PIXEL, OcrText, binarize, deskew, preprocess, read_text
 from invoicebot.extract.ocr_parse import parse_ocr
 from invoicebot.extract.parsing_rules import ParsingRules, load_rules
-from invoicebot.extract.pdf import TooManyPages, open_pdf, page_text, render_gray, text_to_ocr
+from invoicebot.extract.pdf import TooManyPages, document_text, open_pdf, render_gray, text_to_ocr
 from invoicebot.extract.qr import QrRead, read_invoice_qr
 from invoicebot.extract.qr_payload import with_url_trust
 from invoicebot.extract.url_strip import STRIP_TIMEOUT_S, find_anchor, read_url_strip
@@ -594,7 +594,7 @@ def _with_url_strip(
 
 
 def _read_pdf(data: bytes, options: _Options) -> dict[str, Any]:
-    """Read page 1 of a PDF from its text layer or, failing that, its render (R-2.15, D122)."""
+    """Read a PDF from its text layer (all pages) or, failing that, its page-1 render (R-2.15, D122, D272)."""
     try:
         document = open_pdf(data, options.max_pdf_pages)
     except TooManyPages:
@@ -612,7 +612,7 @@ def _read_pdf(data: bytes, options: _Options) -> dict[str, Any]:
 def _pdf_payload(document: PdfDocument, options: _Options) -> dict[str, Any]:
     """Merge the page-1 QR with the text layer or its render's OCR, then corroborate (R-2.15, D122, D216)."""
     try:
-        layer = page_text(document)
+        layer = document_text(document)
         gray = render_gray(document, options.max_px)
         read = read_invoice_qr(gray)
     except (ValueError, cv2.error):
