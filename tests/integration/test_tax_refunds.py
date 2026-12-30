@@ -534,6 +534,56 @@ async def test_no_to_the_proposal_asks_for_the_month_and_a_stale_yes_is_refused(
         assert await cur.fetchone() == (0,)
 
 
+async def test_no_to_the_proposal_bins_the_filed_page(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX22: "No es eso" puts the page the bot filed in the Drive bin, and the same page sent again is filed anew."""
+    folders = FakeFolders("root")
+    chat = _chat(db_pool, tmp_path, folders, reader=FakeReader({_PHOTO: FileText(_RESOLUTION)}))
+    proposed = await _send_resolution(chat)
+    year_folder = folders.mkdir("root/Impuestos 2026")
+    assert list(folders.files_in(year_folder)) == ["Devolucion_09-2026.jpg"]
+
+    await _press(chat, _button(proposed, "No es eso"))
+
+    assert len(folders.trashed) == 1
+    assert folders.files_in(year_folder) == {}
+    again = await _send_resolution(chat)
+    assert again.texts_with("IM-154")
+    assert list(folders.files_in(year_folder)) == ["Devolucion_09-2026.jpg"]
+
+
+async def test_no_keeps_the_page_when_drive_will_not_bin_it(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX22: a Drive failure while binning still answers the month question, and the page stays for reuse."""
+    folders = FakeFolders("root")
+    chat = _chat(db_pool, tmp_path, folders, reader=FakeReader({_PHOTO: FileText(_RESOLUTION)}))
+    proposed = await _send_resolution(chat)
+    folders.fail("trash_file")
+
+    again = await _press(chat, _button(proposed, "No es eso"))
+
+    assert again.texts_with("IM-023")
+    assert folders.trashed == []
+    assert list(folders.files_in(folders.mkdir("root/Impuestos 2026"))) == ["Devolucion_09-2026.jpg"]
+
+
+async def test_no_never_bins_a_page_a_record_holds(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX22: a page already recorded (here by a race) is left in Drive."""
+    folders = FakeFolders("root")
+    chat = _chat(db_pool, tmp_path, folders, reader=FakeReader({_PHOTO: FileText(_RESOLUTION)}))
+    proposed = await _send_resolution(chat)
+    [drive_id] = [item.id for item in await folders.children(folders.mkdir("root/Impuestos 2026"))]
+    await _seed_refund(db_pool, month=9)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO tax_files (kind, drive_file_id, name, added_by, refund_id) "
+            "SELECT 'refund', %s, 'x.jpg', 'p', id FROM tax_refunds",
+            (drive_id,),
+        )
+
+    await _press(chat, _button(proposed, "No es eso"))
+
+    assert folders.trashed == []
+
+
 async def test_a_resolution_of_a_different_amount_is_not_filed_twice(db_pool: Pool, tmp_path: Path) -> None:
     """R-TX22: Sí on a month whose live request has another amount answers IM-028 and adds no row."""
     await _seed_refund(db_pool, month=9)

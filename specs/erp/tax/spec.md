@@ -101,7 +101,8 @@ texts are the `IM-` catalog in `src/invoicebot/modules/tax/texts_es.py`, their o
   "Sí, registrar" and "No es eso". Sí files the request approved on the resolution day and records the page; when
   that month already has a `filed` request of the same amount, Sí approves that one and attaches the page. The
   buttons carry the proposal's page, so a button of an older proposal answers IM-030. No, or a page not read in
-  full, goes back to the month question and the typed request. The page's text is untrusted: nothing is
+  full, goes back to the month question and the typed request; a No also puts the page the bot filed in the Drive
+  bin (E-D884). The page's text is untrusted: nothing is
   computed, and an ambiguous field refuses the whole read.
 
 ## Decisions
@@ -138,3 +139,8 @@ texts are the `IM-` catalog in `src/invoicebot/modules/tax/texts_es.py`, their o
   against the sender (DMARC fail, temperror or permerror) is never proposed. Texts IM-141 to IM-144. The log says why a mail was not
   verified with a short reason code and a hash of the sender, never the address. A weaker "gappssmtp pass" was not
   built: the proposal already covers it.
+- **E-D884** Decided by the agent, no owner question (the owner's brief 1229-2153 allowed it): the page filed for a
+  refused refund resolution is moved to the Drive bin after the No commits, with the existing `trash_file`, not
+  into a "Descartados" folder (the book has none) and not hard-deleted: the bin keeps it for a while. A page some
+  `tax_files` row holds is never binned, and a Drive failure only logs: the page stays and a resend reuses it
+  (`find_same`). A page whose proposal is never answered stays until the next send of the same page.
