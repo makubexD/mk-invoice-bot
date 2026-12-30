@@ -124,6 +124,7 @@ async def test_save_then_get_returns_every_field(conn: Conn) -> None:
         asked_expense=7,
         offered=("BCP:2026-10:14", "BCP:2026-10:15"),
         by_hand=True,
+        bank_account="BCP",
     )
 
     await capture_store.save(conn, full)
@@ -150,6 +151,17 @@ async def test_cash_is_not_kept_on_a_row_without_its_payment(conn: Conn, state: 
 
     assert row is not None
     assert row.cash is False
+
+
+async def test_the_bank_account_is_kept_on_a_ready_row_and_dropped_on_a_waiting_one(conn: Conn) -> None:
+    """R-G76: the account a person said paid the receipt reads back on a paid state, not while it waits."""
+    await _save(conn, 1, "ready", cash=True, bank_account="BCP")
+    await _save(conn, 2, "waiting", cash=True, bank_account="BCP")
+    await _save(conn, 3, "ready", cash=True)
+
+    accounts = [row.bank_account for row in [await capture_store.get(conn, n) for n in (1, 2, 3)] if row]
+
+    assert accounts == ["BCP", None, None]
 
 
 async def test_refused_expenses_and_the_asked_one_read_back(conn: Conn) -> None:
