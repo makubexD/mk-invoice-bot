@@ -15,14 +15,16 @@ from typing import Any, Final
 from psycopg import AsyncConnection
 
 from invoicebot.config.models import Config
+from invoicebot.pipeline.flow_docs import holds_digital_pdf
 from invoicebot.pipeline.key_data import awaiting_key
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.steps import ATTACH_STEP
 from invoicebot.pipeline.upload_choice_buttons import invoice_label, upload_choice_buttons
 from invoicebot.queue.jobs import enqueue
 from invoicebot.rules.messages_es import MESSAGES
-from invoicebot.states import CANCELLED, MANUAL_REQUIRED
-from invoicebot.store.invoices import load_flow, lock_invoice, set_state
+from invoicebot.states import CANCELLED, FETCHING_DOCS, MANUAL_REQUIRED, WAITING_CAPTCHA
+from invoicebot.store.flow_b import FOLDED_PDF_KEY, merge_flow_data
+from invoicebot.store.invoices import get_file_path, load_flow, lock_invoice, set_state
 from invoicebot.store.messages import list_open_invoices
 
 logger = logging.getLogger(__name__)
@@ -103,6 +105,71 @@ async def holder_can_take_pdf(
     if not await all_wait_for_files(conn, [holder_id]):
         return False
     return await load_flow(conn, holder_id) in pdf_flows
+
+
+#: States of a receipt that waits for its documents while the bot still fetches them (D269).
+FETCHING_STATES: Final = (FETCHING_DOCS, WAITING_CAPTCHA)
+
+
+async def holder_fetches_for_pdf(
+    conn: AsyncConnection[Any], holder_id: int, profile_id: str, pdf_flows: Collection[str]
+) -> bool:
+    """Lock the holder and return whether it is the profile's read receipt still fetching its PDF (D269).
+
+    ``FETCHING_DOCS`` and ``WAITING_CAPTCHA`` count, and ``MANUAL_REQUIRED`` too, since the receipt may
+    have moved there while the PDF was read; a key invoice (R-S12) does not, nor does a flow whose
+    ``manual_uploads`` lacks ``pdf``, nor a receipt that already holds a digital PDF (a resend is BR-E04).
+    """
+    await lock_invoice(conn, holder_id)
+    cur = await conn.execute(
+        "SELECT profile_id, state = ANY(%s) AND fields_json IS NOT NULL FROM invoices WHERE id = %s",
+        ([*FETCHING_STATES, MANUAL_REQUIRED], holder_id),
+    )
+    row = await cur.fetchone()
+    if row is None or row[0] != profile_id or not row[1] or await awaiting_key(conn, holder_id):
+        return False
+    if await holds_digital_pdf(conn, holder_id):
+        return False
+    return await load_flow(conn, holder_id) in pdf_flows
+
+
+async def _stored_pdf_ref(conn: AsyncConnection[Any], invoice_id: int) -> str | None:
+    """Return the media ref the invoice's stored PDF came with, or None (D269)."""
+    cur = await conn.execute(
+        "SELECT remote_ref FROM files WHERE invoice_id = %s AND kind = 'pdf' ORDER BY id DESC LIMIT 1",
+        (invoice_id,),
+    )
+    row = await cur.fetchone()
+    return None if row is None else row[0]
+
+
+async def is_lone_digital_pdf(conn: AsyncConnection[Any], invoice_id: int) -> bool:
+    """Whether a text-layer PDF started the invoice, with no XML or photo and a known media ref (D269).
+
+    The ref is what ``attach_upload`` takes on a receipt still fetching, so a PDF without one is no
+    candidate: it stays a duplicate rather than being lost.
+    """
+    if not await holds_digital_pdf(conn, invoice_id) or await _stored_pdf_ref(conn, invoice_id) is None:
+        return False
+    return (
+        await get_file_path(conn, invoice_id, "xml") is None
+        and await get_file_path(conn, invoice_id, "photo") is None
+    )
+
+
+async def take_digital_pdf(
+    conn: AsyncConnection[Any], invoice_id: int, holder_id: int, *, expected: str
+) -> None:
+    """Give a fetching holder the digital PDF message of ``invoice_id`` (D269).
+
+    As :func:`fold_into_holder`, and the PDF's media ref is noted on the holder: ``attach_upload`` takes
+    only that upload on a receipt that is not ``MANUAL_REQUIRED``, and marks the receipt as holding the
+    sender's digital PDF once it is stored, so its next look asks only for what is still missing.
+    The caller has checked :func:`is_lone_digital_pdf`.
+    """
+    ref = await _stored_pdf_ref(conn, invoice_id)
+    await fold_into_holder(conn, invoice_id, holder_id, expected=expected)
+    await merge_flow_data(conn, holder_id, {FOLDED_PDF_KEY: ref})
 
 
 async def fold_into_holder(

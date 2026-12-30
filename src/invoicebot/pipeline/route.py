@@ -33,7 +33,15 @@ from invoicebot.extract.validate import OTHER_ID_TYPES, RULE_BAD_DATE, check_dat
 from invoicebot.gaps.kinds import fingerprint
 from invoicebot.gaps.privacy import PERSON_MARKER, has_person_ruc
 from invoicebot.github.issue_text import IssueFields
-from invoicebot.pipeline.bare_pdf import fold_into_holder, holder_can_take_pdf, is_bare_pdf, pdf_flow_ids
+from invoicebot.pipeline.bare_pdf import (
+    fold_into_holder,
+    holder_can_take_pdf,
+    holder_fetches_for_pdf,
+    is_bare_pdf,
+    is_lone_digital_pdf,
+    pdf_flow_ids,
+    take_digital_pdf,
+)
 from invoicebot.pipeline.extract import ROUTE_STEP
 from invoicebot.pipeline.field_ask import (
     FIELD_CHOICES_KEY,
@@ -221,6 +229,11 @@ def make_route_handler(
             if await is_superseded(conn, job):
                 return
             duplicate = await _claim(conn, job.invoice_id, invoice.profile_id, reading)
+            if duplicate is not None and await _is_fetching_receipts_pdf(
+                conn, job.invoice_id, invoice.profile_id, duplicate, cfg
+            ):
+                await take_digital_pdf(conn, job.invoice_id, duplicate.invoice_id, expected=ROUTING)
+                return
             if duplicate is not None and await _is_waiting_receipts_file(
                 conn, job.invoice_id, invoice.profile_id, duplicate, cfg
             ):
@@ -589,6 +602,19 @@ async def _is_waiting_receipts_file(
     if not await is_bare_pdf(conn, invoice_id):
         return False
     return await holder_can_take_pdf(conn, duplicate.invoice_id, profile_id, pdf_flow_ids(cfg))
+
+
+async def _is_fetching_receipts_pdf(
+    conn: AsyncConnection[Any], invoice_id: int, profile_id: str, duplicate: Duplicate, cfg: Config
+) -> bool:
+    """Return whether a lone digital PDF has the key of a receipt still fetching its PDF (D269).
+
+    The sender dropped the file the store's page gave them, so it is that receipt's file; a scan or a
+    photo saved as PDF is not, and stays a duplicate.
+    """
+    if not await is_lone_digital_pdf(conn, invoice_id):
+        return False
+    return await holder_fetches_for_pdf(conn, duplicate.invoice_id, profile_id, pdf_flow_ids(cfg))
 
 
 async def _cancel_waiting_key(conn: AsyncConnection[Any], holder_id: int) -> bool:

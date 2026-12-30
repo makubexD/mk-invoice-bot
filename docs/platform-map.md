@@ -168,6 +168,12 @@ a new receipt; an unreadable key keeps D102 (one waiting takes it, several get B
 BR-D14 carries one button per waiting receipt and "Es otro comprobante" (`pipeline/upload_choice.py`, D263): a tap
 links the upload to that receipt or starts a new one from the PDF.
 
+A lone **digital** PDF whose key a receipt still fetching (`FETCHING_DOCS`, `WAITING_CAPTCHA`) holds is that receipt's
+file too (D269): the person downloaded it from the store's page and dropped it with no button. Route folds it
+(`bare_pdf.take_digital_pdf`), `attach_upload` stores it and, when nothing else is missing, delivers the receipt
+(`pipeline/fetch_exit.py`, shared with "📎 Te envío el PDF"); with the XML still missing the receipt keeps fetching for
+it. A scan saved as PDF stays BR-E04.
+
 ### D. Adding a flow
 
 1. Add `flows.<name>` (`label`, `accepted_tipos`, `fetchers`, `required_docs`, `deliver_without_docs` (required, no

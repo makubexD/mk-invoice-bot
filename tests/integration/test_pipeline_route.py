@@ -2602,3 +2602,216 @@ async def test_bare_pdf_with_a_key_held_by_a_finished_invoice_is_a_duplicate(
         outbox = await _outbox(conn, profile_id)
     assert row[:2] == ("CANCELLED", "BR-E04")
     assert outbox[-1][1] == "BR-E04"
+
+
+async def _fetching_holder(
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    cfg: Config,
+    profile_id: str,
+    reading: Reading,
+    state: str = "FETCHING_DOCS",
+) -> int:
+    """Return a receipt routed to its flow and now in ``state``, as while its mailbox wait runs (D269)."""
+    holder = await _routing_invoice(pool, profile_id, reading)
+    await _run(pool, cfg, holder)
+    async with pool.connection() as conn, conn.transaction():
+        await set_state(
+            conn, holder, state, rule_id={"WAITING_CAPTCHA": "BR-F18", "MANUAL_REQUIRED": "BR-F07"}.get(state)
+        )
+    return holder
+
+
+async def _pdf_copy(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str, reading: Reading, *, digital: bool
+) -> tuple[int, str]:
+    """Return a routing invoice started by a lone PDF, read from its text layer or scanned (D269, D261)."""
+    copy, external_id = await _bare_pdf_invoice(pool, profile_id, reading)
+    async with pool.connection() as conn, conn.transaction():
+        await merge_flow_data(conn, copy, {"sent_pdf_digital": digital, "bare_pdf": False})
+        await add_file(
+            conn,
+            copy,
+            FileRecord(kind="pdf", local_path="x.pdf", remote_ref=f"ref-{copy}", sha256="0" * 64, size=1),
+        )
+    return copy, external_id
+
+
+async def test_digital_pdf_of_a_fetching_receipt_becomes_its_file(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D269, BR-E04: a lone digital PDF with the key of a FETCHING_DOCS receipt is its file, no BR-E04."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    reading = _reading(await _today(db_pool))
+    holder = await _fetching_holder(db_pool, cfg, profile_id, reading)
+    copy, external_id = await _pdf_copy(db_pool, profile_id, reading, digital=True)
+
+    await _run(db_pool, cfg, copy)
+
+    async with db_pool.connection() as conn:
+        copy_row = await _invoice(conn, copy)
+        holder_row = await _invoice(conn, holder)
+        outbox = await _outbox(conn, profile_id)
+        jobs = await _jobs(conn, holder)
+        cur = await conn.execute("SELECT invoice_id FROM messages WHERE external_id = %s", (external_id,))
+        linked = await cur.fetchall()
+        flow_data = await load_flow_data(conn, holder)
+    assert copy_row[0] == "CANCELLED"
+    assert holder_row[0] == "FETCHING_DOCS"
+    assert linked == [(holder,)]
+    assert jobs[-1] == "attach_upload"
+    assert flow_data["folded_pdf_ref"]
+    assert [rule for _, rule, _ in outbox if rule == "BR-E04"] == []
+
+
+async def test_digital_pdf_of_a_receipt_waiting_for_a_captcha_becomes_its_file(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D269: the person sends the PDF instead of the captcha letters: WAITING_CAPTCHA takes it too."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    reading = _reading(await _today(db_pool))
+    holder = await _fetching_holder(db_pool, cfg, profile_id, reading, "WAITING_CAPTCHA")
+    copy, _ = await _pdf_copy(db_pool, profile_id, reading, digital=True)
+
+    await _run(db_pool, cfg, copy)
+
+    async with db_pool.connection() as conn:
+        copy_row = await _invoice(conn, copy)
+        jobs = await _jobs(conn, holder)
+    assert copy_row[0] == "CANCELLED"
+    assert jobs[-1] == "attach_upload"
+
+
+async def test_scanned_pdf_of_a_fetching_receipt_stays_a_duplicate(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D269, BR-E04: a scan saved as PDF (no digital flag) leaves the holder untouched."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    reading = _reading(await _today(db_pool))
+    holder = await _fetching_holder(db_pool, cfg, profile_id, reading)
+    jobs_before = await _jobs_of(db_pool, holder)
+    copy, _ = await _pdf_copy(db_pool, profile_id, reading, digital=False)
+
+    await _run(db_pool, cfg, copy)
+
+    async with db_pool.connection() as conn:
+        copy_row = await _invoice(conn, copy)
+        holder_row = await _invoice(conn, holder)
+    assert copy_row[:2] == ("CANCELLED", "BR-E04")
+    assert holder_row[0] == "FETCHING_DOCS"
+    assert await _jobs_of(db_pool, holder) == jobs_before
+
+
+async def test_digital_pdf_of_a_fetching_receipt_whose_flow_takes_no_pdf_stays_a_duplicate(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D269, D262: a flow with ``manual_uploads: []`` takes no PDF, so the copy is BR-E04 as before."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    cfg = cfg.model_copy(
+        update={
+            "flows": {
+                name: flow.model_copy(update={"manual_uploads": []}) for name, flow in cfg.flows.items()
+            }
+        }
+    )
+    reading = _reading(await _today(db_pool))
+    holder = await _fetching_holder(db_pool, cfg, profile_id, reading)
+    copy, _ = await _pdf_copy(db_pool, profile_id, reading, digital=True)
+
+    await _run(db_pool, cfg, copy)
+
+    async with db_pool.connection() as conn:
+        copy_row = await _invoice(conn, copy)
+        holder_row = await _invoice(conn, holder)
+    assert copy_row[:2] == ("CANCELLED", "BR-E04")
+    assert holder_row[0] == "FETCHING_DOCS"
+
+
+async def test_digital_pdf_of_a_receipt_that_already_holds_a_digital_pdf_stays_a_duplicate(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D269, BR-E04: a resend of the digital PDF a fetching receipt already holds is not folded."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    reading = _reading(await _today(db_pool))
+    holder = await _fetching_holder(db_pool, cfg, profile_id, reading)
+    async with db_pool.connection() as conn, conn.transaction():
+        await merge_flow_data(conn, holder, {"sent_pdf_digital": True})
+        await add_file(
+            conn,
+            holder,
+            FileRecord(kind="pdf", local_path="h.pdf", remote_ref="h", sha256="1" * 64, size=1),
+        )
+    copy, _ = await _pdf_copy(db_pool, profile_id, reading, digital=True)
+
+    await _run(db_pool, cfg, copy)
+
+    async with db_pool.connection() as conn:
+        copy_row = await _invoice(conn, copy)
+    assert copy_row[:2] == ("CANCELLED", "BR-E04")
+
+
+async def test_digital_pdf_beside_another_waiting_receipt_goes_to_the_fetching_one(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D269, D262: another receipt in MANUAL_REQUIRED does not change where a PDF with this key goes."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    today = await _today(db_pool)
+    reading = _reading(today)
+    holder = await _fetching_holder(db_pool, cfg, profile_id, reading)
+    other_reading = _reading(today)
+    other = await _fetching_holder(db_pool, cfg, profile_id, other_reading, "MANUAL_REQUIRED")
+    copy, _ = await _pdf_copy(db_pool, profile_id, reading, digital=True)
+    other_jobs = await _jobs_of(db_pool, other)
+
+    await _run(db_pool, cfg, copy)
+
+    async with db_pool.connection() as conn:
+        copy_row = await _invoice(conn, copy)
+    assert copy_row[0] == "CANCELLED"
+    assert (await _jobs_of(db_pool, holder))[-1] == "attach_upload"
+    assert await _jobs_of(db_pool, other) == other_jobs
+
+
+async def test_digital_pdf_of_a_receipt_waiting_for_files_is_folded_without_the_bare_flag(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D269: a MANUAL_REQUIRED holder takes the lone digital PDF with no bare flag, no BR-E04."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    reading = _reading(await _today(db_pool))
+    holder = await _fetching_holder(db_pool, cfg, profile_id, reading, "MANUAL_REQUIRED")
+    copy, _ = await _pdf_copy(db_pool, profile_id, reading, digital=True)
+
+    await _run(db_pool, cfg, copy)
+
+    async with db_pool.connection() as conn:
+        copy_row = await _invoice(conn, copy)
+        outbox = await _outbox(conn, profile_id)
+    assert copy_row[0] == "CANCELLED"
+    assert (await _jobs_of(db_pool, holder))[-1] == "attach_upload"
+    assert [rule for _, rule, _ in outbox if rule == "BR-E04"] == []
+
+
+async def test_digital_pdf_with_no_known_media_ref_stays_a_duplicate(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D269, BR-E04: a PDF the fold could not name is never folded, so it is never lost in silence."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    reading = _reading(await _today(db_pool))
+    holder = await _fetching_holder(db_pool, cfg, profile_id, reading)
+    copy, _ = await _pdf_copy(db_pool, profile_id, reading, digital=True)
+    async with db_pool.connection() as conn, conn.transaction():
+        await conn.execute("UPDATE files SET remote_ref = NULL WHERE invoice_id = %s", (copy,))
+
+    await _run(db_pool, cfg, copy)
+
+    async with db_pool.connection() as conn:
+        copy_row = await _invoice(conn, copy)
+    assert copy_row[:2] == ("CANCELLED", "BR-E04")
+    assert (await _jobs_of(db_pool, holder))[-1:] != ["attach_upload"]
