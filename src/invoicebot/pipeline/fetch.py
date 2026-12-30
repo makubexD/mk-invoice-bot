@@ -78,8 +78,10 @@ from invoicebot.pipeline.flow_docs import (
     FlowResolver,
     as_configured,
     perunio_offerable,
+    perunio_unconfirmed,
     with_chosen_perunio,
     without_held_pdf,
+    without_unconfirmed_perunio,
 )
 from invoicebot.pipeline.gaps import GapContext, GapSighting, close_if_fixed, close_served, raise_gap
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
@@ -136,7 +138,6 @@ from invoicebot.store.fetch_attempts import list_attempts, record_attempt, techn
 from invoicebot.store.flow_b import (
     PERUNIO_CHOSEN,
     PERUNIO_TRIED,
-    PERUNIO_UNCONFIRMED,
     load_flow_data,
     merge_flow_data,
 )
@@ -292,7 +293,11 @@ def make_fetch_handler(
                 None
                 if resolved is None
                 else await with_chosen_perunio(
-                    conn, job.invoice_id, await without_held_pdf(conn, job.invoice_id, resolved)
+                    conn,
+                    job.invoice_id,
+                    await without_unconfirmed_perunio(
+                        conn, job.invoice_id, await without_held_pdf(conn, job.invoice_id, resolved)
+                    ),
                 )
             )
             gate = {} if flow is None else await _sunat_gate(conn, job.invoice_id, flow.fetchers)
@@ -952,8 +957,12 @@ async def _wait_notice(
         looks,
     )
     offer_portal = await _offer_portal(conn, inputs, reading)
+    retry_perunio = await perunio_unconfirmed(conn, invoice_id)
+    if retry_perunio:
+        text = f"{text}\n{PERUNIO_RETRY_LINE}"
     text, links = _portal_links(text, inputs, reading, taught_url)
-    await _notify(conn, inputs, RULE_DOCS_NEEDED, text, docs_needed_buttons(invoice_id, offer_portal), links)
+    buttons = docs_needed_buttons(invoice_id, offer_portal, perunio=retry_perunio)
+    await _notify(conn, inputs, RULE_DOCS_NEEDED, text, buttons, links)
 
 
 async def _approved_link_url(conn: AsyncConnection[Any], reading: Reading) -> str | None:
@@ -1030,14 +1039,13 @@ async def _exhausted(inputs: _Inputs, reading: Reading) -> _Outcome:
         await set_state(
             conn, inputs.job.invoice_id, MANUAL_REQUIRED, rule_id=RULE_EXHAUSTED, expected=FETCHING_DOCS
         )
-        unconfirmed = _perunio_unconfirmed(inputs.attempts)
+        unconfirmed = await perunio_unconfirmed(conn, inputs.job.invoice_id)
         updates: dict[str, bool] = {}
         if inputs.perunio_chosen:
             # BR-F33: the chosen round is over; later rounds use the flow as configured, with no Perunio.
             updates |= {PERUNIO_CHOSEN: False, PERUNIO_TRIED: True}
-        # a round where Perunio did not run clears the fact, so the message and /perunio agree (R-S5)
-        updates[PERUNIO_UNCONFIRMED] = unconfirmed
-        await merge_flow_data(conn, inputs.job.invoice_id, updates)
+        if updates:
+            await merge_flow_data(conn, inputs.job.invoice_id, updates)
         if unconfirmed:
             text = f"{text}\n{PERUNIO_RETRY_LINE}"
         elif inputs.perunio_offer:
@@ -1058,12 +1066,6 @@ async def _registered_with_photo(conn: AsyncConnection[Any], invoice_id: int) ->
     """Return True when SUNAT confirmed the receipt: Gastos then registers it with its photo (D260)."""
     answer = await sunat_answer(conn, invoice_id)
     return answer is not None and accepted(answer[0])
-
-
-def _perunio_unconfirmed(attempts: Sequence[Attempt]) -> bool:
-    """Return True when Perunio's last try ended ``missing_docs``: failed, maybe charged (R-S5)."""
-    reasons = [attempt.reason for attempt in attempts if attempt.fetcher == PERUNIO_FETCHER]
-    return bool(reasons) and reasons[-1] is FetchReason.MISSING_DOCS
 
 
 def _exhausted_buttons(inputs: _Inputs, unconfirmed: bool = False) -> list[Button]:

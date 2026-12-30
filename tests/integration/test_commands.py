@@ -99,7 +99,6 @@ from invoicebot.store.fetch_attempts import list_attempts, record_attempt
 from invoicebot.store.flow_b import (
     PERUNIO_CHOSEN,
     PERUNIO_TRIED,
-    PERUNIO_UNCONFIRMED,
     SENT_PDF_DIGITAL,
     get_batch_state,
     load_flow_data,
@@ -1147,7 +1146,7 @@ async def test_perunio_press_stores_the_choice_and_starts_a_round(
     assert head.state == "FETCHING_DOCS"
     assert jobs == ["fetch"]
     assert data[PERUNIO_CHOSEN] is True
-    assert replies == [(MESSAGES["BR-F32"].format(id=invoice_id), "BR-F32")]
+    assert replies == [(MESSAGES["BR-F32"].format(id=invoice_id, docs="el XML"), "BR-F32")]
 
 
 async def test_perunio_press_is_allowed_again_after_an_unconfirmed_try(
@@ -1157,7 +1156,8 @@ async def test_perunio_press_is_allowed_again_after_an_unconfirmed_try(
     profile_id = _profile()
     invoice_id = await _perunio_invoice(db_pool, profile_id, code=0)
     async with db_pool.connection() as conn, conn.transaction():
-        await merge_flow_data(conn, invoice_id, {PERUNIO_TRIED: True, PERUNIO_UNCONFIRMED: True})
+        await merge_flow_data(conn, invoice_id, {PERUNIO_TRIED: True})
+        await record_attempt(conn, invoice_id, "perunio", None, "missing_docs", 1)
 
     async with db_pool.connection() as conn:
         await handle_inbound(
@@ -1172,6 +1172,64 @@ async def test_perunio_press_is_allowed_again_after_an_unconfirmed_try(
 
     assert jobs == ["fetch"]
     assert data[PERUNIO_CHOSEN] is True
+
+
+async def _flow_a_invoice(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str, perunio: str | None
+) -> int:
+    """Create a flow A receipt (a photo, no sent PDF) still fetching, with Perunio's last try as given."""
+    invoice_id = await _invoice_in(pool, profile_id, "FETCHING_DOCS", rule_id="BR-F13", flow=True)
+    if perunio is not None:
+        async with pool.connection() as conn, conn.transaction():
+            await record_attempt(conn, invoice_id, "perunio", None, perunio, 1)
+    return invoice_id
+
+
+async def test_perunio_press_in_fetching_docs_names_the_pdf_and_starts_a_round(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S5: a flow A receipt still fetching, whose Perunio try was `missing_docs`, may be pressed at once."""
+    profile_id = _profile()
+    invoice_id = await _flow_a_invoice(db_pool, profile_id, "missing_docs")
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            _message(profile_id, f"/perunio {invoice_id}"),
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+        )
+        jobs = await _jobs(conn, invoice_id)
+        data = await load_flow_data(conn, invoice_id)
+        replies = await _replies(conn, profile_id)
+
+    assert jobs == ["fetch"]
+    assert data[PERUNIO_CHOSEN] is True
+    assert replies == [(f"🔎 Pido el PDF de #{invoice_id} a Perunio.", "BR-F32")]
+
+
+@pytest.mark.parametrize("perunio", [None, "not_found", "ok"], ids=["never-ran", "not-found", "ok"])
+async def test_perunio_press_in_fetching_docs_is_refused_without_an_unconfirmed_try(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], perunio: str | None
+) -> None:
+    """BR-F33, R-S5: no unconfirmed Perunio try, no press while the receipt is still fetching."""
+    profile_id = _profile()
+    invoice_id = await _flow_a_invoice(db_pool, profile_id, perunio)
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            _message(profile_id, f"/perunio {invoice_id}"),
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+        )
+        jobs = await _jobs(conn, invoice_id)
+        replies = await _replies(conn, profile_id)
+
+    assert jobs == []
+    assert replies == [(MESSAGES["BR-F33"].format(id=invoice_id), "BR-F33")]
 
 
 @pytest.mark.parametrize(

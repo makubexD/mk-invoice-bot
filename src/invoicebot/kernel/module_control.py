@@ -130,6 +130,10 @@ class ModuleControl(Protocol):
         """The Perunio credits the last download left, None when none was recorded (R-S7)."""
         ...
 
+    async def perunio_unconfirmed(self, conn: AsyncConnection[Any]) -> bool:
+        """Whether the latest Perunio try ended unconfirmed after the credits were last read (R-S5, R-S7)."""
+        ...
+
     def capture_flows(self) -> Sequence[CaptureFlow]:
         """The flows whose downloads the owner may choose in Ajustes, Captura (Q48)."""
         ...

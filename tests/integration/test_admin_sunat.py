@@ -23,6 +23,8 @@ from invoicebot.kernel.wiring import ModuleDeps, erp_wiring
 from invoicebot.modules import AVAILABLE
 from invoicebot.settings import Settings
 from invoicebot.store import kv
+from invoicebot.store.fetch_attempts import record_attempt
+from invoicebot.store.invoices import create_invoice
 from invoicebot.store.retention import prune
 from invoicebot.sunat.credits import CREDITS_KEY, record_credits
 
@@ -37,12 +39,16 @@ class _Control:
         self.facts = SunatFacts(real=True, paid=False, starts=True, low_credits=20)
         self.restarts = 0
         self.credits: int | None = None
+        self.unconfirmed = False
 
     def sunat_facts(self) -> SunatFacts:
         return self.facts
 
     async def perunio_credits(self, conn: Any) -> int | None:
         return self.credits
+
+    async def perunio_unconfirmed(self, conn: Any) -> bool:
+        return self.unconfirmed
 
     def restart(self) -> None:
         self.restarts += 1
@@ -176,6 +182,55 @@ async def test_the_app_control_reads_the_stored_credits(db_pool: Pool) -> None:
         assert await control.perunio_credits(conn) is None
         await record_credits(conn, 42, datetime.now(UTC))
         assert await control.perunio_credits(conn) == 42
+        await kv.delete(conn, CREDITS_KEY)
+
+
+@_ASYNC
+async def test_the_card_marks_the_credits_when_the_last_try_is_unconfirmed(
+    chat: Chat, control: _Control
+) -> None:
+    """R-S5, R-S7: the credits figure says the last Perunio try is unconfirmed, maybe charged."""
+    control.facts = SunatFacts(real=True, paid=True, starts=True, low_credits=20)
+    control.credits = 150
+    control.unconfirmed = True
+
+    card = await _card(chat)
+
+    assert "Créditos de Perunio: 150 (último intento sin confirmar, quizá cobrado)." in card.text
+
+
+@_ASYNC
+async def test_the_app_control_flags_an_unconfirmed_try_newer_than_the_credits(db_pool: Pool) -> None:
+    """R-S5, R-S7: only a `missing_docs` try after the stored credits makes the figure unconfirmed."""
+    control = app._AppModuleControl(
+        FastAPI(),
+        load_config(EXAMPLE_CONFIG),
+        Settings(config_path=EXAMPLE_CONFIG, data_dir=EXAMPLE_CONFIG.parent),
+        cast(Any, object()),
+        cast(Any, object()),
+        cast(Any, object()),
+        (),
+        SunatFacts(real=True, paid=True, starts=True, low_credits=20),
+        LateSeams(),
+        None,
+    )
+    async with db_pool.connection() as conn, conn.transaction():
+        invoice_id = await create_invoice(conn, f"admin-{datetime.now(UTC).timestamp()}", "whatsapp")
+        await kv.delete(conn, CREDITS_KEY)
+        await conn.execute("DELETE FROM fetch_attempts WHERE fetcher = 'perunio'")
+        assert await control.perunio_unconfirmed(conn) is False
+    async with db_pool.connection() as conn, conn.transaction():
+        await record_credits(conn, 42, datetime.now(UTC))
+    async with db_pool.connection() as conn, conn.transaction():
+        await record_attempt(conn, invoice_id, "perunio", None, "not_found", 1)
+        assert await control.perunio_unconfirmed(conn) is False
+    async with db_pool.connection() as conn, conn.transaction():
+        await record_attempt(conn, invoice_id, "perunio", None, "missing_docs", 1)
+        assert await control.perunio_unconfirmed(conn) is True
+    async with db_pool.connection() as conn, conn.transaction():
+        await record_credits(conn, 41, datetime.now(UTC))
+    async with db_pool.connection() as conn:
+        assert await control.perunio_unconfirmed(conn) is False
         await kv.delete(conn, CREDITS_KEY)
 
 

@@ -82,7 +82,6 @@ from invoicebot.store import captchas, learned_links, learned_portals
 from invoicebot.store.fetch_attempts import list_attempts, record_attempt
 from invoicebot.store.flow_b import (
     PERUNIO_CHOSEN,
-    PERUNIO_UNCONFIRMED,
     SENT_PDF_DIGITAL,
     load_flow_data,
     merge_flow_data,
@@ -99,6 +98,7 @@ from invoicebot.store.invoices import (
     set_flow,
     set_state,
     set_sunat_status,
+    start_fetch_round,
 )
 from invoicebot.sunat.fake import FakeSunat
 from invoicebot.sunat.port import DocKey, doc_key_text
@@ -1534,8 +1534,6 @@ async def test_br_f07_offers_one_more_perunio_press_after_an_unconfirmed_try(
 
     assert [button.split(" ")[0] for button in buttons] == ["/reprocesar", "/perunio", "/cancelar"]
     assert text.endswith(PERUNIO_RETRY_LINE)
-    async with db_pool.connection() as conn:
-        assert (await load_flow_data(conn, ids[0]))[PERUNIO_UNCONFIRMED] is True
 
 
 async def test_a_chosen_perunio_round_ending_unconfirmed_offers_one_more_press(
@@ -1550,20 +1548,17 @@ async def test_a_chosen_perunio_round_ending_unconfirmed_offers_one_more_press(
     assert text.endswith(PERUNIO_RETRY_LINE)
     async with db_pool.connection() as conn:
         data = await load_flow_data(conn, ids[0])
-    assert (data[PERUNIO_CHOSEN], data[PERUNIO_UNCONFIRMED]) == (False, True)
+    assert data[PERUNIO_CHOSEN] is False
 
 
-async def test_a_round_where_perunio_did_not_run_clears_the_unconfirmed_fact(
+async def test_a_round_where_perunio_never_ran_offers_no_press(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
-    """R-S5: the fact is rewritten each BR-F07, so a stale one never offers a press the message omits."""
+    """R-S5: with no Perunio attempt at all, BR-F07 carries no retry button."""
     case = _OfferCase(code=0)
-    ids: list[int] = []
-    buttons, _ = await _br_f07_after_flow_b_miss(db_pool, tmp_path, case, ids)
+    buttons, _ = await _br_f07_after_flow_b_miss(db_pool, tmp_path, case)
 
     assert [button.split(" ")[0] for button in buttons] == ["/reprocesar", "/cancelar"]
-    async with db_pool.connection() as conn:
-        assert (await load_flow_data(conn, ids[0]))[PERUNIO_UNCONFIRMED] is False
 
 
 @pytest.mark.parametrize(
@@ -3983,4 +3978,98 @@ async def test_mailbox_waits_after_one_look_and_perunio_tries_at_once_then_the_w
         ("portal_registry", "no_portal"),
         ("email_inbox", "not_found_yet"),
         ("perunio", "not_found"),
+    ]
+
+
+async def _flow_a_br_f13(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], data_dir: Path, perunio: FetchReason
+) -> tuple[int, str, str, list[list[str]]]:
+    """Run a flow A receipt (photo, PDF needed) whose Perunio try ends as given, then waits on the inbox."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(pool, profile_id, reading=_reading_for(UNKNOWN_RUC))
+    await _sunat_says(pool, invoice_id, 1)
+    registry: dict[str, Fetcher] = {
+        "portal_registry": FakeFetcher(FetchReason.NO_PORTAL),
+        "perunio": FakeFetcher(perunio, kinds=("pdf",)),
+        "email_inbox": FakeFetcher(FetchReason.NOT_FOUND_YET),
+    }
+    directory = _directory()
+    cfg = _config(("portal_registry", "perunio", "email_inbox"))
+    handler = make_fetch_handler(
+        pool,
+        cfg,
+        directory,
+        {FLOW: registry},
+        data_dir,
+        FetchOptions(
+            schedules={EMAIL_INBOX_FETCHER: _inbox_schedule, PORTAL_FETCHER: _portal_schedule(directory)}
+        ),
+    )
+    await _drain(pool, handler, invoice_id)
+    async with pool.connection() as conn:
+        rows = [row for row in await _outbox(conn, profile_id) if row[1] == RULE_DOCS_NEEDED]
+        buttons = await _outbox_buttons(conn, profile_id)
+    assert len(rows) == 1
+    return invoice_id, profile_id, rows[0][0], buttons
+
+
+async def test_br_f13_offers_a_perunio_press_when_its_try_ended_unconfirmed(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5: flow A's first notice carries the retry line and [Probar con Perunio] after a `missing_docs`."""
+    invoice_id, _profile, text, buttons = await _flow_a_br_f13(db_pool, tmp_path, FetchReason.MISSING_DOCS)
+
+    assert PERUNIO_RETRY_LINE in text
+    assert buttons == [
+        [
+            f"{invoice_id}:{TEACH_PORTAL_ACTION}",
+            f"{invoice_id}:{SEND_PDF_ACTION}",
+            f"/perunio {invoice_id}",
+            f"{invoice_id}:{LATER_ACTION}",
+        ]
+    ]
+
+
+async def test_br_f13_has_no_perunio_press_after_another_perunio_answer(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5: a Perunio `not_found` is not an unconfirmed try: BR-F13 stays as it was."""
+    invoice_id, _profile, text, buttons = await _flow_a_br_f13(db_pool, tmp_path, FetchReason.NOT_FOUND)
+
+    assert PERUNIO_RETRY_LINE not in text
+    assert buttons == [
+        [
+            f"{invoice_id}:{TEACH_PORTAL_ACTION}",
+            f"{invoice_id}:{SEND_PDF_ACTION}",
+            f"{invoice_id}:{LATER_ACTION}",
+        ]
+    ]
+
+
+async def test_a_retry_round_leaves_perunio_out_after_an_unconfirmed_try_and_keeps_the_press(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5: [Reintentar] or /reprocesar never pays Perunio again unsaid; BR-F07 still offers the press."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id, reading=_reading_for(UNKNOWN_RUC))
+    await _sunat_says(db_pool, invoice_id, 1)
+    async with db_pool.connection() as conn, conn.transaction():
+        await record_attempt(conn, invoice_id, "perunio", None, "missing_docs", 1)
+    async with db_pool.connection() as conn, conn.transaction():
+        await start_fetch_round(conn, invoice_id)
+    perunio = FakeFetcher(FetchReason.OK, kinds=("pdf",))
+    registry: dict[str, Fetcher] = {"portal_registry": FakeFetcher(FetchReason.NO_PORTAL), "perunio": perunio}
+    cfg = _config(("portal_registry", "perunio"))
+    await _drain(
+        db_pool, make_fetch_handler(db_pool, cfg, _directory(), {FLOW: registry}, tmp_path), invoice_id
+    )
+
+    assert perunio.calls == 0
+    async with db_pool.connection() as conn:
+        rows = [row for row in await _outbox(conn, profile_id) if row[1] == "BR-F07"]
+        buttons = await _outbox_buttons(conn, profile_id)
+    assert len(rows) == 1
+    assert PERUNIO_RETRY_LINE in rows[0][0]
+    assert ["/reprocesar", "/perunio", "/cancelar"] in [
+        [button.split(" ")[0] for button in row] for row in buttons
     ]

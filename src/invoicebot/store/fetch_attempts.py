@@ -4,6 +4,7 @@ Every function takes the caller's connection and never commits: the caller
 owns the transaction.
 """
 
+from datetime import datetime
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -58,6 +59,35 @@ async def technical_streak(conn: AsyncConnection[Any], portal_key: str, n: int) 
     )
     rows = await cur.fetchall()
     return len(rows) == n and all(row[0] in _TECHNICAL_REASONS for row in rows)
+
+
+async def last_perunio_attempt(conn: AsyncConnection[Any], invoice_id: int) -> tuple[str, bool] | None:
+    """Return the reason of the invoice's latest Perunio attempt, any round, and whether it is in this round.
+
+    None when Perunio never ran for it (R-S5).
+    """
+    cur = await conn.execute(
+        """
+        SELECT a.reason, (i.fetch_round_at IS NULL OR a.at >= i.fetch_round_at)
+        FROM fetch_attempts AS a
+        JOIN invoices AS i ON i.id = a.invoice_id
+        WHERE a.invoice_id = %s AND a.fetcher = 'perunio'
+        ORDER BY a.id DESC
+        LIMIT 1
+        """,
+        (invoice_id,),
+    )
+    row = await cur.fetchone()
+    return None if row is None else (str(row[0]), bool(row[1]))
+
+
+async def latest_perunio_attempt(conn: AsyncConnection[Any]) -> tuple[str, datetime] | None:
+    """Return the reason and time of the latest Perunio attempt of any invoice, or None (R-S5, R-S7)."""
+    cur = await conn.execute(
+        "SELECT reason, at FROM fetch_attempts WHERE fetcher = 'perunio' ORDER BY id DESC LIMIT 1"
+    )
+    row = await cur.fetchone()
+    return None if row is None else (str(row[0]), row[1])
 
 
 async def list_attempts(conn: AsyncConnection[Any], invoice_id: int) -> list[tuple[str, str]]:

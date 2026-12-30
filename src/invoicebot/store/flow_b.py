@@ -36,7 +36,6 @@ PERUNIO_CHOSEN = "perunio_chosen"
 #: Flow-data key: Perunio was run for the sender's choice, so it is not offered again (BR-F33, D261).
 PERUNIO_TRIED = "perunio_tried"
 #: Set when the last Perunio try ended unconfirmed, maybe charged: BR-F07 offers one more press (R-S5).
-PERUNIO_UNCONFIRMED = "perunio_unconfirmed"
 
 
 async def load_flow_data(conn: AsyncConnection[Any], invoice_id: int) -> dict[str, Any]:

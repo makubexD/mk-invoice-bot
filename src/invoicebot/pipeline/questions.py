@@ -32,6 +32,7 @@ from invoicebot.rules.messages_es import (
     BUTTON_FIX,
     BUTTON_FIX_BUYER,
     BUTTON_LATER,
+    BUTTON_PERUNIO,
     BUTTON_RETRY,
     BUTTON_SEND_PDF,
     BUTTON_TEACH_PORTAL,
@@ -311,12 +312,17 @@ def confirm_buttons(invoice_id: int) -> list[Button]:
     ]
 
 
-def docs_needed_buttons(invoice_id: int, offer_portal: bool) -> list[Button]:
-    """Return BR-F13's [🔗] first when offered, then [📎], then [Después] (D190, R-K46)."""
+def docs_needed_buttons(invoice_id: int, offer_portal: bool, *, perunio: bool = False) -> list[Button]:
+    """Return BR-F13's [🔗] first when offered, then [📎], [🔎] when Perunio may be tried again, [Después].
+
+    D190, R-K46, R-S5.
+    """
     buttons: list[Button] = []
     if offer_portal:
         buttons.append(Button(id=button_id(invoice_id, TEACH_PORTAL_ACTION), title=BUTTON_TEACH_PORTAL))
     buttons.append(Button(id=button_id(invoice_id, SEND_PDF_ACTION), title=BUTTON_SEND_PDF))
+    if perunio:
+        buttons.append(Button(id=command_button_id("perunio", str(invoice_id)), title=BUTTON_PERUNIO))
     buttons.append(later_button(invoice_id))
     return buttons
 

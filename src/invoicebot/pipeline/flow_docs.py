@@ -10,10 +10,11 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from invoicebot.config.models import PERUNIO_FETCHER, Flow
+from invoicebot.fetchers.base import FetchReason
+from invoicebot.store.fetch_attempts import last_perunio_attempt
 from invoicebot.store.flow_b import (
     PERUNIO_CHOSEN,
     PERUNIO_TRIED,
-    PERUNIO_UNCONFIRMED,
     SENT_PDF_DIGITAL,
     load_flow_data,
 )
@@ -70,10 +71,31 @@ async def perunio_offerable(conn: AsyncConnection[Any], invoice_id: int) -> bool
     return accepted(None if answer is None else answer[0])
 
 
+async def perunio_unconfirmed(conn: AsyncConnection[Any], invoice_id: int) -> bool:
+    """Return whether Perunio's latest try for the invoice ended ``missing_docs``, maybe charged (R-S5).
+
+    The one source for the retry line, the [Probar con Perunio] button and the press, in any round.
+    """
+    last = await last_perunio_attempt(conn, invoice_id)
+    return last is not None and last[0] == FetchReason.MISSING_DOCS.value
+
+
 async def perunio_retryable(conn: AsyncConnection[Any], invoice_id: int) -> bool:
     """Return whether the last Perunio try ended unconfirmed, so the sender may press once more (R-S5).
 
-    The first try may have been charged, so the press is never silent: BR-F07 says so.
+    The first try may have been charged, so the press is never silent: the message says so.
     """
-    data = await load_flow_data(conn, invoice_id)
-    return bool(data.get(PERUNIO_UNCONFIRMED)) and not data.get(PERUNIO_CHOSEN)
+    chosen = (await load_flow_data(conn, invoice_id)).get(PERUNIO_CHOSEN)
+    return not chosen and await perunio_unconfirmed(conn, invoice_id)
+
+
+async def without_unconfirmed_perunio(conn: AsyncConnection[Any], invoice_id: int, flow: Flow) -> Flow:
+    """Return ``flow`` without Perunio in a round that follows an unconfirmed try (R-S5).
+
+    A retry or an edit never pays again unsaid: the [Probar con Perunio] press is the only way.
+    A Perunio attempt of this round (it ran before this job) keeps the flow as it is.
+    """
+    last = await last_perunio_attempt(conn, invoice_id)
+    if last is None or last[1] or not await perunio_retryable(conn, invoice_id):
+        return flow
+    return flow.model_copy(update={"fetchers": [name for name in flow.fetchers if name != PERUNIO_FETCHER]})

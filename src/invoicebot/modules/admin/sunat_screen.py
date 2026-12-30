@@ -56,7 +56,8 @@ async def _credits_text(ctx: ModuleContext, control: ModuleControl, facts: Sunat
     left = await control.perunio_credits(ctx.conn)
     if left is None:
         return "\n" + ctx.texts[texts.CREDITS_NONE]
-    lines = [ctx.texts[texts.CREDITS_LEFT].format(credits=left)]
+    shown = texts.CREDITS_UNCONFIRMED if await control.perunio_unconfirmed(ctx.conn) else texts.CREDITS_LEFT
+    lines = [ctx.texts[shown].format(credits=left)]
     if left <= facts.low_credits:
         lines.append(ctx.texts[texts.CREDITS_LOW].format(threshold=facts.low_credits))
     return "".join(f"\n{line}" for line in lines)
