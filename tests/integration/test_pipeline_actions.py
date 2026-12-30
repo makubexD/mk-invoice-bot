@@ -3379,8 +3379,10 @@ async def test_an_edit_drops_the_fetched_files_and_the_answer(
         assert (await load_flow_data(conn, invoice_id))["answers"] == kept
 
 
-@pytest.mark.parametrize(("name", "value"), [("numero", "999"), ("num_doc_adq", "20000000003")])
-async def test_an_edit_that_changes_the_documents_spends_the_perunio_choice(
+@pytest.mark.parametrize(
+    ("name", "value"), [("numero", "999"), ("num_doc_adq", "20000000003"), ("total", "123.45")]
+)
+async def test_an_edit_that_routes_again_spends_the_perunio_choice(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], name: str, value: str
 ) -> None:
     """R-S5: the Perunio choice was for the old values, so the edit's new round runs the flow as set."""

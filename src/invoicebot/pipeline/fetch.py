@@ -558,18 +558,23 @@ async def _record_lost_perunio_try(
 ) -> None:
     """Keep the attempt of a Perunio call that ended ``missing_docs`` after its job was superseded (R-S5).
 
-    The call may have been charged, so the next round must know and ask for no second one. Nothing
-    else of a superseded run is written.
+    The call may have been charged, so the next round must know and ask for no second one; a chosen
+    round's choice is spent with it, so no later round runs Perunio alone again. Nothing else of a
+    superseded run is written, and nothing at all when the invoice is gone (``forget`` during the call).
     """
-    if call.fetcher == PERUNIO_FETCHER and ran.result.reason is FetchReason.MISSING_DOCS:
-        await record_attempt(
-            conn,
-            inputs.job.invoice_id,
-            call.fetcher,
-            ran.result.portal_key,
-            ran.result.reason.value,
-            ran.duration_ms,
-        )
+    if call.fetcher != PERUNIO_FETCHER or ran.result.reason is not FetchReason.MISSING_DOCS:
+        return
+    if await load_invoice_head(conn, inputs.job.invoice_id) is None:
+        return
+    await record_attempt(
+        conn,
+        inputs.job.invoice_id,
+        call.fetcher,
+        ran.result.portal_key,
+        ran.result.reason.value,
+        ran.duration_ms,
+    )
+    await _spend_perunio_choice(conn, inputs)
 
 
 async def _record_run(

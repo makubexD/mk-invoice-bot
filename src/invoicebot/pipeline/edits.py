@@ -349,8 +349,6 @@ async def apply_fields(
         # Uploads were matched against the old key, which a new buyer alone does not change.
         uploaded = bool(changed & set(NATURAL_KEY_FIELDS))
         await drop_documents(conn, invoice_id, uploaded=uploaded, rule_id=RULE_XML_BUYER)
-        # The sender's Perunio choice was for the old values: the new round asks it of no one (R-S5).
-        await merge_flow_data(conn, invoice_id, {PERUNIO_CHOSEN: False})
     if state == EXTRACT_FAILED and (problem := _still_failed(invoice_id, reading)):
         # The pin stays: the reply asks for more fields of this same invoice (D90).
         rule_id, text = problem
@@ -364,6 +362,8 @@ async def apply_fields(
         # shortcut: its image stays until housekeeping removes the invoice's folder (no data dir here).
         await captchas.delete(conn, invoice_id)
         await start_fetch_round(conn, invoice_id)
+    # The Perunio choice belonged to the round this edit ends: the new round runs the flow as set (R-S5).
+    await merge_flow_data(conn, invoice_id, {PERUNIO_CHOSEN: False})
     await set_state(conn, invoice_id, ROUTING, expected=state)
     await enqueue(conn, invoice_id, ROUTE_STEP)
     return invoice_id

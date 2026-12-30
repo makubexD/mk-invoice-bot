@@ -1243,28 +1243,39 @@ async def _flow_a_invoice(
     return invoice_id
 
 
-async def test_perunio_press_in_fetching_docs_names_the_pdf_and_starts_a_round(
+async def test_perunio_press_in_fetching_docs_names_the_pdf_and_says_the_mailbox_looks_stop(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """R-S5: a flow A receipt still fetching, whose Perunio try was `missing_docs`, may be pressed at once."""
+    """R-S5, BR-F13: a flow A receipt BR-F13 promised mailbox looks for, pressed at once, loses them."""
     profile_id = _profile()
     invoice_id = await _flow_a_invoice(db_pool, profile_id, "missing_docs")
+    await _question(db_pool, invoice_id, Addressee("whatsapp", profile_id), "BR-F13", "reviso tu correo")
 
+    jobs, data = await _press_perunio(db_pool, profile_id, invoice_id)
     async with db_pool.connection() as conn:
-        await handle_inbound(
-            conn,
-            _message(profile_id, f"/perunio {invoice_id}"),
-            max_queued_per_sender=MAX_QUEUED,
-            media_max_bytes=MEDIA_MAX_BYTES,
-            timezone=TIMEZONE,
-        )
-        jobs = await _jobs(conn, invoice_id)
-        data = await load_flow_data(conn, invoice_id)
         replies = await _replies(conn, profile_id)
 
     assert jobs == ["fetch"]
     assert data[PERUNIO_CHOSEN] is True
-    assert replies == [(f"🔎 Pido el PDF de #{invoice_id} a Perunio.\n{PERUNIO_MAIL_STOPPED_LINE}", "BR-F32")]
+    assert replies[-1] == (
+        f"🔎 Pido el PDF de #{invoice_id} a Perunio.\n{PERUNIO_MAIL_STOPPED_LINE}",
+        "BR-F32",
+    )
+
+
+async def test_perunio_press_in_a_flow_without_mailbox_looks_does_not_say_they_stop(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S5: no BR-F13 was sent (the flow has no mailbox), so no mailbox looks end with the press."""
+    profile_id = _profile()
+    invoice_id = await _flow_a_invoice(db_pool, profile_id, "missing_docs")
+
+    jobs, _data = await _press_perunio(db_pool, profile_id, invoice_id)
+    async with db_pool.connection() as conn:
+        replies = await _replies(conn, profile_id)
+
+    assert jobs == ["fetch"]
+    assert replies == [(f"🔎 Pido el PDF de #{invoice_id} a Perunio.", "BR-F32")]
 
 
 async def test_two_presses_at_once_from_the_owner_and_an_admin_start_one_round(

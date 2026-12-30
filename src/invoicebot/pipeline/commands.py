@@ -765,10 +765,17 @@ async def _perunio(
     await merge_flow_data(conn, invoice_id, {PERUNIO_CHOSEN: True})
     wanted = docs_desc(["xml"] if await holds_digital_pdf(conn, invoice_id) else ["pdf"])
     text = MESSAGES[RULE_PERUNIO_ASKED].format(id=invoice_id, docs=wanted)
-    if head.state == FETCHING_DOCS:
-        # The press ends the old round's mailbox looks, which BR-F13 promised (R-S5).
+    if head.state == FETCHING_DOCS and await _promised_mailbox_looks(conn, invoice_id):
         text = f"{text}\n{PERUNIO_MAIL_STOPPED_LINE}"
     await _reply(conn, msg, RULE_PERUNIO_ASKED, text, invoice_id=invoice_id)
+
+
+async def _promised_mailbox_looks(conn: AsyncConnection[Any], invoice_id: int) -> bool:
+    """Return whether BR-F13 promised the mailbox looks the press ends (R-S5).
+
+    Only a flow that looks in the mailbox sends BR-F13, so the line is never said for another flow.
+    """
+    return await outbox.newest_rule(conn, invoice_id, (RULE_DOCS_NEEDED, RULE_REPROCESS)) == RULE_DOCS_NEEDED
 
 
 async def _stopped_for_the_xml(conn: AsyncConnection[Any], invoice_id: int, head: InvoiceHead) -> bool:
