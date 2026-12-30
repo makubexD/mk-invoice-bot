@@ -559,17 +559,14 @@ async def _commit_run(inputs: _Inputs, reading: Reading, call: _Call, ran: _Ran,
                 await _record_run(conn, inputs, reading, call, ran)
             # D228: set once the COMMIT went through, before the connection goes back to the pool.
             committed = True
-    except BaseException as error:
+    except BaseException:
         # R-9.2: a run that did not commit leaves no files behind; a committed run keeps them.
         # shortcut: a connection that drops during COMMIT after the server committed leaves `committed`
         # False and removes out_dir; rare against local Postgres, accepted (D228). Then a paid Perunio try
         # may be written twice (the commit's and the fresh one); a duplicate `missing_docs` row is harmless.
-        # shortcut: a CancelledError during COMMIT is not an Exception, so a paid Perunio try is not kept
-        # then; shutdown cancels the worker after its jobs, accepted.
         if not committed:
             shutil.rmtree(out_dir, ignore_errors=True)
-            if isinstance(error, Exception):
-                await _keep_paid_perunio_try(inputs, call, ran)
+            await _keep_perunio_try_after_failed_commit(inputs, call, ran)
         raise
     if ran.result.challenge is not None:
         shutil.rmtree(out_dir, ignore_errors=True)
@@ -597,21 +594,31 @@ async def _found_file_overtaken_by_press(conn: AsyncConnection[Any], inputs: _In
     return bool((await load_flow_data(conn, inputs.job.invoice_id)).get(PERUNIO_CHOSEN))
 
 
-async def _keep_paid_perunio_try(inputs: _Inputs, call: _Call, ran: _Ran) -> None:
-    """Keep a Perunio call whose commit failed, so the queue's retry pays no second call (R-S5).
+#: How long the failed-commit fallback may wait for a connection and its write before it gives up.
+_KEEP_TRY_TIMEOUT_S = 10
 
-    The call was made and maybe charged (an ``ok`` surely), but its transaction rolled back, so the retried
-    job would find no attempt and call Perunio again. A fresh transaction writes just that attempt; if it
-    fails too, the original error is still the one raised.
+
+async def _keep_perunio_try_after_failed_commit(inputs: _Inputs, call: _Call, ran: _Ran) -> None:
+    """Best effort: keep a failed-commit Perunio try (`missing_docs` or `ok`) on its own connection (R-S5).
+
+    The call was made and maybe charged (an `ok` surely), but its transaction rolled back, so the retried job
+    would find no attempt and call Perunio again; it is written as an unconfirmed `missing_docs` try.
+    Never raises over the original error. It cannot cover a database that is down right now; a commit that
+    did go through before the error leaves a second attempt row, which is harmless.
     """
+    if call.fetcher != PERUNIO_FETCHER or ran.result.reason not in _PAID_REASONS:
+        return
     try:
-        async with inputs.pool.connection() as conn, conn.transaction():
+        async with asyncio.timeout(_KEEP_TRY_TIMEOUT_S), inputs.pool.connection() as conn, conn.transaction():
+            await lock_invoice(
+                conn, inputs.job.invoice_id
+            )  # as the superseded path: a newer press commits first
             await _record_lost_perunio_try(conn, inputs, call, ran)
+    # shortcut: log and go on outside a boundary, since the caller re-raises the original error right after.
     except Exception:
-        logger.error(
-            "could not keep a Perunio try after a failed commit; a retry may pay again",
-            extra={"invoice_id": inputs.job.invoice_id},
-            exc_info=True,
+        logger.exception(
+            "could not keep the Perunio try after a failed commit (R-S5)",
+            extra={"invoice_id": inputs.job.invoice_id, "job_id": inputs.job.id},
         )
 
 
