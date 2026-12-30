@@ -35,6 +35,8 @@ SENT_PDF_DIGITAL = "sent_pdf_digital"
 PERUNIO_CHOSEN = "perunio_chosen"
 #: Flow-data key: Perunio was run for the sender's choice, so it is not offered again (BR-F33, D261).
 PERUNIO_TRIED = "perunio_tried"
+#: Flow-data key: ``{"job": id, "until": epoch seconds}`` while a Perunio call of that job runs (R-S5, D268).
+PERUNIO_INFLIGHT = "perunio_inflight"
 
 
 async def load_flow_data(conn: AsyncConnection[Any], invoice_id: int) -> dict[str, Any]:
