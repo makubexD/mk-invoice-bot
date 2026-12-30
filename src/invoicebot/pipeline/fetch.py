@@ -1177,13 +1177,15 @@ async def _offer_portal(conn: AsyncConnection[Any], inputs: _Inputs, reading: Re
 
     Teaching is on, the issuer has no portal or link, and the invoice was not asked about its
     portal yet, so a BR-F13 after ``/reprocesar`` never carries a stale button.
+    A provider's page the receipt points to changes nothing: its entry is built from code per
+    receipt, so the issuer still has no portal entry of its own (BR-F13, D267).
     """
     ruc_emisor = reading.value("ruc_emisor")
     if not inputs.cfg.gaps.teach_via_chat or ruc_emisor is None:
         return False
     if await asked_portal(conn, inputs.job.invoice_id):
         return False
-    if portal_for(ruc_emisor, inputs.directory) is not None or inputs.invoice.provider_page is not None:
+    if portal_for(ruc_emisor, inputs.directory) is not None:
         return False
     return not await taught_links.exists(conn, int(ruc_emisor))
 

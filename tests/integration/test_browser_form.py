@@ -55,6 +55,21 @@ MAX_BYTES = MediaMaxBytes(
 _RESULTS = {
     "match": '<a id="pdf" href="/files/doc.pdf">PDF</a><a id="xml" href="/files/doc.xml">XML</a>',
     "no_xml": '<a id="pdf" href="/files/doc.pdf">PDF</a>',
+    # A hidden twin of each control comes first in the page, as a result page that keeps its buttons hidden.
+    "hidden_twin": (
+        '<a id="pdf" href="/files/doc.pdf" style="display: none">PDF</a>'
+        '<a id="pdf" href="/files/doc.pdf">PDF</a>'
+        '<a id="xml" href="/files/doc.xml" style="display: none">XML</a>'
+        '<a id="xml" href="/files/doc.xml">XML</a>'
+    ),
+    "hidden_xml_only": (
+        '<a id="pdf" href="/files/doc.pdf">PDF</a>'
+        '<a id="xml" href="/files/doc.xml" style="display: none">XML</a>'
+    ),
+    "hidden_marker": (
+        '<div id="nf" style="display: none">No encontrado</div>'
+        '<a id="pdf" href="/files/doc.pdf">PDF</a><a id="xml" href="/files/doc.xml">XML</a>'
+    ),
     "help_text": (
         '<p class="nf">Si el comprobante no existe, espere.</p><p class="nf">No existe otro.</p>'
         '<a id="pdf" href="/files/doc.pdf">PDF</a><a id="xml" href="/files/doc.xml">XML</a>'
@@ -357,6 +372,38 @@ async def test_missing_xml_control_is_technical(page: Page, tmp_path: Path) -> N
 
     assert result.reason is FetchReason.TECHNICAL
     assert await asyncio.to_thread(_files_in, tmp_path) == []
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_a_shown_control_is_clicked_when_a_hidden_twin_comes_first(page: Page, tmp_path: Path) -> None:
+    """R-5.8, D267: the visibility filter skips a hidden control and downloads from the shown one."""
+    await _serve(page, "hidden_twin")
+
+    result = await fill_and_download(page, _portal(), _invoice(), tmp_path, MAX_BYTES)
+
+    assert result.reason is FetchReason.OK
+    assert [file.kind for file in result.files] == ["pdf", "xml"]
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_a_download_control_that_stays_hidden_is_technical(page: Page, tmp_path: Path) -> None:
+    """R-5.8, D267: a control that is never shown is not a download: technical, no file kept."""
+    await _serve(page, "hidden_xml_only")
+
+    result = await fill_and_download(page, _portal(), _invoice(), tmp_path, MAX_BYTES)
+
+    assert result.reason is FetchReason.TECHNICAL
+    assert await asyncio.to_thread(_files_in, tmp_path) == []
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_a_hidden_not_found_marker_does_not_hide_the_downloads(page: Page, tmp_path: Path) -> None:
+    """R-5.8, D267: a not-found marker that is not shown does not turn a result with downloads into a miss."""
+    await _serve(page, "hidden_marker")
+
+    result = await fill_and_download(page, _portal(), _invoice(), tmp_path, MAX_BYTES)
+
+    assert result.reason is FetchReason.OK
 
 
 @pytest.mark.asyncio(loop_scope="session")
