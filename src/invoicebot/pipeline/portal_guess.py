@@ -12,6 +12,7 @@ from collections.abc import Iterator
 from difflib import SequenceMatcher
 
 from invoicebot.extract.fields import is_printed_host, is_printed_url
+from invoicebot.fetchers.provider_portals import BIZLINKS_HOST, BIZLINKS_PATH_SEGMENTS
 from invoicebot.sunat_origins import looks_like_sunat_host
 
 #: How close (0..1) a garbled scheme must be to ``https`` or ``http`` to be dropped (D192).
@@ -44,9 +45,7 @@ LOOKALIKES: tuple[tuple[str, str], ...] = (
 #: Provider query pages that are one fixed address for every store using the provider: the host, and
 #: the path segments of the page printed on the ticket. A strip whose host repairs to one of these
 #: hosts gives the page whatever path was read (D192).
-PROVIDER_PAGES: dict[str, tuple[str, ...]] = {
-    "sfe.bizlinks.com.pe": ("sfeperu", "public", "loginAnonimo.jsf"),
-}
+PROVIDER_PAGES: dict[str, tuple[str, ...]] = {BIZLINKS_HOST: BIZLINKS_PATH_SEGMENTS}
 
 #: A leading garbled or real scheme, dropped before the host is read (D191, D192).
 _SCHEME_PATTERN = re.compile(

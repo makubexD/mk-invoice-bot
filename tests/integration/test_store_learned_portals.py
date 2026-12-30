@@ -10,7 +10,16 @@ from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.config.models import Portal, PortalCaptcha
-from invoicebot.store.learned_portals import APPROVED, REJECTED, TRIAL, WORKED, get, save, set_state
+from invoicebot.store.learned_portals import (
+    APPROVED,
+    REJECTED,
+    TRIAL,
+    WORKED,
+    get,
+    save,
+    save_if_absent,
+    set_state,
+)
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -46,6 +55,20 @@ async def test_save_then_get_returns_an_equal_portal(
     assert row is not None
     assert (row.ruc_emisor, row.link_version, row.state) == (RUC, 1, TRIAL)
     assert row.entry == ENTRY
+
+
+async def test_save_if_absent_never_overwrites_a_parallel_write(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D267: a row written meanwhile (here a rejection) stays as it is; an empty slot is filled."""
+    async with db_pool.connection() as conn:
+        assert await save_if_absent(conn, RUC, 0, ENTRY, WORKED) is True
+        await set_state(conn, RUC, 0, (WORKED,), REJECTED)
+        assert await save_if_absent(conn, RUC, 0, ENTRY.model_copy(update={"submit": "#x"}), WORKED) is False
+        row = await get(conn, RUC)
+
+    assert row is not None
+    assert (row.state, row.entry) == (REJECTED, ENTRY)
 
 
 async def test_save_twice_keeps_one_row_with_the_newer_entry(

@@ -294,12 +294,17 @@ class _FakeReader:
 class _FakeLearned:
     """A ``LearnedPortals`` at the port: one learned entry per RUC."""
 
-    def __init__(self, entries: dict[str, Portal]) -> None:
+    def __init__(self, entries: dict[str, Portal], rejected: frozenset[str] = frozenset()) -> None:
         self._entries = entries
+        self._rejected = rejected
 
     async def portal_for(self, ruc_emisor: str) -> Portal | None:
         """Return the entry of ``ruc_emisor`` or ``None``."""
         return self._entries.get(ruc_emisor)
+
+    async def rejected(self, ruc_emisor: str) -> bool:
+        """Return whether ``ruc_emisor`` is one of the rejected RUCs."""
+        return ruc_emisor in self._rejected
 
 
 def _learned_portal(url: str = "https://learned.example/", captcha: str | PortalCaptcha = "none") -> Portal:
@@ -551,6 +556,45 @@ async def test_fetch_rebuilds_a_remembered_provider_row_from_code(tmp_path: Path
 
     # A stale entry has no tipo labels; the rebuilt one does, so the helper ran.
     assert result.reason is FetchReason.XML_MISMATCH
+
+
+async def test_fetch_a_credit_note_of_a_remembered_provider_issuer_has_no_portal(tmp_path: Path) -> None:
+    """D267: a remembered provider row builds no entry for a type the form has no label for."""
+    stored = Portal(key=f"learned-{UNKNOWN_RUC}", adapter="generic_form", url=BIZLINKS_URL, status="active")
+    fetcher = _fetcher(tmp_path, "match", learned=_FakeLearned({UNKNOWN_RUC: stored}))
+
+    result = await fetcher.fetch(replace(_invoice(UNKNOWN_RUC), tipo="07"), tmp_path / OUT_DIR_NAME)
+
+    assert result.reason is FetchReason.NO_PORTAL
+    assert result.portal_key is None
+
+
+async def test_fetch_keeps_a_directory_portal_that_points_at_the_provider_page(tmp_path: Path) -> None:
+    """D267: only a learned row is rebuilt from code; a store's own directory entry runs as it is."""
+    directory = _directory()
+    own = Portal(key="synthetic", adapter="generic_form", url=BIZLINKS_URL, status="active")
+    directory = directory.model_copy(update={"portals": {**directory.portals, "synthetic": own}})
+    fetcher = PortalFetcher(
+        directory,
+        MEDIA_MAX_BYTES,
+        HELPER_TIMEOUT_S,
+        learned=NoLearnedPortals(),
+        helper_command=(sys.executable, str(_script(tmp_path)), "match"),
+    )
+
+    result = await fetcher.fetch(_invoice(), tmp_path / OUT_DIR_NAME)
+
+    assert result.portal_key == "synthetic"
+
+
+async def test_fetch_an_admin_rejection_stops_the_provider_fallback(tmp_path: Path) -> None:
+    """D219, D267: a rejected learned row is not rebuilt from the receipt's provider link."""
+    fetcher = _fetcher(tmp_path, "match", learned=_FakeLearned({}, rejected=frozenset({UNKNOWN_RUC})))
+    invoice = replace(_invoice(UNKNOWN_RUC), provider_page=BIZLINKS_URL)
+
+    result = await fetcher.fetch(invoice, tmp_path / OUT_DIR_NAME)
+
+    assert result.reason is FetchReason.NO_PORTAL
 
 
 async def test_fetch_for_a_ruc_without_a_store_ignores_a_page_that_is_no_provider(tmp_path: Path) -> None:
