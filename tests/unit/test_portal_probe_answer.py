@@ -16,7 +16,7 @@ _NAME = "CORPORACION VEGA SAC"
 
 
 def _text(report: ProbeReport, name: str | None = _NAME) -> tuple[str, str]:
-    return _answer(20502257987, 121, report, filed=False, posted=False, razon_social=name)
+    return _answer(20000000019, 121, report, filed=False, posted=False, razon_social=name)
 
 
 def test_no_https_is_told_as_the_person_only_verdict_without_a_warning() -> None:
@@ -41,7 +41,7 @@ def test_a_recaptcha_is_told_as_the_person_only_verdict() -> None:
 
 def test_the_ruc_names_the_store_when_the_name_is_unknown() -> None:
     report = ProbeReport(outcome=ProbeOutcome.GUARD_BLOCKED, guard_reason=GuardReason.HTTP_NOT_ALLOWED)
-    assert "RUC 20502257987" in _text(report, None)[1]
+    assert "RUC 20000000019" in _text(report, None)[1]
 
 
 @pytest.mark.parametrize(
@@ -59,6 +59,6 @@ def test_a_real_failure_keeps_the_warning(report: ProbeReport) -> None:
 
 def test_an_approved_link_drops_the_wait_for_the_tap() -> None:
     report = ProbeReport(outcome=ProbeOutcome.GUARD_BLOCKED, guard_reason=GuardReason.HTTP_NOT_ALLOWED)
-    _, text = _answer(20502257987, 121, report, filed=False, posted=False, razon_social=_NAME, approved=True)
+    _, text = _answer(20000000019, 121, report, filed=False, posted=False, razon_social=_NAME, approved=True)
     assert "Aprobar" not in text
     assert text.endswith("le pediré el PDF directamente.")
