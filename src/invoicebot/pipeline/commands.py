@@ -770,7 +770,7 @@ async def _perunio(
         await _reply(conn, msg, RULE_PERUNIO_NOT_ALLOWED, text, invoice_id=invoice_id)
         return
     await merge_flow_data(conn, invoice_id, {PERUNIO_CHOSEN: True})
-    # The round runs from the same flow (fetch.py), so the reply and the round cannot disagree.
+    # The round runs from this flow (fetch.py); a saved document choice (flow_resolver) may narrow it there.
     wanted = docs_desc((await without_held_pdf(conn, invoice_id, flow)).required_docs)
     text = MESSAGES[RULE_PERUNIO_ASKED].format(id=invoice_id, docs=wanted)
     if head.state == FETCHING_DOCS and await _promised_mailbox_looks(conn, invoice_id):

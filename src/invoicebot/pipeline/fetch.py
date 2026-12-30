@@ -555,18 +555,22 @@ async def _commit_run(inputs: _Inputs, reading: Reading, call: _Call, ran: _Ran,
 
 
 async def _keep_perunio_try_after_failed_commit(inputs: _Inputs, call: _Call, ran: _Ran) -> None:
-    """Best effort: keep a failed-commit Perunio try on its own connection, so no retry pays twice (R-S5).
+    """Best effort: keep a failed-commit Perunio `missing_docs` try on its own connection (R-S5).
 
     Never raises over the original error. It cannot cover a database that is down right now; a commit that did
     go through before the error leaves a second attempt row, which is harmless.
     """
+    # shortcut: an `ok` Perunio call whose commit fails is not kept here; only `missing_docs` is (R-S5).
     if call.fetcher != PERUNIO_FETCHER or ran.result.reason is not FetchReason.MISSING_DOCS:
         return
     try:
         async with inputs.pool.connection() as conn, conn.transaction():
             await _record_lost_perunio_try(conn, inputs, call, ran)
     except Exception:
-        logger.exception("could not keep the Perunio try after a failed commit (R-S5)")
+        logger.exception(
+            "could not keep the Perunio try after a failed commit (R-S5)",
+            extra={"invoice_id": inputs.job.invoice_id, "job_id": inputs.job.id},
+        )
 
 
 async def _record_lost_perunio_try(
