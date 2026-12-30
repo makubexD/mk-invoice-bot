@@ -52,7 +52,7 @@ _STUCK_SEND_SQL = """
 """
 
 
-async def unseen_ids(conn: AsyncConnection[Any], message_ids: Sequence[str]) -> list[str]:
+    """Return the ``message_ids`` the watcher never saw, in order: mail from before it ran (inbox R-I20).
     """Return the ``message_ids`` the watcher never saw, in order: mail from before it first ran (inbox R-I20).
 
     Read-only; does not commit. A message the watcher saw was routed or dropped by its rules, so it is not
