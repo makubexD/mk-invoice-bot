@@ -266,6 +266,7 @@ async def test_unreadable_pdf_with_only_a_fetching_receipt_asks_instead_of_takin
     assert row is not None
     assert row[0] == "CANCELLED"
     assert [rule for _, rule in replies] == ["BR-D14"]
+    assert replies[0][0].startswith("¿Este archivo es del comprobante #")
 
 
 async def test_unreadable_pdf_with_a_fetching_and_a_waiting_receipt_asks_which(
@@ -407,21 +408,62 @@ async def test_a_pdf_with_only_a_fetching_receipt_is_flagged_bare(
     assert flag == ("true",)
 
 
-async def test_a_stale_button_of_a_receipt_that_moved_on_says_gone_and_changes_nothing(
+async def test_a_tap_for_a_receipt_that_now_holds_a_digital_pdf_says_gone_and_changes_nothing(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D270, BR-D32: the receipt left the fetching states before the tap, so the PDF is not handed to it."""
+    """D270, BR-D32: the receipt got its digital PDF before the tap, so the waiting PDF is not handed over."""
     profile_id = _profile()
     fetching = await _fetching(db_pool, profile_id)
     msg = _pdf_message(profile_id)
     async with db_pool.connection() as conn, conn.transaction():
         assert await store_inbound(conn, msg)
-        await set_state(conn, fetching, "DONE")
+        await merge_flow_data(conn, fetching, {"sent_pdf_digital": True})
+        await add_file(
+            conn,
+            fetching,
+            FileRecord(kind="pdf", local_path="h.pdf", remote_ref="h", sha256="4" * 64, size=1),
+        )
         await handle_upload_choice_press(conn, msg, upload_choice_button_id(fetching), _no_receipt)
         replies = await _replies(conn, profile_id)
         jobs = await _jobs(conn, fetching)
     assert [rule for _, rule in replies] == ["BR-D32"]
     assert jobs == []
+
+
+async def test_a_pdf_quoting_a_fetching_receipt_that_holds_a_digital_pdf_starts_no_hand_over(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D270, D269: the hand-over is refused, so the PDF starts its own receipt (not bare); the holder is untouched."""
+    profile_id = _profile()
+    fetching = await _fetching(db_pool, profile_id)
+    notice = f"wamid-{uuid4().hex}"
+    async with db_pool.connection() as conn, conn.transaction():
+        await merge_flow_data(conn, fetching, {"sent_pdf_digital": True})
+        await add_file(
+            conn,
+            fetching,
+            FileRecord(kind="pdf", local_path="h.pdf", remote_ref="h", sha256="5" * 64, size=1),
+        )
+        outbox_id = await queue_message(
+            conn, Addressee("whatsapp", profile_id), "notice", invoice_id=fetching, rule_id="BR-F13"
+        )
+        await conn.execute("UPDATE outbox SET channel_message_id = %s WHERE id = %s", (notice, outbox_id))
+    msg = _pdf_message(profile_id).model_copy(update={"reply_to_external_id": notice})
+
+    async with db_pool.connection() as conn:
+        result = await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        jobs = await _jobs(conn, fetching)
+        assert result.invoice_id is not None
+        flag = await (
+            await conn.execute(
+                "SELECT flow_data_json->>'bare_pdf' FROM invoices WHERE id = %s", (result.invoice_id,)
+            )
+        ).fetchone()
+    assert result.invoice_id != fetching
+    assert jobs == []
+    assert flag == (None,)
 
 
 async def test_hand_pdf_to_a_receipt_that_already_holds_a_digital_pdf_changes_nothing(

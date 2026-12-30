@@ -57,7 +57,8 @@ def ambiguous_upload_text(
     invoices = ", ".join(invoice_label(*invoice) for invoice in newest_first[:BR_D14_MAX_ITEMS])
     if len(newest_first) > BR_D14_MAX_ITEMS:
         invoices += ", …"
-    return MESSAGES[RULE_AMBIGUOUS_UPLOAD].format(invoices=invoices)
+    key = RULE_AMBIGUOUS_UPLOAD if len(newest_first) > 1 else RULE_AMBIGUOUS_UPLOAD + "_one"
+    return MESSAGES[key].format(invoices=invoices)
 
 
 async def is_bare_pdf(conn: AsyncConnection[Any], invoice_id: int) -> bool:
