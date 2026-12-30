@@ -23,6 +23,7 @@ from invoicebot.extract.pdf import (
     DEFAULT_RENDER_DPI,
     PDF_POINTS_PER_INCH,
     TooManyPages,
+    document_pages,
     open_pdf,
     render_gray,
     text_to_ocr,
@@ -358,3 +359,63 @@ def test_text_pdf_of_two_pages_reads_the_amounts_on_page_two(
         "118.00",
     )
     assert fields["total"]["source"] == "pdf"
+
+
+def _write_pages_pdf(path: Path, pages: tuple[tuple[str, ...], ...]) -> None:
+    """Write a PDF with one page per tuple of text lines (an empty tuple is a page with no text)."""
+    document = pdfium.PdfDocument.new()
+    for lines in pages:
+        page = document.new_page(width=TEXT_PAGE[0], height=TEXT_PAGE[1])
+        for index, line in enumerate(lines):
+            _add_text(page, document, line, FIRST_LINE_TOP - index * LINE_HEIGHT)
+        page.gen_content()
+    document.save(str(path))
+    document.close()
+
+
+def test_page_two_text_does_not_stop_the_ocr_of_a_scanned_page_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D272 review: page 1 alone decides between its text layer and OCR."""
+    pdf = tmp_path / "scan-then-text.pdf"
+    _write_pages_pdf(pdf, ((), TEXT_LAYER_LINES))
+
+    payload = _run_helper(monkeypatch, capsys, pdf)
+
+    assert payload["ocr"] is True
+
+
+def test_later_pages_fill_only_the_amounts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D272 review: a serie and number on page 2 are not read; its total is."""
+    pdf = tmp_path / "later.pdf"
+    _write_pages_pdf(
+        pdf,
+        (
+            (f"RUC: {SYNTHETIC_RUC}", "FACTURA ELECTRONICA DE VENTA para el cliente", "F001-15160"),
+            ("GUIA B777-9999", "IMPORTE TOTAL S/ 20.00"),
+        ),
+    )
+
+    fields = _run_helper(monkeypatch, capsys, pdf)["reading"]["fields"]
+
+    assert (fields["serie"]["value"], fields["numero"]["value"]) == ("F001", "15160")
+    assert fields["total"]["value"] == "20.00"
+
+
+def test_document_pages_skips_a_later_page_pdfium_cannot_read() -> None:
+    """D272 review: a bad page after the first is skipped, page 1's text is kept."""
+
+    class _Page:
+        def __init__(self, text: str | None) -> None:
+            self._text = text
+
+        def get_textpage(self) -> SimpleNamespace:
+            if self._text is None:
+                raise pdfium.PdfiumError("boom")
+            return SimpleNamespace(get_text_range=lambda: self._text)
+
+    document = [_Page("first"), _Page(None), _Page("third")]
+
+    assert document_pages(document) == ["first", "", "third"]  # type: ignore[arg-type]

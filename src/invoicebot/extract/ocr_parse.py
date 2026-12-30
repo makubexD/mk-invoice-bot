@@ -75,11 +75,16 @@ AMOUNT_SEPARATOR_OFFSET = AMOUNT_DECIMALS + 1
 AMOUNT_SEPARATORS_PATTERN = re.compile(r"[.,]")
 #: A line starting with this is the value of a label on the line before: a buyer's name or address (D272).
 VALUE_LINE_MARK = ":"
+BUYER_WORD_LABEL = re.compile(
+    r"\W*(?:SE[ÑN]OR(?:\(?ES\)?)?|SR(?:\(?ES\)?)?|CLIENTE|ADQUIRIENTE)\W*", re.IGNORECASE
+)
+ADDRESS_LABEL = re.compile(r"\W*DIRECCI[OÓ]N\W*", re.IGNORECASE)
 #: How many lines under an "IMPORTE TOTAL" label its value may sit (D272).
 LATE_TOTAL_LINES = 3
 LATE_TOTAL_LABEL = re.compile(r"IMPORTE\s+TOTAL|TOTAL\s+A\s+PAGAR", re.IGNORECASE)
-LINE_AMOUNT = re.compile(r"(?:S/?\.?\s*)?(?P<value>\d+[.,]\d{1,2})")
-LAST_AMOUNT = re.compile(r"(?<![\d.,])(\d+[.,]\d{1,2})(?![\d.,])")
+_AMOUNT_FORM = r"\d{1,3}(?:[.,\x20]\d{3})*[.,]\d{1,2}|\d+[.,]\d{1,2}"
+LINE_AMOUNT = re.compile(rf"(?:S/?\.?\s*)?(?P<value>{_AMOUNT_FORM})")
+LAST_AMOUNT = re.compile(rf"(?<![\d.,])({_AMOUNT_FORM})(?![\d.,])")
 #: A letter or digit before a buyer label means the label does not start its line (D213).
 _WORD_CHAR = re.compile(r"\w")
 NO_CONFIDENCE = 0.0
@@ -304,10 +309,8 @@ def _read_issuer_name(
     """
     lines = searched.split(LINE_SEPARATOR)
     starts = list(itertools.accumulate((len(line) + len(LINE_SEPARATOR) for line in lines), initial=0))
-    value_lines = (
-        number for number, line in enumerate(lines[:ruc_line]) if line.lstrip().startswith(VALUE_LINE_MARK)
-    )
-    first = max((number + 1 for number in (*buyer_labels, *value_lines) if number < ruc_line), default=0)
+    first = max((number + 1 for number in buyer_labels if number < ruc_line), default=0)
+    first = max(first, _buyer_values_end(lines, buyer_labels, ruc_line))
     above = [number for number in range(first, ruc_line) if lines[number].strip()][-ISSUER_NAME_LINES:]
     if not above:
         return None
@@ -436,6 +439,26 @@ def _ruc_matches(
             confidence = _confidence(spans, *match.span("value"))
             found.append(_RucMatch(value, confidence, line in buyer_lines, repaired, line))
     return found
+
+
+def _buyer_values_end(lines: list[str], buyer_labels: list[int], ruc_line: int) -> int:
+    """Return the first line after the buyer's ``:`` value lines (and a "Dirección" label) (D272).
+
+    A label alone on its line ("Señor(es)") counts too; a ``:`` line after any other label is not the buyer's.
+    """
+    end = 0
+    word_labels = [
+        number for number, line in enumerate(lines[:ruc_line]) if BUYER_WORD_LABEL.fullmatch(line.strip())
+    ]
+    for label in (*buyer_labels, *word_labels):
+        number = label + 1
+        while number < ruc_line:
+            line = lines[number].strip()
+            if line and not line.startswith(VALUE_LINE_MARK) and not ADDRESS_LABEL.fullmatch(line):
+                break
+            number += 1
+        end = max(end, number)
+    return end
 
 
 def _read_serie_numero(
@@ -572,8 +595,11 @@ def _read_late_total(searched: str, spans: tuple[_WordSpan, ...]) -> Field | Non
         for offset in range(1, LATE_TOTAL_LINES + 1):
             if number + offset >= len(lines):
                 break
-            candidate = LINE_AMOUNT.fullmatch(lines[number + offset].strip())
+            under = lines[number + offset].strip()
+            candidate = LINE_AMOUNT.fullmatch(under)
             if candidate is None:
+                if LAST_AMOUNT.search(under):
+                    return None
                 continue
             if _amount_of([candidate.group("value")]) != last:
                 return None

@@ -1130,3 +1130,33 @@ def test_printed_url_after_validado_en_on_the_next_line(rules: ParsingRules) -> 
     reading = parse_ocr(text, rules).reading
 
     assert reading.printed_url == "https://facturas.tienda.example.pe/consulta"
+
+
+def test_late_total_with_thousands_separators_is_never_the_igv(rules: ParsingRules) -> None:
+    """D272 review: values with a thousands separator count, so the IGV is not mistaken for the total."""
+    text = _ocr("IMPORTE TOTAL", "S/", "1,271.19", "228.81", "1,500.00")
+
+    assert "total" not in _fields(text, rules)
+
+
+def test_late_total_with_thousands_separator_is_read_when_it_is_last(rules: ParsingRules) -> None:
+    """D272 review: "1,500.00" under the label and as the last amount reads as 1500.00."""
+    text = _ocr("IMPORTE TOTAL", "S/", "1,500.00", "Gracias", "1,500.00")
+
+    assert _fields(text, rules)["total"] == "1500.00"
+
+
+def test_issuer_name_kept_when_its_own_block_uses_colon_values(rules: ParsingRules) -> None:
+    """D272 review: a ":" value that follows no buyer label does not drop the issuer's name."""
+    text = _ocr("RAZON SOCIAL", ": EMPRESA DEMO SAC", f"RUC: {SYNTHETIC_RUC}")
+
+    assert "EMPRESA DEMO SAC" in _fields(text, rules)["nombre_emisor"]
+
+
+def test_issuer_name_skips_buyer_values_with_an_address_label(rules: ParsingRules) -> None:
+    """D272: the buyer's ":" lines and a "Dirección" label after "Señor(es)" are not the issuer's name."""
+    text = _ocr(
+        "Señor(es)", ": JUAN PEREZ", "Dirección", ": AV LIMA 123", "TIENDA DEMO SAC", f"RUC: {SYNTHETIC_RUC}"
+    )
+
+    assert _fields(text, rules)["nombre_emisor"] == "TIENDA DEMO SAC"

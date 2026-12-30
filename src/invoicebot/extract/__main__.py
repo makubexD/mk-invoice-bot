@@ -59,7 +59,7 @@ from invoicebot.extract.names import QrStatus
 from invoicebot.extract.ocr import WHITE_PIXEL, OcrText, binarize, deskew, preprocess, read_text
 from invoicebot.extract.ocr_parse import parse_ocr
 from invoicebot.extract.parsing_rules import ParsingRules, load_rules
-from invoicebot.extract.pdf import TooManyPages, document_text, open_pdf, page_text, render_gray, text_to_ocr
+from invoicebot.extract.pdf import TooManyPages, document_pages, open_pdf, render_gray, text_to_ocr
 from invoicebot.extract.qr import QrRead, read_invoice_qr
 from invoicebot.extract.qr_payload import with_url_trust
 from invoicebot.extract.url_strip import STRIP_TIMEOUT_S, find_anchor, read_url_strip
@@ -612,25 +612,22 @@ def _read_pdf(data: bytes, options: _Options) -> dict[str, Any]:
 def _pdf_payload(document: PdfDocument, options: _Options) -> dict[str, Any]:
     """Merge the page-1 QR with the text layer or its render's OCR, then corroborate (R-2.15, D122, D216)."""
     try:
-        layer = document_text(document)
-        first_page = page_text(document)
+        pages = document_pages(document)
         gray = render_gray(document, options.max_px)
         read = read_invoice_qr(gray)
     except (ValueError, cv2.error):
         return _unreadable(ocr=False)
     try:
-        return _pdf_page(layer, first_page, gray, read, options)
+        return _pdf_page(pages, gray, read, options)
     except MemoryError:
         return _unreadable(ocr=False, qr=read.status)
 
 
-def _pdf_page(
-    layer: str, first_page: str, gray: np.ndarray, read: QrRead, options: _Options
-) -> dict[str, Any]:
+def _pdf_page(pages: list[str], gray: np.ndarray, read: QrRead, options: _Options) -> dict[str, Any]:
     """Return the result for page 1 once its QR has been searched for (R-2.15)."""
     qr_reading = None if read.hit is None else with_url_trust(read.hit.reading, options.rules.qr_url_hosts)
-    if _non_space_chars(first_page) >= options.pdf_min_text_chars:
-        reading = corroborate(merge(_pdf_reading(layer, options.rules), qr_reading), options.igv_rates)
+    if _non_space_chars(pages[0]) >= options.pdf_min_text_chars:
+        reading = corroborate(merge(_pdf_reading(pages, options.rules), qr_reading), options.igv_rates)
         return _payload(reading, read, ocr_ran=False)
     try:
         processed = preprocess(gray)
@@ -642,8 +639,26 @@ def _pdf_page(
     return _payload(reading, read, ocr_ran=text is not None)
 
 
-def _pdf_reading(text: str, rules: ParsingRules) -> Reading:
-    """Parse a text layer and mark every field it yields as read from the page (D122, R-2.15)."""
+def _pdf_reading(pages: list[str], rules: ParsingRules) -> Reading:
+    """Parse a text layer and mark every field it yields as read from the page (D122, R-2.15, D272).
+
+    Page 1 is read on its own; the pages after it only fill the amounts and the printed address page 1
+    did not give, so an attached sheet cannot supply a serie, a date or a RUC.
+    """
+    reading = _parse_layer(pages[0], rules)
+    if len(pages) > 1:
+        whole = _parse_layer("\n".join(pages), rules)
+        extra = {name: field for name, field in whole.fields.items() if name in rules.amount_patterns}
+        reading = Reading(
+            fields={**extra, **reading.fields},
+            document_url=reading.document_url,
+            printed_url=reading.printed_url or whole.printed_url,
+        )
+    return reading
+
+
+def _parse_layer(text: str, rules: ParsingRules) -> Reading:
+    """Parse one text layer into a reading whose fields are all from the page."""
     reading = parse_ocr(text_to_ocr(text), rules).reading
     fields = {
         name: replace(field, source="pdf", confidence=FULL_CONFIDENCE)

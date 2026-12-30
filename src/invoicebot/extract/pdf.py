@@ -70,22 +70,27 @@ def page_text(document: PdfDocument) -> str:
         raise ValueError(UNREADABLE_MESSAGE) from err
 
 
-def document_text(document: PdfDocument) -> str:
-    """Return the text layer of every page, joined in page order, empty when no page has text (D122, D272).
+def document_pages(document: PdfDocument) -> list[str]:
+    """Return the text layer of every page in page order, each cut so the total stays bounded (D122, D272).
 
-    The page cap was already applied by :func:`open_pdf`, so at most ``max_pages`` pages are read.
+    The page cap was already applied by :func:`open_pdf`. A page after the first that pdfium cannot read is
+    skipped; the sum of the kept text is cut at :data:`MAX_TEXT_LAYER_CHARS`.
 
     Raises:
-        ValueError: when pdfium cannot read page 1; a later page that fails is skipped.
+        ValueError: when pdfium cannot read page 1.
     """
     pages: list[str] = []
+    budget = MAX_TEXT_LAYER_CHARS
     for index in range(len(document)):
         try:
-            pages.append(cast(str, document[index].get_textpage().get_text_range()))
+            text = cast(str, document[index].get_textpage().get_text_range())
         except PdfiumError as err:
             if index == 0:
                 raise ValueError(UNREADABLE_MESSAGE) from err
-    return "\n".join(pages)[:MAX_TEXT_LAYER_CHARS]
+            text = ""
+        pages.append(text[:budget])
+        budget = max(0, budget - len(pages[-1]))
+    return pages
 
 
 def render_gray(document: PdfDocument, max_px: int, dpi: int = DEFAULT_RENDER_DPI) -> np.ndarray:

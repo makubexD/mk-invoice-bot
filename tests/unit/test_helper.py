@@ -867,8 +867,7 @@ def test_pdf_qr_url_host_decides_whether_the_qr_beats_the_text_layer(
         max_pdf_pages=1,
         pdf_min_text_chars=1,
     )
-    monkeypatch.setattr(helper, "document_text", lambda _document: "layer text")
-    monkeypatch.setattr(helper, "page_text", lambda _document: "layer text")
+    monkeypatch.setattr(helper, "document_pages", lambda _document: ["layer text"])
     monkeypatch.setattr(helper, "render_gray", lambda _document, _max_px: np.full(CANVAS, WHITE, np.uint8))
     monkeypatch.setattr(helper, "read_invoice_qr", lambda _gray: _qr_read_on(host))
     monkeypatch.setattr(helper, "_pdf_reading", lambda _layer, _rules: _text_reading("pdf"))
