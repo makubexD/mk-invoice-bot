@@ -852,6 +852,8 @@ class Gaps(BaseModel):
 
     github: GapsGithub
     teach_via_chat: bool
+    #: Portal proposals one non-admin profile may make per hour (D274).
+    teach_proposals_per_hour: int = Field(default=3, gt=0)
     realert_days: int
     broken_after: int
     digest_kinds: list[

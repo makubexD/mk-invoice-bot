@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -92,6 +93,7 @@ async def clean_teach_tables(
         await conn.execute("DELETE FROM gaps")
         await conn.execute("DELETE FROM outbox")
         await conn.execute("DELETE FROM portal_probes")
+        await conn.execute("DELETE FROM portal_proposals")
         await conn.execute("DELETE FROM learned_portals")
         await conn.execute("DELETE FROM jobs WHERE step = %s", (PORTAL_PROBE_STEP,))
         await conn.execute("UPDATE invoices SET ruc_emisor = NULL WHERE ruc_emisor = %s", (ISSUER_RUC,))
@@ -1756,3 +1758,57 @@ async def test_press_by_an_admin_who_is_not_the_owner_changes_nothing(
     assert link is not None
     assert link.state == "proposed"
     assert rows == []
+
+
+def _url(number: int) -> str:
+    """Return a distinct valid portal URL, so each teach is a new proposal."""
+    return f"https://portal.example.pe/consulta{number}"
+
+
+async def test_teach_over_the_hourly_cap_answers_the_limit_and_does_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-S06, D274: a non-admin profile past its proposals per hour hears BR-S06_limit; no link, no probe."""
+    ctx = replace(_context(), proposals_per_hour=2)
+    async with db_pool.connection() as conn:
+        await _waiting_invoice(conn, MANUAL_REQUIRED)
+        await teach(conn, ctx, ISSUER_RUC, RAZON_SOCIAL, _url(1))
+        await teach(conn, ctx, ISSUER_RUC, RAZON_SOCIAL, _url(2))
+        await teach(conn, ctx, ISSUER_RUC, RAZON_SOCIAL, _url(3))
+        link = await taught_links.get(conn, ISSUER_RUC)
+        sender_rows = await _outbox(conn, SENDER)
+        jobs = await _probe_jobs(conn)
+
+    assert link is not None
+    assert link.url == _url(2)
+    assert sender_rows[-1][1] == "BR-S06"
+    assert sender_rows[-1][0] == MESSAGES["BR-S06_limit"]
+    assert len(jobs) == 2
+
+
+async def test_teach_cap_is_per_profile(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
+    """D274: another non-admin profile still has its own proposals when one profile hit the cap."""
+    first = replace(_context(), proposals_per_hour=1)
+    second = replace(_context_with_sender("asistente2"), proposals_per_hour=1)
+    async with db_pool.connection() as conn:
+        await teach(conn, first, ISSUER_RUC, RAZON_SOCIAL, _url(1))
+        await teach(conn, first, ISSUER_RUC, RAZON_SOCIAL, _url(2))
+        await teach(conn, second, ISSUER_RUC, RAZON_SOCIAL, _url(3))
+        link = await taught_links.get(conn, ISSUER_RUC)
+
+    assert link is not None
+    assert link.url == _url(3)
+
+
+async def test_teach_cap_does_not_apply_to_the_owner(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D274: the owner and admins are not capped."""
+    owner_ctx = replace(_context(), sender=Addressee("whatsapp", ADMIN), proposals_per_hour=1)
+    async with db_pool.connection() as conn:
+        for number in range(1, 5):
+            await teach(conn, owner_ctx, ISSUER_RUC, RAZON_SOCIAL, _url(number))
+        link = await taught_links.get(conn, ISSUER_RUC)
+
+    assert link is not None
+    assert link.url == _url(4)

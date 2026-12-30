@@ -351,6 +351,7 @@ async def _teach_offer(
                 owner_profile=setup.owner_profile,
                 sender=addressee,
                 resolver=setup.resolver,
+                proposals_per_hour=setup.proposals_per_hour,
             ),
             int(ruc_emisor),
             reading.value("razon_social"),
