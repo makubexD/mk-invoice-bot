@@ -1209,3 +1209,14 @@ def test_parse_ocr_issuer_name_skips_colon_lines_without_a_label(rules: ParsingR
         f"R.U.C. {SYNTHETIC_RUC}",
     )
     assert "nombre_emisor" not in _fields(text, rules)
+
+
+def test_parse_ocr_zero_total_under_label_is_never_read(rules: ParsingRules) -> None:
+    """D274: a bare 0.00 under IMPORTE TOTAL is no total even when it is the last amount."""
+    assert "total" not in _fields(_ocr("IMPORTE TOTAL S/", "ICBPER S/ 0.00", "0.00"), rules)
+
+
+def test_parse_ocr_issuer_name_survives_a_lone_colon_line(rules: ParsingRules) -> None:
+    """D274: one ":" line above the RUC is noise and keeps the issuer's name."""
+    text = _ocr("ACME SAC", ": AV UNO 123", "LIMA", f"R.U.C. {SYNTHETIC_RUC}")
+    assert _fields(text, rules)["nombre_emisor"] == "ACME SAC : AV UNO 123 LIMA"

@@ -461,3 +461,26 @@ def test_text_pdf_total_below_base_plus_igv_is_not_read(
 
     assert (fields["base"]["value"], fields["igv"]["value"]) == ("100.00", "18.00")
     assert "total" not in fields
+
+
+def test_text_pdf_total_below_base_plus_igv_by_a_discount_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D274: a total lower than base + IGV by the printed discount is valid and stays."""
+    pdf = tmp_path / "discount.pdf"
+    _write_pages_pdf(
+        pdf,
+        (
+            (f"RUC: {SYNTHETIC_RUC}", "FACTURA ELECTRONICA", "F001 - Nº 00001234"),
+            (
+                "OP. GRAVADAS S/ 100.00",
+                "I.G.V. (18%) S/ 18.00",
+                "DESCUENTOS S/ 10.00",
+                "IMPORTE TOTAL S/ 108.00",
+            ),
+        ),
+    )
+
+    fields = _run_helper(monkeypatch, capsys, pdf)["reading"]["fields"]
+
+    assert fields["total"]["value"] == "108.00"

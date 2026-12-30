@@ -666,9 +666,10 @@ def _pdf_reading(pages: list[str], rules: ParsingRules) -> Reading:
 
 
 def _without_low_total(reading: Reading) -> Reading:
-    """Return ``reading`` without a ``total`` below its own ``base`` plus ``igv``: that is a misread line."""
+    """Return ``reading`` without a ``total`` below its own ``base`` + ``igv`` - ``discounts``: a misread."""
     total, base, igv = (reading.amount(name) for name in ("total", "base", "igv"))
-    if total is None or base is None or igv is None or total >= base + igv - LOW_TOTAL_SLACK:
+    discounts = reading.amount("discounts") or Decimal(0)
+    if total is None or base is None or igv is None or total >= base + igv - discounts - LOW_TOTAL_SLACK:
         return reading
     return replace(reading, fields={n: f for n, f in reading.fields.items() if n != "total"})
 

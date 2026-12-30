@@ -75,6 +75,8 @@ AMOUNT_SEPARATOR_OFFSET = AMOUNT_DECIMALS + 1
 AMOUNT_SEPARATORS_PATTERN = re.compile(r"[.,]")
 #: A line starting with this is the value of a label on the line before: a buyer's name or address (D272).
 VALUE_LINE_MARK = ":"
+#: Colon lines above the RUC that make a buyer block with no label (a lone ":" is OCR noise)
+MIN_COLON_LINES = 2
 BUYER_WORD_LABEL = re.compile(
     r"\W*(?:SE[ÑN]OR(?:\(?ES\)?)?|SR(?:\(?ES\)?)?|CLIENTE|ADQUIRIENTE)\W*", re.IGNORECASE
 )
@@ -452,7 +454,7 @@ def _colon_block_then_text(lines: list[str], first: int, ruc_line: int) -> bool:
     marked = [
         number for number in range(first, ruc_line) if lines[number].strip().startswith(VALUE_LINE_MARK)
     ]
-    return bool(marked) and any(lines[n].strip() for n in range(marked[-1] + 1, ruc_line))
+    return len(marked) >= MIN_COLON_LINES and any(lines[n].strip() for n in range(marked[-1] + 1, ruc_line))
 
 
 def _buyer_values_end(lines: list[str], buyer_labels: list[int], ruc_line: int) -> int:
@@ -596,8 +598,8 @@ def _read_late_total(searched: str, spans: tuple[_WordSpan, ...]) -> Field | Non
     """Return the total whose value is a few lines under its label, only when it is unambiguous (D272).
 
     The first line holding only an amount within :data:`LATE_TOTAL_LINES` lines after an "IMPORTE TOTAL" or
-    "TOTAL A PAGAR" label counts only when it equals the last amount printed in the text; lines with their
-    own label ("ICBPER S/ 0.00", "PERCEPCION S/") are skipped. Anything else leaves the total unread.
+    "TOTAL A PAGAR" label counts only when it equals the last amount printed in the text; other lines
+    ("ICBPER S/ 0.00", "PERCEPCION S/") are skipped, and a zero total is never read this way. Else it stays unread.
     """
     lines = searched.split(LINE_SEPARATOR)
     starts = list(itertools.accumulate((len(line) + len(LINE_SEPARATOR) for line in lines), initial=0))
@@ -614,7 +616,7 @@ def _read_late_total(searched: str, spans: tuple[_WordSpan, ...]) -> Field | Non
             candidate = LINE_AMOUNT.fullmatch(under)
             if candidate is None:
                 continue
-            if _amount_of([candidate.group("value")]) != last:
+            if last == 0 or _amount_of([candidate.group("value")]) != last:
                 return None
             at = number + offset
             return _ocr_field(str(last), _confidence(spans, starts[at], starts[at] + len(lines[at])))
