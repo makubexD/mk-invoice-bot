@@ -52,6 +52,9 @@ from invoicebot.pipeline.fetch_key import (
     take_key_upload,
 )
 from invoicebot.pipeline.field_ask import RULE_FIELD_ASK
+from invoicebot.pipeline.gap_teach import answer as answer_gap_teach
+from invoicebot.pipeline.gap_teach import handle_press as handle_gap_teach_press
+from invoicebot.pipeline.gap_teach_button import is_press as is_gap_teach_press
 from invoicebot.pipeline.handlers import MEGABYTE, RULE_MEDIA_REJECTED, refusal_text
 from invoicebot.pipeline.link_learning import handle_press as handle_link_press
 from invoicebot.pipeline.link_learning import is_link_press
@@ -286,11 +289,13 @@ async def _handle_own_flow_press(
     roles: IntakeRoles,
     max_queued_per_sender: int,
 ) -> bool:
-    """Run a payment, Perunio admin, key flow or BR-D14 press; return False for any other button."""
+    """Run a payment, Perunio, gap teach (D275), key flow or BR-D14 press; return False for any other."""
     if button_id.startswith(PAYMENT_BUTTON_PREFIX):
         await handle_payment_press(conn, msg)
     elif is_perunio_button(button_id):
         await handle_perunio_press(conn, msg, button_id, roles.admins)
+    elif is_gap_teach_press(button_id) and roles.teach is not None:
+        await handle_gap_teach_press(conn, msg, roles.teach)
     elif is_key_button(button_id):
         await handle_key_press(conn, msg, button_id)
     elif is_upload_choice_button(button_id):
@@ -560,6 +565,8 @@ async def _answer_open_question(
     pinned = await _answer_pinned_field(conn, msg)
     if pinned is not None:
         return IntakeResult(status="stored", invoice_id=pinned)
+    if roles.teach is not None and not is_edit and await answer_gap_teach(conn, roles.teach, msg):
+        return IntakeResult(status="stored", invoice_id=None)
     if roles.teach is not None and not is_edit and await answer(conn, roles.teach, msg):
         return IntakeResult(status="stored", invoice_id=None)
     return None

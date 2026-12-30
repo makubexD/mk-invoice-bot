@@ -1,0 +1,35 @@
+"""The store an admin pressed [Enseñar portal] for, waiting for the typed link (D275).
+
+Revision ID: 0104
+Revises: 0103
+Create Date: 2026-12-30
+
+Creating a table is expand-only: the previous image never reads it, so old and new
+code can run against this schema.
+"""
+
+from alembic import op
+
+# revision identifiers, used by Alembic.
+revision: str = "0104"
+down_revision: str | None = "0103"
+branch_labels: str | None = None
+depends_on: str | None = None
+
+
+def upgrade() -> None:
+    """Create the table holding the one store each admin is teaching (D275)."""
+    op.execute(
+        """
+        CREATE TABLE portal_teach_asks (
+            profile_id TEXT PRIMARY KEY,
+            ruc_emisor BIGINT NOT NULL,
+            asked_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+        """
+    )
+
+
+def downgrade() -> None:
+    """Drop the table of waiting teach asks."""
+    op.execute("DROP TABLE IF EXISTS portal_teach_asks")

@@ -199,6 +199,14 @@ MESSAGES: dict[str, str] = {
         "No reconozco eso como la dirección de un portal. Escríbela completa, "
         "por ejemplo https://portal.ejemplo.pe/tienda, o toca [No sé]."
     ),
+    "BR-F15_gap": (
+        "Escríbeme la dirección del portal de {razon_social} (RUC {ruc_emisor}), "
+        "por ejemplo https://portal.ejemplo.pe/tienda. El dueño la aprueba y luego la pruebo."
+    ),
+    "BR-F15_gap_retry": (
+        "No reconozco eso como la dirección de un portal. Escríbela completa, "
+        "por ejemplo https://portal.ejemplo.pe/tienda."
+    ),
     "BR-F15_unread": (
         "En el ticket leí «{strip}», pero no es una dirección completa. "
         "Escríbeme la dirección del portal de {razon_social} tal como aparece, o toca [No sé]."

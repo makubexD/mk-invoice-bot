@@ -22,9 +22,11 @@ from uuid import uuid4
 
 from psycopg import AsyncConnection
 
+from invoicebot.channels.base import Button
 from invoicebot.config.models import Gaps, Profile
 from invoicebot.gaps.kinds import GAP_KINDS, fingerprint, portal_gap_fingerprint
 from invoicebot.github.issue_text import IssueFields
+from invoicebot.pipeline.gap_teach_button import teach_button
 from invoicebot.pipeline.outgoing import queue_admin_alert
 from invoicebot.pipeline.probe_report import add_probe_report
 from invoicebot.queue import outbox
@@ -143,6 +145,7 @@ async def issue_opened(
             profiles,
             RULE_GAP_ADMIN,
             _gap_admin_text(gap.kind, gap.subject, issue_url),
+            buttons=_alert_buttons(gaps_cfg, gap.kind, gap_fingerprint),
         )
         await mark_alerted(conn, [gap_fingerprint])
 
@@ -247,7 +250,13 @@ async def _queue_overdue(conn: AsyncConnection[Any], profiles: Mapping[str, Prof
     if not overdue:
         return 0
     for gap in overdue:
-        await queue_admin_alert(conn, profiles, RULE_GAP_ADMIN, _gap_admin_text(gap.kind, gap.subject, None))
+        await queue_admin_alert(
+            conn,
+            profiles,
+            RULE_GAP_ADMIN,
+            _gap_admin_text(gap.kind, gap.subject, None),
+            buttons=_alert_buttons(gaps_cfg, gap.kind, gap.fingerprint),
+        )
     await mark_alerted(conn, [gap.fingerprint for gap in overdue])
     return len(overdue)
 
@@ -303,6 +312,7 @@ async def _queue_alert(
         ctx.profiles,
         RULE_GAP_ADMIN,
         _gap_admin_text(sighting.kind, sighting.subject, gap.issue_url),
+        buttons=_alert_buttons(ctx.gaps_cfg, sighting.kind, gap_fingerprint),
     )
     await mark_alerted(conn, [gap_fingerprint])
 
@@ -369,6 +379,14 @@ async def _issue_queued(conn: AsyncConnection[Any], gap_fingerprint: str) -> boo
         (gap_fingerprint,),
     )
     return await cur.fetchone() is not None
+
+
+def _alert_buttons(gaps_cfg: Gaps, kind: str, gap_fingerprint: str) -> list[Button]:
+    """Return the alert's [Enseñar portal] button for a PORTAL_MISSING gap when chat teaching is on (D275)."""
+    ruc = gap_fingerprint.rsplit(":", 1)[-1]
+    if kind != "PORTAL_MISSING" or not gaps_cfg.teach_via_chat or not ruc.isdigit():
+        return []
+    return [teach_button(int(ruc))]
 
 
 def _gap_admin_text(kind: str, subject: str, issue_url: str | None) -> str:
