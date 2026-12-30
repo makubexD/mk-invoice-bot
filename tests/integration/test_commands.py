@@ -23,7 +23,7 @@ from psycopg_pool import AsyncConnectionPool
 from invoicebot.app import create_app
 from invoicebot.channels.base import Button, ChannelName, InboundMessage
 from invoicebot.config.loader import load_config
-from invoicebot.config.models import MediaMaxBytes
+from invoicebot.config.models import Flow, MediaMaxBytes
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.fetchers.chain import Run, decide
 from invoicebot.gaps.kinds import GAP_KINDS
@@ -41,6 +41,7 @@ from invoicebot.pipeline.commands import (
 )
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import NO_ROLES, IntakeRoles, handle_inbound
+from invoicebot.pipeline.intake_config import field_ask_setup
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.questions import RULE_REPROCESS
 from invoicebot.pipeline.resume import resume_delivery
@@ -1157,7 +1158,7 @@ async def test_perunio_press_stores_the_choice_and_starts_a_round(
 
 def _perunio_roles() -> IntakeRoles:
     """Roles carrying the example flows, which /perunio needs to name the documents its round asks for."""
-    return IntakeRoles(reprocess_min_interval_s=0, flows=load_config(EXAMPLE).flows)
+    return IntakeRoles(reprocess_min_interval_s=0, field_ask=field_ask_setup(load_config(EXAMPLE)))
 
 
 async def _press_perunio(
@@ -3028,3 +3029,47 @@ async def test_perunio_press_names_the_documents_its_round_asks_for_from_the_flo
         replies = await _replies(conn, profile_id)
 
     assert replies[-1] == (MESSAGES["BR-F32"].format(id=invoice_id, docs=docs), "BR-F32")
+
+
+async def test_perunio_press_names_the_documents_of_the_flow_the_owner_chose_in_ajustes(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S5: the reply uses the flow the round runs from, with the owner's saved documents (Q48)."""
+    profile_id = _profile()
+    invoice_id = await _invoice_in(
+        db_pool, profile_id, "FETCHING_DOCS", "BR-F13", flow=True, flow_name=FLOW_A
+    )
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_sunat_status(conn, invoice_id, CpStatus(1, None, None), 0)
+        await record_attempt(conn, invoice_id, "perunio", None, "missing_docs", 1)
+
+    async def both_documents(_conn: Any, _name: str, flow: Flow) -> Flow:
+        return flow.model_copy(update={"required_docs": ["xml", "pdf"]})
+
+    setup = dataclasses.replace(field_ask_setup(load_config(EXAMPLE)), flow_resolver=both_documents)
+    roles = IntakeRoles(reprocess_min_interval_s=0, field_ask=setup)
+    await _press_perunio(db_pool, profile_id, invoice_id, roles=roles)
+    async with db_pool.connection() as conn:
+        replies = await _replies(conn, profile_id)
+
+    assert replies[-1] == (MESSAGES["BR-F32"].format(id=invoice_id, docs="el XML y el PDF"), "BR-F32")
+
+
+async def test_perunio_press_with_nothing_left_to_ask_starts_no_round(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S5, BR-F32: a flow whose documents the held digital PDF already covers has nothing to ask Perunio."""
+    profile_id = _profile()
+    invoice_id = await _invoice_in(
+        db_pool, profile_id, "FETCHING_DOCS", "BR-F13", flow=True, flow_name=FLOW_A
+    )
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_sunat_status(conn, invoice_id, CpStatus(1, None, None), 0)
+        await record_attempt(conn, invoice_id, "perunio", None, "missing_docs", 1)
+        await add_file(conn, invoice_id, FileRecord("pdf", "/sent.pdf", None, "0" * 64, 10))
+        await merge_flow_data(conn, invoice_id, {SENT_PDF_DIGITAL: True})
+
+    jobs, data = await _press_perunio(db_pool, profile_id, invoice_id)
+
+    assert jobs == []
+    assert data.get(PERUNIO_CHOSEN) is not True

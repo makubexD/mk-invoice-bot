@@ -554,6 +554,10 @@ async def _commit_run(inputs: _Inputs, reading: Reading, call: _Call, ran: _Ran,
         await drop_image(inputs.data_dir, call.answered.image_path)
 
 
+#: How long the failed-commit fallback may wait for a connection and its write before it gives up.
+_KEEP_TRY_TIMEOUT_S = 10
+
+
 async def _keep_perunio_try_after_failed_commit(inputs: _Inputs, call: _Call, ran: _Ran) -> None:
     """Best effort: keep a failed-commit Perunio `missing_docs` try on its own connection (R-S5).
 
@@ -564,8 +568,12 @@ async def _keep_perunio_try_after_failed_commit(inputs: _Inputs, call: _Call, ra
     if call.fetcher != PERUNIO_FETCHER or ran.result.reason is not FetchReason.MISSING_DOCS:
         return
     try:
-        async with inputs.pool.connection() as conn, conn.transaction():
+        async with asyncio.timeout(_KEEP_TRY_TIMEOUT_S), inputs.pool.connection() as conn, conn.transaction():
+            await lock_invoice(
+                conn, inputs.job.invoice_id
+            )  # as the superseded path: a newer press commits first
             await _record_lost_perunio_try(conn, inputs, call, ran)
+    # shortcut: log and go on outside a boundary, since the caller re-raises the original error right after.
     except Exception:
         logger.exception(
             "could not keep the Perunio try after a failed commit (R-S5)",

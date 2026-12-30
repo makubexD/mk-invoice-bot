@@ -8,17 +8,16 @@ The photo files a button press releases are deleted after that transaction (R-9.
 
 import asyncio
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
-from types import MappingProxyType
 from typing import Any, Literal
 
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.channels.buttons import COMMAND_BUTTON_PREFIX, is_button_command
-from invoicebot.config.models import Flow, MediaMaxBytes
+from invoicebot.config.models import MediaMaxBytes
 from invoicebot.pipeline.actions import FieldAskSetup, PressResult, handle_press
 from invoicebot.pipeline.bare_pdf import (
     BARE_PDF_KEY,
@@ -153,8 +152,7 @@ class IntakeRoles:
     ``fetch_progress_after_s`` is when [Sí] queues BR-F17's note, None for a caller without
     config (D206). ``owner_profile`` is the owner's profile, for presses only the owner may
     make (BR-S12); None for a caller without config. ``mirror_repo`` is the ops repo that
-    keeps the learned links as files, None when GitHub is off (R-5.11). ``flows`` are the
-    configured flows, empty for a caller without config; /perunio needs its invoice's flow.
+    keeps the learned links as files, None when GitHub is off (R-5.11).
     """
 
     reprocess_min_interval_s: int
@@ -171,7 +169,6 @@ class IntakeRoles:
     fetch_progress_after_s: int | None = None
     owner_profile: str | None = None
     mirror_repo: str | None = None
-    flows: Mapping[str, Flow] = MappingProxyType({})
 
 
 #: No admins, no payment flow, no laptop flows and no /reprocesar wait: what a caller without config passes.
@@ -461,7 +458,7 @@ def _command_context(roles: IntakeRoles, timezone: str) -> CommandContext:
         looping=roles.looping,
         failing=roles.failing,
         perunio_runs=roles.key_downloads,
-        flows=roles.flows,
+        field_ask=roles.field_ask,
     )
 
 
