@@ -239,7 +239,7 @@ Terminal states: `DONE`, `CANCELLED`, `FAILED` (reprocessable).
    - `document_url` is the QR's when it has one, else the OCR's.
 6. **XML and PDF:**
    - **XML** (the downloaded file, and the golden set's expected values): a light, hardened UBL read (`extract/ubl.py`, R-2.12) of the match fields and the amounts (R-2.7, D57). No signature checks in the MVP. Built in phase 3 (S7.3, S7.7 moved, D55).
-   - **PDF input** (D58, D122): opened only in the extract helper with `pypdfium2` (`extract/pdf.py`); more than `limits.media.max_pdf_pages` pages → BR-E07. Page 1 is rendered at 200 dpi for the QR; a text layer with at least `extraction.pdf_min_text_chars` characters is read by the OCR rule parser (source `pdf`); a PDF without text goes through steps 2–5 on the render.
+   - **PDF input** (D58, D122): opened only in the extract helper with `pypdfium2` (`extract/pdf.py`); more than `limits.media.max_pdf_pages` pages → BR-E07. Page 1 is rendered at 200 dpi for the QR; the text layer of all pages (D272) with at least `extraction.pdf_min_text_chars` characters is read by the OCR rule parser (source `pdf`); a PDF without text goes through steps 2–5 on the render.
 7. **Enrich:**
    - Padrón lookup gives `razon_social`, `estado` and `condicion`.
    - `comercio` is not resolved here: a flow that needs it (flow B's folder name) looks it up in the store directory after routing, and asks BR-R09 then if the brand is ambiguous (R-7.1).
