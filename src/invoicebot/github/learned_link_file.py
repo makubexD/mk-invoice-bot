@@ -117,7 +117,7 @@ class LinkFile(BaseModel):
             raise ValueError("base is not a plain https host and path")
         if not is_learnable(value):
             raise ValueError("no serie or no number")
-        # A backtick could close the markdown fence of the issue body (``render_link_issue``).
+        # Keep the issue body of ``render_link_issue`` free of backticks (defense in depth).
         params = value.params
         shown = (value.base, *(param.name for param in params), *(param.literal or "" for param in params))
         if any(_FENCE_CHAR in text for text in shown):
