@@ -35,6 +35,7 @@ from invoicebot.kernel.held import HeldNotice
 from invoicebot.kernel.held_files import release_due
 from invoicebot.kernel.idle_settings import IdleHost, idle_settings
 from invoicebot.kernel.mail import CompanyMail, MailSearch
+from invoicebot.kernel.mail_invoice import MailInvoiceChecker
 from invoicebot.kernel.mail_send import MailSender, SendPolicy
 from invoicebot.kernel.mail_watch import MailWatch
 from invoicebot.kernel.menu import MenuSlot
@@ -144,6 +145,8 @@ class ModuleDeps:
     partner_mail: CallableSlot[Callable[..., Awaitable[bool]]] = field(default_factory=CallableSlot)
     pdf_unlocker: PdfUnlocker | None = None
     invoices: InvoiceRegistrar | None = None
+    #: Reads a mailed PDF as capture would and asks SUNAT; None when there is no apiperu check (inbox R-I14).
+    mail_invoices: MailInvoiceChecker | None = None
     #: Cancels the capture invoice behind a rejected claim, so it can be sent again (E-D495).
     receipt_release: Callable[[AsyncConnection[Any], int], Awaitable[None]] | None = None
     #: Not a module's need but the kernel's: capture for receipt users, from outside the ERP (R-U3).
