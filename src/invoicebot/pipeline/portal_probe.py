@@ -69,7 +69,7 @@ from invoicebot.rules.messages_es import (
     PROBE_OUTCOME_DESC,
     UNKNOWN_ISSUER,
 )
-from invoicebot.states import DELIVERING, FETCHING_DOCS, MANUAL_REQUIRED
+from invoicebot.states import BATCHED, DELIVERING, DONE, FETCHING_DOCS, MANUAL_REQUIRED
 from invoicebot.store import learned_portals, portal_probes, taught_links
 from invoicebot.store.db import Pool
 from invoicebot.store.gaps import get_gap
@@ -88,6 +88,8 @@ logger = logging.getLogger(__name__)
 
 #: The states a probe may still file into (D193).
 _WAITING = frozenset({FETCHING_DOCS, MANUAL_REQUIRED})
+#: A filed receipt may be probed as a look only: nothing is filed, moved or sent to its sender (D272).
+_LOOKABLE = _WAITING | {DONE, BATCHED}
 #: The probe outcomes after which the sender is sent to the portal themselves (BR-F22, D219).
 _QUIET_OUTCOMES = frozenset({ProbeOutcome.BUSY, ProbeOutcome.TECHNICAL})
 #: How long a busy portal waits before each new try; after the last one the probe ends as busy (D193).
@@ -209,7 +211,7 @@ async def _read_target(deps: ProbeDeps, job: Job, queued: portal_probes.PortalPr
             if flow_name is None or configured is None
             else await deps.flow_resolver(conn, flow_name, configured)
         )
-    if head is None or head.state not in _WAITING or url is None or reading is None or flow is None:
+    if head is None or head.state not in _LOOKABLE or url is None or reading is None or flow is None:
         return None
     return _Target(queued, without_session(url), fetch_invoice(reading, job.invoice_id), flow)
 

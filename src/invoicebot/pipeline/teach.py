@@ -41,7 +41,7 @@ from invoicebot.rules.messages_es import BUTTON_APPROVE, BUTTON_REJECT, MESSAGES
 from invoicebot.states import DELIVERING, DONE, FETCHING_DOCS
 from invoicebot.store import learned_portals, portal_probes, taught_links
 from invoicebot.store.gaps import get_gap, set_hint
-from invoicebot.store.invoices import issuer_ruc, load_invoice_head, newest_waiting_invoice
+from invoicebot.store.invoices import issuer_ruc, load_invoice_head, probe_invoice
 from invoicebot.store.taught_links import TaughtLink
 
 logger = logging.getLogger(__name__)
@@ -185,11 +185,11 @@ async def _ask_owner(
 
 
 async def _start_probe(conn: AsyncConnection[Any], ruc_emisor: int, version: int) -> None:
-    """Probe the proposed link at once on the issuer's newest waiting invoice, if any (D219).
+    """Probe the proposed link at once on the issuer's newest waiting invoice, else a filed one (D219, D272).
 
     A new version replaces the earlier probe row. The caller owns the transaction.
     """
-    invoice_id = await newest_waiting_invoice(conn, ruc_emisor)
+    invoice_id = await probe_invoice(conn, ruc_emisor)
     if invoice_id is None:
         return
     await portal_probes.start(conn, ruc_emisor, version, invoice_id)
@@ -301,7 +301,7 @@ async def _apply_decision(
     await _approve_learned_entry(conn, link)
     await _post_probe_report(conn, setup, link)
     await close_gap_if_person_only(conn, link, setup.github_repo)
-    invoice_id = await newest_waiting_invoice(conn, ruc_emisor)
+    invoice_id = await probe_invoice(conn, ruc_emisor)
     if invoice_id is None:
         await outbox.release_issue(conn, portal_gap_fingerprint(ruc_emisor))
         return RULE_APPROVED

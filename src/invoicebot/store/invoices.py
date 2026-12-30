@@ -183,6 +183,28 @@ async def newest_waiting_invoice(conn: AsyncConnection[Any], ruc_emisor: int) ->
     return None if row is None else int(row[0])
 
 
+#: States of a receipt that was read and filed: a probe may look at it without changing it (D272).
+_PROBEABLE_STATES = (DONE, BATCHED)
+
+
+async def probe_invoice(conn: AsyncConnection[Any], ruc_emisor: int) -> int | None:
+    """Return the invoice a taught link is probed on: the issuer's newest waiting, else filed one (D272).
+
+    Waiting wins (D193); a filed receipt (``DONE``, ``BATCHED``) is only looked at, so a
+    store whose receipts all arrived by Perunio or a dropped PDF can still be flagged. None when there is
+    neither. Does not commit.
+    """
+    waiting = await newest_waiting_invoice(conn, ruc_emisor)
+    if waiting is not None:
+        return waiting
+    cur = await conn.execute(
+        "SELECT id FROM invoices WHERE ruc_emisor = %s AND state = ANY(%s) ORDER BY id DESC LIMIT 1",
+        (ruc_emisor, list(_PROBEABLE_STATES)),
+    )
+    row = await cur.fetchone()
+    return None if row is None else int(row[0])
+
+
 async def lock_invoice(conn: AsyncConnection[Any], invoice_id: int) -> None:
     """Lock invoice_id's row for the caller's transaction (D95).
 

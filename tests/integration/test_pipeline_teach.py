@@ -41,10 +41,10 @@ from invoicebot.rules.messages_es import (
     MESSAGES,
     UNKNOWN_ISSUER,
 )
-from invoicebot.states import DONE, FETCHING_DOCS, MANUAL_REQUIRED
+from invoicebot.states import CANCELLED, DONE, FETCHING_DOCS, MANUAL_REQUIRED
 from invoicebot.store import learned_portals, portal_candidates, portal_probes, taught_links
 from invoicebot.store.gaps import get_gap
-from invoicebot.store.invoices import create_invoice, save_reading, set_state
+from invoicebot.store.invoices import create_invoice, get_state, save_reading, set_state
 from invoicebot.store.taught_links import TaughtLink
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -1420,12 +1420,12 @@ async def test_press_approve_probes_the_newest_waiting_invoice(
     assert jobs == [newest]
 
 
-async def test_press_approve_without_a_waiting_invoice_releases_the_issue(
+async def test_press_approve_with_only_a_cancelled_invoice_releases_the_issue(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """BR-S06, D193: with only a DONE invoice [Aprobar] queues no job, answers BR-S06_approved, releases."""
+    """BR-S06, D272: with only a CANCELLED invoice [Aprobar] queues no job, answers BR-S06_approved."""
     async with db_pool.connection() as conn:
-        await _waiting_invoice(conn, DONE)
+        await _waiting_invoice(conn, CANCELLED)
         await _propose_and_hold(conn)
         await handle_press(conn, _press(ADMIN, approved=True), _setup())
         jobs = await _probe_jobs(conn)
@@ -1438,6 +1438,44 @@ async def test_press_approve_without_a_waiting_invoice_releases_the_issue(
     assert probe is None
     assert admin_rows == [(expected, "BR-S06_approved", [])]
     assert held is False
+
+
+async def test_press_approve_with_only_a_done_invoice_probes_it_as_a_look(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-S06, D272: with only a DONE invoice [Aprobar] queues a probe on it and leaves it DONE."""
+    async with db_pool.connection() as conn:
+        invoice_id = await _waiting_invoice(conn, DONE)
+        await _propose_and_hold(conn)
+        await handle_press(conn, _press(ADMIN, approved=True), _setup())
+        jobs = await _probe_jobs(conn)
+        probe = await portal_probes.get(conn, ISSUER_RUC)
+        admin_rows = await _outbox(conn, ADMIN)
+        held = await _issue_held(conn)
+        state = await get_state(conn, invoice_id)
+
+    expected = MESSAGES["BR-S06_approved_probe"].format(ruc_emisor=ISSUER_RUC)
+    assert jobs == [invoice_id]
+    assert probe is not None
+    assert (probe.state, probe.invoice_id) == ("queued", invoice_id)
+    assert admin_rows == [(expected, "BR-S06_approved_probe", [])]
+    assert held is True
+    assert state is not None
+    assert state[0] == DONE
+
+
+async def test_press_approve_prefers_a_waiting_invoice_to_a_newer_done_one(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-S06, D193, D272: a waiting invoice is probed even when a DONE one is newer."""
+    async with db_pool.connection() as conn:
+        waiting = await _waiting_invoice(conn, MANUAL_REQUIRED)
+        await _waiting_invoice(conn, DONE)
+        await _propose_and_hold(conn)
+        await handle_press(conn, _press(ADMIN, approved=True), _setup())
+        jobs = await _probe_jobs(conn)
+
+    assert jobs == [waiting]
 
 
 async def test_press_reject_queues_no_job_and_releases_the_issue(
@@ -1499,18 +1537,36 @@ async def test_teach_with_a_waiting_invoice_starts_the_probe_at_once(
     assert (probe.state, probe.link_version, probe.invoice_id) == ("queued", 1, invoice_id)
 
 
-async def test_teach_without_a_waiting_invoice_starts_no_probe(
+async def test_teach_with_only_a_cancelled_invoice_starts_no_probe(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D219: teaching a link with no waiting invoice queues no probe and no job."""
+    """D219, D272: teaching a link with only a CANCELLED invoice queues no probe and no job."""
     async with db_pool.connection() as conn:
-        await _waiting_invoice(conn, DONE)
+        await _waiting_invoice(conn, CANCELLED)
         await teach(conn, _context(), ISSUER_RUC, RAZON_SOCIAL, GOOD_URL)
         jobs = await _probe_jobs(conn)
         probe = await portal_probes.get(conn, ISSUER_RUC)
 
     assert jobs == []
     assert probe is None
+
+
+async def test_teach_with_only_a_done_invoice_probes_it(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D272: teaching a link with only a DONE invoice queues one probe on it, without changing it."""
+    async with db_pool.connection() as conn:
+        invoice_id = await _waiting_invoice(conn, DONE)
+        await teach(conn, _context(), ISSUER_RUC, RAZON_SOCIAL, GOOD_URL)
+        jobs = await _probe_jobs(conn)
+        probe = await portal_probes.get(conn, ISSUER_RUC)
+        state = await get_state(conn, invoice_id)
+
+    assert jobs == [invoice_id]
+    assert probe is not None
+    assert (probe.state, probe.invoice_id) == ("queued", invoice_id)
+    assert state is not None
+    assert state[0] == DONE
 
 
 async def test_approve_after_the_at_once_probe_starts_no_second_job(

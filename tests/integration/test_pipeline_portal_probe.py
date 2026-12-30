@@ -24,6 +24,7 @@ from invoicebot.gaps.kinds import GAP_KINDS, fingerprint
 from invoicebot.net.guard import GuardReason
 from invoicebot.pipeline import portal_probe
 from invoicebot.pipeline.fetch import FETCH_STEP
+from invoicebot.pipeline.person_only import person_only_reason
 from invoicebot.pipeline.portal_probe import (
     PROBE_RETRY_DELAYS,
     ProbeDeps,
@@ -40,7 +41,7 @@ from invoicebot.rules.messages_es import (
     PROBE_LEARNED_APPROVED,
     PROBE_LEARNED_WORKED,
 )
-from invoicebot.states import CANCELLED, DELIVERING, FETCHING_DOCS, MANUAL_REQUIRED
+from invoicebot.states import CANCELLED, DELIVERING, DONE, FETCHING_DOCS, MANUAL_REQUIRED
 from invoicebot.store import learned_portals, portal_probes, taught_links
 from invoicebot.store.gaps import get_gap, upsert_gap
 from invoicebot.store.invoices import create_invoice, save_reading, set_flow, set_state
@@ -956,6 +957,53 @@ async def test_person_only_probe_asks_nothing_when_the_flow_takes_no_pdf_upload(
     assert rows[0]["text"].startswith(
         "👤 El portal de este emisor solo lo puede usar una persona (pide un captcha)."
     )
+
+
+async def test_probe_on_a_done_receipt_flags_the_store_person_only_and_changes_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D272, D270: a reCAPTCHA probe on a DONE receipt closes the gap and changes and sends nothing."""
+    invoice_id = await _world(db_pool, state=DONE, rule_id=None)
+    await _handler(db_pool, _person_prober("captcha"), tmp_path)(_job(invoice_id))
+    async with db_pool.connection() as conn:
+        link = await taught_links.get(conn, ISSUER_RUC)
+        assert link is not None
+        reason = await person_only_reason(conn, link)
+        gap = await get_gap(conn, GAP_FINGERPRINT)
+        assert await _state(conn, invoice_id) == DONE
+        assert await _sender_rows(conn) == []
+        assert await _jobs(conn, invoice_id, FETCH_STEP) == []
+    assert reason is not None
+    assert gap is not None
+    assert gap.state == "closed"
+    assert _leftovers(tmp_path, invoice_id) == []
+
+
+async def test_probe_on_a_done_receipt_that_works_files_nothing_and_does_not_fetch_again(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D272: a probe that finds files on a DONE receipt files none and queues no fetch."""
+    invoice_id = await _world(db_pool, state=DONE, rule_id=None)
+    await _handler(db_pool, FakeProber(), tmp_path)(_job(invoice_id))
+    async with db_pool.connection() as conn:
+        probe = await portal_probes.get(conn, ISSUER_RUC)
+        assert await _state(conn, invoice_id) == DONE
+        assert await _file_kinds(conn, invoice_id) == []
+        assert await _jobs(conn, invoice_id, FETCH_STEP) == []
+        assert await _jobs(conn, invoice_id, DELIVER_STEP) == []
+        assert await _sender_rows(conn) == []
+    assert probe is not None
+    assert probe.state == "done"
+
+
+async def test_probe_on_a_cancelled_receipt_is_not_made(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D272: a CANCELLED receipt is not looked at: the probe ends as technical without opening the link."""
+    invoice_id = await _world(db_pool, state=CANCELLED)
+    prober = FakeProber()
+    await _handler(db_pool, prober, tmp_path)(_job(invoice_id))
+    assert prober.urls == []
 
 
 @pytest.mark.parametrize(
