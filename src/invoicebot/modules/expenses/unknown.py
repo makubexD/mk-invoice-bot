@@ -12,7 +12,7 @@ from invoicebot.channels.base import Button
 from invoicebot.kernel import line_holds
 from invoicebot.kernel.registry import TaskContext
 from invoicebot.modules.bank import api as bank_api
-from invoicebot.modules.expenses import capture_store, matching, names, reconcile
+from invoicebot.modules.expenses import capture_store, matching, names, reconcile, refunds
 from invoicebot.modules.expenses.format import cut
 from invoicebot.modules.expenses.records import BookRow, ExpensesEnv
 from invoicebot.modules.expenses.settings import Account
@@ -115,6 +115,8 @@ async def ask_next(env: ExpensesEnv, task: TaskContext) -> None:
         if found is None:
             return
         people = await reconcile.question_holders(task, conn)
+        if await refunds.propose(task, conn, _account(env, found.code), found, people):
+            return
         await send_question(env, task, conn, found, people)
 
 

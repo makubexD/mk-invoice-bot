@@ -26,13 +26,15 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from integration.expenses_db import add_party, category_id, clear_expenses
 from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeReader, FakeSheet
-from integration.task_context import task_context
+from integration.task_context import CFG, task_context
+from invoicebot.channels.base import OutboundMessage
+from invoicebot.kernel import line_holds
 from invoicebot.kernel.files import FileText
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.bank import store as bank_store
 from invoicebot.modules.bank.lines import Line, Read
-from invoicebot.modules.expenses import changes, expenses, month_check, sync
+from invoicebot.modules.expenses import changes, expenses, month_check, sync, unknown
 from invoicebot.modules.expenses.records import Expense, ExpensesEnv, InvoiceFile, NewExpense, NewPayment
 from invoicebot.modules.expenses.settings import Account, ExpenseSettings
 
@@ -40,9 +42,21 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 Pool = AsyncConnectionPool[AsyncConnection[Any]]
 
-FACTORIES = {name: AVAILABLE[name] for name in ("admin", "catalog", "expenses")}
+FACTORIES = {name: AVAILABLE[name] for name in ("admin", "catalog", "expenses", "bank")}
 BANK = {"accounts": [{"code": "BA-PEN", "name": "Banco A", "currency": "PEN", "sheet_code": "A S/"}]}
 OPENED = datetime(2026, 11, 14, 15, 0, tzinfo=UTC)
+BANK_FULL = {
+    "statements_folder_id": "root",
+    "accounts": [
+        {
+            **BANK["accounts"][0],
+            "last4": "1234",
+            "bank_folder": "BancoA",
+            "currency_folder": "Soles",
+            "first_month": "2026-01",
+        }
+    ],
+}
 PROOF = b"the transfer proof"
 ACCOUNT = Account(code="BA-PEN", name="Banco A", currency="PEN", sheet_code="A S/")
 #: Paid 1,200.00 against an invoice of 1,000.00: 200.00 above it, as a vendor owes back.
@@ -78,7 +92,7 @@ def _chat(pool: Pool, tmp_path: Path, *, sender: str = OWNER, fakes: _Fakes | No
         data_dir=tmp_path,
     )
     chat = CatalogChat(pool, tmp_path, "telegram", factories=FACTORIES, deps=deps, sender=sender)
-    chat.erp_modules = {"expenses": SETTINGS, "bank": BANK}
+    chat.erp_modules = {"expenses": SETTINGS, "bank": BANK_FULL}
     return chat
 
 
@@ -249,7 +263,7 @@ async def test_a_statement_inflow_links_to_the_refund_row_with_no_question(
     expense = await _expense(db_pool)
     fakes = _Fakes()
     chat = _chat(db_pool, tmp_path, fakes=fakes)
-    chat.erp_modules = {"expenses": {**SETTINGS, "itf_start": "01/11/2026"}, "bank": BANK}
+    chat.erp_modules = {"expenses": {**SETTINGS, "itf_start": "01/11/2026"}, "bank": BANK_FULL}
     asked = await chat.press(f"gas_refund_{expense.id}")
     day = await _tap(chat, asked, "gas_refamt_")
     assert [r.rule_id for r in day] == ["GA-734"]
@@ -279,3 +293,118 @@ async def test_a_statement_inflow_links_to_the_refund_row_with_no_question(
         stored = await expenses.get(conn, expense.id)
         assert stored is not None
         assert expense.number not in await month_check._overpaid(conn, [stored])
+
+
+LINE = Line(date(2026, 11, 22), "TRAN.CTAS.TERC.BM", "in", Decimal("200.00"))
+KEY = ("BA-PEN", 2026, 11, 1)
+
+
+async def _ask(
+    db_pool: Pool, tmp_path: Path, chat: CatalogChat, line: Line | None = LINE
+) -> list[OutboundMessage]:
+    """File a statement of one inflow line, run the unknown-line pass and return what it queued."""
+    fakes = _Fakes()
+    chat.erp_modules = {"expenses": {**SETTINGS, "itf_start": "01/11/2026"}, "bank": BANK_FULL}
+    settings = ExpenseSettings.model_validate(
+        {**SETTINGS, "accounts": BANK["accounts"], "itf_start": "01/11/2026"}
+    )
+    env = ExpensesEnv(
+        fakes.folders,
+        fakes.sheet,
+        settings,
+        tmp_path,
+        ZoneInfo("America/Lima"),
+        asyncio.Lock(),
+        asyncio.Lock(),
+    )
+    task = task_context(db_pool, await chat.module("expenses"), OPENED)
+    if line is not None:
+        await _file_statement(db_pool, (line,))
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO k_people (profile_id, display_name, source, active, created_at) "
+            "VALUES (%s, %s, 'config', true, %s) ON CONFLICT (profile_id) DO UPDATE SET active = true",
+            (CFG.owner.profile, "Dueño", OPENED),
+        )
+        if line is not None:
+            assert await bank_store.save_matches(conn, "BA-PEN", 2026, 11, {})
+            await conn.commit()
+        before = (await (await conn.execute("SELECT coalesce(max(id), 0) FROM outbox")).fetchone() or (0,))[0]
+    await unknown.ask_next(env, task)
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT payload_json FROM outbox WHERE id > %s ORDER BY id", (before,))
+        return [OutboundMessage.model_validate(each[0]) for each in await cur.fetchall()]
+
+
+def _button(sent: list[OutboundMessage], prefix: str) -> str | None:
+    return next((b.id for m in sent for b in m.buttons if b.id.startswith(prefix)), None)
+
+
+async def test_one_overpaid_expense_proposes_the_inflow_and_yes_links_one_row(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G77: one candidate: the proposal, held; yes writes the refund, links the line, no second row."""
+    expense = await _expense(db_pool)
+    chat = _chat(db_pool, tmp_path)
+
+    sent = await _ask(db_pool, tmp_path, chat)
+    yes = _button(sent, "gas_lin_rfy:")
+    assert yes is not None
+    assert "¿Es la devolución de Grifo Sur por" in sent[0].text
+    async with db_pool.connection() as conn:
+        assert KEY in await line_holds.held(conn)
+    done = await chat.press(yes)
+
+    assert [r.rule_id for r in done] == ["GA-741"]
+    assert await _refunds(db_pool, expense) == [("in", Decimal("200.00"), date(2026, 11, 22))]
+    async with db_pool.connection() as conn:
+        rows = [r for r in await expenses.book_rows(conn, expense.id) if r.in_pen is not None]
+        assert len(rows) == 1
+        assert await bank_store.linked_rows(conn) == {rows[0].id}
+        assert KEY not in await line_holds.held(conn)
+        stored = await expenses.get(conn, expense.id)
+        assert stored is not None
+        assert expense.number not in await month_check._overpaid(conn, [stored])
+
+
+async def test_no_to_the_proposal_asks_the_plain_question_once(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G77: no writes nothing, lets the line go and asks it as an unknown line; it is not proposed again."""
+    expense = await _expense(db_pool)
+    chat = _chat(db_pool, tmp_path)
+    sent = await _ask(db_pool, tmp_path, chat)
+    no = _button(sent, "gas_lin_rfn:")
+    assert no is not None
+
+    await chat.press(no)
+
+    assert await _refunds(db_pool, expense) == []
+    async with db_pool.connection() as conn:
+        assert KEY not in await line_holds.held(conn)
+        assert await bank_store.linked_rows(conn) == set()
+        [stored] = await bank_store.open_lines(conn)
+        assert stored.asked
+    again = await _ask(db_pool, tmp_path, chat, None)  # the statement is already filed
+    assert _button(again, "gas_lin_rf") is None
+
+
+async def test_two_candidates_or_another_amount_get_the_plain_question(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G77: never a guess: two expenses paid 200.00 above, or an inflow of another amount, is R-G45 only."""
+    await _expense(db_pool)
+    await _expense(db_pool)
+    chat = _chat(db_pool, tmp_path)
+
+    two = await _ask(db_pool, tmp_path, chat)
+
+    assert _button(two, "gas_lin_rf") is None
+    assert _button(two, "gas_lin_x:") is not None
+
+
+async def test_an_inflow_of_another_amount_gets_the_plain_question(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G77: one candidate, but the line is 150.00 and not 200.00: R-G45 only."""
+    await _expense(db_pool)
+    chat = _chat(db_pool, tmp_path)
+
+    sent = await _ask(db_pool, tmp_path, chat, Line(date(2026, 11, 22), "TRAN", "in", Decimal("150.00")))
+
+    assert _button(sent, "gas_lin_rf") is None
+    assert _button(sent, "gas_lin_x:") is not None

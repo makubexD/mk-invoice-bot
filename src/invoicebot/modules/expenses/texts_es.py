@@ -488,6 +488,13 @@ EXPENSES = Catalog(
             "Fila agregada al libro de bancos."
         ),
         "GA-738": "El gasto {number} ya no está pagado de más.",
+        # R-G77: a statement inflow proposed as the refund of the one expense paid above its invoice.
+        "GA-739": '"{description}"\nEntraron {amount} el {date}. ¿Es la devolución de {vendor} por {number}?',
+        "GA-740": "Sí, es la devolución",
+        "GA-741": (
+            "Devolución de {amount} registrada en el gasto {number} ({account}). "
+            "La línea del banco quedó enlazada a su fila."
+        ),
     },
     title=AREA_TITLES["gastos"],
     kinds={
@@ -535,6 +542,7 @@ EXPENSES = Catalog(
         "GA-107": LABEL,
         "GA-731": LABEL,
         "GA-736": LABEL,
+        "GA-740": LABEL,
         "GA-108": LABEL,
         "GA-109": LABEL,
         "GA-110": LABEL,
@@ -782,6 +790,7 @@ PIECES = {
     "later": "GA-587",
     "skip": "GA-604",
     "no_proof": "GA-736",
+    "refund_yes": "GA-740",
     "offer_none": "GA-606",
     "offer_undo": "GA-608",
     "something_else": "GA-588",

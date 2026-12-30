@@ -21,7 +21,9 @@ from invoicebot.modules.expenses import (
     matching,
     names,
     reconcile,
+    refunds,
     screens_difference,
+    screens_refund_line,
     unknown,
 )
 from invoicebot.modules.expenses.after import Job
@@ -245,7 +247,13 @@ async def _send_pending(task: TaskContext, env: ExpensesEnv, person: str) -> Non
 
 @screen("lin")
 async def _line(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    """Take the choice of an unknown line's button (R-G45, E-D738, E-D824)."""
+    """Take the choice of an unknown line's button (R-G45, E-D738, E-D824, E-D885)."""
+    proposed = refunds.parse_answer(arg)
+    if proposed is not None:
+        await _drop_name(ctx)
+        if await screens_refund_line.answer(ctx, seams, *proposed):
+            ask_again(ctx, seams, proposed[1])
+        return
     picked = unknown.parse_pick(arg)
     if picked is not None:
         key, row_id = picked

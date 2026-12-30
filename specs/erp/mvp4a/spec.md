@@ -525,6 +525,9 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | GA-736 | Sin constancia |
 | GA-737 | Devolución de {amount} registrada en el gasto {number} ({account}, {date}). Fila agregada al libro de bancos. |
 | GA-738 | El gasto {number} ya no está pagado de más. |
+| GA-739 | "{description}"\nEntraron {amount} el {date}. ¿Es la devolución de {vendor} por {number}? |
+| GA-740 | Sí, es la devolución |
+| GA-741 | Devolución de {amount} registrada en el gasto {number} ({account}). La línea del banco quedó enlazada a su fila. |
 | BA-001 | Faltan por enviar ({n}):\n{lines}\nEnvíamelos como PDF o juntos en un .zip, en cualquier orden.                                                                                                                                                                                                                     |
 | BA-002 | {account} · {month} {year}. {action} {name}.\nPor enviar: {n}.                                                                                                                                                                                                                                                      |
 | BA-003 | Faltan estados de cuenta de meses anteriores ({n}){also}:\n{lines}                                                                                                                                                                                                                                                  |
