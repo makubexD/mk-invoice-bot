@@ -17,12 +17,14 @@ from invoicebot.kernel.registry import (
     ModuleContext,
     ModuleOff,
     PeriodicTask,
+    TaskContext,
 )
 from invoicebot.kernel.wiring import ModuleDeps, SeamSlot
 from invoicebot.modules.tax import (  # noqa: F401  imports register their screens
     api,
     ids,
     proposal,
+    refund_proposal,
     screens,
     screens_files,
     screens_mail,
@@ -57,6 +59,14 @@ class Handler:
     async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None:
         """Open the pressed screen, or open the home."""
         await screens.TABLE.dispatch(ctx, self.seams, msg, ids.COMMAND)
+
+
+async def _offer_all(task: TaskContext, slot: SeamSlot, searcher: MailSearcher | None) -> None:
+    """The periodic pass: the tax payments (R-TX16), then the refund credits (R-TX20)."""
+    try:
+        await refund_proposal.offer(task, slot)  # first: a failed mail search must not starve it
+    finally:
+        await proposal.offer(task, slot, searcher)
 
 
 def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
@@ -107,7 +117,7 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
         mail_periodic = (tax_mail.mail_task(mail_seams, erp.mail.poll_minutes),)
     periodic = (
         PeriodicTask(
-            "tax_proposals", _PROPOSAL_EVERY, lambda task: proposal.offer(task, expenses_slot, searcher)
+            "tax_proposals", _PROPOSAL_EVERY, lambda task: _offer_all(task, expenses_slot, searcher)
         ),
         *mail_periodic,
     )
