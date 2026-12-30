@@ -10,7 +10,13 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from invoicebot.config.models import PERUNIO_FETCHER, Flow
-from invoicebot.store.flow_b import PERUNIO_CHOSEN, PERUNIO_TRIED, SENT_PDF_DIGITAL, load_flow_data
+from invoicebot.store.flow_b import (
+    PERUNIO_CHOSEN,
+    PERUNIO_TRIED,
+    PERUNIO_UNCONFIRMED,
+    SENT_PDF_DIGITAL,
+    load_flow_data,
+)
 from invoicebot.store.invoices import get_file_path, sunat_answer
 from invoicebot.sunat.verdict import accepted
 
@@ -62,3 +68,12 @@ async def perunio_offerable(conn: AsyncConnection[Any], invoice_id: int) -> bool
         return False
     answer = await sunat_answer(conn, invoice_id)
     return accepted(None if answer is None else answer[0])
+
+
+async def perunio_retryable(conn: AsyncConnection[Any], invoice_id: int) -> bool:
+    """Return whether the last Perunio try ended unconfirmed, so the sender may press once more (R-S5).
+
+    The first try may have been charged, so the press is never silent: BR-F07 says so.
+    """
+    data = await load_flow_data(conn, invoice_id)
+    return bool(data.get(PERUNIO_UNCONFIRMED)) and not data.get(PERUNIO_CHOSEN)

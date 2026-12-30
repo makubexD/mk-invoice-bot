@@ -552,7 +552,7 @@ flowchart TD
 | The SUNAT check stays for a PDF (owner, 2026-12-28)                | checked like a photo (D243)                                                                      | built |
 | Flow A: the sent PDF is the document, nothing searches for it      | a digital PDF skips the chain (D261); a scan still runs it                                       | built |
 | Flow B: only the XML is looked for, from the store's site if known | a digital PDF in hand leaves the chain looking for the XML alone (D261)                          | built |
-| Flow B, no XML found: the sender chooses Perunio or sends it       | BR-F07 offers [🔎 Probar con Perunio] after SUNAT code 1 (BR-F32); a sent XML alone completes it | built |
+| Flow B, no XML found: the sender chooses Perunio or sends it       | BR-F07 offers [🔎 Probar con Perunio] after SUNAT code 1 (BR-F32); a sent XML alone completes it; after a Perunio try that failed, maybe charged (`missing_docs`), BR-F07 offers the button again with a charge warning (R-S5) | built |
 
 ## Flow A (RK EXPORT, Google)
 

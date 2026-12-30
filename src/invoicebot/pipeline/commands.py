@@ -23,7 +23,7 @@ from invoicebot.extract.fields import REQUIRED
 from invoicebot.net.taught_url import TaughtUrlError
 from invoicebot.pipeline.actions import cancel_invoice
 from invoicebot.pipeline.deliver import DELIVER_STEP
-from invoicebot.pipeline.flow_docs import perunio_offerable
+from invoicebot.pipeline.flow_docs import perunio_offerable, perunio_retryable
 from invoicebot.pipeline.manual_message import RULE_EXHAUSTED
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.payments import pagado
@@ -764,13 +764,18 @@ async def _perunio(
 
 
 async def _stopped_for_the_xml(conn: AsyncConnection[Any], invoice_id: int, head: InvoiceHead) -> bool:
-    """Return whether BR-F07 stopped the invoice for the XML and still offers Perunio (BR-F32, D261)."""
+    """Return whether BR-F07 stopped the invoice and offers Perunio or one more press (BR-F32, R-S5)."""
     waiting = await get_state_rule(conn, invoice_id)
     return (
         head.state == MANUAL_REQUIRED
         and waiting == (MANUAL_REQUIRED, RULE_EXHAUSTED)
-        and await get_file_path(conn, invoice_id, "xml") is None
-        and await perunio_offerable(conn, invoice_id)
+        and (
+            await perunio_retryable(conn, invoice_id)
+            or (
+                await get_file_path(conn, invoice_id, "xml") is None
+                and await perunio_offerable(conn, invoice_id)
+            )
+        )
     )
 
 
