@@ -61,18 +61,27 @@ def is_dont_know(text: str) -> bool:
 
 
 def looks_like_url(text: str) -> bool:
-    """Return whether ``text`` is one token whose scheme is ``https`` (R-11.4).
+    """Return whether ``text`` is one token whose scheme is ``https`` or ``http`` (R-11.4).
 
-    Shape only: no DNS, length or host checks. :func:`check_taught_url` performs
-    those later and its refusal repeats BR-F02.
+    A ticket often prints ``http``; :func:`https_form` upgrades it before the guard sees it,
+    so the bot itself never opens an ``http`` link. Shape only: no DNS, length or host checks.
+    :func:`check_taught_url` performs those later and its refusal repeats BR-F02.
     """
     stripped = text.strip()
     if not stripped or any(char.isspace() for char in stripped):
         return False
     try:
-        return urlsplit(stripped).scheme.lower() == "https"
+        return urlsplit(stripped).scheme.lower() in {"https", "http"}
     except ValueError:
         return False
+
+
+def https_form(text: str) -> str:
+    """Return ``text`` with an ``http`` scheme replaced by ``https``; any other text unchanged (R-11.4)."""
+    stripped = text.strip()
+    if stripped[:7].lower() == "http://":
+        return "https://" + stripped[7:]
+    return stripped
 
 
 def without_session(url: str) -> str:

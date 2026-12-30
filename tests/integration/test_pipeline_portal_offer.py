@@ -867,6 +867,46 @@ async def test_typed_url_with_a_bad_port_asks_br_f15_retry(
     assert candidate == PRINTED_URL
 
 
+async def test_typed_http_link_is_offered_as_its_https_form(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-F14, R-11.4: the ticket prints http; the sender sees, and the bot stores, the https form."""
+    reading = _reading()
+    async with db_pool.connection() as conn:
+        invoice_id = await _invoice_with_reading(conn, SENDER, reading)
+        await offer_candidate(conn, Addressee("whatsapp", SENDER), invoice_id, reading, PRINTED_URL)
+        handled = await answer(conn, _setup(), _text_message(SENDER, "http://b.example.pe/portal"))
+        rows = await _outbox(conn, SENDER)
+        candidate = await portal_candidates.get(conn, invoice_id)
+
+    assert handled is True
+    assert rows[-1] == (
+        MESSAGES["BR-F14"].format(razon_social=RAZON_SOCIAL, url=TYPED_URL),
+        "BR-F14",
+        _offer_buttons(invoice_id, TYPED_URL),
+    )
+    assert candidate == TYPED_URL
+
+
+async def test_typed_http_link_to_an_ip_asks_br_f15_retry(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-F14, R-11.4: an http address that is an IP is refused with BR-F15 again, never silence."""
+    reading = _reading()
+    async with db_pool.connection() as conn:
+        invoice_id = await _invoice_with_reading(conn, SENDER, reading)
+        await offer_candidate(conn, Addressee("whatsapp", SENDER), invoice_id, reading, PRINTED_URL)
+        handled = await answer(
+            conn, _setup(), _text_message(SENDER, "http://161.132.193.190/Public/x/search")
+        )
+        rows = await _outbox(conn, SENDER)
+        candidate = await portal_candidates.get(conn, invoice_id)
+
+    assert handled is True
+    assert rows[-1] == (MESSAGES["BR-F15_retry"], "BR-F15", _br_f15_buttons(invoice_id))
+    assert candidate == PRINTED_URL
+
+
 async def test_text_that_is_not_a_url_leaves_br_f14_open(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
@@ -1028,6 +1068,40 @@ async def test_typed_url_after_dont_know_still_answers_the_br_f15_question(
     expected = MESSAGES["BR-F14"].format(razon_social=RAZON_SOCIAL, url=TYPED_URL)
     assert handled is True
     assert rows[-1] == (expected, "BR-F14", _offer_buttons(invoice_id, TYPED_URL))
+
+
+async def test_typed_http_url_under_a_later_notice_answers_the_br_f15_question(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D226, R-11.4: an http link typed after "no sé" and notices is echoed as its https form."""
+    reading = _reading()
+    async with db_pool.connection() as conn:
+        invoice_id = await _invoice_with_reading(conn, SENDER, reading)
+        await set_state(conn, invoice_id, "MANUAL_REQUIRED", rule_id="BR-F07")
+        await ask_write_portal(conn, Addressee("whatsapp", SENDER), invoice_id, reading)
+        await _later_notice(conn, invoice_id, "BR-F02_dont_know")
+        await _later_notice(conn, invoice_id, "BR-F07")
+        handled = await answer(conn, _setup(), _text_message(SENDER, "http://b.example.pe/portal"))
+        rows = await _outbox(conn, SENDER)
+
+    expected = MESSAGES["BR-F14"].format(razon_social=RAZON_SOCIAL, url=TYPED_URL)
+    assert handled is True
+    assert rows[-1] == (expected, "BR-F14", _offer_buttons(invoice_id, TYPED_URL))
+
+
+async def test_typed_http_url_with_a_port_asks_br_f15_retry(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-11.4: http://host:80/ becomes https://host:80/, which the guard refuses for its port."""
+    reading = _reading()
+    async with db_pool.connection() as conn:
+        invoice_id = await _invoice_with_reading(conn, SENDER, reading)
+        await offer_candidate(conn, Addressee("whatsapp", SENDER), invoice_id, reading, PRINTED_URL)
+        handled = await answer(conn, _setup(), _text_message(SENDER, "http://b.example.pe:80/x"))
+        rows = await _outbox(conn, SENDER)
+
+    assert handled is True
+    assert rows[-1] == (MESSAGES["BR-F15_retry"], "BR-F15", _br_f15_buttons(invoice_id))
 
 
 @pytest.mark.parametrize(

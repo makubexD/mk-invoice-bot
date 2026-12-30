@@ -119,6 +119,21 @@ def test_copy_values_line_of_a_full_reading() -> None:
     )
 
 
+def test_copy_values_line_carries_the_buyer_ruc_after_the_issuer() -> None:
+    """D219: a buyer RUC is listed, since some portals ask for it."""
+    assert copy_values_line(_reading(**_FULL, num_doc_adq="20000000002")) == (
+        "Copia estos datos: RUC 20000000001 · RUC del cliente 20000000002 · Factura F001-123 · 20/11/2026"
+        " · S/ 45.50"
+    )
+
+
+def test_copy_values_line_adds_nothing_for_a_dni_buyer() -> None:
+    """D219: a boleta's DNI is not a RUC and is left out."""
+    assert copy_values_line(_reading(**_FULL, num_doc_adq="12345678")) == (
+        "Copia estos datos: RUC 20000000001 · Factura F001-123 · 20/11/2026 · S/ 45.50"
+    )
+
+
 def test_copy_values_line_without_a_total_leaves_out_its_separator() -> None:
     """D219: a missing total drops its part with the separator."""
     values = {k: v for k, v in _FULL.items() if k != "total"}

@@ -16,6 +16,7 @@ from invoicebot.extract.fields import Reading
 from invoicebot.net.taught_url import (
     TaughtUrlError,
     check_taught_url,
+    https_form,
     is_dont_know,
     looks_like_url,
     taught_url_refusal,
@@ -277,10 +278,11 @@ async def answer(
     BR-F15 takes any text, but only a link once the question was answered "no
     sé"; a settled invoice takes none: "no sé" answers BR-F02_dont_know, a link the request guard
     accepts is echoed as BR-F14 with the invoice's candidate stored, and anything else
-    repeats BR-F15. BR-F14 takes only one ``https`` URL, and only while its candidate still
-    waits on an invoice that is not settled: the URL is the correction and is echoed as the
-    new BR-F14, replacing the candidate. BR-F02 takes only "no sé" or one ``https`` URL,
-    echoed the same way; any other text over BR-F14 or BR-F02 is left to the edit paths. Returns
+    repeats BR-F15. BR-F14 takes only one ``http`` or ``https`` URL (``http`` becomes ``https``),
+    and only while its candidate still waits on an invoice that is not settled: the URL is the
+    correction and is echoed as the new BR-F14, replacing the candidate.
+    BR-F02 takes only "no sé" or one ``http`` or ``https`` URL, echoed the same way; any other
+    text over BR-F14 or BR-F02 is left to the edit paths. Returns
     True when the text was handled, so the caller does not run the usual edit/override paths.
     """
     question = await outbox.last_question(conn, msg.profile_id, NOT_QUESTIONS)
@@ -505,7 +507,7 @@ async def _offer_typed_url(
     A reading without an issuer could never be taught, so it logs and offers nothing.
     """
     try:
-        url = await check_taught_url(text, setup.resolver)
+        url = await check_taught_url(https_form(text), setup.resolver)
     except TaughtUrlError:
         await _ask_br_f15_retry(conn, addressee, invoice_id)
         return

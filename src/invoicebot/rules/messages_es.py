@@ -166,7 +166,10 @@ MESSAGES: dict[str, str] = {
         "si llega, lo archivo solo y te aviso.\n"
         "¿Cómo seguimos?"
     ),
-    "BR-F21": ("Copia estos datos: RUC {ruc_emisor} · {tipo_label} {serie}-{numero} · {fecha} · S/ {total}"),
+    "BR-F21": (
+        "Copia estos datos: RUC {ruc_emisor} · RUC del cliente {num_doc_adq} · "
+        "{tipo_label} {serie}-{numero} · {fecha} · S/ {total}"
+    ),
     "BR-F22": "No pude consultar el portal de {razon_social} automáticamente. Ábrelo y búscalo:",
     "BR-F23": "🔁 No pude con el captcha tras varios intentos; sigo con otras opciones.",
     "BR-F13_upload": "Envíame el PDF aquí, como archivo, y lo completo.",
