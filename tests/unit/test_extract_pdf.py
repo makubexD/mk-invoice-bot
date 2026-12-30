@@ -442,3 +442,22 @@ def test_page_one_total_wins_over_a_later_page_and_its_printed_url_is_kept(
 
     assert reading["fields"]["total"]["value"] == "49.90"
     assert reading["printed_url"] == "https://facturas.tienda.example.pe/c"
+
+
+def test_text_pdf_total_below_base_plus_igv_is_not_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D272: a total lower than the base plus IGV of the same text is dropped, not read at full confidence."""
+    pdf = tmp_path / "low.pdf"
+    _write_pages_pdf(
+        pdf,
+        (
+            (f"RUC: {SYNTHETIC_RUC}", "FACTURA ELECTRONICA", "F001 - Nº 00001234"),
+            ("OP. GRAVADAS S/ 100.00", "I.G.V. (18%) S/ 18.00", "TOTAL S/ 0.00"),
+        ),
+    )
+
+    fields = _run_helper(monkeypatch, capsys, pdf)["reading"]["fields"]
+
+    assert (fields["base"]["value"], fields["igv"]["value"]) == ("100.00", "18.00")
+    assert "total" not in fields
