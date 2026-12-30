@@ -535,7 +535,7 @@ async def test_no_to_the_proposal_asks_for_the_month_and_a_stale_yes_is_refused(
 
 
 async def test_no_to_the_proposal_bins_the_filed_page(db_pool: Pool, tmp_path: Path) -> None:
-    """R-TX22: "No es eso" puts the page the bot filed in the Drive bin, and the same page sent again is filed anew."""
+    """R-TX22: "No es eso" bins the page the bot filed; the same page sent again is filed anew."""
     folders = FakeFolders("root")
     chat = _chat(db_pool, tmp_path, folders, reader=FakeReader({_PHOTO: FileText(_RESOLUTION)}))
     proposed = await _send_resolution(chat)
