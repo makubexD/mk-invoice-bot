@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 import pytest_asyncio
@@ -24,12 +26,15 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from integration.expenses_db import add_party, category_id, clear_expenses
 from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeReader, FakeSheet
+from integration.task_context import task_context
 from invoicebot.kernel.files import FileText
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
-from invoicebot.modules.expenses import changes, expenses, month_check
-from invoicebot.modules.expenses.records import Expense, InvoiceFile, NewExpense, NewPayment
-from invoicebot.modules.expenses.settings import Account
+from invoicebot.modules.bank import store as bank_store
+from invoicebot.modules.bank.lines import Line, Read
+from invoicebot.modules.expenses import changes, expenses, month_check, sync
+from invoicebot.modules.expenses.records import Expense, ExpensesEnv, InvoiceFile, NewExpense, NewPayment
+from invoicebot.modules.expenses.settings import Account, ExpenseSettings
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -215,3 +220,62 @@ async def test_a_refund_after_the_expense_is_settled_says_so(db_pool: Pool, tmp_
 
     assert [r.rule_id for r in refused] == ["GA-738", "GA-009"]
     assert await _refunds(db_pool, expense) == []
+
+
+async def _file_statement(pool: Pool, lines: tuple[Line, ...]) -> None:
+    total_in = sum((line.amount for line in lines if line.direction == "in"), Decimal("0.00"))
+    read = Read(lines=lines, total_in=total_in, total_out=Decimal("0.00"), closing=total_in)
+    async with pool.connection() as conn:
+        await bank_store.record_statement(
+            conn,
+            account_code="BA-PEN",
+            year=2026,
+            month=11,
+            file_id="f1",
+            file_name="2026-11.pdf",
+            total_in=total_in,
+            total_out=Decimal("0.00"),
+            closing_balance=total_in,
+            filed_by="yo",
+        )
+        assert await bank_store.save_lines(conn, "BA-PEN", 2026, 11, read)
+        await conn.commit()
+
+
+async def test_a_statement_inflow_links_to_the_refund_row_with_no_question(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G43, R-G77: the line of the same account, direction and amount, 2 days later, links by itself."""
+    expense = await _expense(db_pool)
+    fakes = _Fakes()
+    chat = _chat(db_pool, tmp_path, fakes=fakes)
+    chat.erp_modules = {"expenses": {**SETTINGS, "itf_start": "01/11/2026"}, "bank": BANK}
+    asked = await chat.press(f"gas_refund_{expense.id}")
+    day = await _tap(chat, asked, "gas_refamt_")
+    assert [r.rule_id for r in day] == ["GA-734"]
+    await _tap(chat, await chat.send("20/11/2026"), "gas_refskip_")
+    settings = ExpenseSettings.model_validate(
+        {**SETTINGS, "accounts": BANK["accounts"], "itf_start": "01/11/2026"}
+    )
+    env = ExpensesEnv(
+        fakes.folders,
+        fakes.sheet,
+        settings,
+        tmp_path,
+        ZoneInfo("America/Lima"),
+        asyncio.Lock(),
+        asyncio.Lock(),
+    )
+    task = task_context(db_pool, await chat.module("expenses"), OPENED)
+    await _file_statement(db_pool, (Line(date(2026, 11, 22), "TRAN.CTAS.TERC.BM", "in", Decimal("200.00")),))
+
+    await sync.run(env, task, itf_on=True)
+
+    async with db_pool.connection() as conn:
+        refund_rows = [r.id for r in await expenses.book_rows(conn, expense.id) if r.in_pen is not None]
+        assert len(refund_rows) == 1
+        assert await bank_store.linked_rows(conn) == set(refund_rows)
+        assert await bank_store.matched_months(conn) == {("BA-PEN", 2026, 11)}
+        stored = await expenses.get(conn, expense.id)
+        assert stored is not None
+        assert expense.number not in await month_check._overpaid(conn, [stored])
