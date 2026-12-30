@@ -809,7 +809,8 @@ async def _provider_entry_in_play(conn: AsyncConnection[Any], inputs: _Inputs, r
     """Whether the portal fetcher runs the provider's entry for a receipt whose link is its page (D267).
 
     It does not when the store has its own portal elsewhere, or the issuer has a learned entry that
-    is not the provider's: that run followed nothing on the QR link. Mirrors ``PortalFetcher._portal_for``.
+    is not the provider's, or was rejected: that run followed nothing on the QR link.
+    Mirrors ``PortalFetcher._portal_for``.
     """
     if not is_provider_page(reading.document_url):
         return False
@@ -820,8 +821,10 @@ async def _provider_entry_in_play(conn: AsyncConnection[Any], inputs: _Inputs, r
         return False
     if own is not None:
         return is_provider_page(own.url)
-    learned = await learned_portals.usable_entry(conn, int(ruc))
-    return learned is None or is_provider_page(learned.url)
+    row = await learned_portals.get(conn, int(ruc))
+    if row is not None and row.state == learned_portals.REJECTED:
+        return False
+    return row is None or is_provider_page(row.entry.url)
 
 
 async def _link_not_followed(

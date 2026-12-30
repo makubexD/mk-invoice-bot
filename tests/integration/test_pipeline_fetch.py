@@ -3605,7 +3605,7 @@ async def test_provider_link_with_the_stores_own_portal_elsewhere_still_alerts(
     [
         (BIZLINKS_URL, learned_portals.APPROVED, 0),
         ("https://other.example.pe/", learned_portals.APPROVED, 1),
-        ("https://other.example.pe/", learned_portals.REJECTED, 0),
+        ("https://other.example.pe/", learned_portals.REJECTED, 1),
     ],
 )
 async def test_provider_link_with_a_learned_entry_alerts_at_once_only_if_it_is_not_the_providers(
@@ -3617,8 +3617,8 @@ async def test_provider_link_with_a_learned_entry_alerts_at_once_only_if_it_is_n
 ) -> None:
     """BR-F31, D267: a learned entry that is not the provider's follows nothing on the link.
 
-    A rejected entry is skipped.
-    The alert is judged on the qr_url run, before the portal fetcher has run.
+    A rejected entry is skipped: the portal run ends without a form, so it alerts too.
+    The alert is judged on the qr_url run: the portal fetcher is not run in this test.
     """
     async with db_pool.connection() as conn:
         await learned_portals.save(
