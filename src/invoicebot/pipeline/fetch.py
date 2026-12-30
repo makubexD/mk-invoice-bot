@@ -138,6 +138,7 @@ from invoicebot.store.fetch_attempts import list_attempts, record_attempt, techn
 from invoicebot.store.flow_b import (
     PERUNIO_CHOSEN,
     PERUNIO_TRIED,
+    end_perunio_choice,
     load_flow_data,
     merge_flow_data,
 )
@@ -533,24 +534,61 @@ async def _commit_run(inputs: _Inputs, reading: Reading, call: _Call, ran: _Ran,
             async with conn.transaction():
                 # Two runs of one job serialize on the job's row lock; the loser writes nothing (R-5.1).
                 if not await _is_current(conn, inputs.job):
-                    # R-9.2: this run stored nothing, so its files must not stay.
-                    shutil.rmtree(out_dir, ignore_errors=True)
-                    await _record_lost_perunio_try(conn, inputs, call, ran)
-                    return
+                    if not await _found_file_overtaken_by_press(conn, inputs, ran):
+                        # R-9.2: this run stored nothing, so its files must not stay.
+                        shutil.rmtree(out_dir, ignore_errors=True)
+                        await _record_lost_perunio_try(conn, inputs, call, ran)
+                        return
+                    # A press that landed after the file was found asks for a call nobody needs (R-S5).
+                    await end_perunio_choice(conn, inputs.job.invoice_id)
                 await _record_run(conn, inputs, reading, call, ran)
             # D228: set once the COMMIT went through, before the connection goes back to the pool.
             committed = True
-    except BaseException:
+    except BaseException as error:
         # R-9.2: a run that did not commit leaves no files behind; a committed run keeps them.
         # shortcut: a connection that drops during COMMIT after the server committed leaves `committed`
         # False and removes out_dir; rare against local Postgres, accepted (D228).
         if not committed:
             shutil.rmtree(out_dir, ignore_errors=True)
+            if isinstance(error, Exception):
+                await _keep_paid_perunio_try(inputs, call, ran)
         raise
     if ran.result.challenge is not None:
         shutil.rmtree(out_dir, ignore_errors=True)
     if call.answered is not None:
         await drop_image(inputs.data_dir, call.answered.image_path)
+
+
+async def _found_file_overtaken_by_press(conn: AsyncConnection[Any], inputs: _Inputs, ran: _Ran) -> bool:
+    """Return whether this run found its files and a Perunio press landed meanwhile (R-S5).
+
+    The press set the choice and queued a newer job, which exits on the state the filing then sets, so
+    the paid call never runs for a file the bot already has.
+    """
+    if not ran.result.ok or inputs.perunio_chosen:
+        return False
+    head = await load_invoice_head(conn, inputs.job.invoice_id)
+    if head is None or head.state != FETCHING_DOCS:
+        return False
+    return bool((await load_flow_data(conn, inputs.job.invoice_id)).get(PERUNIO_CHOSEN))
+
+
+async def _keep_paid_perunio_try(inputs: _Inputs, call: _Call, ran: _Ran) -> None:
+    """Keep a Perunio ``missing_docs`` whose commit failed, so the queue's retry pays no second call (R-S5).
+
+    The call was made and maybe charged, but its transaction rolled back, so the retried job would find no
+    attempt and call Perunio again. A fresh transaction writes just that attempt; if it fails too, the
+    original error is still the one raised.
+    """
+    try:
+        async with inputs.pool.connection() as conn, conn.transaction():
+            await _record_lost_perunio_try(conn, inputs, call, ran)
+    except Exception:
+        logger.warning(
+            "could not keep a Perunio try after a failed commit",
+            extra={"invoice_id": inputs.job.invoice_id},
+            exc_info=True,
+        )
 
 
 async def _record_lost_perunio_try(
