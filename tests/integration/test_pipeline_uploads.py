@@ -33,7 +33,6 @@ from invoicebot.channels.media_limits import MediaRejected
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MediaLimits, MediaMaxBytes
 from invoicebot.extract.fields import Field, Reading
-from invoicebot.pipeline.bare_pdf import FOLDED_PDF_KEY
 from invoicebot.pipeline.flow_docs import without_held_pdf
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import IntakeResult, IntakeRoles, handle_inbound
@@ -44,7 +43,7 @@ from invoicebot.pipeline.uploads import make_attach_handler
 from invoicebot.queue.jobs import Job
 from invoicebot.rules.messages_es import MESSAGES, UPLOAD_XML_INVALID, UPLOAD_XML_MISMATCH
 from invoicebot.store import captchas
-from invoicebot.store.flow_b import load_flow_data, merge_flow_data
+from invoicebot.store.flow_b import FOLDED_PDF_KEY, load_flow_data, merge_flow_data
 from invoicebot.store.invoices import (
     FileKind,
     FileRecord,
@@ -1229,3 +1228,19 @@ async def test_a_second_attach_job_after_the_pdf_delivered_the_receipt_stores_no
         deliver_jobs = await _deliver_jobs(conn, invoice_id)
     assert len(files) == 1
     assert deliver_jobs == 1
+
+
+async def test_a_folded_pdf_stored_by_a_receipt_that_waits_for_files_is_marked_digital(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D269: the receipt moved to MANUAL_REQUIRED before the attach job ran: the PDF counts as digital."""
+    profile_id = f"uploads-{uuid4().hex}"
+    invoice_id, ref = await _fetching_with_pdf_upload(db_pool, profile_id, "MANUAL_REQUIRED")
+
+    await _run(db_pool, tmp_path, invoice_id, {ref: (MIME["pdf"], PDF_BYTES)})
+
+    async with db_pool.connection() as conn:
+        flow_data = await load_flow_data(conn, invoice_id)
+        files = await _files(conn, invoice_id)
+    assert flow_data["sent_pdf_digital"] is True
+    assert [kind for kind, _path, _ref in files] == ["pdf"]

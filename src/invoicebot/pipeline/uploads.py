@@ -37,7 +37,6 @@ from invoicebot.config.models import Config, Flow, MediaLimits
 from invoicebot.extract.fields import Reading
 from invoicebot.extract.ubl import XmlRejected, matches_invoice, parse_invoice_xml
 from invoicebot.fetchers.base import is_pdf
-from invoicebot.pipeline.bare_pdf import FOLDED_PDF_KEY
 from invoicebot.pipeline.fetch_exit import deliver_with_pdf
 from invoicebot.pipeline.flow_docs import FlowResolver, as_configured, without_held_pdf
 from invoicebot.pipeline.handlers import (
@@ -59,7 +58,7 @@ from invoicebot.rules.messages_es import (
 )
 from invoicebot.states import DELIVERING, FETCHING_DOCS, MANUAL_REQUIRED, WAITING_CAPTCHA
 from invoicebot.store.db import Pool
-from invoicebot.store.flow_b import SENT_PDF_DIGITAL, load_flow_data, merge_flow_data
+from invoicebot.store.flow_b import FOLDED_PDF_KEY, SENT_PDF_DIGITAL, load_flow_data, merge_flow_data
 from invoicebot.store.invoices import (
     FileRecord,
     InvoiceHead,
@@ -351,10 +350,8 @@ async def _commit(conn: AsyncConnection[Any], inputs: _Inputs, outcome: _Outcome
             rule_id=rejection.rule_id,
             text=rejection.text,
         )
-    if not outcome.kept:
+    if not await _store_kept(conn, inputs, head.state, outcome):
         return False
-    for record in outcome.kept:
-        await add_file(conn, inputs.job.invoice_id, record)
     missing = await missing_docs(conn, inputs.job.invoice_id, inputs.flow.required_docs)
     if head.state != MANUAL_REQUIRED:
         await _settle_fetching(conn, inputs, head.state, missing)
@@ -366,19 +363,32 @@ async def _commit(conn: AsyncConnection[Any], inputs: _Inputs, outcome: _Outcome
     return True
 
 
+async def _store_kept(conn: AsyncConnection[Any], inputs: _Inputs, state: str, outcome: _Outcome) -> bool:
+    """Store the kept files and return whether any was stored (D269).
+
+    A receipt that is not ``MANUAL_REQUIRED`` takes only the PDF folded into it, whatever state the
+    run started with; once that PDF is stored the receipt holds the sender's digital PDF (D261).
+    """
+    kept = outcome.kept
+    if state != MANUAL_REQUIRED:
+        kept = tuple(record for record in kept if record.remote_ref == inputs.folded_ref)
+    for record in kept:
+        await add_file(conn, inputs.job.invoice_id, record)
+    if any(record.remote_ref == inputs.folded_ref for record in kept):
+        await merge_flow_data(conn, inputs.job.invoice_id, {SENT_PDF_DIGITAL: True})
+    return bool(kept)
+
+
 async def _settle_fetching(
     conn: AsyncConnection[Any], inputs: _Inputs, state: str, missing: Sequence[str]
 ) -> None:
-    """Record the sender's digital PDF on a receipt that was still fetching, and move it on (D269).
+    """Move a receipt that was still fetching on, now that the sender's digital PDF is stored (D269).
 
-    The receipt now holds the PDF, so the next look asks only for what is missing. With nothing missing
-    it goes to ``DELIVERING``; with the XML still missing it stays as it is, a captcha ask included,
-    and nothing is said: the round goes on for the XML alone.
+    With nothing missing it goes to ``DELIVERING``; with the XML still missing it stays as it is, a
+    captcha ask included, and nothing is said: the round goes on for the XML alone.
     """
-    invoice_id = inputs.job.invoice_id
-    await merge_flow_data(conn, invoice_id, {SENT_PDF_DIGITAL: True})
     if not missing:
-        await deliver_with_pdf(conn, inputs.cfg, invoice_id, expected=state)
+        await deliver_with_pdf(conn, inputs.cfg, inputs.job.invoice_id, expected=state)
 
 
 async def _reply_missing(

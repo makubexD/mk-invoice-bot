@@ -23,7 +23,7 @@ from invoicebot.pipeline.upload_choice_buttons import invoice_label, upload_choi
 from invoicebot.queue.jobs import enqueue
 from invoicebot.rules.messages_es import MESSAGES
 from invoicebot.states import CANCELLED, FETCHING_DOCS, MANUAL_REQUIRED, WAITING_CAPTCHA
-from invoicebot.store.flow_b import merge_flow_data
+from invoicebot.store.flow_b import FOLDED_PDF_KEY, merge_flow_data
 from invoicebot.store.invoices import get_file_path, load_flow, lock_invoice, set_state
 from invoicebot.store.messages import list_open_invoices
 
@@ -109,8 +109,6 @@ async def holder_can_take_pdf(
 
 #: States of a receipt that waits for its documents while the bot still fetches them (D269).
 FETCHING_STATES: Final = (FETCHING_DOCS, WAITING_CAPTCHA)
-#: Flow-data key holding the media ref of the PDF folded into a fetching receipt (D269).
-FOLDED_PDF_KEY: Final = "folded_pdf_ref"
 
 
 async def holder_fetches_for_pdf(
@@ -135,9 +133,23 @@ async def holder_fetches_for_pdf(
     return await load_flow(conn, holder_id) in pdf_flows
 
 
+async def _stored_pdf_ref(conn: AsyncConnection[Any], invoice_id: int) -> str | None:
+    """Return the media ref the invoice's stored PDF came with, or None (D269)."""
+    cur = await conn.execute(
+        "SELECT remote_ref FROM files WHERE invoice_id = %s AND kind = 'pdf' ORDER BY id DESC LIMIT 1",
+        (invoice_id,),
+    )
+    row = await cur.fetchone()
+    return None if row is None else row[0]
+
+
 async def is_lone_digital_pdf(conn: AsyncConnection[Any], invoice_id: int) -> bool:
-    """Whether the invoice was started by a PDF read from its text layer, with no XML or photo (D269)."""
-    if not await holds_digital_pdf(conn, invoice_id):
+    """Whether a text-layer PDF started the invoice, with no XML or photo and a known media ref (D269).
+
+    The ref is what ``attach_upload`` takes on a receipt still fetching, so a PDF without one is no
+    candidate: it stays a duplicate rather than being lost.
+    """
+    if not await holds_digital_pdf(conn, invoice_id) or await _stored_pdf_ref(conn, invoice_id) is None:
         return False
     return (
         await get_file_path(conn, invoice_id, "xml") is None
@@ -153,15 +165,11 @@ async def take_digital_pdf(
     As :func:`fold_into_holder`, and the PDF's media ref is noted on the holder: ``attach_upload`` takes
     only that upload on a receipt that is not ``MANUAL_REQUIRED``, and marks the receipt as holding the
     sender's digital PDF once it is stored, so its next look asks only for what is still missing.
+    The caller has checked :func:`is_lone_digital_pdf`.
     """
-    cur = await conn.execute(
-        "SELECT payload_json->'attachments'->0->>'media_ref' FROM messages WHERE invoice_id = %s",
-        (invoice_id,),
-    )
-    row = await cur.fetchone()
+    ref = await _stored_pdf_ref(conn, invoice_id)
     await fold_into_holder(conn, invoice_id, holder_id, expected=expected)
-    if row is not None and row[0] is not None:
-        await merge_flow_data(conn, holder_id, {FOLDED_PDF_KEY: row[0]})
+    await merge_flow_data(conn, holder_id, {FOLDED_PDF_KEY: ref})
 
 
 async def fold_into_holder(

@@ -14,7 +14,6 @@ from uuid import uuid4
 import pytest
 import pytest_asyncio
 from psycopg import AsyncConnection
-from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.channels.base import Attachment, InboundMessage
@@ -2629,14 +2628,10 @@ async def _pdf_copy(
     copy, external_id = await _bare_pdf_invoice(pool, profile_id, reading)
     async with pool.connection() as conn, conn.transaction():
         await merge_flow_data(conn, copy, {"sent_pdf_digital": digital, "bare_pdf": False})
-        await conn.execute(
-            "UPDATE messages SET payload_json = %s WHERE external_id = %s",
-            (Jsonb({"attachments": [{"kind": "pdf", "media_ref": f"ref-{copy}"}]}), external_id),
-        )
         await add_file(
             conn,
             copy,
-            FileRecord(kind="pdf", local_path="x.pdf", remote_ref="r", sha256="0" * 64, size=1),
+            FileRecord(kind="pdf", local_path="x.pdf", remote_ref=f"ref-{copy}", sha256="0" * 64, size=1),
         )
     return copy, external_id
 
@@ -2780,3 +2775,43 @@ async def test_digital_pdf_beside_another_waiting_receipt_goes_to_the_fetching_o
     assert copy_row[0] == "CANCELLED"
     assert (await _jobs_of(db_pool, holder))[-1] == "attach_upload"
     assert await _jobs_of(db_pool, other) == other_jobs
+
+
+async def test_digital_pdf_of_a_receipt_waiting_for_files_is_folded_without_the_bare_flag(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D269: a MANUAL_REQUIRED holder takes the lone digital PDF with no bare flag, no BR-E04."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    reading = _reading(await _today(db_pool))
+    holder = await _fetching_holder(db_pool, cfg, profile_id, reading, "MANUAL_REQUIRED")
+    copy, _ = await _pdf_copy(db_pool, profile_id, reading, digital=True)
+
+    await _run(db_pool, cfg, copy)
+
+    async with db_pool.connection() as conn:
+        copy_row = await _invoice(conn, copy)
+        outbox = await _outbox(conn, profile_id)
+    assert copy_row[0] == "CANCELLED"
+    assert (await _jobs_of(db_pool, holder))[-1] == "attach_upload"
+    assert [rule for _, rule, _ in outbox if rule == "BR-E04"] == []
+
+
+async def test_digital_pdf_with_no_known_media_ref_stays_a_duplicate(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D269, BR-E04: a PDF the fold could not name is never folded, so it is never lost in silence."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    reading = _reading(await _today(db_pool))
+    holder = await _fetching_holder(db_pool, cfg, profile_id, reading)
+    copy, _ = await _pdf_copy(db_pool, profile_id, reading, digital=True)
+    async with db_pool.connection() as conn, conn.transaction():
+        await conn.execute("UPDATE files SET remote_ref = NULL WHERE invoice_id = %s", (copy,))
+
+    await _run(db_pool, cfg, copy)
+
+    async with db_pool.connection() as conn:
+        copy_row = await _invoice(conn, copy)
+    assert copy_row[:2] == ("CANCELLED", "BR-E04")
+    assert (await _jobs_of(db_pool, holder))[-1:] != ["attach_upload"]
