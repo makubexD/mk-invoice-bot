@@ -299,6 +299,20 @@ def test_find_enlarged_anchor_very_tall_photo_runs_no_read(
     assert find_enlarged_anchor(thin, rules, OCR_CONFIG) is None
 
 
+def test_find_enlarged_anchor_failed_resize_gives_none(
+    rules: ParsingRules, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-9.2: an enlarged copy that cannot be built gives no anchor and runs no OCR."""
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise MemoryError
+
+    monkeypatch.setattr(url_strip_module.cv2, "resize", fail)
+    monkeypatch.setattr(url_strip_module, "read_text", fail)
+
+    assert find_enlarged_anchor(NARROW, rules, OCR_CONFIG) is None
+
+
 def test_find_enlarged_anchor_upscaled_ticket_is_still_narrow(rules: ParsingRules) -> None:
     """R-2.10: the 2x upscaled read of a 598 px ticket (1196 px wide) is still read."""
     upscaled = np.full((2560, 1196), WHITE, dtype=np.uint8)

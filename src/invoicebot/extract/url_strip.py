@@ -60,8 +60,8 @@ ENLARGED_WIDTH = 1800
 ENLARGED_MAX_SCALE = 4
 #: Page segmentation of that read: a block of lines, not a sparse page.
 ENLARGED_PSM = 6
-#: The most pixels the enlarged copy may have: a thin, very tall photo within the megapixel cap cannot ask
-#: for a huge array (R-9.2).
+#: The most elements (pixels, the image being gray) the enlarged copy may have. The photo is already shrunk to
+#: ``extraction.max_image_px``, so this only bounds a deployment that raises that limit a lot (R-9.2).
 ENLARGED_MAX_PIXELS = 40_000_000
 #: Seconds the anchor-only read may take.
 ENLARGED_TIMEOUT_S = 5
