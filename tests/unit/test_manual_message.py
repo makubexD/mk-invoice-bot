@@ -8,7 +8,7 @@ from typing import Literal
 
 import pytest
 
-from invoicebot.config.models import Brand, Flow, FlowInbox, Portal, Store, StoreDirectory
+from invoicebot.config.models import PERUNIO_FETCHER, Brand, Flow, FlowInbox, Portal, Store, StoreDirectory
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.fetchers.base import FetchReason
 from invoicebot.fetchers.chain import Attempt
@@ -17,6 +17,7 @@ from invoicebot.rules.messages_es import (
     FETCH_AUTH_LINE,
     FETCH_NO_PORTAL_LINE,
     FETCH_NOT_FOUND_LINE,
+    FETCH_PERUNIO_UNCONFIRMED_LINE,
     FETCH_PORTAL_TODO_LINE,
     FETCH_TAUGHT_PORTAL_LINE,
     FETCH_TECHNICAL_LINE,
@@ -368,3 +369,21 @@ def test_a_taught_portal_changes_the_no_portal_bullet_in_br_f13() -> None:
 def test_no_taught_portal_keeps_the_fixed_no_portal_bullet() -> None:
     """D208, BR-F07: NO_PORTAL without a taught link still says the portal is unknown."""
     assert _bullets(FetchReason.NO_PORTAL, taught_portal=False) == [FETCH_NO_PORTAL_LINE]
+
+
+def test_perunio_missing_docs_says_technical_and_maybe_charged_not_not_found() -> None:
+    """BR-F07, R-S5: a Perunio failure after the request left is told as technical, never as "not found"."""
+    text = manual_message(
+        _reading(),
+        _flow(),
+        [Attempt(PERUNIO_FETCHER, FetchReason.MISSING_DOCS)],
+        StoreFacts(_with_store(), False),
+    )
+
+    assert FETCH_PERUNIO_UNCONFIRMED_LINE in text
+    assert "no encontré el comprobante" not in text
+
+
+def test_a_portal_missing_docs_stays_not_found() -> None:
+    """BR-F07: only Perunio's missing_docs gets the charged-maybe bullet."""
+    assert _bullets(FetchReason.MISSING_DOCS) == [FETCH_NOT_FOUND_LINE.format(**_placeholders())]

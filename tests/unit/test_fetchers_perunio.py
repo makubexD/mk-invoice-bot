@@ -195,6 +195,20 @@ async def test_fetch_provider_down_after_billing_is_missing_docs_and_exhausts(ou
     assert isinstance(decision, Exhausted)
 
 
+async def test_fetch_provider_failure_is_logged_with_the_invoice(
+    out_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-S5: a failed paid call leaves one warning: error type, reason, billing flag and the invoice id."""
+    fake = _fake()
+    fake.fail(KEY, SunatUnavailable(None, may_have_billed=True))
+    await PerunioFetcher(fake, frozenset({"pdf"}), MAX_BYTES).fetch(_invoice(), out_dir)
+    (record,) = [item for item in caplog.records if item.levelno == logging.WARNING]
+    assert (
+        record.getMessage() == "perunio: failed: SunatUnavailable, reason missing_docs, may_have_billed=True"
+    )
+    assert record.__dict__["invoice_id"] == "7"
+
+
 async def test_fetch_not_downloadable_is_not_found(out_dir: Path) -> None:
     """R-S5: a document the provider cannot give (a guía) is NOT_FOUND."""
     fake = _fake()

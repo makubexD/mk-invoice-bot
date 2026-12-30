@@ -734,6 +734,8 @@ FETCH_TAUGHT_PORTAL_LINE = "• Portal del comercio: me lo enseñaste, pero toda
 FETCH_PORTAL_TODO_LINE = "• Portal {portal}: todavía no sé consultarlo"
 #: BR-F07 bullet: the fetcher failed for a technical reason or a timeout (S7.4).
 FETCH_TECHNICAL_LINE = "• {fetcher}: falló por un error técnico"
+#: BR-F07 bullet: Perunio failed after the request left, so the download may have been charged.
+FETCH_PERUNIO_UNCONFIRMED_LINE = "• Perunio: falló por un error técnico y puede que lo hayan cobrado"
 #: BR-F07 bullet: the mailbox needs a new sign-in, which the owner was already told (S7.4).
 FETCH_AUTH_LINE = "• Correo: el buzón necesita reconectarse; ya avisé al administrador"
 #: BR-F13's heading over the fetcher bullets already tried (D189).
