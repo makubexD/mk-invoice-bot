@@ -40,12 +40,14 @@ from invoicebot.config.models import (
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.fetchers import perunio as perunio_module
 from invoicebot.fetchers.base import FetchedFile, Fetcher, FetchInvoice, FetchReason, FetchResult
+from invoicebot.fetchers.browser.probe_protocol import ProbeOutcome, ProbeReport
 from invoicebot.fetchers.browser.protocol import CaptchaForm
 from invoicebot.fetchers.link_template import FollowedLink, LinkFormat, LinkParam, LinkTemplate
 from invoicebot.fetchers.perunio import PerunioFetcher
 from invoicebot.fetchers.portal import NoLearnedPortals, PortalFetcher
 from invoicebot.fetchers.provider_portals import BIZLINKS_URL
 from invoicebot.gaps.kinds import fingerprint
+from invoicebot.net.guard import GuardReason
 from invoicebot.pipeline import fetch as fetch_module
 from invoicebot.pipeline.captcha_timeout import make_captcha_timeout_handler
 from invoicebot.pipeline.edits import apply_fields, parse_field
@@ -82,6 +84,7 @@ from invoicebot.rules.messages_es import (
     GAP_LINE_PORTAL,
     LINK_OPEN_PORTAL,
     MESSAGES,
+    PERSON_ONLY_REQUEST,
     PERUNIO_OFFER_LINE,
     PERUNIO_RETRY_LINE,
     STORE_FALLBACK_OF,
@@ -91,7 +94,7 @@ from invoicebot.rules.messages_es import (
     when_desc,
 )
 from invoicebot.states import StateMoved
-from invoicebot.store import captchas, learned_links, learned_portals
+from invoicebot.store import captchas, learned_links, learned_portals, portal_probes
 from invoicebot.store.fetch_attempts import list_attempts, record_attempt
 from invoicebot.store.flow_b import (
     PERUNIO_CHOSEN,
@@ -534,12 +537,31 @@ async def _teach_link(
         )
 
 
+async def _probe_ended(
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    ruc_emisor: str,
+    report: ProbeReport | None,
+    link_version: int = 1,
+) -> None:
+    """Store the issuer's probe at ``link_version``: queued with no ``report``, else done with it (D193)."""
+    async with pool.connection() as conn, conn.transaction():
+        await portal_probes.start(conn, int(ruc_emisor), link_version, None)
+        if report is not None:
+            await portal_probes.finish(
+                conn, int(ruc_emisor), link_version, report.outcome.value, report.model_dump(mode="json")
+            )
+
+
+_RECAPTCHA = ProbeReport(outcome=ProbeOutcome.CAPTCHA, captcha="recaptcha")
+
+
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
 async def _clean_gap_state(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> AsyncIterator[None]:
     """Start each test from empty gaps and invoice links, so one test's raise cannot leak."""
     async with db_pool.connection() as conn:
         await conn.execute("DELETE FROM invoice_gaps")
         await conn.execute("DELETE FROM gaps")
+        await conn.execute("DELETE FROM portal_probes")
         await conn.execute("DELETE FROM taught_links")
         await conn.execute("DELETE FROM learned_portals")
     yield
@@ -2412,6 +2434,85 @@ async def test_no_portal_exhaustion_with_an_approved_taught_link_carries_the_lin
     assert outbox[0][1] == "BR-F07"
     assert FETCH_TAUGHT_PORTAL_LINE in outbox[0][0]
     assert links[0] == [{"title": LINK_OPEN_PORTAL, "url": TAUGHT_URL}]
+
+
+async def test_a_person_only_taught_link_says_so_and_raises_no_gap(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F07, BR-F04, D270: an approved link whose probe ended in reCAPTCHA is person-only: no gap."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id, reading=_reading_for(UNKNOWN_RUC))
+    await _seed_attempts(db_pool, invoice_id, "no_portal", 1)
+    await _teach_link(db_pool, UNKNOWN_RUC, profile_id, "approved")
+    await _probe_ended(db_pool, UNKNOWN_RUC, _RECAPTCHA)
+
+    await _run(db_pool, FakeFetcher(FetchReason.NO_PORTAL), invoice_id, tmp_path)
+
+    async with db_pool.connection() as conn:
+        outbox = await _outbox(conn, profile_id)
+        links = await _outbox_links(conn, profile_id)
+        gaps = await _gaps(conn)
+    assert [rule_id for _text, rule_id in outbox] == ["BR-F07"]
+    text = outbox[0][0]
+    assert "• Portal del comercio: solo lo puede usar una persona" in text
+    assert FETCH_TAUGHT_PORTAL_LINE not in text
+    assert GAP_LINE_PORTAL not in text
+    assert PERSON_ONLY_REQUEST not in text
+    assert links[0] == [{"title": LINK_OPEN_PORTAL, "url": TAUGHT_URL}]
+    assert gaps == []
+
+
+@pytest.mark.parametrize(
+    ("report", "link_version"),
+    [
+        (None, 1),  # the probe has not ended
+        (ProbeReport(outcome=ProbeOutcome.LOGIN_ONLY), 1),
+        (ProbeReport(outcome=ProbeOutcome.GUARD_BLOCKED, guard_reason=GuardReason.UNRESOLVABLE), 1),
+        (_RECAPTCHA, 2),  # the probe is of another link version
+    ],
+)
+async def test_a_taught_link_that_is_not_person_only_keeps_the_todavia_bullet_and_the_gap(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    report: ProbeReport | None,
+    link_version: int,
+) -> None:
+    """BR-F07, D208, D270: "not yet" probes (queued, login, DNS, a stale version) change nothing."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id, reading=_reading_for(UNKNOWN_RUC))
+    await _seed_attempts(db_pool, invoice_id, "no_portal", 1)
+    await _teach_link(db_pool, UNKNOWN_RUC, profile_id, "approved")
+    await _probe_ended(db_pool, UNKNOWN_RUC, report, link_version)
+
+    await _run(db_pool, FakeFetcher(FetchReason.NO_PORTAL), invoice_id, tmp_path)
+
+    async with db_pool.connection() as conn:
+        outbox = await _outbox(conn, profile_id)
+        gaps = await _gaps(conn)
+    assert FETCH_TAUGHT_PORTAL_LINE in outbox[0][0]
+    assert GAP_LINE_PORTAL in outbox[0][0]
+    assert gaps == [(f"portal_missing:{UNKNOWN_RUC}", "PORTAL_MISSING")]
+
+
+async def test_a_person_only_taught_link_asks_for_the_pdf_in_br_f13(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F13, D270: with the link button a person-only bullet also asks to open it and send the PDF."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id, reading=_reading_for(UNKNOWN_RUC))
+    await _teach_link(db_pool, UNKNOWN_RUC, profile_id, "approved")
+    await _probe_ended(db_pool, UNKNOWN_RUC, _RECAPTCHA)
+
+    await _run_portal_then_inbox(db_pool, invoice_id, tmp_path)
+
+    async with db_pool.connection() as conn:
+        outbox = await _outbox(conn, profile_id)
+        links = await _outbox_links(conn, profile_id)
+        gaps = await _gaps(conn)
+    assert [rule_id for _text, rule_id in outbox] == [RULE_DOCS_NEEDED]
+    assert f"• Portal del comercio: solo lo puede usar una persona. {PERSON_ONLY_REQUEST}" in outbox[0][0]
+    assert links == [[{"title": LINK_OPEN_PORTAL, "url": TAUGHT_URL}]]
+    assert gaps == []
 
 
 async def test_no_portal_exhaustion_with_a_proposed_taught_link_carries_no_link(
