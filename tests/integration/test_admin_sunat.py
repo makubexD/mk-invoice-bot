@@ -189,7 +189,7 @@ async def test_the_app_control_reads_the_stored_credits(db_pool: Pool) -> None:
 async def test_the_card_marks_the_credits_when_the_last_try_is_unconfirmed(
     chat: Chat, control: _Control
 ) -> None:
-    """R-S5, R-S7: the credits figure says the last Perunio try is unconfirmed, maybe charged."""
+    """AD-674, R-S5, R-S7: the credits figure says the last Perunio try is unconfirmed, maybe charged."""
     control.facts = SunatFacts(real=True, paid=True, starts=True, low_credits=20)
     control.credits = 150
     control.unconfirmed = True
