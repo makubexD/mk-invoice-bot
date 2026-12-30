@@ -25,6 +25,7 @@ from invoicebot.modules.inbox import ids, records, screens, texts_es
 from invoicebot.modules.inbox.intake import Intake
 from invoicebot.modules.inbox.scan import Scanner
 from invoicebot.modules.inbox.screens_link import Linking
+from invoicebot.modules.inbox.screens_scan import LookBack
 from invoicebot.modules.inbox.screens_tax import TaxFiling
 from invoicebot.modules.inbox.settings import InboxSettings
 from invoicebot.modules.inbox.summary import InboxSummary
@@ -47,7 +48,7 @@ async def _release_stale(task: TaskContext) -> None:
         )
 
 
-def _handler(buttons: Mapping[str, screens.Screen]) -> Handler:
+def _handler(buttons: Mapping[str, screens.Screen], *, look_back: bool = False) -> Handler:
     async def handle(ctx: ModuleContext, msg: InboundMessage) -> None:
         """Open the pressed screen; anything else opens the list."""
         function = None
@@ -56,7 +57,7 @@ def _handler(buttons: Mapping[str, screens.Screen]) -> Handler:
             name, _, arg = msg.button_id.removeprefix(ids.PREFIX).partition("_")
             function = buttons.get(name)
         if function is None:
-            await screens.listing(ctx)
+            await screens.listing(ctx, look_back=look_back)
             return
         await function(ctx, msg, arg)
 
@@ -74,23 +75,16 @@ def _settings(erp: ErpConfig) -> InboxSettings:
         return InboxSettings()
 
 
-def _scan_missing(settings: InboxSettings, deps: ModuleDeps) -> str | None:
-    """Name what the mail-invoice scan lacks, or None when it can run (R-I14)."""
+def _scanner(settings: InboxSettings, deps: ModuleDeps) -> Scanner | None:
+    """The mail-invoice scan, or None when it is off or lacks what it needs (R-I14)."""
     if not settings.mail_invoices:
         return None
-    if deps.mail_invoices is None:
-        return "an apiperu SUNAT check"
-    if deps.invoices is None:
-        return "capture's door"
-    return None
-
-
-def _scan_tasks(settings: InboxSettings, deps: ModuleDeps, scan: bool) -> tuple[PeriodicTask, ...]:
-    """The mail-invoice scan's one periodic task, only when it can run (R-I14)."""
-    if not scan or deps.company_mail is None or deps.mail_invoices is None or deps.invoices is None:
-        return ()
-    scanner = Scanner(deps.company_mail, deps.mail_invoices, deps.invoices, settings)
-    return (PeriodicTask("scan_mail", timedelta(minutes=1), scanner.run),)
+    if deps.company_mail is None or deps.mail_invoices is None or deps.invoices is None:
+        logger.warning(
+            "%s: mail_invoices is on but the SUNAT check or capture's door is missing; scan off", NAME
+        )
+        return None
+    return Scanner(deps.company_mail, deps.mail_invoices, deps.invoices, settings)
 
 
 def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
@@ -103,11 +97,9 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
         raise ModuleOff("inbox needs the mail section", "missing", ("mail",))
     if deps is None or deps.company_mail is None:
         raise ModuleOff("inbox needs the company mailbox")
-    settings = _settings(erp)
-    missing = _scan_missing(settings, deps)
-    if missing is not None:
-        logger.warning("%s: mail_invoices is on but %s is missing; the scan stays off", NAME, missing)
-    scan = settings.mail_invoices and missing is None
+    scanner = _scanner(_settings(erp), deps)
+    base = screens.SCREENS if scanner is None else screens.with_look_back()
+    extra = {} if scanner is None else LookBack(deps.company_mail, scanner).screens
     return Module(
         name=NAME,
         area=ids.AREA,
@@ -115,16 +107,18 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
         commands=(MenuEntry(ids.COMMAND, "BZ-101"),),
         button_prefix=ids.PREFIX,
         handle=_handler(
-            screens.SCREENS
+            base
+            | extra
             | Linking(deps.company_mail, deps.expenses_seams).screens
-            | TaxFiling(deps.company_mail, deps.tax_seams).screens
+            | TaxFiling(deps.company_mail, deps.tax_seams).screens,
+            look_back=scanner is not None,
         ),
         catalog=texts_es.INBOX,
         way_back=WAY_BACK,
-        mail=Intake(scan=scan),
+        mail=Intake(scan=scanner is not None),
         summary=InboxSummary(),
         periodic=(
             PeriodicTask("release_stale", timedelta(minutes=10), _release_stale),
-            *_scan_tasks(settings, deps, scan),
+            *(() if scanner is None else (PeriodicTask("scan_mail", timedelta(minutes=1), scanner.run),)),
         ),
     )

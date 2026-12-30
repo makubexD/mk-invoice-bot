@@ -373,3 +373,30 @@ async def registered_for(conn: Conn, issuer: str, doc: str) -> int | None:
         )
     ).fetchone()
     return None if row is None else int(row[0])
+
+
+_LOOK_BACK_SQL = """
+    INSERT INTO inbox_mail
+        (message_id, thread_id, sender, subject, snippet, files, verified, received_at, oversized,
+         state, decided_by, decided_at, scan)
+    SELECT %(message_id)s, %(thread_id)s, %(sender)s, %(subject)s, %(snippet)s, %(files)s,
+           %(verified)s, %(received_at)s, %(oversized)s, 'seen', 'look-back', now(), 'todo'
+    WHERE NOT EXISTS (SELECT 1 FROM inbox_ignored
+                      WHERE address = %(sender)s AND (hides_verified OR NOT %(verified)s))
+    ON CONFLICT (message_id) DO NOTHING
+"""
+_REQUEUE_SQL = """
+    UPDATE inbox_mail SET scan = 'todo', scan_at = NULL
+    WHERE scan IS NULL AND verified AND NOT oversized AND state NOT IN ('linked', 'ignored')
+      AND lower(files) LIKE '%%pdf%%' AND received_at > now() - %s
+"""
+
+
+async def queue_look_back(conn: Conn, new: NewEntry) -> bool:
+    """Keep a mail the watcher never saw, closed and marked for the scan; it is never listed (R-I20)."""
+    return (await conn.execute(_LOOK_BACK_SQL, asdict(new))).rowcount == 1
+
+
+async def requeue_unscanned(conn: Conn, days: int) -> int:
+    """Mark kept mails of the last ``days`` that the scan never saw (kept while the switch was off)."""
+    return (await conn.execute(_REQUEUE_SQL, (timedelta(days=days),))).rowcount

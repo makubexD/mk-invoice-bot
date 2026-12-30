@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Iterable
 from datetime import datetime
+from functools import partial
 from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import Button, InboundMessage
@@ -57,17 +58,19 @@ def _when(ctx: ModuleContext, at: datetime) -> str:
     return f"{at.astimezone(ZoneInfo(ctx.timezone)):%d/%m %H:%M}"
 
 
-async def listing(ctx: ModuleContext, page: int = 0) -> None:
-    """The pending mails, newest first, five to a page (R-I6, R-K45)."""
+async def listing(ctx: ModuleContext, page: int = 0, *, look_back: bool = False) -> None:
+    """The pending mails, newest first, five to a page (R-I6, R-K45); ``look_back`` adds R-I20's button."""
     await ctx.close_focus()
     page = max(page, 0)
     entries, total = await records.page(ctx.conn, page * PAGE, PAGE)
     if not entries and page > 0:
-        await listing(ctx)
+        await listing(ctx, look_back=look_back)
         return
-    ignored = button("ignored", ctx.texts[texts_es.IGNORED], 0)
+    extras = [button("ignored", ctx.texts[texts_es.IGNORED], 0)]
+    if look_back:
+        extras.append(button("lb", ctx.texts[texts_es.LOOK_BACK], 0))
     if not entries:
-        await reply(ctx, "BZ-011", [ignored])
+        await reply(ctx, "BZ-011", extras)
         return
     lines = [
         ctx.texts[texts_es.MAIL_LINE].format(
@@ -85,7 +88,7 @@ async def listing(ctx: ModuleContext, page: int = 0) -> None:
         button("list", ctx.texts[texts_es.MORE], page + 1),
         button("list", ctx.texts[texts_es.BACK], 0),
     )
-    await reply(ctx, "BZ-010", [*buttons, *turns, ignored], count=total, lines="\n".join(lines))
+    await reply(ctx, "BZ-010", [*buttons, *turns, *extras], count=total, lines="\n".join(lines))
 
 
 async def open_entry(ctx: ModuleContext, arg: str) -> records.Entry | None:
@@ -149,15 +152,15 @@ async def card(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
     )
 
 
-async def _list(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
-    await listing(ctx, number(arg))
+async def _list(ctx: ModuleContext, _msg: InboundMessage, arg: str, *, look_back: bool = False) -> None:
+    await listing(ctx, number(arg), look_back=look_back)
 
 
-async def _seen(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
+async def _seen(ctx: ModuleContext, _msg: InboundMessage, arg: str, *, look_back: bool = False) -> None:
     if not await records.mark_seen(ctx.conn, number(arg), ctx.person):
         await open_entry(ctx, arg)
         return
-    await listing(ctx)
+    await listing(ctx, look_back=look_back)
 
 
 async def _ask_ignore(ctx: ModuleContext, msg: InboundMessage, arg: str) -> None:
@@ -173,7 +176,7 @@ async def _ask_ignore(ctx: ModuleContext, msg: InboundMessage, arg: str) -> None
     await reply(ctx, "BZ-040", buttons, sender=sender_of(ctx, entry))
 
 
-async def _ignore(ctx: ModuleContext, msg: InboundMessage, arg: str) -> None:
+async def _ignore(ctx: ModuleContext, msg: InboundMessage, arg: str, *, look_back: bool = False) -> None:
     if (entry := await open_entry(ctx, arg)) is None:
         return
     if not entry.sender:  # nothing to ignore: show the card, which offers no such button
@@ -181,7 +184,7 @@ async def _ignore(ctx: ModuleContext, msg: InboundMessage, arg: str) -> None:
         return
     await records.ignore(ctx.conn, entry.sender, ctx.person, verified=entry.verified)
     await ctx.audit("inbox_ignore", str(entry.id), {})
-    await listing(ctx)
+    await listing(ctx, look_back=look_back)
 
 
 async def _ignored(ctx: ModuleContext, msg: InboundMessage, arg: str) -> None:
@@ -222,3 +225,11 @@ SCREENS.update(
         "unign": _unignore,
     }
 )
+
+
+def with_look_back() -> dict[str, Screen]:
+    """The screens that return to the list, with the list showing "Buscar facturas" (R-I20)."""
+    return SCREENS | {
+        name: partial(screen, look_back=True)
+        for name, screen in (("list", _list), ("seen", _seen), ("ignok", _ignore))
+    }

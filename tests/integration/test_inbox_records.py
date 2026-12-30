@@ -402,3 +402,31 @@ async def test_the_daily_counters_count_the_last_24_hours_only(db_pool: Pool) ->
         assert (await records.reads_today(conn), await records.registered_today(conn)) == (2, 1)
         assert await records.registered_for(conn, "20000000001", "F001-1") == 5
         assert await records.registered_for(conn, "20000000001", "F001-9") is None
+
+
+async def test_a_look_back_mail_is_kept_closed_and_marked_and_not_twice(db_pool: Pool) -> None:
+    """R-I20: kept as seen with scan 'todo', never listed; an ignored sender is not kept."""
+    async with db_pool.connection() as conn:
+        assert await records.queue_look_back(conn, _mail("lb"))
+        assert not await records.queue_look_back(conn, _mail("lb"))
+        assert (await _scan_of(conn, "lb"))[:1] == ("todo",)
+        assert (await records.page(conn, 0, 5))[1] == 0
+        await records.ignore(conn, "avisos@banco.example", "x", verified=True)
+        assert not await records.queue_look_back(conn, _mail("lb2"))
+
+
+async def test_requeue_marks_only_recent_vouched_pdf_mail_never_scanned(db_pool: Pool) -> None:
+    """R-I20: old, unvouched, oversized, no-PDF and already scanned mail are left alone."""
+    now = datetime.now(UTC)
+    async with db_pool.connection() as conn:
+        await records.keep(conn, _mail("ok", files="f․pdf"))
+        await records.keep(conn, _mail("old", files="f.pdf", received_at=now - timedelta(days=31)))
+        await records.keep(conn, _mail("unv", files="f.pdf", verified=False))
+        await records.keep(conn, _mail("big", files="f.pdf", oversized=True))
+        await records.keep(conn, _mail("nopdf", files="a.docx"))
+        await records.keep(conn, _mail("done", files="f.pdf"))
+        await conn.execute("UPDATE inbox_mail SET scan = 'done' WHERE message_id = 'done'")
+
+        assert await records.requeue_unscanned(conn, 30) == 1
+        assert (await _scan_of(conn, "ok"))[0] == "todo"
+        assert (await _scan_of(conn, "done"))[0] == "done"

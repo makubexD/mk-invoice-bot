@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,9 @@ from integration.inbox_chat import (
     Pool,
     _empty_inbox,  # noqa: F401  autouse
     arrive,
+    buttons,
     chat_for,
+    said,
     watching,
 )
 from invoicebot.api.register_invoice import CaptureRegistrar
@@ -319,3 +322,141 @@ async def test_records_keep_matches_the_ledger_after_a_registration(db_pool: Poo
 
     async with db_pool.connection() as conn:
         assert (await records.registered_today(conn), await records.reads_today(conn)) == (1, 1)
+
+
+async def _look_back_rig(
+    db_pool: Pool, tmp_path: Path, *, age_days: int, docs: tuple[str, ...] = ("F001-20",)
+) -> _Rig:
+    """A mail of ``age_days`` ago that the watcher never saw (it was there before the first look)."""
+    rig = _Rig(db_pool, tmp_path)
+    mail = rig.mail.add(
+        "old",
+        sender="ventas@proveedor.example",
+        subject="Factura vieja",
+        verified=True,
+        attachment_names=("F001-20.pdf",),
+        received=datetime.now(UTC) - timedelta(days=age_days),
+    )
+    rig.mail.files[mail.id] = tuple(
+        MediaFile(f"%PDF-{d}".encode(), "application/pdf", f"{d}.pdf") for d in docs
+    )
+    await rig.start()
+    return rig
+
+
+async def _press_look_back(rig: _Rig) -> str:
+    listed = buttons(await rig.chat.send("/correo"))
+    replies = await rig.chat.press(listed["Buscar facturas"])
+    return said(replies)
+
+
+async def test_look_back_registers_a_mail_the_watcher_never_saw_and_never_lists_it(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I20: a 12-day-old invoice mail is registered with one message, one summary, and is never listed."""
+    rig = await _look_back_rig(db_pool, tmp_path, age_days=12)
+
+    await _press_look_back(rig)
+
+    assert await rig.invoices() == 1
+    notices = await rig.notices()
+    assert any("ventas@proveedor.example" in n and "Factura vieja" in n for n in notices)
+    assert any("Facturas registradas: 1" in n and "PDF revisados: 1" in n for n in notices)
+    assert await rig.listed() == 0
+
+
+async def test_look_back_twice_registers_once(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I20, R-I17: a second press adds no invoice and no second invoice message."""
+    rig = await _look_back_rig(db_pool, tmp_path, age_days=12)
+
+    await _press_look_back(rig)
+    await _press_look_back(rig)
+
+    assert await rig.invoices() == 1
+    assert sum("La estoy leyendo" in n for n in await rig.notices()) == 1
+
+
+async def test_look_back_does_not_read_a_mail_older_than_thirty_days(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I20: outside the 30 days nothing is read."""
+    rig = await _look_back_rig(db_pool, tmp_path, age_days=40)
+
+    await _press_look_back(rig)
+
+    assert (rig.checker.reads, await rig.invoices()) == (0, 0)
+
+
+async def test_look_back_skips_a_mail_the_watcher_saw(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I20: a mail the watcher routed or dropped is not read again."""
+    rig = await _look_back_rig(db_pool, tmp_path, age_days=12)
+    async with db_pool.connection() as conn:
+        for mail in rig.mail.messages.values():
+            await conn.execute(
+                "INSERT INTO k_mail_seen (message_id, thread_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                (mail.id, mail.thread_id),
+            )
+
+    await _press_look_back(rig)
+
+    assert (rig.checker.reads, await rig.invoices()) == (0, 0)
+
+
+async def test_look_back_registers_a_kept_mail_the_scan_never_saw(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I20: a mail kept while the switch was off (no scan mark) is registered by the press."""
+    rig = await _rig(db_pool, tmp_path)
+    rig.add("t1", "F001-21")
+    await arrive(rig.chat)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE inbox_mail SET scan = NULL")
+
+    await _press_look_back(rig)
+
+    assert (await rig.invoices(), await rig.listed()) == (1, 0)
+
+
+async def test_look_back_ignores_unvouched_and_pdf_less_mail(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I20: an unvouched mail or one with no PDF is not read."""
+    rig = _Rig(db_pool, tmp_path)
+    rig.mail.add(
+        "a",
+        sender="a@p.example",
+        verified=False,
+        attachment_names=("x.pdf",),
+        received=datetime.now(UTC) - timedelta(days=3),
+    )
+    rig.mail.add(
+        "b",
+        sender="b@p.example",
+        verified=True,
+        attachment_names=("x.docx",),
+        received=datetime.now(UTC) - timedelta(days=3),
+    )
+    await rig.start()
+
+    await _press_look_back(rig)
+
+    assert (rig.checker.reads, await rig.invoices()) == (0, 0)
+
+
+async def test_look_back_says_so_when_the_mailbox_cannot_be_read(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I20: a mailbox that cannot be searched ends with BZ-057 and changes nothing."""
+    rig = await _look_back_rig(db_pool, tmp_path, age_days=12)
+
+    async def broken(day: object) -> tuple[str, ...]:
+        raise StorageUnavailable("down")
+
+    rig.mail.search_since = broken  # type: ignore[method-assign]  # a fake mailbox that fails
+
+    await _press_look_back(rig)
+
+    assert any("No pude leer el correo" in n for n in await rig.notices())
+    assert await rig.invoices() == 0
+
+
+async def test_the_button_is_only_there_with_the_switch_on(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I14, R-I20: off, the list has no "Buscar facturas"."""
+    rig = _Rig(db_pool, tmp_path, {"mail_invoices": False})
+    await rig.start()
+    rig.add("t1", "F001-22")
+    await arrive(rig.chat)
+
+    assert "Buscar facturas" not in buttons(await rig.chat.send("/correo"))
