@@ -19,8 +19,9 @@ _MAX_TEXT_CHARS = 20_000
 #: ``tax_refunds.amount`` is numeric(14,2): a larger value is not an amount the bot can store.
 _MAX_AMOUNT = Decimal("999999999999.99")
 _AMOUNT = re.compile(r"s/\.?\s{0,3}(\d{1,3}(?:,\d{3})+\.\d{2}|\d{1,12}\.\d{2})(?![\d,])", re.IGNORECASE)
-_PERIOD_LABEL = re.compile(r"per[ií]odo(?: tributario)?\s*:?\s*(.{0,30})", re.IGNORECASE)
+_PERIOD_LABEL = re.compile(r"per[ií]odo(?: tributario)?\s*:?\s*(?=(.{0,30}))", re.IGNORECASE)
 _PERIOD_DIGITS = re.compile(r"(?<!\d)(?:(20\d\d)(0[1-9]|1[0-2])|(0[1-9]|1[0-2])/(20\d\d))(?![\d/])")
+_YEAR = re.compile(r"(?<!\d)20\d\d(?!\d)")
 _DATE = re.compile(r"(?<![\d/])(\d{2})/(\d{2})/(20\d\d)(?![\d/])")
 
 
@@ -61,6 +62,12 @@ def _days_of(text: str) -> set[date]:
     return days
 
 
+def _to_first_year(window: str) -> str:
+    """The window after a label, cut just after the first year in it, so what follows is never read."""
+    year = _YEAR.search(window)
+    return window[: year.end()] if year else window
+
+
 def _period_of(text: str) -> tuple[int, int] | None:
     """The one period printed after a "Periodo" label (month word and year, ``YYYYMM`` or ``MM/YYYY``).
 
@@ -68,7 +75,7 @@ def _period_of(text: str) -> tuple[int, int] | None:
     """
     found: set[tuple[int, int]] = set()
     for label in _PERIOD_LABEL.finditer(text):
-        after = label.group(1)
+        after = _to_first_year(label.group(1))
         digits = _PERIOD_DIGITS.match(after)
         if digits:
             year, month = digits.group(1) or digits.group(4), digits.group(2) or digits.group(3)

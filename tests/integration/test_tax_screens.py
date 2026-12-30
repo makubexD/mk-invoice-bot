@@ -205,6 +205,47 @@ async def test_other_months_are_the_closed_ones_from_the_first_on(db_pool: Pool,
     assert not any(button.title == "Diciembre" for reply in other + second for button in reply.buttons)
 
 
+async def test_other_months_carry_their_year_once_a_month_name_repeats(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX3: past the first year the list holds two Januarys, so each label says its year."""
+    chat = _chat(db_pool, tmp_path)
+    later = datetime(2027, 3, 5, 15, tzinfo=UTC)
+    chat.at(later)
+    home = await chat.send("/impuestos")
+    chat.at(later)
+
+    other = await chat.press(_button(home, "Otro mes"))
+
+    assert _titles(other)[:3] == ["Febrero 2027", "Enero 2027", "Diciembre 2026"]
+    chat.at(later)
+    second = await chat.press(_button(other, "Más"))
+    assert _titles(second)[-2:] == ["Enero 2026", "Volver"]
+    chat.at(later)
+    picked = await chat.press(_button(second, "Enero 2026"))
+    assert not picked.texts_with("IM-030")
+    assert any("enero 2026" in sent.text for sent in picked)
+
+
+@pytest.mark.parametrize(
+    ("today", "first_title"),
+    [
+        (datetime(2027, 1, 5, 15, tzinfo=UTC), "Diciembre"),
+        (datetime(2027, 2, 5, 15, tzinfo=UTC), "Enero 2027"),
+    ],
+)
+async def test_the_year_shows_only_past_twelve_closed_months(
+    db_pool: Pool, tmp_path: Path, today: datetime, first_title: str
+) -> None:
+    """R-TX3: twelve closed months keep plain names; the thirteenth makes a name repeat, so years show."""
+    chat = _chat(db_pool, tmp_path)
+    chat.at(today)
+    home = await chat.send("/impuestos")
+    chat.at(today)
+
+    other = await chat.press(_button(home, "Otro mes"))
+
+    assert _titles(other)[0] == first_title
+
+
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_marking_a_payment_shows_it_and_changes_the_month_state(
     db_pool: Pool, tmp_path: Path, channel: Channel
