@@ -9,7 +9,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.config.models import RetentionDays
-from invoicebot.store.retention import prune
+from invoicebot.store.retention import delete_stale_jobs, prune
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -196,3 +196,29 @@ async def _invoice_count(conn: AsyncConnection[Any]) -> int:
     row = await cur.fetchone()
     assert row is not None
     return int(row[0])
+
+
+async def test_stale_jobs_housekeeping_keeps_the_job_of_a_queued_portal_probe(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D273, R-9.12: a DONE receipt's job is deleted, unless a queued portal probe looks at that receipt."""
+    async with db_pool.connection() as conn:
+        await _clear(conn)
+        await conn.execute("DELETE FROM portal_probes")
+        looked, other = await _insert_invoice(conn), await _insert_invoice(conn)
+        await conn.execute("UPDATE invoices SET state = 'DONE' WHERE id = ANY(%s)", ([looked, other],))
+        await conn.execute(
+            "INSERT INTO portal_probes (ruc_emisor, link_version, invoice_id, state)"
+            " VALUES (20000000001, 1, %s, 'queued')",
+            (looked,),
+        )
+        for invoice_id in (looked, other):
+            await conn.execute(
+                "INSERT INTO jobs (invoice_id, step) VALUES (%s, 'portal_probe')", (invoice_id,)
+            )
+        await delete_stale_jobs(conn)
+        cur = await conn.execute("SELECT invoice_id FROM jobs")
+        left = [int(row[0]) for row in await cur.fetchall()]
+        await conn.rollback()
+
+    assert left == [looked]

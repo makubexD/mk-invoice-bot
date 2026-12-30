@@ -472,6 +472,9 @@ A taught link whose probe says only a person can use the page (reCAPTCHA, hCaptc
 BR-F04's bullet in BR-F07 and BR-F13; BR-F13 adds the request for the PDF when it carries [🔗 Abrir el portal]. The
 store raises no `PORTAL_MISSING` gap.
 
+When the issuer has no waiting receipt, the probe of a taught link looks at its newest `DONE` or `BATCHED` one instead
+(D273): nothing is filed, moved or sent, so the verdict above is reached for a store whose receipts are already saved.
+
 The buttons are `pipeline/docs_help.py`'s. [📎] moves `FETCHING_DOCS` →
 `MANUAL_REQUIRED` under BR-F13 and asks for the PDF; [⏳] only answers and
 changes no state; [🔗] offers the printed URL as BR-F14, or asks BR-F02 when

@@ -1,4 +1,4 @@
-"""Open an approved portal link once for a waiting invoice and file what it gives (D193, R-11.5).
+"""Open a taught portal link once for an invoice and file what it gives (D193, R-11.5, D273).
 
 :func:`make_portal_probe_handler` builds the handler of the ``portal_probe`` job step. It reads
 the queued probe, the approved link and the invoice, probes the link with no connection held,
@@ -8,8 +8,9 @@ probe whose report drafts an image-captcha entry saves it as ``trial`` and sends
 back to the fetch with no admin message (D219); otherwise the admins hear what the portal
 looks like (BR-S06). Either way the held issue is released and its
 draft report queued. A busy portal is tried again after 15 minutes, 1 hour and 6 hours. A probe
-that is gone writes nothing; a link that moved, an invoice that left the waiting states or an
-error ends the probe as ``technical`` and releases the issue.
+that is gone writes nothing; a link that moved, an invoice that is neither waiting nor filed or an
+error ends the probe as ``technical`` and releases the issue. On a filed receipt (``DONE``, ``BATCHED``) the
+probe is a look only: nothing is filed, moved or sent to its sender, yet a working portal is learned (D273).
 """
 
 from __future__ import annotations
@@ -66,6 +67,7 @@ from invoicebot.rules.messages_es import (
     PROBE_FIELD_DESC,
     PROBE_LEARNED_APPROVED,
     PROBE_LEARNED_WORKED,
+    PROBE_LOOKED,
     PROBE_OUTCOME_DESC,
     UNKNOWN_ISSUER,
 )
@@ -74,6 +76,7 @@ from invoicebot.store import learned_portals, portal_probes, taught_links
 from invoicebot.store.db import Pool
 from invoicebot.store.gaps import get_gap
 from invoicebot.store.invoices import (
+    PROBEABLE_STATES,
     FileRecord,
     InvoiceHead,
     add_file,
@@ -88,6 +91,8 @@ logger = logging.getLogger(__name__)
 
 #: The states a probe may still file into (D193).
 _WAITING = frozenset({FETCHING_DOCS, MANUAL_REQUIRED})
+#: A filed receipt may be probed as a look only: nothing is filed, moved or sent to its sender (D273).
+_LOOKABLE = _WAITING | set(PROBEABLE_STATES)
 #: The probe outcomes after which the sender is sent to the portal themselves (BR-F22, D219).
 _QUIET_OUTCOMES = frozenset({ProbeOutcome.BUSY, ProbeOutcome.TECHNICAL})
 #: How long a busy portal waits before each new try; after the last one the probe ends as busy (D193).
@@ -137,10 +142,11 @@ class _Target:
 def make_portal_probe_handler(deps: ProbeDeps) -> Handler:
     """Build the handler of the ``portal_probe`` step (D193).
 
-    The handler ends quietly when no probe is queued for the invoice. An invoice that left
-    ``FETCHING_DOCS``/``MANUAL_REQUIRED``, a link no longer approved at the probe's version, or
-    a missing reading or flow ends the probe as ``technical`` and releases its issue. Any other
-    error also ends it as ``technical`` and tells the admins, so the optional probe never fails
+    The handler ends quietly when no probe is queued for the invoice. An invoice that is neither
+    waiting (``FETCHING_DOCS``/``MANUAL_REQUIRED``) nor filed (``DONE``/``BATCHED``: a look, D273), a
+    link no longer approved at the probe's version, or a missing reading or flow ends the probe as
+    ``technical`` and releases its issue. Any other error also ends it as ``technical`` and tells the
+    admins, so the optional probe never fails
     the invoice (BR-S03). The folder the probe wrote into is deleted unless its files were filed.
     """
 
@@ -209,7 +215,7 @@ async def _read_target(deps: ProbeDeps, job: Job, queued: portal_probes.PortalPr
             if flow_name is None or configured is None
             else await deps.flow_resolver(conn, flow_name, configured)
         )
-    if head is None or head.state not in _WAITING or url is None or reading is None or flow is None:
+    if head is None or head.state not in _LOOKABLE or url is None or reading is None or flow is None:
         return None
     return _Target(queued, without_session(url), fetch_invoice(reading, job.invoice_id), flow)
 
@@ -263,12 +269,9 @@ async def _conclude(
         return False
     head = await load_invoice_head(conn, invoice_id)
     waiting_state = None if head is None or head.state not in _WAITING else head.state
+    looked_at = head is not None and head.state in _LOOKABLE
     report = probe.report
-    if (
-        report.outcome is ProbeOutcome.BUSY
-        and waiting_state is not None
-        and current.tries < len(PROBE_RETRY_DELAYS)
-    ):
+    if report.outcome is ProbeOutcome.BUSY and looked_at and current.tries < len(PROBE_RETRY_DELAYS):
         await _retry_later(conn, job, current)
         return False
     ruc = current.ruc_emisor
@@ -284,12 +287,15 @@ async def _conclude(
         and await _hand_to_fetch(conn, invoice_id, target, current, report, waiting_state)
     ):
         return False
-    filed = waiting_state is not None and _covers(target.flow, probe.files)
-    learned = None
+    covered = _covers(target.flow, probe.files)
+    filed = waiting_state is not None and covered
     if filed and waiting_state is not None:
         await _file(conn, invoice_id, probe.files, waiting_state)
-        learned = await _learn(conn, target, current, report)
+    # A look at a filed receipt files nothing but still teaches the fetch what worked (D273).
+    learned = await _learn(conn, target, current, report) if covered else None
     rule_id, text = _answer(ruc, invoice_id, report, filed=filed, posted=posted, learned=learned)
+    if covered and waiting_state is None:
+        rule_id, text = RULE_PROBE_FORM, _looked_text(ruc, invoice_id, learned)
     await queue_admin_alert(conn, deps.cfg.profiles, rule_id, text)
     link = await taught_links.get(conn, ruc)
     if link is not None:
@@ -455,6 +461,12 @@ def _answer(
     if learned is not None:
         text = f"{text}\n{learned}"
     return rule_id, text
+
+
+def _looked_text(ruc_emisor: int, invoice_id: int, learned: str | None) -> str:
+    """Return the admins' answer to a look whose files cover the flow on a receipt already filed (D273)."""
+    text = PROBE_LOOKED.format(ruc_emisor=ruc_emisor, id=invoice_id)
+    return text if learned is None else f"{text}\n{learned}"
 
 
 def _outcome_desc(report: ProbeReport) -> str:

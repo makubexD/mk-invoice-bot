@@ -40,6 +40,10 @@ _DELETE_STALE_JOBS = """
     DELETE FROM jobs USING invoices
     WHERE jobs.invoice_id = invoices.id
       AND invoices.state = ANY(%s)
+      AND NOT EXISTS (
+          SELECT 1 FROM portal_probes p
+          WHERE p.invoice_id = jobs.invoice_id AND p.state = 'queued' AND jobs.step = 'portal_probe'
+      )
       AND (jobs.lease_until IS NULL OR jobs.lease_until < now())
 """
 
