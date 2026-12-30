@@ -364,14 +364,31 @@ _ONE_SELECT = (
     + _ANSWERABLE
     + " AND l.account_code = %s AND l.year = %s AND l.month = %s AND l.nn = %s"
 )
-_ANSWER_LINE_SQL = (
+#: The row is held by no other line, linked or asked; ``%s`` is the row id, twice (R-G45, E-D824).
+_ROW_FREE = (
+    " AND NOT EXISTS (SELECT 1 FROM bank_lines AS o WHERE (o.book_row_id = %s OR o.asked_row_id = %s) "
+    "AND (o.account_code, o.year, o.month, o.nn) IS DISTINCT FROM (l.account_code, l.year, l.month, l.nn))"
+)
+_ANSWER_LINE_NO_ROW_SQL = (
     "UPDATE bank_lines AS l SET answer = %s, counterpart = %s, book_row_id = %s "  # noqa: S608  # nosec B608  # fixed text above
     "WHERE l.account_code = %s AND l.year = %s AND l.month = %s AND l.nn = %s AND " + _ANSWERABLE
 )
+_ANSWER_LINE_SQL = _ANSWER_LINE_NO_ROW_SQL + _ROW_FREE
 _LINK_LINE_SQL = (
     "UPDATE bank_lines AS l SET book_row_id = %s "  # noqa: S608  # nosec B608  # fixed text above
-    "WHERE l.account_code = %s AND l.year = %s AND l.month = %s AND l.nn = %s AND " + _ANSWERABLE
+    "WHERE l.account_code = %s AND l.year = %s AND l.month = %s AND l.nn = %s AND " + _ANSWERABLE + _ROW_FREE
 )
+_ROW_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext(%s))"
+
+
+async def _lock_row(conn: Conn, row_id: int) -> None:
+    """Serialise writers that give one book row to a bank line until the transaction ends (R-G45).
+
+    Under READ COMMITTED two updates of different lines cannot see each other's uncommitted link, so the
+    free-row guard alone is not race-free: the second writer waits here, then its statement sees the first.
+    A caller that locks several rows takes them in ascending order, so two such callers never deadlock.
+    """
+    await conn.execute(_ROW_LOCK_SQL, (f"bank-line-row:{row_id}",))
 
 
 @dataclass(frozen=True)
@@ -455,19 +472,30 @@ async def answer_line(
     Never commits.
     """
     code, year, month, nn = key
+    if row_id is None:
+        cur = await conn.execute(
+            _ANSWER_LINE_NO_ROW_SQL,
+            (answer, counterpart, row_id, code, year, month, nn, list(OPEN_ANSWERS)),
+        )
+        return cur.rowcount == 1
+    await _lock_row(conn, row_id)
     cur = await conn.execute(
         _ANSWER_LINE_SQL,
-        (answer, counterpart, row_id, code, year, month, nn, list(OPEN_ANSWERS)),
+        (answer, counterpart, row_id, code, year, month, nn, list(OPEN_ANSWERS), row_id, row_id),
     )
     return cur.rowcount == 1
 
 
 async def link_line(conn: Conn, key: LineKey, row_id: int) -> bool:
-    """Link an open line to a book row found later (R-G45); False changes nothing."""
+    """Link an open line to a book row found later (R-G45); False changes nothing.
+
+    Also False when another line already holds the row, linked or asked (E-D824). Never commits.
+    """
     code, year, month, nn = key
+    await _lock_row(conn, row_id)
     cur = await conn.execute(
         _LINK_LINE_SQL,
-        (row_id, code, year, month, nn, list(OPEN_ANSWERS)),
+        (row_id, code, year, month, nn, list(OPEN_ANSWERS), row_id, row_id),
     )
     return cur.rowcount == 1
 
@@ -552,8 +580,20 @@ async def save_matches(
     """Link each ``nn`` to its book row id, store ``asks`` and stamp ``matched_at``; never commits.
 
     ``asks`` maps each differing line's ``nn`` to the row id its question names. Returns False and changes
-    nothing when the statement is missing or already matched.
+    nothing when the statement is missing, already matched, or a row it names is now held by a line of
+    another statement (a pick got there first; the next run matches again).
     """
+    wanted = sorted({*links.values(), *(asks or {}).values()})
+    for row_id in wanted:
+        await _lock_row(conn, row_id)
+    if wanted:
+        taken = await conn.execute(
+            "SELECT 1 FROM bank_lines WHERE (book_row_id = ANY(%s) OR asked_row_id = ANY(%s)) "
+            "AND NOT (account_code = %s AND year = %s AND month = %s) LIMIT 1",
+            (wanted, wanted, code, year, month),
+        )
+        if await taken.fetchone() is not None:
+            return False
     cur = await conn.execute(
         """
         UPDATE bank_statements
