@@ -91,3 +91,12 @@ def test_a_block_keeps_what_the_page_showed_and_no_block_keeps_all() -> None:
     assert guarded_report(links, GuardReason.PRIVATE_ADDRESS) is links
     assert guarded_report(not_found, GuardReason.PRIVATE_ADDRESS) is not_found
     assert guarded_report(technical, None) is technical
+
+
+def test_a_link_no_parser_reads_is_skipped_not_an_error() -> None:
+    """D254: one broken anchor (``https://[abc#x``) must not fail the read; the valid links stay."""
+    hrefs = ["https://[abc#x", "https://portal.example.pe/doc.pdf#top", "https://portal.example.pe/doc.pdf"]
+
+    kept = link._kept_links(hrefs, "https://portal.example.pe/", "portal.example.pe")
+
+    assert kept == ["https://portal.example.pe/doc.pdf"]

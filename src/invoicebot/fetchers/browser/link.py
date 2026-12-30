@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from http import HTTPStatus
 from typing import Annotated
@@ -183,13 +184,26 @@ async def _read(page: Page, site: str, watch: _Watch) -> _Read | None:
     except PlaywrightError as error:
         watch.error = error
         return None
+    text = fold(raw.text)
+    return _Read(
+        any(phrase in text for phrase in NOT_FOUND_PHRASES), tuple(_kept_links(raw.links, page_url, site))
+    )
+
+
+def _kept_links(hrefs: Sequence[str], page_url: str, site: str) -> list[str]:
+    """Return the page's links that may be reported, without their fragment, in order, at most ``MAX_LINKS``.
+
+    An address no parser reads (``https://[abc#x``) is skipped: one broken anchor must not fail the read.
+    """
     links: list[str] = []
-    for href in raw.links:
-        link = urldefrag(href).url
+    for href in hrefs:
+        try:
+            link = urldefrag(href).url
+        except ValueError:
+            continue
         if _is_kept(link, site) and link != page_url and link not in links:
             links.append(link)
-    text = fold(raw.text)
-    return _Read(any(phrase in text for phrase in NOT_FOUND_PHRASES), tuple(links[:MAX_LINKS]))
+    return links[:MAX_LINKS]
 
 
 def _is_kept(link: str, site: str) -> bool:
