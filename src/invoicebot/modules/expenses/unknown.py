@@ -192,8 +192,9 @@ async def send_question(
         return
     account = _account(env, open_line.code)
     line = open_line.line
-    prior = await remembered(conn, line.direction, line.description)
-    proposed = await payee_name(conn, line.direction, line.description) is not None
+    name = await payee_name(conn, line.direction, line.description)
+    prior = ("other", name) if name else await remembered(conn, line.direction, line.description)
+    proposed = name is not None
     record, lines, buttons = question(task.texts, account, open_line, prior, proposed=proposed)
     for person in people:
         await task.notify(conn, person, _BODY, record=record, lines=lines, buttons=buttons)
@@ -312,7 +313,7 @@ def payee_code(description: str) -> str | None:
     """Return the line's first token when it is a payee code, else None (E-D883).
 
     A code is letters then at least six digits, not all zeros, as ``TELE000123456789``. A token with a
-    dot or a space, or with no digits (``TRAN.CTAS.TERC.BM``), is not one.
+    dot, or with no digits (``TRAN.CTAS.TERC.BM``), is not one.
     """
     token = description.split(maxsplit=1)[0] if description.strip() else ""
     found = _PAYEE_CODE.fullmatch(token)
@@ -322,18 +323,16 @@ def payee_code(description: str) -> str | None:
 
 
 async def payee_name(conn: Conn, direction: str, description: str) -> str | None:
-    """Return the name typed for the latest earlier line with the same payee code, or None (E-D883)."""
+    """Return the name typed at the latest answered line with the same payee code, or None (E-D883).
+
+    The latest answer decides: a newer loan or exchange with the same code stops the proposal.
+    """
     code = payee_code(description)
     if code is None:
         return None
     for other_direction, other_description, answer, counterpart in await bank_api.answered_lines(conn):
-        if (
-            answer == "other"
-            and counterpart
-            and other_direction == direction
-            and payee_code(other_description) == code
-        ):
-            return counterpart
+        if other_direction == direction and payee_code(other_description) == code:
+            return counterpart if answer == "other" and counterpart else None
     return None
 
 

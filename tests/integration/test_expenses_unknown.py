@@ -500,6 +500,20 @@ async def test_a_line_with_a_known_payee_code_is_proposed_with_its_name(
     ]
 
 
+async def test_a_newer_answer_with_the_same_payee_code_stops_the_proposal(db_pool: Any) -> None:
+    """E-D883: the latest answer with the code decides; a newer loan beats an older name."""
+    await _answered_other(db_pool, PHONE_OLD, "Pago celular")
+    await _matched(
+        db_pool, "BA-PEN", 2026, 11, (Line(date(2026, 11, 5), PHONE_OLD, "out", Decimal("45.00")),)
+    )
+    async with db_pool.connection() as conn:
+        assert await bank_api.answer_line(
+            conn, ("BA-PEN", 2026, 11, 1), "loan", counterpart="Ana", row_id=902
+        )
+        await conn.commit()
+        assert await unknown.payee_name(conn, "out", PHONE_NEW) is None
+
+
 @pytest.mark.parametrize(
     ("old", "new", "direction"),
     [
