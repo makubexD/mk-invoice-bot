@@ -7,6 +7,7 @@ coherent resolution, and the proposal waits for the admin's Sí.
 
 from __future__ import annotations
 
+import logging
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from functools import partial
@@ -22,6 +23,8 @@ from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.tax import files, records, refund_read, texts_es
 from invoicebot.modules.tax.screens import Seams, amount_text, button, closed, month_key, screen, step
 from invoicebot.modules.tax.screens_refunds import RESOLUTION_STEP, ask_month, month_buttons, show_refund
+
+logger = logging.getLogger(__name__)
 
 #: The focus step that waits for the Sí or No (the one for the page itself is ``RESOLUTION_STEP``).
 CONFIRM_STEP = "tax_resolution_ok"
@@ -195,4 +198,27 @@ async def _no(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) 
         await ctx.reply("IM-030")
         return
     await ctx.close_focus()
+    ctx.after_commit(partial(_bin_page, seams, arg))
     await ask_month(ctx, seams, kernel_screens.today(ctx))
+
+
+async def _bin_page(seams: Seams, drive_id: str, task: TaskContext) -> None:
+    """Put the page of a refused proposal in the Drive bin, where it can still be got back (R-TX22).
+
+    The bot filed it before the Sí or No; a No leaves it recorded nowhere. A page some record holds is never
+    binned. A Drive failure leaves the page where it is: the next send of it reuses it (``files.find_same``).
+    """
+    try:
+        async with task.transaction() as conn:
+            if drive_id in await records.recorded_drive_ids(conn):
+                return
+            # Another admin may hold a proposal of the very same page (``find_same`` reuses it): keep it.
+            cur = await conn.execute(
+                "SELECT 1 FROM k_focus WHERE module = 'tax' AND step = %s AND state ->> 'drive_id' = %s",
+                (CONFIRM_STEP, drive_id),
+            )
+            if await cur.fetchone() is not None:
+                return
+        await seams.folders.trash_file(drive_id)
+    except StorageUnavailable as exc:
+        logger.warning("the page of a refused refund resolution stays in Drive (%s)", type(exc).__name__)
