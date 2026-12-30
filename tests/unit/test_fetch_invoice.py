@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -66,3 +67,37 @@ def test_buyer_values_survive_the_helper_request() -> None:
     )
 
     assert HelperRequest.model_validate_json(request.model_dump_json()) == request
+
+
+def _link_reading(**links: str) -> Reading:
+    """Return a reading with the link fields named in ``links``."""
+    base = _reading()
+    return replace(
+        base,
+        document_url=links.get("document_url"),
+        printed_url=links.get("printed_url"),
+        url_strip=links.get("url_strip"),
+    )
+
+
+PROVIDER_PAGE = "https://sfe.bizlinks.com.pe/sfeperu/public/loginAnonimo.jsf"
+
+
+def test_provider_page_comes_from_the_qr_link() -> None:
+    """D267: a QR link that is the provider's page is the provider page."""
+    assert fetch_invoice(_link_reading(document_url=PROVIDER_PAGE), 1).provider_page == PROVIDER_PAGE
+
+
+def test_provider_page_comes_from_a_misread_printed_address() -> None:
+    """D267: a printed strip that snaps to the provider's host gives its page."""
+    strip = "httos://sfe bizlinks. com. pe/sfeperu/public/loginAnonirng ic"
+
+    assert fetch_invoice(_link_reading(url_strip=strip), 1).provider_page == PROVIDER_PAGE
+
+
+def test_no_provider_page_for_another_link() -> None:
+    """D267: any other link leaves the provider page empty, and the QR link is kept as it was."""
+    invoice = fetch_invoice(_link_reading(document_url="https://shop.example/x"), 1)
+
+    assert invoice.provider_page is None
+    assert invoice.document_url == "https://shop.example/x"

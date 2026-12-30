@@ -67,6 +67,12 @@ from invoicebot.fetchers.chain import (
 )
 from invoicebot.fetchers.link_template import FollowedLink
 from invoicebot.fetchers.portal_draft import LEARNED_KEY_PREFIX, learned_ruc
+from invoicebot.fetchers.provider_portals import (
+    BIZLINKS_URL,
+    PROVIDER_LINK_VERSION,
+    is_provider_page,
+    provider_portal_for,
+)
 from invoicebot.fetchers.qr_link import QR_LINK_FETCHER
 from invoicebot.fetchers.qr_url import QR_URL_FETCHER
 from invoicebot.gaps.kinds import fingerprint
@@ -98,6 +104,7 @@ from invoicebot.pipeline.manual_message import (
     portal_for,
 )
 from invoicebot.pipeline.outgoing import Addressee, outbound, queue_admin_alert, queue_outbound
+from invoicebot.pipeline.portal_guess import candidate_urls
 from invoicebot.pipeline.portal_link import portal_offer
 from invoicebot.pipeline.questions import (
     RULE_DOCS_NEEDED,
@@ -950,7 +957,7 @@ async def _record_found(
         )
     await set_state(conn, inputs.job.invoice_id, DELIVERING, expected=FETCHING_DOCS)
     await _spend_perunio_choice(conn, inputs)
-    await _prove_learned_entry(conn, result.portal_key)
+    await _prove_learned_entry(conn, result.portal_key, inputs.invoice.provider_page)
     if result.link is not None:
         await _prove_followed_link(conn, inputs, reading, result.link)
     repo = inputs.cfg.gaps.github.repo
@@ -987,11 +994,15 @@ async def _prove_followed_link(
     await record_found(conn, inputs.cfg.profiles, found, mirror_repo(inputs.cfg.gaps))
 
 
-async def _prove_learned_entry(conn: AsyncConnection[Any], portal_key: str | None) -> None:
+async def _prove_learned_entry(
+    conn: AsyncConnection[Any], portal_key: str | None, provider_page: str | None
+) -> None:
     """Move the learned entry a found fetch ran through from ``trial`` to ``worked`` (D219).
 
-    An entry in any other state keeps it, and a directory entry has no learned row. The
-    caller owns the transaction.
+    An entry in any other state keeps it, and a directory entry has no learned row. A learned
+    key with no row is a fetch through a provider's page (D267): the issuer is remembered as
+    that provider's store, so its next receipt needs no link. The caller owns the transaction.
+    ``provider_page`` is the provider page the receipt's link points to, if any.
     """
     ruc_emisor = None if portal_key is None else learned_ruc(portal_key)
     if ruc_emisor is None:
@@ -1001,6 +1012,10 @@ async def _prove_learned_entry(conn: AsyncConnection[Any], portal_key: str | Non
         await learned_portals.set_state(
             conn, row.ruc_emisor, row.link_version, (learned_portals.TRIAL,), learned_portals.WORKED
         )
+        return
+    entry = provider_portal_for(provider_page, str(ruc_emisor))
+    if entry is not None:
+        await learned_portals.save(conn, ruc_emisor, PROVIDER_LINK_VERSION, entry, learned_portals.WORKED)
 
 
 async def _record_wait(
@@ -1168,7 +1183,7 @@ async def _offer_portal(conn: AsyncConnection[Any], inputs: _Inputs, reading: Re
         return False
     if await asked_portal(conn, inputs.job.invoice_id):
         return False
-    if portal_for(ruc_emisor, inputs.directory) is not None:
+    if portal_for(ruc_emisor, inputs.directory) is not None or inputs.invoice.provider_page is not None:
         return False
     return not await taught_links.exists(conn, int(ruc_emisor))
 
@@ -1415,8 +1430,26 @@ def fetch_invoice(reading: Reading, invoice_id: int, *, xml_required: bool = Tru
         tipo_doc_adq=reading.value("tipo_doc_adq"),
         num_doc_adq=reading.value("num_doc_adq"),
         document_url=reading.document_url,
+        provider_page=_provider_page(reading),
         xml_required=xml_required,
     )
+
+
+def _provider_page(reading: Reading) -> str | None:
+    """Return the provider's query page the receipt's link points to, or ``None`` (D267).
+
+    The QR link counts when it is the page itself. A printed address or strip counts when it
+    snaps to that page (BR-F14's repair), so a photo that lost half the address still finds it.
+    """
+    if is_provider_page(reading.document_url):
+        return BIZLINKS_URL
+    for text in (reading.printed_url, reading.url_strip):
+        if text is None:
+            continue
+        for url in candidate_urls(text, None, frozenset()):
+            if is_provider_page(url):
+                return BIZLINKS_URL
+    return None
 
 
 def _attempts(rows: Sequence[tuple[str, str]]) -> list[Attempt]:

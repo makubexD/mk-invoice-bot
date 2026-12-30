@@ -494,7 +494,7 @@ flowchart TD
     D0 -- "3 re-checks still 0" --> D0M["BR-V07: MANUAL_REQUIRED,<br/>Reintentar asks SUNAT again"]
     D3 -- "free fetchers only" --> F1
     E --> F1{"qr_url: link printed in the QR"}
-    F1 -- no PDF --> F2{"portal_registry: the store's portal"}
+    F1 -- no PDF --> F2{"portal_registry: the store's portal,<br/>or Bizlinks' page when the receipt's link is it (D267)"}
     F2 -- "no PDF, no portal,<br/>no QR link (D259)" --> F5
     F2 -- no PDF --> F3{"qr_link: QR link on an unknown host<br/>(code 1 only)"}
     F3 -- no PDF --> F4{"email_inbox: one look at once,<br/>then Perunio, then 5 min, 1 h, 6 h, 24 h (D260)"}

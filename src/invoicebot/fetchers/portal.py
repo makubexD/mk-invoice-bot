@@ -41,6 +41,7 @@ from invoicebot.fetchers.browser.protocol import (
     HelperRequest,
 )
 from invoicebot.fetchers.pdf_match import names_invoice
+from invoicebot.fetchers.provider_portals import is_provider_page, provider_portal_for
 from invoicebot.helper import run_helper
 from invoicebot.kernel.files import FileReader
 from invoicebot.net.site import is_approved_host
@@ -110,11 +111,19 @@ class PortalFetcher:
 
     async def _fetch(self, invoice: FetchInvoice, out_dir: Path, resume: CaptchaResume | None) -> FetchResult:
         """Run the helper for ``invoice``, check its output; ``resume`` continues a stopped fetch (D209)."""
-        portal = await self._portal_for(invoice.ruc_emisor)
+        portal = await self._portal_for(invoice)
         if isinstance(portal, FetchResult):
             return portal
         if resume is not None and not _https_on_host_of(resume.form.action_url, portal):
             return FetchResult(FetchReason.TECHNICAL, (), portal.key)
+        if portal.url is not None and is_provider_page(portal.url):
+            return _provider_not_found_is_final(await self._fetch_with(portal, invoice, out_dir, resume))
+        return await self._fetch_with(portal, invoice, out_dir, resume)
+
+    async def _fetch_with(
+        self, portal: Portal, invoice: FetchInvoice, out_dir: Path, resume: CaptchaResume | None
+    ) -> FetchResult:
+        """Run the helper on ``portal`` and check what it brought."""
         output = await self._run(portal, invoice, out_dir, resume)
         if isinstance(output, FetchResult):
             return output
@@ -128,14 +137,20 @@ class PortalFetcher:
                 return accepted
         return result_from(output, out_dir, invoice, self._max_bytes, portal.key)
 
-    async def _portal_for(self, ruc: str) -> Portal | FetchResult:
-        """Return the store's usable portal, or why the fetch cannot run (R-5.8, S10.10, D99, D219)."""
+    async def _portal_for(self, invoice: FetchInvoice) -> Portal | FetchResult:
+        """Return the store's usable portal, or why the fetch cannot run (R-5.8, S10.10, D99, D219, D267).
+
+        A store with no portal of its own, and none learned, may still have a provider's page: a
+        receipt whose link is that page is fetched through the provider's form (D267).
+        """
+        ruc = invoice.ruc_emisor
         store = self._directory.stores.get(ruc)
         if store is not None and store.portal == MANUAL_PORTAL:
             return FetchResult(FetchReason.NO_WEBSITE, (), None)
         portal = self._directory_portal(store.portal) if store is not None else None
         if portal is None:
             portal = await self._learned.portal_for(ruc)
+        portal = _provider_entry(portal, invoice)
         if portal is None:
             return FetchResult(FetchReason.NO_PORTAL, (), None)
         if portal.captcha != "none" and not isinstance(portal.captcha, PortalCaptcha):
@@ -174,6 +189,37 @@ class PortalFetcher:
             model=HelperOutput,
         )
         return await run_browser_job(job)
+
+
+def _provider_entry(portal: Portal | None, invoice: FetchInvoice) -> Portal | None:
+    """Return the entry to run for ``invoice``, building a provider's from code (D267).
+
+    A learned row saved from a provider's page is rebuilt from the code's entry, so a later fix
+    to its selectors reaches every remembered issuer. A receipt whose link is a provider page and
+    whose store has no portal gets the same entry. A document type the entry has no label for
+    gets no provider entry, so a credit note builds no broken-portal streak.
+    """
+    ruc = invoice.ruc_emisor
+    if portal is None:
+        built = provider_portal_for(invoice.provider_page, ruc)
+    elif is_provider_page(portal.url):
+        built = provider_portal_for(portal.url, ruc)
+    else:
+        return portal
+    if built is None or invoice.tipo not in built.tipo_labels:
+        return None
+    return built
+
+
+def _provider_not_found_is_final(result: FetchResult) -> FetchResult:
+    """Turn a provider page's "not found yet" into a final ``not_found`` (D267).
+
+    The form answers only on an exact match, so a miss means the values do not match its
+    document, and waiting for it to appear would hold up the rest of the chain.
+    """
+    if result.reason is FetchReason.NOT_FOUND_YET:
+        return FetchResult(FetchReason.NOT_FOUND, result.files, result.portal_key)
+    return result
 
 
 def _https_on_host_of(url: str, portal: Portal) -> bool:

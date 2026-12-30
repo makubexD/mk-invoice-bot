@@ -41,6 +41,7 @@ from invoicebot.fetchers.base import FetchedFile, Fetcher, FetchInvoice, FetchRe
 from invoicebot.fetchers.browser.protocol import CaptchaForm
 from invoicebot.fetchers.link_template import FollowedLink, LinkFormat, LinkParam, LinkTemplate
 from invoicebot.fetchers.perunio import PerunioFetcher
+from invoicebot.fetchers.provider_portals import BIZLINKS_URL
 from invoicebot.gaps.kinds import fingerprint
 from invoicebot.pipeline import fetch as fetch_module
 from invoicebot.pipeline.captcha_timeout import make_captcha_timeout_handler
@@ -2928,6 +2929,35 @@ async def test_found_through_a_directory_entry_leaves_the_learned_row(
 
     async with db_pool.connection() as conn:
         assert await _learned_state(conn) == learned_portals.TRIAL
+
+
+async def test_found_through_a_provider_page_remembers_the_issuer(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D267: a found fetch through a provider's page saves the issuer's entry as worked, with no link."""
+    reading = dataclasses.replace(_reading(), document_url=BIZLINKS_URL)
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}", reading=reading)
+    async with db_pool.connection() as conn:
+        assert await _learned_state(conn) is None
+
+    await _run(db_pool, KeyedFetcher(f"learned-{STORE_RUC}"), invoice_id, tmp_path)
+
+    async with db_pool.connection() as conn:
+        row = await learned_portals.get(conn, int(STORE_RUC))
+    assert row is not None
+    assert (row.state, row.entry.url) == (learned_portals.WORKED, BIZLINKS_URL)
+
+
+async def test_found_through_a_learned_key_without_a_provider_page_saves_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D267: a learned key with no row and no provider link leaves the table as it was."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")
+
+    await _run(db_pool, KeyedFetcher(f"learned-{STORE_RUC}"), invoice_id, tmp_path)
+
+    async with db_pool.connection() as conn:
+        assert await _learned_state(conn) is None
 
 
 def _two_tries_config() -> Config:

@@ -119,6 +119,8 @@ class FetchInvoice:
     tipo_doc_adq: str | None = None
     num_doc_adq: str | None = None
     document_url: str | None = None
+    #: A provider's query page the receipt's link (QR, printed address or strip) points to (D267).
+    provider_page: str | None = None
     #: False only when the flow does not require an XML (D242).
     xml_required: bool = True
 

@@ -7,6 +7,7 @@ import json
 import logging
 import sys
 import tempfile
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -24,6 +25,7 @@ from invoicebot.fetchers.portal import (
     _starts_as_png,
     run_browser_job,
 )
+from invoicebot.fetchers.provider_portals import BIZLINKS_URL
 from invoicebot.kernel.files import FileReader, FileText, MediaFile
 
 # From tests/synthetic_rucs.txt; the other two have a deliberately wrong check digit.
@@ -502,6 +504,71 @@ async def test_fetch_for_a_ruc_without_a_store_has_no_portal(tmp_path: Path) -> 
 
     assert result.reason is FetchReason.NO_PORTAL
     assert result.portal_key is None
+
+
+async def test_fetch_for_a_ruc_without_a_store_runs_the_provider_page_of_its_link(tmp_path: Path) -> None:
+    """D267: a receipt whose link is a provider's page is fetched through the provider's form."""
+    invoice = replace(_invoice(UNKNOWN_RUC), provider_page=BIZLINKS_URL)
+
+    result = await _fetcher(tmp_path, "match").fetch(invoice, tmp_path / OUT_DIR_NAME)
+
+    # The fake helper's XML is another issuer's, so the match fails: the helper did run.
+    assert result.reason is FetchReason.XML_MISMATCH
+    assert result.portal_key == f"learned-{UNKNOWN_RUC}"
+
+
+async def test_fetch_provider_not_found_is_final_so_the_chain_goes_on(tmp_path: Path) -> None:
+    """D267: the provider form answers only on an exact match, so its miss does not wait."""
+    invoice = replace(_invoice(UNKNOWN_RUC), provider_page=BIZLINKS_URL)
+
+    result = await _fetcher(tmp_path, "not_found_yet").fetch(invoice, tmp_path / OUT_DIR_NAME)
+
+    assert result.reason is FetchReason.NOT_FOUND
+
+
+async def test_fetch_other_portal_not_found_yet_still_waits(tmp_path: Path) -> None:
+    """D267: only a provider page's miss is final."""
+    result = await _fetcher(tmp_path, "not_found_yet").fetch(_invoice(), tmp_path / OUT_DIR_NAME)
+
+    assert result.reason is FetchReason.NOT_FOUND_YET
+
+
+async def test_fetch_provider_page_has_no_entry_for_a_credit_note(tmp_path: Path) -> None:
+    """D267: a document type the provider entry has no label for builds no portal, so no broken streak."""
+    invoice = replace(_invoice(UNKNOWN_RUC), tipo="07", provider_page=BIZLINKS_URL)
+
+    result = await _fetcher(tmp_path, "match").fetch(invoice, tmp_path / OUT_DIR_NAME)
+
+    assert result.reason is FetchReason.NO_PORTAL
+
+
+async def test_fetch_rebuilds_a_remembered_provider_row_from_code(tmp_path: Path) -> None:
+    """D267: a stored copy of the provider entry is replaced by the code's, with no link on the receipt."""
+    stale = Portal(key=f"learned-{UNKNOWN_RUC}", adapter="generic_form", url=BIZLINKS_URL, status="active")
+    fetcher = _fetcher(tmp_path, "match", learned=_FakeLearned({UNKNOWN_RUC: stale}))
+
+    result = await fetcher.fetch(_invoice(UNKNOWN_RUC), tmp_path / OUT_DIR_NAME)
+
+    # A stale entry has no tipo labels; the rebuilt one does, so the helper ran.
+    assert result.reason is FetchReason.XML_MISMATCH
+
+
+async def test_fetch_for_a_ruc_without_a_store_ignores_a_page_that_is_no_provider(tmp_path: Path) -> None:
+    """D267: only the provider's own page counts, never another address."""
+    invoice = replace(_invoice(UNKNOWN_RUC), provider_page="https://other.example/loginAnonimo.jsf")
+
+    result = await _fetcher(tmp_path, "match").fetch(invoice, tmp_path / OUT_DIR_NAME)
+
+    assert result.reason is FetchReason.NO_PORTAL
+
+
+async def test_fetch_keeps_the_stores_own_portal_over_the_provider_page(tmp_path: Path) -> None:
+    """D267: a store with its own portal never goes through the provider's page."""
+    invoice = replace(_invoice(), provider_page=BIZLINKS_URL)
+
+    result = await _fetcher(tmp_path, "match").fetch(invoice, tmp_path / OUT_DIR_NAME)
+
+    assert result.portal_key == "synthetic"
 
 
 async def test_fetch_for_a_manual_store_has_no_website(tmp_path: Path) -> None:

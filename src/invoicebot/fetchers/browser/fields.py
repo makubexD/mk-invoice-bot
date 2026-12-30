@@ -20,7 +20,8 @@ _ALLOWED_NAMES = frozenset(
     {"ruc_emisor", "tipo", "tipo_label", "serie", "numero", "fecha", "total", "num_doc_adq", "doc_adq_label"}
 )
 #: Only config and date values may build a selector; OCR fields must never reach one.
-_SELECTOR_NAMES = frozenset({"tipo_label", "doc_adq_label", "fecha"})
+#: ``mes0`` is the date's month counted from zero, the way a jQuery UI date picker labels its cells (D267).
+_SELECTOR_NAMES = frozenset({"tipo_label", "doc_adq_label", "fecha", "mes0"})
 #: A synthetic invoice with every value set, buyer document included, used to dry-run templates.
 SAMPLE = FetchInvoice(
     ruc_emisor="20000000001",
@@ -74,7 +75,7 @@ def render_fields(portal: Portal, invoice: FetchInvoice) -> list[FieldAction]:
 
     Raises:
         ValueError: a template names a value it may not use (a pick or calendar
-            selector may name only ``tipo_label``, ``doc_adq_label`` and ``fecha``), uses attribute
+            selector may name only ``tipo_label``, ``doc_adq_label``, ``fecha`` and ``mes0``), uses attribute
             or item access, or needs a value this invoice lacks (``tipo_label`` or
             ``doc_adq_label`` without a portal label, ``num_doc_adq`` without a buyer).
     """
@@ -108,6 +109,7 @@ def _values(portal: Portal, invoice: FetchInvoice) -> dict[str, object]:
         "numero": invoice.numero,
         "fecha": invoice.fecha,
         "total": invoice.total,
+        "mes0": invoice.fecha.month - 1,
     }
     label = portal.tipo_labels.get(invoice.tipo)
     if label is not None:

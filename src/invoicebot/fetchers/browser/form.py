@@ -139,7 +139,7 @@ async def read_result(
     files = [
         await _download_one(page, kind, selector, out_dir, max_bytes, saved)
         for kind, selector in selectors
-        if await page.locator(selector).count() > 0
+        if await page.locator(selector).filter(visible=True).count() > 0
     ]
     if len(files) != len(selectors):
         raise TechnicalFailure
@@ -164,11 +164,12 @@ async def _wait_for_result(page: Page, portal: Portal, first_download: str) -> b
     A shown download wins over a shown marker: a learned marker matches loose phrases that a
     result page's help text may hold (D219).
     """
-    download = page.locator(first_download)
+    # Only a shown control counts: a result page may hold its buttons hidden from the start (D267).
+    download = page.locator(first_download).filter(visible=True)
     if portal.not_found is None:
         await download.first.wait_for(state="visible")
         return False
-    not_found = page.locator(portal.not_found)
+    not_found = page.locator(portal.not_found).filter(visible=True)
     await download.or_(not_found).first.wait_for(state="visible")
     return await not_found.first.is_visible() and not await download.first.is_visible()
 
@@ -231,7 +232,7 @@ async def _download_one(
         return Path(download.suggested_filename).suffix.lower() != _OTHER_KIND_SUFFIX[kind]
 
     async with page.expect_download(predicate=is_this_kind) as info:
-        await page.locator(selector).click()
+        await page.locator(selector).filter(visible=True).first.click()
     download = await info.value
     path = out_dir / kind
     saved.append(path)
