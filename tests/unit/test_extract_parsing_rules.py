@@ -38,3 +38,21 @@ def test_duplicate_host_is_refused() -> None:
     """D217: a host listed twice is refused, naming the entry."""
     with pytest.raises(ValueError, match=r"x\.pe"):
         _rules_with_hosts(["x.pe", "y.pe", "x.pe"])
+
+
+@pytest.mark.parametrize(
+    ("line", "matches"),
+    [
+        ("CONSULTADO EN;", True),
+        ("Consulte en:", True),
+        ("ESTE DOCUMENTO PUEDE SER VALIDADO EN:", True),
+        ("ESTE DOCUMENTO 1 IEDE SER VALIDADO EN: |", True),
+        ("ESTE DOCUMENTO + JEDE SER VALIDADO EN: !", True),
+        ("validado en https://sfe.example.pe", False),
+        ("TOTAL EN SOLES", False),
+        ("VALIDADO POR", False),
+    ],
+)
+def test_printed_url_anchor_takes_consult_and_validado_lines_only(line: str, matches: bool) -> None:
+    """D266: the anchor matches a consult or validado line ending at `en`, with OCR noise after it."""
+    assert (load_rules(RULES_PATH).anchor_pattern.search(line) is not None) is matches
