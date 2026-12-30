@@ -35,7 +35,7 @@ _MONTHS = 6
 #: The focus step that waits for a refund request typed as ``<amount> [dd/mm]``.
 REFUND_STEP = "tax_refund"
 _REFUND_ID = re.compile(r"[0-9]{1,18}")
-_CREDIT_ARG = re.compile(r"([0-9]{1,18})(?:_([0-9]{1,4}))?")
+_CREDIT_ARG = re.compile(r"([0-9]{1,18})(?:_([0-9]{1,4}|all))?")
 _DECIDE_ARG = re.compile(r"([0-9]{1,18})_(approved|rejected)")
 _ROW_ARG = re.compile(r"([0-9]{1,18})_([0-9]{1,18})")
 #: Sheet text is untrusted: a row's concept and account are shown plain and cut (R-I5).
@@ -285,7 +285,20 @@ async def _credit(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: 
     if not moves:
         await ctx.reply("IM-025", buttons=(button("refund", ctx.texts[texts_es.BACK], refund_id),))
         return
-    offset = int(found[2]) if found[2] else 0
+    same = [move for move in moves if move.amount == refund.amount]
+    if found[2] is None and len(same) == 1:
+        # One inflow has the request's amount: offer it alone, the full list stays behind "Otro" (R-TX21).
+        await ctx.reply(
+            texts_es.REFUND_SINGLE,
+            lines=_row_line(ctx, 1, same[0]),
+            buttons=(
+                button("refundcreditrow", ctx.texts[texts_es.REFUND_YES_THAT], f"{refund_id}_{same[0].id}"),
+                button("refundcredit", ctx.texts[texts_es.REFUND_OTHER], f"{refund_id}_all"),
+                button("refund", ctx.texts[texts_es.BACK], refund_id),
+            ),
+        )
+        return
+    offset = int(found[2]) if found[2] and found[2].isdigit() else 0
     if offset >= len(moves):
         offset = 0
     page = moves[offset : offset + _PAGE]

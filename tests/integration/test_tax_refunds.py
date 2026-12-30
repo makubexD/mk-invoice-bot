@@ -256,7 +256,10 @@ async def test_approved_request_lists_credit_inflows_and_becomes_paid(db_pool: P
     assert "Estado: aprobada 20/12" in approved.texts_with("IM-021")[0]
     assert _titles(approved) == ["Marcar abono", "Rechazada", "Adjuntar archivo", "Volver"]
 
-    offered = await _press(chat, _button(approved, "Marcar abono"))
+    single = await _press(chat, _button(approved, "Marcar abono"))
+    assert single.texts_with("IM-148")
+    assert _titles(single) == ["Sí, es ese", "Otro", "Volver"]
+    offered = await _press(chat, _button(single, "Otro"))
     [lines] = offered.texts_with("IM-029")
     assert '1. 15/10 · BCA · S/ 8,500.00 · "Devolucion SUNAT"' in lines
     assert "Pago impuestos" not in lines
@@ -276,6 +279,46 @@ async def test_approved_request_lists_credit_inflows_and_becomes_paid(db_pool: P
             "SELECT book_row_id, refund_id FROM tax_links WHERE book_row_id = %s", (inflow,)
         )
         assert await cur.fetchone() == (inflow, refund_id)
+
+
+async def test_one_inflow_of_the_amount_is_offered_alone_and_one_tap_credits_it(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-TX21: one inflow has the request's amount: it is offered alone; "Sí, es ese" links and pays."""
+    refund_id = await _seed_refund(db_pool, month=10, amount="8500.00")
+    inflow = await _book_row(db_pool, day=date(2026, 10, 15), in_pen="8500.00", concept="Devolucion SUNAT")
+    await _book_row(db_pool, day=date(2026, 10, 16), in_pen="320.00", concept="Cambio de moneda")
+    chat = _chat(db_pool, tmp_path)
+
+    card = await _open_card(chat)
+    single = await _press(chat, _button(card, "Marcar abono"))
+    [text] = single.texts_with("IM-148")
+    assert "Devolucion SUNAT" in text
+    assert "Cambio de moneda" not in text
+
+    paid = await _press(chat, _button(single, "Sí, es ese"))
+    assert "Estado: abonada 15/10" in paid.texts_with("IM-021")[0]
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT book_row_id FROM tax_links WHERE refund_id = %s", (refund_id,))
+        assert await cur.fetchone() == (inflow,)
+
+
+@pytest.mark.parametrize("same_amount", [0, 2], ids=["no inflow matches", "two inflows match"])
+async def test_without_exactly_one_match_the_full_list_is_shown(
+    db_pool: Pool, tmp_path: Path, same_amount: int
+) -> None:
+    """R-TX21: none or several inflows of the amount: the list of every unmarked inflow, as before."""
+    await _seed_refund(db_pool, month=10, amount="8500.00")
+    for day in range(same_amount):
+        await _book_row(db_pool, day=date(2026, 10, 15 + day), in_pen="8500.00")
+    await _book_row(db_pool, day=date(2026, 10, 20), in_pen="320.00")
+    chat = _chat(db_pool, tmp_path)
+
+    card = await _open_card(chat)
+    offered = await _press(chat, _button(card, "Marcar abono"))
+
+    assert offered.texts_with("IM-029")
+    assert not offered.texts_with("IM-148")
 
 
 async def test_a_rejected_request_has_no_decision_buttons(db_pool: Pool, tmp_path: Path) -> None:
@@ -299,7 +342,7 @@ async def test_a_stale_approve_press_on_a_paid_request_is_refused(db_pool: Pool,
     approve_button = _button(card, "Aprobada")
     approved = await _press(chat, approve_button)
     offered = await _press(chat, _button(approved, "Marcar abono"))
-    paid = await _press(chat, _button(offered, "1"))
+    paid = await _press(chat, _button(offered, "Sí, es ese"))
     assert paid.texts_with("IM-021")
 
     stale = await _press(chat, approve_button)
@@ -364,7 +407,7 @@ async def test_a_credit_row_for_a_closed_refund_gets_no_link(
     card = await _open_card(chat)
     approved = await _press(chat, _button(card, "Aprobada"))
     offered = await _press(chat, _button(approved, "Marcar abono"))
-    row_button = _button(offered, "1")
+    row_button = _button(offered, "Sí, es ese")
     async with db_pool.connection() as conn:
         await conn.execute(
             "UPDATE tax_refunds SET state = %s, decided_on = %s WHERE id = %s",
