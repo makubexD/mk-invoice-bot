@@ -440,14 +440,16 @@ class FrontDoor:
         candidates = [m for m in self.registry.modules if m.offer is not None and kind in m.offer.kinds]
         if not candidates:
             return None
-        granted = await store.granted_areas(conn, msg.profile_id, msg.received_at)
-        areas = areas_for(msg.sender_role, granted)
-        for module in candidates:
-            offer = module.offer
-            if offer is None or module.area not in areas:
-                continue
-            if offer.eligible is None or await self._offer_eligible(conn, module, offer.eligible, msg):
-                return module
+        # Read inside one transaction, so the connection is idle when ``_hold`` opens its own (a real commit).
+        async with conn.transaction():
+            granted = await store.granted_areas(conn, msg.profile_id, msg.received_at)
+            areas = areas_for(msg.sender_role, granted)
+            for module in candidates:
+                offer = module.offer
+                if offer is None or module.area not in areas:
+                    continue
+                if offer.eligible is None or await self._offer_eligible(conn, module, offer.eligible, msg):
+                    return module
         return None
 
     async def _offer_eligible(

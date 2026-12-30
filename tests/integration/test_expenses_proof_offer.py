@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -163,3 +164,74 @@ async def test_outside_its_conditions_a_photo_goes_to_capture_as_before(
     assert "GA-726" not in _rules(replies)
     assert await _held(db_pool) == 0
     assert await _invoices(db_pool) == before + 1
+
+
+async def test_a_pdf_after_ga664_goes_to_capture_as_before(db_pool: Pool, tmp_path: Path) -> None:
+    """Only photos get the question: a PDF is captured, nothing is held."""
+    chat, _expense, _fakes = await _ready(db_pool, tmp_path)
+    before = await _invoices(db_pool)
+
+    replies = await chat.send_file("invoice.pdf", "application/pdf", b"%PDF-1.4 x")
+
+    assert "GA-726" not in _rules(replies)
+    assert await _held(db_pool) == 0
+    assert await _invoices(db_pool) == before + 1
+
+
+async def test_a_photo_just_past_the_window_goes_to_capture(db_pool: Pool, tmp_path: Path) -> None:
+    """The limit is the front door's focus window."""
+    chat, _expense, _fakes = await _ready(db_pool, tmp_path)
+    door = await chat.front_door()
+    seconds = int(door.focus_timeout.total_seconds()) + 5
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE outbox SET created_at = now() - make_interval(secs => %s)", (seconds,))
+    before = await _invoices(db_pool)
+
+    replies = await chat.send_file("voucher.jpg", "image/jpeg", PHOTO)
+
+    assert "GA-726" not in _rules(replies)
+    assert await _invoices(db_pool) == before + 1
+
+
+async def test_no_answer_releases_the_photo_to_capture_once_with_the_note(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """Past release_at the loop captures the photo once and says so (GA-729)."""
+    chat, _expense, _fakes = await _ready(db_pool, tmp_path)
+    before = await _invoices(db_pool)
+    await chat.send_file("voucher.jpg", "image/jpeg", PHOTO)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE held_files SET release_at = now() - interval '1 minute'")
+        cur = await conn.execute("SELECT coalesce(max(id), 0) FROM outbox")
+        last = (await cur.fetchone() or (0,))[0]
+    [loop] = [i for i in chat.periodic if getattr(i, "args", ())[:1] == ("held_files",)]
+
+    await loop.args[2]()
+    await loop.args[2]()
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT payload_json->>'rule_id' FROM outbox WHERE id > %s ORDER BY id", (last,)
+        )
+        rules = [r[0] for r in await cur.fetchall()]
+    assert rules.count("GA-729") == 1
+    assert await _held(db_pool) == 0
+    assert await _invoices(db_pool) == before + 1
+
+
+async def test_a_late_answer_files_the_expense_of_the_ga664_before_the_photo(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """A second GA-664 for another expense, queued after the photo, never takes it."""
+    chat, expense, _fakes = await _ready(db_pool, tmp_path)
+    other = await _expecting_proof(db_pool)
+    asked = await chat.send_file("voucher.jpg", "image/jpeg", PHOTO)
+    await asyncio.sleep(2)  # the sender's time has whole seconds, and the lookup allows one
+    await _told(db_pool, chat, other)
+
+    filed = await chat.press(asked[0].buttons[0].id)
+
+    assert _rules(filed) == ["GA-057"]
+    assert expense.number in filed[0].text
+    assert [d.file_id is not None for d in await _proofs(db_pool, expense)] == [True]
+    assert [d.file_id for d in await _proofs(db_pool, other)] == [None]
