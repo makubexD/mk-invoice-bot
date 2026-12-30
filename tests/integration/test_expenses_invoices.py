@@ -240,6 +240,44 @@ async def test_a_mailed_invoice_is_offered_never_filed(search: _Search) -> None:
     assert (await search.get(expense)).invoice_state == "missing"
 
 
+async def _hold_in_capture(search: _Search, *, state: str, purged: bool = False) -> None:
+    """Have capture hold the vendor's factura F001-5 in ``state``; ``purged`` leaves its PDF missing."""
+    pdf = search.world.tmp_path / "held.pdf"
+    if not purged:
+        pdf.write_bytes(b"%PDF-held")
+    async with search.world.pool.connection() as conn:
+        await _invoice(conn, "00000005", pdf, fecha=_ARRIVED, state=state)
+
+
+async def test_a_mailed_number_capture_holds_in_flight_is_not_offered(search: _Search) -> None:
+    """R-G20, inbox R-I19: a number capture already holds, not yet delivered, is left out of GA-020."""
+    expense = await search.expense()
+    search.mail.deliver()
+    await _hold_in_capture(search, state="VALIDATING")
+
+    assert _rules(await search.run_in()) == []
+    assert (await search.get(expense)).invoice_state == "missing"
+
+
+@pytest.mark.parametrize("state", ["CANCELLED", "FAILED"])
+async def test_a_mailed_number_capture_gave_up_is_offered_as_before(search: _Search, state: str) -> None:
+    """R-G20: a cancelled or failed capture invoice holds nothing."""
+    await search.expense()
+    search.mail.deliver()
+    await _hold_in_capture(search, state=state)
+
+    assert _rules(await search.run_in()) == ["GA-020"]
+
+
+async def test_a_mailed_number_delivered_with_its_pdf_purged_is_still_offered(search: _Search) -> None:
+    """R-G20: delivery deletes the PDF, so a delivered number is no reason to hide the mailed copy."""
+    await search.expense()
+    search.mail.deliver()
+    await _hold_in_capture(search, state="DONE", purged=True)
+
+    assert _rules(await search.run_in()) == ["GA-020"]
+
+
 async def test_a_number_capture_delivered_too_is_filed_from_capture(search: _Search) -> None:
     """E-D093: the copy capture checked wins over the mailed one."""
     expense = await search.expense()

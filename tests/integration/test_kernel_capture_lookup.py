@@ -23,6 +23,7 @@ from invoicebot.kernel.capture_lookup import (
     company_receipts,
     delivered,
     existing,
+    held,
     state_of,
 )
 from invoicebot.pipeline.chat_docs import keep_documents, kept_documents
@@ -439,3 +440,23 @@ async def test_state_of_reads_capture_s_state_of_an_invoice(
     assert await state_of(conn, parked, tmp_path) == CaptureState(MANUAL_REQUIRED, False, True)
     assert await state_of(conn, cancelled, tmp_path) == CaptureState("CANCELLED", False, False)
     assert await state_of(conn, gone, tmp_path) is None
+
+
+async def test_held_finds_a_number_in_flight_of_any_profile_and_ignores_the_rest(
+    db_pool: Db, tmp_path: Path
+) -> None:
+    """Inbox R-I17, R-I19: in flight, padded, other profile: held; cancelled, failed, other issuer: not."""
+    pdf = tmp_path / "a.pdf"
+    pdf.write_bytes(_PDF)
+    async with db_pool.connection() as conn:
+        flying = await _invoice(conn, "00000007", pdf, state="VALIDATING")
+        await _invoice(conn, "8", pdf, state="CANCELLED")
+        await _invoice(conn, "9", pdf, state="FAILED")
+        await _invoice(conn, "10", pdf, ruc=_OTHER_RUC)
+        done = await _invoice(conn, "11", pdf)
+
+        found = await held(conn, _RUC, ["F001-7", "F001-8", "F001-9", "F001-10", "F001-11", "F001-12"])
+
+        assert set(found) == {"F001-7", "F001-11"}
+        assert (found["F001-7"].invoice_id, found["F001-7"].delivered) == (flying, False)
+        assert (found["F001-11"].invoice_id, found["F001-11"].delivered) == (done, True)
