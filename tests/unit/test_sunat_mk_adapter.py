@@ -156,7 +156,7 @@ async def test_unavailable_carries_retry_and_billing(monkeypatch: pytest.MonkeyP
     assert raised.value.paid_files == (DocFile("pdf", "a.pdf", LIB_PDF.content, "ab"),)
 
 
-async def test_a_failed_download_logs_its_cause_without_the_key(
+async def test_a_failed_download_logs_the_library_message_and_billing(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """R-S5: the library's message (HTTP status or httpx type) and the billing flag are logged."""

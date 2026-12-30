@@ -382,3 +382,8 @@ def test_perunio_missing_docs_says_technical_and_maybe_charged_not_not_found() -
 
     assert FETCH_PERUNIO_UNCONFIRMED_LINE in text
     assert "no encontré el comprobante" not in text
+
+
+def test_a_portal_missing_docs_stays_not_found() -> None:
+    """BR-F07: only Perunio's missing_docs gets the charged-maybe bullet."""
+    assert _bullets(FetchReason.MISSING_DOCS) == [FETCH_NOT_FOUND_LINE.format(**_placeholders())]
