@@ -295,6 +295,7 @@ status: active # active | todo | broken
 ```
 
 - **Seeding the directory:** the owner supplies each store's page, fields and captcha; RUC, legal name and short name are pre-filled from the owner's past invoices (S0.6). New issuers default to the next fetcher. A portal learned from a link taught in chat is used at once, in any state but `rejected`; the owner's approval marks it `approved` (D219).
+- **Provider pages (D267):** a store with no portal entry and none learned still gets `portal_registry` when the receipt's link (QR, printed address or strip, repaired as BR-F14 does) is a provider's public query page. `fetchers/provider_portals.py` holds that entry in code (Bizlinks: `Documento` pick, `nuSerieNumero` as `{serie}-{numero:0>8}`, total with two decimals, the read-only date through its jQuery UI picker, the issuer's RUC; downloads `#btnDescargarPdfProveedor` and `#btnDescargarXML`; not found is the dialog saying the data match no document). The entry is keyed `learned-<ruc>`; a found fetch saves it as a `worked` learned entry, so the issuer's next receipt needs no link. Date-picker cells may name `{mes0}`, the month counted from zero.
 - **`sunat_sol` (flow A):**
   - Playwright login with the secondary SOL user, navigate to "Consulta de comprobantes de pago", query by issuer, serie and número, download the XML.
   - SOL credentials are typed only when `page.url` matches the SUNAT origins hard-coded in source (R-9.10).

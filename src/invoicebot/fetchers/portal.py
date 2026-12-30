@@ -41,6 +41,7 @@ from invoicebot.fetchers.browser.protocol import (
     HelperRequest,
 )
 from invoicebot.fetchers.pdf_match import names_invoice
+from invoicebot.fetchers.provider_portals import provider_portal_for
 from invoicebot.helper import run_helper
 from invoicebot.kernel.files import FileReader
 from invoicebot.net.site import is_approved_host
@@ -110,7 +111,7 @@ class PortalFetcher:
 
     async def _fetch(self, invoice: FetchInvoice, out_dir: Path, resume: CaptchaResume | None) -> FetchResult:
         """Run the helper for ``invoice``, check its output; ``resume`` continues a stopped fetch (D209)."""
-        portal = await self._portal_for(invoice.ruc_emisor)
+        portal = await self._portal_for(invoice)
         if isinstance(portal, FetchResult):
             return portal
         if resume is not None and not _https_on_host_of(resume.form.action_url, portal):
@@ -128,14 +129,21 @@ class PortalFetcher:
                 return accepted
         return result_from(output, out_dir, invoice, self._max_bytes, portal.key)
 
-    async def _portal_for(self, ruc: str) -> Portal | FetchResult:
-        """Return the store's usable portal, or why the fetch cannot run (R-5.8, S10.10, D99, D219)."""
+    async def _portal_for(self, invoice: FetchInvoice) -> Portal | FetchResult:
+        """Return the store's usable portal, or why the fetch cannot run (R-5.8, S10.10, D99, D219, D267).
+
+        A store with no portal of its own, and none learned, may still have a provider's page: a
+        receipt whose link is that page is fetched through the provider's form (D267).
+        """
+        ruc = invoice.ruc_emisor
         store = self._directory.stores.get(ruc)
         if store is not None and store.portal == MANUAL_PORTAL:
             return FetchResult(FetchReason.NO_WEBSITE, (), None)
         portal = self._directory_portal(store.portal) if store is not None else None
         if portal is None:
             portal = await self._learned.portal_for(ruc)
+        if portal is None:
+            portal = provider_portal_for(invoice.provider_page, ruc)
         if portal is None:
             return FetchResult(FetchReason.NO_PORTAL, (), None)
         if portal.captcha != "none" and not isinstance(portal.captcha, PortalCaptcha):
