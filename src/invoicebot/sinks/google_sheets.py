@@ -52,6 +52,16 @@ _HEADER_ROW = "1:1"
 _ROW_IN_RANGE = re.compile(r"(\d+)")
 
 
+def _column_letters(column: int) -> str:
+    """Return the A1 letters of the 0-based ``column`` (0 is ``A``, 26 is ``AA``)."""
+    letters = ""
+    number = column + 1
+    while number:
+        number, remainder = divmod(number - 1, 26)
+        letters = chr(ord("A") + remainder) + letters
+    return letters
+
+
 def a1_range(tab: str, cells: str) -> str:
     """Return the A1 range for ``cells`` on ``tab``, quoting the tab (R-6.2).
 
@@ -291,25 +301,31 @@ class GoogleSheets:
         )
         raise_google_error(response, self._account)
 
-    async def read_row(self, spreadsheet_id: str, tab: str, row_number: int) -> list[str]:
-        """Return the cells of ``row_number`` in ``tab`` as the sheet shows them (D264).
+    async def update_cells(
+        self, spreadsheet_id: str, tab: str, row_number: int, cells: Mapping[int, str]
+    ) -> None:
+        """Write only ``cells`` of the row at ``row_number`` in one call (D264, R-6.3, R-6.6).
 
-        Raises:
-            GoogleError: Google refuses, or answers with a malformed body.
+        ``cells`` maps a 0-based column (A is 0) to its new text. Each goes to its own A1
+        range, as RAW and escaped like ``update``, so a retried delivery changes the same
+        cells and every other cell of the row, formulas included, is never sent.
         """
-        response = await self._http.get(
-            self._values_url(spreadsheet_id, a1_range(tab, f"A{row_number}:ZZ{row_number}")),
+        if not cells:
+            return
+        data = [
+            {
+                "range": a1_range(tab, f"{_column_letters(column)}{row_number}"),
+                "values": [[escape_formula(text)]],
+            }
+            for column, text in sorted(cells.items())
+        ]
+        response = await self._http.post(
+            f"{SHEETS_URL}/{spreadsheet_id}/values:batchUpdate",
+            json={"valueInputOption": RAW, "data": data},
             headers=await self._headers(),
             timeout=self._timeout_s,
         )
         raise_google_error(response, self._account)
-        values = json_object(response).get("values", [])
-        if not isinstance(values, list):
-            raise GoogleError()
-        row = values[0] if values else []
-        if not isinstance(row, list):
-            raise GoogleError()
-        return [str(cell) for cell in row]
 
     async def row_link(self, spreadsheet_id: str, tab: str, row_number: int) -> str:
         """Return the browser link to ``row_number`` in ``tab`` (R-6.2).

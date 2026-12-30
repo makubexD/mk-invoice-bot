@@ -46,7 +46,7 @@ async def amend_row(
     values: Mapping[str, object],
     names: Sequence[str],
 ) -> bool:
-    """Rewrite only the cells that show one of ``names`` in the row of ``key`` and say whether it did (D264).
+    """Write only the cells that show one of ``names`` in the row of ``key`` and say whether it did (D264).
 
     Every other cell keeps what the sheet holds, so the links to the files and any amount an
     XML gave are left alone. A key with no row is never appended: it returns False.
@@ -54,10 +54,10 @@ async def amend_row(
     known_row = (await sheets.keys(sink.spreadsheet_id, sink.tab)).get(key)
     if known_row is None:
         return False
-    row = await sheets.read_row(sink.spreadsheet_id, sink.tab, known_row)
-    row.extend([""] * (len(sink.columns) + 1 - len(row)))
-    for index, expression in enumerate(sink.columns.values(), start=1):
-        if any(f"{{{name}" in expression for name in names):
-            row[index] = render(expression, values)
-    await sheets.update(sink.spreadsheet_id, sink.tab, known_row, row)
+    cells = {
+        index: render(expression, values)
+        for index, expression in enumerate(sink.columns.values(), start=1)
+        if any(f"{{{name}" in expression for name in names)
+    }
+    await sheets.update_cells(sink.spreadsheet_id, sink.tab, known_row, cells)
     return True
