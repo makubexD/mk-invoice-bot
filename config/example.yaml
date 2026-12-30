@@ -286,7 +286,7 @@ gaps:                           # R-11 · capability gaps → issue in the priva
     labels: [gap]
     daily_write_budget: 20
     # secret: GITHUB_APP_PRIVATE_KEY
-  teach_proposals_per_hour: 3   # D274: /portal proposals one non-admin profile may make per hour
+  teach_proposals_per_hour: 3   # D275: /portal proposals one non-admin profile may make per hour
   teach_via_chat: true          # BR-F02: ask the user for the portal link (once per issuer); owner approves (BR-S06)
   realert_days: 7
   # gap_sla_days: 3             # post-MVP: gap-watch workflow (D44)

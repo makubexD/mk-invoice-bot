@@ -1768,7 +1768,7 @@ def _url(number: int) -> str:
 async def test_teach_over_the_hourly_cap_answers_the_limit_and_does_nothing(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """BR-S06, D274: a non-admin profile past its proposals per hour hears BR-S06_limit; no link, no probe."""
+    """BR-S06, D275: a non-admin profile past its proposals per hour hears BR-S06_limit; no link, no probe."""
     ctx = replace(_context(), proposals_per_hour=2)
     async with db_pool.connection() as conn:
         await _waiting_invoice(conn, MANUAL_REQUIRED)
@@ -1787,7 +1787,7 @@ async def test_teach_over_the_hourly_cap_answers_the_limit_and_does_nothing(
 
 
 async def test_teach_cap_is_per_profile(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
-    """D274: another non-admin profile still has its own proposals when one profile hit the cap."""
+    """D275: another non-admin profile still has its own proposals when one profile hit the cap."""
     first = replace(_context(), proposals_per_hour=1)
     second = replace(_context_with_sender("asistente2"), proposals_per_hour=1)
     async with db_pool.connection() as conn:
@@ -1803,7 +1803,7 @@ async def test_teach_cap_is_per_profile(db_pool: AsyncConnectionPool[AsyncConnec
 async def test_teach_cap_does_not_apply_to_the_owner(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D274: the owner and admins are not capped."""
+    """D275: the owner and admins are not capped."""
     owner_ctx = replace(_context(), sender=Addressee("whatsapp", ADMIN), proposals_per_hour=1)
     async with db_pool.connection() as conn:
         for number in range(1, 5):
@@ -1812,3 +1812,45 @@ async def test_teach_cap_does_not_apply_to_the_owner(
 
     assert link is not None
     assert link.url == _url(4)
+
+
+async def test_teach_cap_counts_an_invalid_link_too(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D275: an attempt counts before the URL is checked, so a loop of bad links is capped as well."""
+    ctx = replace(_context(), proposals_per_hour=2)
+    async with db_pool.connection() as conn:
+        for _ in range(2):
+            with pytest.raises(TaughtUrlError):
+                await teach(conn, ctx, ISSUER_RUC, RAZON_SOCIAL, "not a link")
+        taught = await teach(conn, ctx, ISSUER_RUC, RAZON_SOCIAL, GOOD_URL)
+        link = await taught_links.get(conn, ISSUER_RUC)
+
+    assert taught is False
+    assert link is None
+
+
+async def test_teach_cap_window_frees_a_slot_after_an_hour(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D275: an attempt older than an hour no longer counts."""
+    ctx = replace(_context(), proposals_per_hour=1)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO portal_proposals (profile_id, at) VALUES (%s, now() - interval '61 minutes')",
+            (SENDER,),
+        )
+        taught = await teach(conn, ctx, ISSUER_RUC, RAZON_SOCIAL, GOOD_URL)
+
+    assert taught is True
+
+
+async def test_teach_cap_does_not_apply_to_a_second_admin(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D275: an admin who is not the owner is exempt too."""
+    ctx = replace(_context(), sender=Addressee("whatsapp", "segundo"), proposals_per_hour=1)
+    async with db_pool.connection() as conn:
+        results = [await teach(conn, ctx, ISSUER_RUC, RAZON_SOCIAL, _url(number)) for number in range(1, 4)]
+
+    assert results == [True, True, True]

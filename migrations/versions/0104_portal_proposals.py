@@ -1,4 +1,4 @@
-"""Count a profile's recent portal proposals, so ``/portal`` can be capped (D274).
+"""Count a profile's recent portal proposals, so ``/portal`` can be capped (D275).
 
 Revision ID: 0104
 Revises: 0103

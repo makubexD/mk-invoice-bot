@@ -344,7 +344,7 @@ async def _teach_offer(
         )
         return
     try:
-        await teach(
+        taught = await teach(
             conn,
             TeachContext(
                 profiles=setup.profiles,
@@ -360,7 +360,8 @@ async def _teach_offer(
     except TaughtUrlError:
         await _ask_br_f15_retry(conn, addressee, invoice_id)
         return
-    await portal_candidates.delete(conn, invoice_id)
+    if taught:  # a capped press keeps the offer, so [Sí] works again after the hour (D275)
+        await portal_candidates.delete(conn, invoice_id)
 
 
 async def _is_open_offer(conn: AsyncConnection[Any], invoice_id: int, action: str, suffix: str) -> bool:

@@ -847,13 +847,17 @@ class GapsGithub(BaseModel):
         return value
 
 
+#: Portal proposals one non-admin profile may make per hour unless configured otherwise (D275).
+DEFAULT_TEACH_PROPOSALS_PER_HOUR = 3
+
+
 class Gaps(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     github: GapsGithub
     teach_via_chat: bool
-    #: Portal proposals one non-admin profile may make per hour (D274).
-    teach_proposals_per_hour: int = Field(default=3, gt=0)
+    #: Portal proposals one non-admin profile may make per hour (D275).
+    teach_proposals_per_hour: int = Field(default=DEFAULT_TEACH_PROPOSALS_PER_HOUR, gt=0)
     realert_days: int
     broken_after: int
     digest_kinds: list[
