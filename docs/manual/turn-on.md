@@ -155,7 +155,7 @@ mail:
 ```
 
 - With the list set, a mail with any other address among its To or CC is held whole as a draft (the copy the bot adds
-  for the person who pressed "Enviar" is not checked). Without the list, `send_enabled: true` sends to anyone, so never
+  for the person who pressed "Enviar" goes only if the list names that person's Correo, else it is left off). Without the list, `send_enabled: true` sends to anyone, so never
   turn it on without the list.
 - `scripts/check_erp_config.py` refuses an entry that is not a plain address, naming the key and not the value.
 - The policy is read when the app starts: after changing either key, restart the app (a config reload restarts it
@@ -619,7 +619,8 @@ C="podman compose -p invoicebot-trial -f deploy/docker-compose.yml -f deploy/com
    ```
 
    With the list set, a mail with any other address among its To or CC is held whole as a draft (the copy the bot
-   adds for the person who pressed "Enviar" is not checked). Without the list, `send_enabled: true` sends to anyone.
+   adds for the person who pressed "Enviar" goes along only if the list names that person's Correo; otherwise the
+   copy is left off and the rest of the mail is sent). Without the list, `send_enabled: true` sends to anyone.
    The live `erp.yaml` keeps `send_enabled` off until you turn ERP mail on for real. The check
    (`scripts/check_erp_config.py`) refuses a `send_only_to` entry that is not a plain address, naming the key and not
    the value.
