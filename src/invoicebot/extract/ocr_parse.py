@@ -599,7 +599,7 @@ def _read_late_total(searched: str, spans: tuple[_WordSpan, ...]) -> Field | Non
 
     The first line holding only an amount within :data:`LATE_TOTAL_LINES` lines after an "IMPORTE TOTAL" or
     "TOTAL A PAGAR" label counts only when it equals the last amount printed in the text; other lines
-    ("ICBPER S/ 0.00", "PERCEPCION S/") are skipped, and a zero total is never read this way. Else it stays unread.
+    ("ICBPER S/ 0.00", "PERCEPCION S/") are skipped; a zero total is never read this way.
     """
     lines = searched.split(LINE_SEPARATOR)
     starts = list(itertools.accumulate((len(line) + len(LINE_SEPARATOR) for line in lines), initial=0))
