@@ -116,7 +116,9 @@ async def _read_job(  # noqa: PLR0911 - one early answer for each way the page c
 
 
 @screen("resolutionyes")
-async def _yes(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+async def _yes(  # noqa: C901, PLR0911 - one early answer for each refusal
+    ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str
+) -> None:
     """File the proposed request as approved on the resolution's day and record its page (R-TX22)."""
     held = ctx.focus.state if ctx.focus is not None and ctx.focus.step == CONFIRM_STEP else None
     if held is None or held.get("drive_id") != arg:
@@ -145,23 +147,34 @@ async def _yes(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) 
     if (year, month) not in closed(seams, kernel_screens.today(ctx)):
         await ctx.reply("IM-030")
         return
-    refund_id = await records.add_refund(ctx.conn, year, month, amount, filed_on)
-    if refund_id is None:
+    added = await records.add_refund(ctx.conn, year, month, amount, filed_on)
+    typed_before = added is None
+    refund_id: int
+    if added is not None:
+        refund_id = added
+    else:
         # The request was typed when it was filed: this resolution approves it when it is the same one.
         live = next((r for r in await records.refunds(ctx.conn) if (r.year, r.month) == (year, month)), None)
         if live is None or live.state != "filed" or live.amount != amount:
             await ctx.reply("IM-028")
             return
+        if resolved_on < live.filed_on:
+            await ctx.reply("IM-030")
+            return
         refund_id = live.id
     if not await records.decide_refund(ctx.conn, refund_id, "approved", resolved_on):
-        raise RuntimeError("a refund just added could not be approved")
+        if not typed_before:
+            raise RuntimeError("a refund just added could not be approved")
+        await ctx.reply("IM-030")
+        return
     uploaded = files.Uploaded("refund", drive_id, name)
     await files.record(ctx.conn, uploaded, msg.profile_id, year=year, month=month, refund_id=refund_id)
-    await ctx.audit(
-        "tax_refund",
-        month_key(year, month),
-        {"amount": str(amount), "filed_on": filed_on.isoformat(), "resolved_on": resolved_on.isoformat()},
-    )
+    if not typed_before:
+        await ctx.audit(
+            "tax_refund",
+            month_key(year, month),
+            {"amount": str(amount), "filed_on": filed_on.isoformat(), "resolved_on": resolved_on.isoformat()},
+        )
     await ctx.audit("tax_refund_approved", str(refund_id), {"decided_on": resolved_on.isoformat()})
     await show_refund(ctx, refund_id)
 
