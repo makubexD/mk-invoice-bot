@@ -216,3 +216,40 @@ def test_candidate_urls_offers_no_label_that_folds_to_sunat_for_an_ordinary_host
     urls = candidate_urls("tienda.pe/x", None, EMPTY_HOSTS)
     assert urls != ()
     assert all("sunat" not in url and "5unat" not in url for url in urls)
+
+
+BIZLINKS_PAGE = "https://sfe.bizlinks.com.pe/sfeperu/public/loginAnonimo.jsf"
+
+
+@pytest.mark.parametrize(
+    "strip",
+    [
+        "httos://sfe bizlinks. com. pe/sfeperu/public/loginAnonirng ic",
+        "hitns: //sfe bizlinks com. pe/sfeperu/publicHaginAnonimea ice :",
+        "https://sfe.bizlinks.com.pe/",
+    ],
+)
+def test_candidate_urls_snaps_a_bizlinks_host_to_its_query_page(strip: str) -> None:
+    """A host that repairs to Bizlinks gives its one query page, whatever path was read."""
+    assert candidate_urls(strip, "ELSOL", EMPTY_HOSTS)[0] == BIZLINKS_PAGE
+
+
+@pytest.mark.parametrize(
+    ("strip", "known_hosts"),
+    [
+        ("https://tienda.pe/x", EMPTY_HOSTS),
+        ("https://fe.bizlinks.com.pe/x", EMPTY_HOSTS),
+        ("https://sfe.zinks.com.pe/x", EMPTY_HOSTS),
+    ],
+)
+def test_candidate_urls_does_not_snap_other_hosts_to_the_bizlinks_page(
+    strip: str, known_hosts: frozenset[str]
+) -> None:
+    """Only the exact Bizlinks host gives the provider page first."""
+    assert candidate_urls(strip, None, known_hosts)[:1] != (BIZLINKS_PAGE,)
+
+
+def test_candidate_urls_keeps_the_bizlinks_page_first_when_its_host_is_approved() -> None:
+    """An approved taught link on the Bizlinks host does not switch the provider page off."""
+    strip = "httos://sfe bizlinks. com. pe/sfeperu/public/loginAnonirng ic"
+    assert candidate_urls(strip, None, frozenset({"sfe.bizlinks.com.pe"}))[0] == BIZLINKS_PAGE

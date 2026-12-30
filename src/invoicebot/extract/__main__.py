@@ -62,7 +62,7 @@ from invoicebot.extract.parsing_rules import ParsingRules, load_rules
 from invoicebot.extract.pdf import TooManyPages, open_pdf, page_text, render_gray, text_to_ocr
 from invoicebot.extract.qr import QrRead, read_invoice_qr
 from invoicebot.extract.qr_payload import with_url_trust
-from invoicebot.extract.url_strip import STRIP_TIMEOUT_S, read_url_strip
+from invoicebot.extract.url_strip import STRIP_TIMEOUT_S, find_anchor, read_url_strip
 
 #: Exit code for a bad invocation or an unreadable rules file; the handler retries these (R-9.4).
 EXIT_FAILURE = 1
@@ -261,7 +261,11 @@ def _read_photo(
     )
     ocr_reading = _fill_from_tilted(ocr_reading, straight, read_image, deadline, qr_reading)
     if text is not None and ocr_reading is not None and ocr_reading.printed_url is None:
-        ocr_reading = _with_url_strip(source, text, ocr_cfg, rules, ocr_reading)
+        source, text, ocr_reading = _gray_anchor_read(
+            source, straight, text, read_image, rules, ocr_reading, deadline
+        )
+        if ocr_reading.printed_url is None:
+            ocr_reading = _with_url_strip(source, text, ocr_cfg, rules, ocr_reading)
     reading = corroborate(merge(ocr_reading, qr_reading), igv_rates)
     payload = _payload(reading, read, ocr_ran=text is not None)
     return {**payload, "passes": passes, "ms": _elapsed_ms(read_started)}
@@ -543,6 +547,35 @@ def _fill_from_tilted(
             reads.append(read[1])
             filled = _with_views(reading, reads, qr_reading)
     return filled
+
+
+def _gray_anchor_read(  # noqa: PLR0913 - the image, its text, the reading and the clock travel together
+    source: np.ndarray,
+    straight: np.ndarray,
+    text: OcrText,
+    read_image: _CandidateReader,
+    rules: ParsingRules,
+    reading: Reading,
+    deadline: float,
+) -> tuple[np.ndarray, OcrText, Reading]:
+    """Read the plain deskewed gray image once more when ``text`` holds no consult anchor (D191).
+
+    The binarized read can break the line with the printed address (a real ticket gave
+    ``ESTE DOCUMENTO E`` and a garbled address), while the gray read keeps it. The pass runs only
+    when no anchor was found and at least ``MIN_RETRY_S`` is left before ``deadline``, with that
+    time as its limit; ``read_image`` records it. Its printed address is kept when it has one, and
+    its text and image replace the others for the strip read.
+    """
+    if find_anchor(text, rules.anchor_pattern) is not None:
+        return source, text, reading
+    left = _left(deadline)
+    if left < MIN_RETRY_S:
+        return source, text, reading
+    read = read_image(straight, left, None)
+    if read is None or read[0] is None or find_anchor(read[0], rules.anchor_pattern) is None:
+        return source, text, reading
+    printed = None if read[1] is None else read[1].printed_url
+    return straight, read[0], reading if printed is None else replace(reading, printed_url=printed)
 
 
 def _with_url_strip(

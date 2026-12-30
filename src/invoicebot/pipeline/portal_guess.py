@@ -41,6 +41,13 @@ LOOKALIKES: tuple[tuple[str, str], ...] = (
     ("m", "rn"),
 )
 
+#: Provider query pages that are one fixed address for every store using the provider: the host, and
+#: the path segments of the page printed on the ticket. A strip whose host repairs to one of these
+#: hosts gives the page whatever path was read (D192).
+PROVIDER_PAGES: dict[str, tuple[str, ...]] = {
+    "sfe.bizlinks.com.pe": ("sfeperu", "public", "loginAnonimo.jsf"),
+}
+
 #: A leading garbled or real scheme, dropped before the host is read (D191, D192).
 _SCHEME_PATTERN = re.compile(
     r"^(?:h[^\s./]{2,5}(?:[\s:;.,]+[/\\|]+|[/\\|]{2,})|https?[\s:;.,]+)\s*",
@@ -78,7 +85,16 @@ def candidate_urls(text: str, issuer_name: str | None, known_hosts: frozenset[st
     if looks_like_sunat_host(host):
         return ()
     paths = _candidate_paths(path_part, issuer_name)
-    return _accepted_urls(_candidate_pairs(host_part, host, paths, known_hosts))
+    return _accepted_urls(_provider_pairs(host_part, host, paths, known_hosts))
+
+
+def _provider_pairs(
+    host_part: str, host: str, paths: tuple[tuple[str, ...], ...], known_hosts: frozenset[str]
+) -> Iterator[tuple[str, tuple[str, ...]]]:
+    """Yield the provider's own page first when the host reads as a known provider, then the rest."""
+    if host in PROVIDER_PAGES:
+        yield host, PROVIDER_PAGES[host]
+    yield from _candidate_pairs(host_part, host, paths, known_hosts)
 
 
 def _host_and_path(text: str) -> tuple[str, str]:
