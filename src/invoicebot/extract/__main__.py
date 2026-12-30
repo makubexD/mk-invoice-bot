@@ -642,13 +642,18 @@ def _pdf_page(pages: list[str], gray: np.ndarray, read: QrRead, options: _Option
 def _pdf_reading(pages: list[str], rules: ParsingRules) -> Reading:
     """Parse a text layer and mark every field it yields as read from the page (D122, R-2.15, D272).
 
-    Page 1 is read on its own; the pages after it only fill the amounts and the printed address page 1
-    did not give, so an attached sheet cannot supply a serie, a date or a RUC.
+    Page 1 is read on its own; the pages after it only fill the amounts (when page 1 has no total) and the
+    printed address page 1 did not give, so an attached sheet cannot supply a serie, a date or a RUC.
     """
     reading = _parse_layer(pages[0], rules)
     if len(pages) > 1:
+        # amounts come from the later pages only when page 1 gave no total (D272)
         whole = _parse_layer("\n".join(pages), rules)
-        extra = {name: field for name, field in whole.fields.items() if name in rules.amount_patterns}
+        extra = {
+            name: field
+            for name, field in whole.fields.items()
+            if name in rules.amount_patterns and "total" not in reading.fields
+        }
         reading = Reading(
             fields={**extra, **reading.fields},
             document_url=reading.document_url,

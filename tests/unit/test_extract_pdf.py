@@ -419,3 +419,26 @@ def test_document_pages_skips_a_later_page_pdfium_cannot_read() -> None:
     document = [_Page("first"), _Page(None), _Page("third")]
 
     assert document_pages(document) == ["first", "", "third"]  # type: ignore[arg-type]
+
+
+def test_page_one_total_wins_over_a_later_page_and_its_printed_url_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D272 review: a later page adds no amount when page 1 has a total, but its printed address counts."""
+    pdf = tmp_path / "wins.pdf"
+    _write_pages_pdf(
+        pdf,
+        (
+            (*TEXT_LAYER_LINES, "OP. GRAVADAS S/ 40.00"),
+            (
+                "IMPORTE TOTAL S/ 99.00",
+                "Este documento puede ser validado en:",
+                "https://facturas.tienda.example.pe/c",
+            ),
+        ),
+    )
+
+    reading = _run_helper(monkeypatch, capsys, pdf)["reading"]
+
+    assert reading["fields"]["total"]["value"] == "49.90"
+    assert reading["printed_url"] == "https://facturas.tienda.example.pe/c"
