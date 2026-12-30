@@ -250,3 +250,12 @@ library), BR-S06_decided, GA-047, RC-031. Left for the owner:
     for its PDF with a note written in the code ("con foto, sin PDF"), glued to the vendor, so /admin could not change
     it and the count line's vendor list carried it. It is now its own text, GA-714: "factura pendiente, con su foto y
     sin PDF: {number} · {vendor}". Built; change GA-714 in "Mensajes" if you want other words.
+
+42. **Portal and Perunio lines written in the code (D270, D273, R-S5).** Seven texts from the last days are constants in
+    `rules/messages_es.py`, so /admin cannot change them: the person-only request ("Ábrelo, descarga el PDF y
+    envíamelo aquí."), the person-only sentence with its two reasons (captcha, no secure connection), the probe's
+    "ya archivado: sirvió" line, the Perunio "falló por un error técnico y puede que lo hayan cobrado" bullet, the
+    Perunio retry warning and "Dejo de revisar tu correo por este recibo." They read in tú like the rest and fit the
+    button limits (they are not buttons).
+    - Question: should they become editable in "Mensajes" (new BR- texts), or stay as they are, like the other probe
+      lines (PROBE_LEARNED_WORKED) that read as fixed sentences?
