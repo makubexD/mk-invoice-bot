@@ -71,7 +71,7 @@ def page_text(document: PdfDocument) -> str:
 
 
 def document_pages(document: PdfDocument) -> list[str]:
-    """Return the text layer of every page in page order, each cut so the total stays bounded (D122, D272).
+    """Return the text layer of the pages within the text budget, each cut to keep the total bounded (D122, D272).
 
     The page cap was already applied by :func:`open_pdf`. A page after the first that pdfium cannot read is
     skipped; the sum of the kept text is cut at :data:`MAX_TEXT_LAYER_CHARS`.

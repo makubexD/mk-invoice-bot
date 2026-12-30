@@ -87,7 +87,7 @@ LATE_TOTAL_LABEL = re.compile(r"IMPORTE\s+TOTAL|TOTAL\s+A\s+PAGAR", re.IGNORECAS
 _AMOUNT_FORM = r"\d{1,3}(?:[.,\x20]\d{3})*[.,]\d{1,2}|\d+[.,]\d{1,2}"
 LINE_AMOUNT = re.compile(rf"(?:S/?\.?\s*)?(?P<value>{_AMOUNT_FORM})")
 #: The longest line the last printed amount is looked for in (an amount line is short).
-MAX_AMOUNT_LINE = 200
+MAX_AMOUNT_LINE_CHARS = 200
 LAST_AMOUNT = re.compile(rf"(?<![\d.,])({_AMOUNT_FORM})(?![\d.,])")
 #: A letter or digit before a buyer label means the label does not start its line (D213).
 _WORD_CHAR = re.compile(r"\w")
@@ -473,7 +473,8 @@ def _buyer_values_end(lines: list[str], buyer_labels: list[int], ruc_line: int) 
         line = lines[number].strip()
         continues = not line or line.startswith(VALUE_LINE_MARK) or ADDRESS_LABEL.fullmatch(line)
         run_end[number] = run_end[number + 1] if continues else number
-    return max((run_end[min(label + 1, ruc_line)] for label in (*buyer_labels, *word_labels)), default=0)
+    above = [label for label in buyer_labels if label < ruc_line]
+    return max((run_end[label + 1] for label in (*above, *word_labels)), default=0)
 
 
 def _read_serie_numero(
@@ -625,13 +626,13 @@ def _read_late_total(searched: str, spans: tuple[_WordSpan, ...]) -> Field | Non
 
 
 def _last_amount(lines: list[str]) -> Decimal | None:
-    """Return the last amount printed on a line of at most :data:`MAX_AMOUNT_LINE` characters, or None.
+    """Return the last amount printed on a line of at most :data:`MAX_AMOUNT_LINE_CHARS` characters, or None.
 
     Long lines are skipped: an amount line is short, and the amount pattern costs more the longer a line of
     grouped digits is (security audit 2026-12-30).
     """
     for line in reversed(lines):
-        if len(line) <= MAX_AMOUNT_LINE and (found := LAST_AMOUNT.findall(line)):
+        if len(line) <= MAX_AMOUNT_LINE_CHARS and (found := LAST_AMOUNT.findall(line)):
             return _amount_of(found[-1:])
     return None
 

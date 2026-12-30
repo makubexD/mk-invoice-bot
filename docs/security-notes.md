@@ -150,7 +150,7 @@ No Critical or High. `pip-audit`: only the pillow advisory CI already ignores (i
 
 | Severity | Item |
 | -------- | ---- |
-| Fixed    | `extract/ocr_parse.py` `LAST_AMOUNT` ran over a whole joined text: a line of 80 000 grouped digits took about 20 s (a 4 KB, 5-page PDF 35 s) while it held the single extraction slot. The label is looked for first and the last amount only on lines of at most `MAX_AMOUNT_LINE` characters. Test added. |
+| Fixed    | `extract/ocr_parse.py` `LAST_AMOUNT` ran over a whole joined text: a line of 80 000 grouped digits took about 20 s (a 4 KB, 5-page PDF 35 s) while it held the single extraction slot. The label is looked for first and the last amount only on lines of at most `MAX_AMOUNT_LINE_CHARS` characters. Test added. |
 | Fixed    | `_buyer_values_end` was quadratic in the number of `:CLIENTE`-style lines (6000 lines about 9 s). One backward pass now. Test added. |
 | Fixed    | `pipeline/portal_probe.py`: a look at a saved receipt saved a `worked` entry for a link nobody approved, which the fetch then used for every profile. It learns only for an approved link or a receipt that waited (D273). Test added. |
 | Fixed    | `extract/pdf.py` `document_pages` stops reading pages once the text budget is spent. |

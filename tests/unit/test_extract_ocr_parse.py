@@ -1154,6 +1154,13 @@ def test_issuer_name_kept_when_its_own_block_uses_colon_values(rules: ParsingRul
     assert "EMPRESA DEMO SAC" in _fields(text, rules)["nombre_emisor"]
 
 
+def test_issuer_name_kept_when_the_buyer_label_is_under_the_ruc(rules: ParsingRules) -> None:
+    """D272 (audit 2026-12-30): a "CLIENTE:" line under the RUC does not drop the issuer's name."""
+    text = _ocr("EMPRESA DEMO SAC", f"RUC: {SYNTHETIC_RUC}", "CLIENTE: JUAN PEREZ")
+
+    assert "EMPRESA DEMO SAC" in _fields(text, rules)["nombre_emisor"]
+
+
 def test_issuer_name_skips_buyer_values_with_an_address_label(rules: ParsingRules) -> None:
     """D272: the buyer's ":" lines and a "Dirección" label after "Señor(es)" are not the issuer's name."""
     text = _ocr(
