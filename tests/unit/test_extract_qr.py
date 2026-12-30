@@ -610,7 +610,7 @@ def test_helper_pdf_error_after_the_qr_read_keeps_its_status(
 ) -> None:
     """R-2.15, BR-E01: a PDF with no text layer reports the status already read."""
     monkeypatch.setattr(helper, "open_pdf", lambda *_args: SimpleNamespace(close=lambda: None))
-    monkeypatch.setattr(helper, "page_text", lambda _document: "")
+    monkeypatch.setattr(helper, "document_pages", lambda _document: [""])
     monkeypatch.setattr(helper, "render_gray", lambda *_args: _canvas(*CANVAS))
     monkeypatch.setattr(helper, name, _raise(error))
 

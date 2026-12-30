@@ -23,6 +23,7 @@ from invoicebot.extract.pdf import (
     DEFAULT_RENDER_DPI,
     PDF_POINTS_PER_INCH,
     TooManyPages,
+    document_pages,
     open_pdf,
     render_gray,
     text_to_ocr,
@@ -328,3 +329,116 @@ def test_pdf_memory_error_is_reported_unreadable(
     payload = _run_helper(monkeypatch, capsys, pdf)
 
     assert payload == helper._unreadable(ocr=False)
+
+
+def test_text_pdf_of_two_pages_reads_the_amounts_on_page_two(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D272: the text layer of every page is read, in page order."""
+    document = pdfium.PdfDocument.new()
+    pages = (
+        (f"RUC: {SYNTHETIC_RUC}", "FACTURA ELECTRONICA", "F001 - Nº 00001234"),
+        ("OP. GRAVADAS S/ 100.00", "I.G.V. (18%) S/ 18.00", "IMPORTE TOTAL S/ 118.00"),
+    )
+    for lines in pages:
+        page = document.new_page(width=TEXT_PAGE[0], height=TEXT_PAGE[1])
+        for index, line in enumerate(lines):
+            _add_text(page, document, line, FIRST_LINE_TOP - index * LINE_HEIGHT)
+        page.gen_content()
+    pdf = tmp_path / "two.pdf"
+    document.save(str(pdf))
+    document.close()
+
+    payload = _run_helper(monkeypatch, capsys, pdf)
+
+    fields = payload["reading"]["fields"]
+    assert (fields["serie"]["value"], fields["numero"]["value"]) == ("F001", "1234")
+    assert (fields["base"]["value"], fields["igv"]["value"], fields["total"]["value"]) == (
+        "100.00",
+        "18.00",
+        "118.00",
+    )
+    assert fields["total"]["source"] == "pdf"
+
+
+def _write_pages_pdf(path: Path, pages: tuple[tuple[str, ...], ...]) -> None:
+    """Write a PDF with one page per tuple of text lines (an empty tuple is a page with no text)."""
+    document = pdfium.PdfDocument.new()
+    for lines in pages:
+        page = document.new_page(width=TEXT_PAGE[0], height=TEXT_PAGE[1])
+        for index, line in enumerate(lines):
+            _add_text(page, document, line, FIRST_LINE_TOP - index * LINE_HEIGHT)
+        page.gen_content()
+    document.save(str(path))
+    document.close()
+
+
+def test_page_two_text_does_not_stop_the_ocr_of_a_scanned_page_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D272 review: page 1 alone decides between its text layer and OCR."""
+    pdf = tmp_path / "scan-then-text.pdf"
+    _write_pages_pdf(pdf, ((), TEXT_LAYER_LINES))
+
+    payload = _run_helper(monkeypatch, capsys, pdf)
+
+    assert payload["ocr"] is True
+
+
+def test_later_pages_fill_only_the_amounts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D272 review: a serie and number on page 2 are not read; its total is."""
+    pdf = tmp_path / "later.pdf"
+    _write_pages_pdf(
+        pdf,
+        (
+            (f"RUC: {SYNTHETIC_RUC}", "FACTURA ELECTRONICA DE VENTA para el cliente", "F001-15160"),
+            ("GUIA B777-9999", "IMPORTE TOTAL S/ 20.00"),
+        ),
+    )
+
+    fields = _run_helper(monkeypatch, capsys, pdf)["reading"]["fields"]
+
+    assert (fields["serie"]["value"], fields["numero"]["value"]) == ("F001", "15160")
+    assert fields["total"]["value"] == "20.00"
+
+
+def test_document_pages_skips_a_later_page_pdfium_cannot_read() -> None:
+    """D272 review: a bad page after the first is skipped, page 1's text is kept."""
+
+    class _Page:
+        def __init__(self, text: str | None) -> None:
+            self._text = text
+
+        def get_textpage(self) -> SimpleNamespace:
+            if self._text is None:
+                raise pdfium.PdfiumError("boom")
+            return SimpleNamespace(get_text_range=lambda: self._text)
+
+    document = [_Page("first"), _Page(None), _Page("third")]
+
+    assert document_pages(document) == ["first", "", "third"]  # type: ignore[arg-type]
+
+
+def test_page_one_total_wins_over_a_later_page_and_its_printed_url_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D272 review: a later page adds no amount when page 1 has a total, but its printed address counts."""
+    pdf = tmp_path / "wins.pdf"
+    _write_pages_pdf(
+        pdf,
+        (
+            (*TEXT_LAYER_LINES, "OP. GRAVADAS S/ 40.00"),
+            (
+                "IMPORTE TOTAL S/ 99.00",
+                "Este documento puede ser validado en:",
+                "https://facturas.tienda.example.pe/c",
+            ),
+        ),
+    )
+
+    reading = _run_helper(monkeypatch, capsys, pdf)["reading"]
+
+    assert reading["fields"]["total"]["value"] == "49.90"
+    assert reading["printed_url"] == "https://facturas.tienda.example.pe/c"
