@@ -20,8 +20,10 @@ async def save(conn: AsyncConnection[Any], profile_id: str, ruc_emisor: int) -> 
     await conn.execute("DELETE FROM portal_teach_asks WHERE asked_at < now() - %s::interval", (ASK_MAX_AGE,))
     await conn.execute(
         """
-        INSERT INTO portal_teach_asks (profile_id, ruc_emisor) VALUES (%s, %s)
-        ON CONFLICT (profile_id) DO UPDATE SET ruc_emisor = EXCLUDED.ruc_emisor, asked_at = now()
+        INSERT INTO portal_teach_asks (profile_id, ruc_emisor, after_outbox_id)
+        SELECT %s, %s, COALESCE(max(id), 0) FROM outbox
+        ON CONFLICT (profile_id) DO UPDATE
+        SET ruc_emisor = EXCLUDED.ruc_emisor, asked_at = now(), after_outbox_id = EXCLUDED.after_outbox_id
         """,
         (profile_id, ruc_emisor),
     )
@@ -40,7 +42,7 @@ async def get(conn: AsyncConnection[Any], profile_id: str) -> int | None:
           AND NOT EXISTS (
               SELECT 1 FROM outbox o
               WHERE o."to" = a.profile_id AND o.invoice_id IS NOT NULL
-                AND o.payload_json->>'rule_id' = ANY(%s) AND o.created_at > a.asked_at
+                AND o.payload_json->>'rule_id' = ANY(%s) AND o.id > a.after_outbox_id
           )
         """,
         (profile_id, ASK_MAX_AGE, list(RECEIPT_PORTAL_QUESTIONS)),

@@ -116,7 +116,7 @@ gaps(fingerprint TEXT PK, kind, subject, state /*open|reported|fixed|closed|igno
 invoice_gaps(invoice_id, fingerprint, PRIMARY KEY(invoice_id, fingerprint))
 taught_links(ruc_emisor bigint PK, url, profile_id, state /*proposed|approved|rejected*/,
              approved_at NULL, at, version)                           -- R-11.4, R-10.2
-portal_teach_asks(profile_id PK, ruc_emisor bigint, asked_at)   -- D275: the store an admin pressed [Enseñar el portal] for
+portal_teach_asks(profile_id PK, ruc_emisor bigint, asked_at, after_outbox_id)   -- D275: the store an admin pressed [Enseñar el portal] for
 learned_portals(ruc_emisor PK, link_version, entry, state /*trial|worked|approved|rejected*/,
                 created_at, updated_at)                               -- D219
 portal_probes(ruc_emisor, link_version, invoice_id, state, tries, outcome, report_json, updated_at) -- D193

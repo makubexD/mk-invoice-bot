@@ -24,7 +24,8 @@ def upgrade() -> None:
         CREATE TABLE portal_teach_asks (
             profile_id TEXT PRIMARY KEY,
             ruc_emisor BIGINT NOT NULL,
-            asked_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            asked_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            after_outbox_id BIGINT NOT NULL DEFAULT 0
         )
         """
     )
