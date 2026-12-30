@@ -149,6 +149,7 @@ from invoicebot.store.invoices import (
     load_flow,
     load_invoice_head,
     load_reading,
+    lock_invoice,
     save_reading,
     set_state,
     sunat_answer,
@@ -534,6 +535,7 @@ async def _commit_run(inputs: _Inputs, reading: Reading, call: _Call, ran: _Ran,
                 if not await _is_current(conn, inputs.job):
                     # R-9.2: this run stored nothing, so its files must not stay.
                     shutil.rmtree(out_dir, ignore_errors=True)
+                    await _record_lost_perunio_try(conn, inputs, call, ran)
                     return
                 await _record_run(conn, inputs, reading, call, ran)
             # D228: set once the COMMIT went through, before the connection goes back to the pool.
@@ -549,6 +551,25 @@ async def _commit_run(inputs: _Inputs, reading: Reading, call: _Call, ran: _Ran,
         shutil.rmtree(out_dir, ignore_errors=True)
     if call.answered is not None:
         await drop_image(inputs.data_dir, call.answered.image_path)
+
+
+async def _record_lost_perunio_try(
+    conn: AsyncConnection[Any], inputs: _Inputs, call: _Call, ran: _Ran
+) -> None:
+    """Keep the attempt of a Perunio call that ended ``missing_docs`` after its job was superseded (R-S5).
+
+    The call may have been charged, so the next round must know and ask for no second one. Nothing
+    else of a superseded run is written.
+    """
+    if call.fetcher == PERUNIO_FETCHER and ran.result.reason is FetchReason.MISSING_DOCS:
+        await record_attempt(
+            conn,
+            inputs.job.invoice_id,
+            call.fetcher,
+            ran.result.portal_key,
+            ran.result.reason.value,
+            ran.duration_ms,
+        )
 
 
 async def _record_run(
@@ -635,9 +656,11 @@ async def _remember_buyer(conn: AsyncConnection[Any], invoice_id: int, buyer: st
 async def _is_current(conn: AsyncConnection[Any], job: Job) -> bool:
     """Return True when ``job`` may write; the loser of two runs writes nothing (R-5.1).
 
-    ``is_superseded`` takes the job's row lock first, so two runs of one job
-    serialize before the invoice state is read.
+    The invoice is locked first, so a press or an edit that is still committing either finished
+    (this job is superseded) or waits for this write (R-S5); ``is_superseded`` then takes the job's
+    row lock, so two runs of one job serialize before the invoice state is read.
     """
+    await lock_invoice(conn, job.invoice_id)
     if await is_superseded(conn, job):
         return False
     head = await load_invoice_head(conn, job.invoice_id)
@@ -780,6 +803,7 @@ async def _record_found(
             ),
         )
     await set_state(conn, inputs.job.invoice_id, DELIVERING, expected=FETCHING_DOCS)
+    await _spend_perunio_choice(conn, inputs)
     await _prove_learned_entry(conn, result.portal_key)
     if result.link is not None:
         await _prove_followed_link(conn, inputs, reading, result.link)
@@ -1015,6 +1039,15 @@ async def _alert_sign_in(conn: AsyncConnection[Any], inputs: _Inputs) -> None:
     await queue_admin_alert(conn, inputs.cfg.profiles, RULE_AUTH_ADMIN, text)
 
 
+async def _spend_perunio_choice(conn: AsyncConnection[Any], inputs: _Inputs) -> None:
+    """End the sender's Perunio choice when this round was the chosen one (BR-F33, R-S5).
+
+    Later rounds use the flow as configured, so none runs Perunio alone again.
+    """
+    if inputs.perunio_chosen:
+        await merge_flow_data(conn, inputs.job.invoice_id, {PERUNIO_CHOSEN: False, PERUNIO_TRIED: True})
+
+
 async def _exhausted(inputs: _Inputs, reading: Reading) -> _Outcome:
     """Move the invoice to MANUAL_REQUIRED with BR-F07's message (BR-F07)."""
     async with inputs.pool.connection() as conn, conn.transaction():
@@ -1044,12 +1077,7 @@ async def _exhausted(inputs: _Inputs, reading: Reading) -> _Outcome:
             conn, inputs.job.invoice_id, MANUAL_REQUIRED, rule_id=RULE_EXHAUSTED, expected=FETCHING_DOCS
         )
         unconfirmed = await perunio_unconfirmed(conn, inputs.job.invoice_id)
-        updates: dict[str, bool] = {}
-        if inputs.perunio_chosen:
-            # BR-F33: the chosen round is over; later rounds use the flow as configured, with no Perunio.
-            updates |= {PERUNIO_CHOSEN: False, PERUNIO_TRIED: True}
-        if updates:
-            await merge_flow_data(conn, inputs.job.invoice_id, updates)
+        await _spend_perunio_choice(conn, inputs)
         if unconfirmed:
             text = f"{text}\n{PERUNIO_RETRY_LINE}"
         elif inputs.perunio_offer:

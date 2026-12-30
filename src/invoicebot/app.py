@@ -94,7 +94,7 @@ from invoicebot.erp_seams import (
     with_sales,
 )
 from invoicebot.extract.fields import Reading, reading_from_json
-from invoicebot.fetchers.base import Fetcher, FetchInvoice, FetchReason
+from invoicebot.fetchers.base import Fetcher, FetchInvoice
 from invoicebot.fetchers.email_inbox import EmailInboxFetcher, Mailbox
 from invoicebot.fetchers.gmail import GmailMailbox
 from invoicebot.fetchers.graph_mail import GraphMailbox
@@ -270,7 +270,7 @@ from invoicebot.sinks.onedrive import GraphDrive
 from invoicebot.store import learned_links, learned_portals, ops_state
 from invoicebot.store.clock import owner_today
 from invoicebot.store.db import Pool, create_pool, ping
-from invoicebot.store.fetch_attempts import latest_perunio_attempt
+from invoicebot.store.fetch_attempts import latest_perunio_missing_docs
 from invoicebot.store.gaps import get_gap
 from invoicebot.store.google_signin import SignInRequest
 from invoicebot.store.retention import prune
@@ -878,12 +878,12 @@ class _AppModuleControl:
         return None if stored is None else stored[0]
 
     async def perunio_unconfirmed(self, conn: AsyncConnection[Any]) -> bool:
-        """The latest Perunio try ended `missing_docs` after the stored credits were read (R-S5, R-S7)."""
-        last = await latest_perunio_attempt(conn)
-        if last is None or last[0] != FetchReason.MISSING_DOCS.value:
+        """Some Perunio try ended `missing_docs` after the stored credits were read (R-S5, R-S7)."""
+        at = await latest_perunio_missing_docs(conn)
+        if at is None:
             return False
         stored = await credits_left(conn)
-        return stored is None or last[1] > stored[1]
+        return stored is None or at > stored[1]
 
     def password_names(self) -> Sequence[str]:
         """The ``bank_*`` secrets of the store (E-D125)."""

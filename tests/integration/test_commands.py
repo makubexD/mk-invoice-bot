@@ -80,6 +80,7 @@ from invoicebot.rules.messages_es import (
     PENDING_MORE,
     PENDING_NO_ISSUER,
     PENDING_NONE,
+    PERUNIO_MAIL_STOPPED_LINE,
     REPROCESS_NOT_ALLOWED,
     REPROCESS_STARTED,
     REPROCESS_TOO_SOON,
@@ -1150,17 +1151,11 @@ async def test_perunio_press_stores_the_choice_and_starts_a_round(
     assert replies == [(MESSAGES["BR-F32"].format(id=invoice_id, docs="el XML"), "BR-F32")]
 
 
-async def test_perunio_press_is_allowed_again_after_an_unconfirmed_try(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
-) -> None:
-    """R-S5: a try that ended unconfirmed lets the sender press once more, whatever SUNAT said."""
-    profile_id = _profile()
-    invoice_id = await _perunio_invoice(db_pool, profile_id, code=0)
-    async with db_pool.connection() as conn, conn.transaction():
-        await merge_flow_data(conn, invoice_id, {PERUNIO_TRIED: True})
-        await record_attempt(conn, invoice_id, "perunio", None, "missing_docs", 1)
-
-    async with db_pool.connection() as conn:
+async def _press_perunio(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str, invoice_id: int
+) -> tuple[list[str], dict[str, Any]]:
+    """Press /perunio for ``invoice_id`` and return its queued jobs and flow data."""
+    async with pool.connection() as conn:
         await handle_inbound(
             conn,
             _message(profile_id, f"/perunio {invoice_id}"),
@@ -1168,11 +1163,72 @@ async def test_perunio_press_is_allowed_again_after_an_unconfirmed_try(
             media_max_bytes=MEDIA_MAX_BYTES,
             timezone=TIMEZONE,
         )
-        jobs = await _jobs(conn, invoice_id)
-        data = await load_flow_data(conn, invoice_id)
+        return await _jobs(conn, invoice_id), await load_flow_data(conn, invoice_id)
+
+
+async def test_perunio_press_is_allowed_again_after_an_unconfirmed_try(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S5: a try that ended unconfirmed lets the sender press once more, with SUNAT's code 1."""
+    profile_id = _profile()
+    invoice_id = await _perunio_invoice(db_pool, profile_id)
+    async with db_pool.connection() as conn, conn.transaction():
+        await merge_flow_data(conn, invoice_id, {PERUNIO_TRIED: True})
+        await record_attempt(conn, invoice_id, "perunio", None, "missing_docs", 1)
+
+    jobs, data = await _press_perunio(db_pool, profile_id, invoice_id)
 
     assert jobs == ["fetch"]
     assert data[PERUNIO_CHOSEN] is True
+
+
+@pytest.mark.parametrize("code", [None, 0, 2], ids=["never-asked", "code-0", "code-2"])
+async def test_perunio_press_after_an_unconfirmed_try_needs_sunat_code_1(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], code: int | None
+) -> None:
+    """R-S5, D250: an unconfirmed try is pressed again only with SUNAT code 1; else BR-F33, no round."""
+    profile_id = _profile()
+    invoice_id = await _perunio_invoice(db_pool, profile_id, code=code)
+    async with db_pool.connection() as conn, conn.transaction():
+        await merge_flow_data(conn, invoice_id, {PERUNIO_TRIED: True})
+        await record_attempt(conn, invoice_id, "perunio", None, "missing_docs", 1)
+
+    jobs, data = await _press_perunio(db_pool, profile_id, invoice_id)
+    async with db_pool.connection() as conn:
+        replies = await _replies(conn, profile_id)
+
+    assert jobs == []
+    assert data[PERUNIO_CHOSEN] is False
+    assert replies == [(MESSAGES["BR-F33"].format(id=invoice_id), "BR-F33")]
+
+
+async def test_perunio_press_after_te_envio_el_pdf_is_allowed_while_the_try_is_unconfirmed(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S5, BR-F13: [📎 Te envío el PDF] leaves MANUAL_REQUIRED with BR-F13, and the button still works."""
+    profile_id = _profile()
+    invoice_id = await _flow_a_invoice(db_pool, profile_id, "missing_docs")
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_state(conn, invoice_id, "MANUAL_REQUIRED", rule_id="BR-F13", expected="FETCHING_DOCS")
+
+    jobs, data = await _press_perunio(db_pool, profile_id, invoice_id)
+
+    assert jobs == ["fetch"]
+    assert data[PERUNIO_CHOSEN] is True
+
+
+async def test_perunio_press_after_te_envio_el_pdf_is_refused_without_an_unconfirmed_try(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-F33, BR-F13: a BR-F13 wait with no unconfirmed Perunio try has no press to accept."""
+    profile_id = _profile()
+    invoice_id = await _flow_a_invoice(db_pool, profile_id, "not_found")
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_state(conn, invoice_id, "MANUAL_REQUIRED", rule_id="BR-F13", expected="FETCHING_DOCS")
+
+    jobs, _data = await _press_perunio(db_pool, profile_id, invoice_id)
+
+    assert jobs == []
 
 
 async def _flow_a_invoice(
@@ -1180,8 +1236,9 @@ async def _flow_a_invoice(
 ) -> int:
     """Create a flow A receipt (a photo, no sent PDF) still fetching, with Perunio's last try as given."""
     invoice_id = await _invoice_in(pool, profile_id, "FETCHING_DOCS", rule_id="BR-F13", flow=True)
-    if perunio is not None:
-        async with pool.connection() as conn, conn.transaction():
+    async with pool.connection() as conn, conn.transaction():
+        await set_sunat_status(conn, invoice_id, CpStatus(1, None, None), 0)
+        if perunio is not None:
             await record_attempt(conn, invoice_id, "perunio", None, perunio, 1)
     return invoice_id
 
@@ -1207,7 +1264,7 @@ async def test_perunio_press_in_fetching_docs_names_the_pdf_and_starts_a_round(
 
     assert jobs == ["fetch"]
     assert data[PERUNIO_CHOSEN] is True
-    assert replies == [(f"🔎 Pido el PDF de #{invoice_id} a Perunio.", "BR-F32")]
+    assert replies == [(f"🔎 Pido el PDF de #{invoice_id} a Perunio.\n{PERUNIO_MAIL_STOPPED_LINE}", "BR-F32")]
 
 
 async def test_two_presses_at_once_from_the_owner_and_an_admin_start_one_round(

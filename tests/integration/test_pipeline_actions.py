@@ -74,6 +74,7 @@ from invoicebot.rules.messages_es import (
 from invoicebot.store import portal_candidates
 from invoicebot.store.clock import owner_today
 from invoicebot.store.flow_b import (
+    PERUNIO_CHOSEN,
     get_batch_state,
     load_flow_data,
     merge_flow_data,
@@ -3376,6 +3377,25 @@ async def test_an_edit_drops_the_fetched_files_and_the_answer(
         assert await get_file_path(conn, invoice_id, "xml") is None
         kept = {} if name == "numero" else {"xml_seen": XML_BUYER}
         assert (await load_flow_data(conn, invoice_id))["answers"] == kept
+
+
+@pytest.mark.parametrize(("name", "value"), [("numero", "999"), ("num_doc_adq", "20000000003")])
+async def test_an_edit_that_changes_the_documents_spends_the_perunio_choice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], name: str, value: str
+) -> None:
+    """R-S5: the Perunio choice was for the old values, so the edit's new round runs the flow as set."""
+    profile_id = _profile()
+    invoice_id = await _xml_parked(db_pool, profile_id)
+    async with db_pool.connection() as conn, conn.transaction():
+        await merge_flow_data(conn, invoice_id, {PERUNIO_CHOSEN: True})
+
+    async with db_pool.connection() as conn, conn.transaction():
+        await apply_fields(
+            conn, _press(invoice_id, CANCEL_ACTION, profile_id), invoice_id, parse_field(name, value)
+        )
+
+    async with db_pool.connection() as conn:
+        assert (await load_flow_data(conn, invoice_id))[PERUNIO_CHOSEN] is False
 
 
 @pytest.mark.parametrize(

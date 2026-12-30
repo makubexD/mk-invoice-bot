@@ -82,7 +82,7 @@ from invoicebot.states import (
     WAITING_CAPTCHA,
 )
 from invoicebot.store import captchas
-from invoicebot.store.flow_b import load_flow_data, merge_flow_data
+from invoicebot.store.flow_b import PERUNIO_CHOSEN, load_flow_data, merge_flow_data
 from invoicebot.store.invoices import (
     clear_editing,
     clear_sunat_status,
@@ -349,6 +349,8 @@ async def apply_fields(
         # Uploads were matched against the old key, which a new buyer alone does not change.
         uploaded = bool(changed & set(NATURAL_KEY_FIELDS))
         await drop_documents(conn, invoice_id, uploaded=uploaded, rule_id=RULE_XML_BUYER)
+        # The sender's Perunio choice was for the old values: the new round asks it of no one (R-S5).
+        await merge_flow_data(conn, invoice_id, {PERUNIO_CHOSEN: False})
     if state == EXTRACT_FAILED and (problem := _still_failed(invoice_id, reading)):
         # The pin stays: the reply asks for more fields of this same invoice (D90).
         rule_id, text = problem
