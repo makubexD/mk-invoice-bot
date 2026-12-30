@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
-from playwright.async_api import Download, Page
+from playwright.async_api import Download, Page, Route, WebSocketRoute
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
@@ -23,6 +25,7 @@ from invoicebot.config.models import (
 from invoicebot.fetchers.base import FetchedFile, FetchInvoice, FetchReason, FetchResult
 from invoicebot.fetchers.browser.fields import FieldAction, render_fields
 from invoicebot.fetchers.browser.zipped_xml import unzip_xml
+from invoicebot.fetchers.provider_portals import provider_host
 
 type DownloadKind = Literal["pdf", "xml"]
 
@@ -33,8 +36,63 @@ _CHUNK_SIZE = 1024 * 1024
 _OTHER_KIND_SUFFIX = {"pdf": ".xml", "xml": ".pdf"}
 
 
+#: Schemes that name no host and send nothing over the network.
+_LOCAL_SCHEMES = frozenset({"about", "blob", "data"})
+
+
 class TechnicalFailure(Exception):
     """An expected technical failure inside one fetch attempt."""
+
+
+@dataclass
+class HostPin:
+    """The one host a provider's fetch may talk to, and whether the page tried to leave it (D267)."""
+
+    host: str
+    #: Set when a top-level navigation to another host was aborted.
+    left_host: bool = False
+
+    def allows(self, url: str) -> bool:
+        """Return whether ``url`` is on the pinned host exactly, or names no host at all."""
+        parts = urlsplit(url)
+        if parts.scheme in _LOCAL_SCHEMES:
+            return True
+        return (parts.hostname or "").lower() == self.host
+
+    def require_page_on_host(self, page: Page) -> None:
+        """Raise ``TechnicalFailure`` when the page is on another host."""
+        if not self.allows(page.url):
+            raise TechnicalFailure
+
+
+async def pin_to_host(page: Page, host: str) -> HostPin:
+    """Abort every request and WebSocket of the page's context off ``host``, exactly (D267).
+
+    A provider's form is one public page that many issuers' invoice values are typed into, so
+    the page, a redirect or one of its scripts must not carry them to any other host. This is the
+    pattern of the probe's ``guard_site`` (D193, D221) with the exact host in place of its site:
+    the routes are the context's, so a popup is pinned too.
+    """
+    pin = HostPin(host)
+
+    async def handle(route: Route) -> None:
+        request = route.request
+        if pin.allows(request.url):
+            await route.fallback()
+            return
+        if request.is_navigation_request() and request.frame.parent_frame is None:
+            pin.left_host = True
+        await route.abort()
+
+    async def handle_socket(socket: WebSocketRoute) -> None:
+        if pin.allows(socket.url):
+            socket.connect_to_server()
+        else:
+            await socket.close()
+
+    await page.context.route("**/*", handle)
+    await page.context.route_web_socket("**/*", handle_socket)
+    return pin
 
 
 async def fill_and_download(
@@ -54,8 +112,10 @@ async def fill_and_download(
     except ValueError:
         return empty_result(portal, FetchReason.TECHNICAL)
     saved: list[Path] = []
+    host = provider_host(portal.url)
+    pin = None if host is None else await pin_to_host(page, host)
     return await guard_attempt(
-        portal, saved, lambda: _fetch(page, portal, actions, out_dir, max_bytes, saved)
+        portal, saved, lambda: _fetch(page, portal, actions, out_dir, max_bytes, saved, pin)
     )
 
 
@@ -82,23 +142,38 @@ async def guard_attempt[T](
         return empty_result(portal, FetchReason.TECHNICAL)
 
 
-async def _fetch(
+async def _fetch(  # noqa: PLR0913  the page, the portal, the files and the pin travel together
     page: Page,
     portal: Portal,
     actions: list[FieldAction],
     out_dir: Path,
     max_bytes: MediaMaxBytes,
     saved: list[Path],
+    pin: HostPin | None = None,
 ) -> FetchResult:
-    """Go to the portal, fill the form, submit it, and save what it downloads."""
+    """Go to the portal, fill the form, submit it, and save what it downloads.
+
+    A pinned (provider) page must stay on its host after loading and after the submit, and a
+    top-level navigation the pin aborted makes the attempt technical, not a timeout (D267).
+    """
     if portal.url is None:
         raise TechnicalFailure
     await page.goto(portal.url)
+    if pin is not None:
+        pin.require_page_on_host(page)
     await fill_form(page, actions)
     if portal.submit is None:
         raise TechnicalFailure
     await page.locator(portal.submit).click()
-    return await read_result(page, portal, out_dir, max_bytes, saved)
+    if pin is None:
+        return await read_result(page, portal, out_dir, max_bytes, saved)
+    pin.require_page_on_host(page)
+    try:
+        return await read_result(page, portal, out_dir, max_bytes, saved)
+    except PlaywrightTimeoutError:
+        if pin.left_host:
+            raise TechnicalFailure from None
+        raise
 
 
 async def fill_form(page: Page, actions: list[FieldAction]) -> None:

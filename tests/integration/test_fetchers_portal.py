@@ -25,7 +25,7 @@ from invoicebot.fetchers.portal import (
     _starts_as_png,
     run_browser_job,
 )
-from invoicebot.fetchers.provider_portals import BIZLINKS_URL
+from invoicebot.fetchers.provider_portals import BIZLINKS_URL, provider_portal_for
 from invoicebot.kernel.files import FileReader, FileText, MediaFile
 
 # From tests/synthetic_rucs.txt; the other two have a deliberately wrong check digit.
@@ -133,6 +133,9 @@ elif MODE == "out_env":
     report("technical", [])
 elif MODE == "has_out_env":
     Path(sys.argv[2]).write_text(str("HELPER_OUT_DIR" in os.environ))
+    report("technical", [])
+elif MODE == "echo_portal":
+    Path(sys.argv[2]).write_text(json.dumps(request["portal"]))
     report("technical", [])
 elif MODE == "match":
     report("ok", [
@@ -543,14 +546,20 @@ async def test_fetch_provider_page_has_no_entry_for_a_credit_note(tmp_path: Path
 
 
 async def test_fetch_rebuilds_a_remembered_provider_row_from_code(tmp_path: Path) -> None:
-    """D267: a stored copy of the provider entry is replaced by the code's, with no link on the receipt."""
+    """D267: the helper gets the code's provider entry, not the stored copy, with no link on the receipt."""
     stale = Portal(key=f"learned-{UNKNOWN_RUC}", adapter="generic_form", url=BIZLINKS_URL, status="active")
-    fetcher = _fetcher(tmp_path, "match", learned=_FakeLearned({UNKNOWN_RUC: stale}))
+    record = tmp_path / "portal.json"
+    fetcher = _fetcher(
+        tmp_path, "echo_portal", extra_args=(str(record),), learned=_FakeLearned({UNKNOWN_RUC: stale})
+    )
 
-    result = await fetcher.fetch(_invoice(UNKNOWN_RUC), tmp_path / OUT_DIR_NAME)
+    await fetcher.fetch(_invoice(UNKNOWN_RUC), tmp_path / OUT_DIR_NAME)
 
-    # A stale entry has no tipo labels; the rebuilt one does, so the helper ran.
-    assert result.reason is FetchReason.XML_MISMATCH
+    sent = Portal.model_validate_json(record.read_text(encoding="utf-8"))
+    expected = provider_portal_for(BIZLINKS_URL, UNKNOWN_RUC)
+    assert expected is not None
+    assert stale.fields != expected.fields
+    assert sent == expected
 
 
 async def test_fetch_for_a_ruc_without_a_store_ignores_a_page_that_is_no_provider(tmp_path: Path) -> None:

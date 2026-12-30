@@ -70,6 +70,7 @@ from invoicebot.fetchers.portal_draft import LEARNED_KEY_PREFIX, learned_ruc
 from invoicebot.fetchers.provider_portals import (
     BIZLINKS_URL,
     PROVIDER_LINK_VERSION,
+    current_entry,
     is_provider_page,
     provider_portal_for,
 )
@@ -838,11 +839,21 @@ async def _raise_broken_gap(
     portal = (
         inputs.directory.portals.get(result.portal_key)
         if ruc is None
-        else await learned_portals.usable_entry(conn, ruc)
+        else await _current_learned_entry(conn, ruc)
     )
     sighting = _broken_sighting(inputs, reading, result.portal_key, portal, result.reason)
     gap = await raise_gap(conn, ctx, sighting)
     return gap.state in _BROKEN_GAP_STATES
+
+
+async def _current_learned_entry(conn: AsyncConnection[Any], ruc: int) -> Portal | None:
+    """Return the usable learned entry of ``ruc``; a provider row is the code's entry (D267).
+
+    The gap's ``raised_with`` is this entry's digest, so a later fix to the code's provider entry
+    differs from it and fixes the gap, as a change to a directory portal does.
+    """
+    entry = await learned_portals.usable_entry(conn, ruc)
+    return None if entry is None else current_entry(entry, str(ruc))
 
 
 def _broken_sighting(
@@ -1015,7 +1026,9 @@ async def _prove_learned_entry(
         return
     entry = provider_portal_for(provider_page, str(ruc_emisor))
     if entry is not None:
-        await learned_portals.save(conn, ruc_emisor, PROVIDER_LINK_VERSION, entry, learned_portals.WORKED)
+        await learned_portals.save_if_absent(
+            conn, ruc_emisor, PROVIDER_LINK_VERSION, entry, learned_portals.WORKED
+        )
 
 
 async def _record_wait(
@@ -1172,18 +1185,25 @@ def _portal_links(
     return portal_offer(text, inputs.attempts, portal, taught_url, reading)
 
 
+def _provider_entry_runs(invoice: FetchInvoice) -> bool:
+    """Return whether the receipt's provider page has an entry that runs for its document type (D267)."""
+    entry = provider_portal_for(invoice.provider_page, invoice.ruc_emisor)
+    return entry is not None and invoice.tipo in entry.tipo_labels
+
+
 async def _offer_portal(conn: AsyncConnection[Any], inputs: _Inputs, reading: Reading) -> bool:
     """Return True when BR-F13 offers [🔗] (D189, D232).
 
     Teaching is on, the issuer has no portal or link, and the invoice was not asked about its
-    portal yet, so a BR-F13 after ``/reprocesar`` never carries a stale button.
+    portal yet, so a BR-F13 after ``/reprocesar`` never carries a stale button. A provider's page
+    that ran for this receipt is a link already; one with no label for its type did not run (D267).
     """
     ruc_emisor = reading.value("ruc_emisor")
     if not inputs.cfg.gaps.teach_via_chat or ruc_emisor is None:
         return False
     if await asked_portal(conn, inputs.job.invoice_id):
         return False
-    if portal_for(ruc_emisor, inputs.directory) is not None or inputs.invoice.provider_page is not None:
+    if portal_for(ruc_emisor, inputs.directory) is not None or _provider_entry_runs(inputs.invoice):
         return False
     return not await taught_links.exists(conn, int(ruc_emisor))
 

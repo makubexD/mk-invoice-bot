@@ -33,6 +33,24 @@ Closed without a change (owner, 2026-12-15): the ERP Sheets writes stay RAW and 
 capture xlsx escapes its cells, R-6.6), so there is no download boundary to guard. Add the quote-on-non-numbers rule there
 if a CSV export is ever built.
 
+## Outbound flow: a provider's public query page (D267)
+
+A receipt whose link is the Bizlinks public query page (`sfe.bizlinks.com.pe`) is fetched by typing its values into
+that page's form, with no question to the sender. This sends receipt data to a host the owner has not used before, so
+the owner approves it before the PR merges.
+
+- **What leaves:** the document type's label (Factura or Boleta de Venta), the `serie-numero` (number padded to eight
+  digits), the total, the issue date and the issuer's RUC. Nothing else: no buyer data, no photo, no sender identity.
+  The page is public and anonymous, and gives the PDF and the XML free when every value matches.
+- **The address is a constant:** `BIZLINKS_URL` in `fetchers/provider_portals.py`, never read text. `is_provider_page`
+  accepts only https, that exact host (no port, no user part, no look-alike suffix) and that path.
+- **Pinned to its host:** while the browser helper fills a provider's page, every request and WebSocket of the
+  browser context to a host other than `sfe.bizlinks.com.pe` is aborted (`pin_to_host` in `fetchers/browser/form.py`,
+  the pattern of the probe's `guard_site`, with the exact host in place of its registrable site). The page URL must be on
+  the host after the load and after the submit, and a blocked top-level navigation ends the attempt as technical. Only
+  a provider's page is pinned: a store's own portal keeps loading what it needs.
+- **What a match keeps:** a file is kept only when it matches the receipt as any fetcher's files do (BR-F09).
+
 ## Dependency audit
 
 The locked set is audited by `pip-audit` on every pull request and push to `main` (`ci.yml`), and weekly

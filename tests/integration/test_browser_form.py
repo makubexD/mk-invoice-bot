@@ -28,6 +28,7 @@ from invoicebot.config.models import (
 from invoicebot.fetchers.base import FetchInvoice, FetchReason
 from invoicebot.fetchers.browser.fields import render_fields
 from invoicebot.fetchers.browser.form import fill_and_download
+from invoicebot.fetchers.provider_portals import BIZLINKS_URL, provider_portal_for
 
 PDF_BYTES = b"%PDF-1.4 synthetic invoice\n"
 XML_BYTES = b"<invoice><id>F001-123</id></invoice>\n"
@@ -63,6 +64,25 @@ _RESULTS = {
     "large_xml": '<a id="pdf" href="/files/doc.pdf">PDF</a><a id="xml" href="/files/doc.xml">XML</a>',
     "zipped_xml": '<a id="pdf" href="/files/doc.pdf">PDF</a><a id="xml" href="/files/doc.zip">XML</a>',
     "bad_zip": '<a id="pdf" href="/files/doc.pdf">PDF</a><a id="xml" href="/files/doc.zip">XML</a>',
+    # The buttons are in the page from the start, hidden; only a shown not-found dialog answers (D267).
+    "hidden_buttons_not_found": (
+        '<a id="pdf" href="/files/doc.pdf" style="display: none">PDF</a>'
+        '<a id="xml" href="/files/doc.xml" style="display: none">XML</a>'
+        '<div id="nf">No encontrado</div>'
+    ),
+    # A hidden dialog comes first and the buttons show up a moment after the submit (D267).
+    "buttons_shown_late": (
+        '<div id="nf" style="display: none">No encontrado</div>'
+        '<a id="pdf" class="late" href="/files/doc.pdf" style="display: none">PDF</a>'
+        '<a id="xml" class="late" href="/files/doc.xml" style="display: none">XML</a>'
+    ),
+    # The results hold a third-party image and the files (D267).
+    "third_party_image": (
+        '<img src="https://third-party.test/pixel.png">'
+        '<a id="pdf" href="/files/doc.pdf">PDF</a><a id="xml" href="/files/doc.xml">XML</a>'
+    ),
+    # The submit sends the page to another host as it lands (D267).
+    "go_away": '<span id="go-away" data-href="https://third-party.test/land"></span>',
     # The XML control first fires a stray PDF download, as La Leña's doubled PDF event does.
     "stray_pdf": (
         '<a id="pdf" href="/files/doc.pdf">PDF</a>'
@@ -152,6 +172,15 @@ document.getElementById("form").addEventListener("submit", (event) => {
     fecha: pickedFecha,
   };
   document.body.innerHTML = document.getElementById("results").innerHTML;
+  setTimeout(() => {
+    document.querySelectorAll(".late").forEach((element) => {
+      element.style.display = "inline";
+    });
+  }, 300);
+  const away = document.getElementById("go-away");
+  if (away) {
+    location.href = away.dataset.href;
+  }
 });
 </script>
 </body>
@@ -223,19 +252,19 @@ def _portal(**overrides: object) -> Portal:
     return Portal.model_validate({**defaults, **overrides})
 
 
-async def _serve(page: Page, mode: str) -> None:
-    """Serve the synthetic form and files for one test's outcome."""
+async def _serve(page: Page, mode: str, origin: str = "https://portal.test") -> None:
+    """Serve the synthetic form and files of ``origin`` for one test's outcome."""
 
     async def handle(route: Route) -> None:
         await _fulfill(route, mode)
 
-    await page.route("https://portal.test/**", handle)
+    await page.route(f"{origin}/**", handle)
 
 
 async def _fulfill(route: Route, mode: str) -> None:
     """Answer one request from the synthetic portal."""
     path = urlparse(route.request.url).path
-    if path == "/form":
+    if path in ("/form", urlparse(BIZLINKS_URL).path):
         body = _FORM_HTML.replace("__RESULTS__", _RESULTS[mode]).encode()
         await route.fulfill(status=200, body=body, content_type="text/html")
         return
@@ -416,3 +445,104 @@ async def test_bad_zip_download_is_technical(page: Page, tmp_path: Path) -> None
 
     assert result.reason is FetchReason.TECHNICAL
     assert await asyncio.to_thread(_files_in, tmp_path) == []
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_hidden_buttons_with_a_shown_not_found_dialog_is_not_found_yet(
+    page: Page, tmp_path: Path
+) -> None:
+    """D267: download buttons hidden in the page do not count, so a shown not-found dialog answers."""
+    await _serve(page, "hidden_buttons_not_found")
+
+    result = await fill_and_download(page, _portal(), _invoice(), tmp_path, MAX_BYTES)
+
+    assert result.reason is FetchReason.NOT_FOUND_YET
+    assert result.files == ()
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_hidden_buttons_shown_after_the_submit_download(page: Page, tmp_path: Path) -> None:
+    """D267: a hidden not-found dialog first and buttons shown a moment later still download both files."""
+    await _serve(page, "buttons_shown_late")
+
+    result = await fill_and_download(page, _portal(), _invoice(), tmp_path, MAX_BYTES)
+
+    assert result.reason is FetchReason.OK
+    assert [file.kind for file in result.files] == ["pdf", "xml"]
+
+
+def _provider(**overrides: object) -> Portal:
+    """The provider entry the code builds for a synthetic issuer, with this page's fields."""
+    built = provider_portal_for(BIZLINKS_URL, "20000000001")
+    assert built is not None
+    page_side = _portal()
+    return built.model_copy(
+        update={
+            "fields": page_side.fields,
+            "submit": page_side.submit,
+            "downloads": page_side.downloads,
+            "not_found": page_side.not_found,
+            **overrides,
+        }
+    )
+
+
+async def _record_third_party(page: Page) -> list[str]:
+    """Record, in the context and before any pin, each request that reaches ``third-party.test``."""
+    reached: list[str] = []
+
+    async def handle(route: Route) -> None:
+        reached.append(route.request.url)
+        await route.fulfill(status=200, body=b"", content_type="text/html")
+
+    await page.context.route("https://third-party.test/**", handle)
+    return reached
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_a_provider_fetch_aborts_a_third_party_request(page: Page, tmp_path: Path) -> None:
+    """D267: a request to a host other than the provider's is aborted and the fetch still succeeds."""
+    reached = await _record_third_party(page)
+    await _serve(page, "third_party_image", "https://sfe.bizlinks.com.pe")
+
+    result = await fill_and_download(page, _provider(), _invoice(), tmp_path, MAX_BYTES)
+
+    assert result.reason is FetchReason.OK
+    assert reached == []
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_a_non_provider_fetch_is_not_pinned(page: Page, tmp_path: Path) -> None:
+    """D267: only a provider's page is pinned to its host; a store's own portal loads what it needs."""
+    reached = await _record_third_party(page)
+    await _serve(page, "third_party_image")
+
+    result = await fill_and_download(page, _portal(), _invoice(), tmp_path, MAX_BYTES)
+
+    assert result.reason is FetchReason.OK
+    assert reached == ["https://third-party.test/pixel.png"]
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_a_provider_page_sent_to_another_host_is_technical(page: Page, tmp_path: Path) -> None:
+    """D267: a navigation to another host is aborted, and the attempt is technical, not a timeout."""
+    reached = await _record_third_party(page)
+    await _serve(page, "go_away", "https://sfe.bizlinks.com.pe")
+
+    result = await fill_and_download(page, _provider(), _invoice(), tmp_path, MAX_BYTES)
+
+    assert result.reason is FetchReason.TECHNICAL
+    assert reached == []
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_a_provider_page_that_ends_on_another_host_is_technical(page: Page, tmp_path: Path) -> None:
+    """D267: a page URL on another host after the submit is technical even if the request got through."""
+    await _serve(page, "go_away", "https://sfe.bizlinks.com.pe")
+    # A page route runs before the context's pin: it lets the navigation land on the other host.
+    await _serve(page, "match", "https://third-party.test")
+
+    result = await fill_and_download(page, _provider(), _invoice(), tmp_path, MAX_BYTES)
+
+    assert result.reason is FetchReason.TECHNICAL
+    assert result.files == ()

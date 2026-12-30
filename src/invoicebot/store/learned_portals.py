@@ -27,6 +27,13 @@ SAVE_SQL = """
         state = EXCLUDED.state, updated_at = now()
 """
 
+#: The insert that never replaces: a row already there (taught or probed) stays (D267).
+SAVE_IF_ABSENT_SQL = """
+    INSERT INTO learned_portals (ruc_emisor, link_version, entry, state)
+    VALUES (%s, %s, %s, %s)
+    ON CONFLICT (ruc_emisor) DO NOTHING
+"""
+
 GET_SQL = "SELECT ruc_emisor, link_version, entry, state FROM learned_portals WHERE ruc_emisor = %s"
 
 #: Changes the state only at the given link version and from one of the given states.
@@ -58,6 +65,23 @@ async def save(
     Does not commit.
     """
     await conn.execute(SAVE_SQL, (ruc_emisor, link_version, Jsonb(entry.model_dump(mode="json")), state))
+
+
+async def save_if_absent(
+    conn: AsyncConnection[Any],
+    ruc_emisor: int,
+    link_version: int,
+    entry: Portal,
+    state: str,
+) -> bool:
+    """Store the entry of ``ruc_emisor`` only when it has none; True if it was stored (D267).
+
+    A row saved by a concurrent probe or a taught link is never overwritten. Does not commit.
+    """
+    cur = await conn.execute(
+        SAVE_IF_ABSENT_SQL, (ruc_emisor, link_version, Jsonb(entry.model_dump(mode="json")), state)
+    )
+    return cur.rowcount == 1
 
 
 async def get(conn: AsyncConnection[Any], ruc_emisor: int) -> LearnedPortal | None:

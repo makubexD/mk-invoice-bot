@@ -8,12 +8,21 @@ from datetime import date
 import pytest
 
 from invoicebot.config.checks import portal_entry_problems
+from invoicebot.config.models import Portal
 from invoicebot.extract.fields import Reading
 from invoicebot.fetchers.browser.fields import SAMPLE, field_problems, render_fields
-from invoicebot.fetchers.provider_portals import BIZLINKS_URL, is_provider_page, provider_portal_for
+from invoicebot.fetchers.provider_portals import (
+    BIZLINKS_HOST,
+    BIZLINKS_URL,
+    current_entry,
+    is_provider_page,
+    provider_host,
+    provider_portal_for,
+)
 from invoicebot.pipeline.fetch import _provider_page
 from invoicebot.pipeline.outgoing import Addressee
 from invoicebot.pipeline.portal_check import _candidates, _Check
+from invoicebot.pipeline.portal_guess import PROVIDER_PAGES
 
 #: From tests/synthetic_rucs.txt; no real RUC may appear here.
 SYNTHETIC_RUC = "20000000001"
@@ -89,6 +98,7 @@ def test_a_providers_own_page_is_never_a_candidate_for_the_sender_to_confirm() -
 
 
 def test_a_printed_provider_page_is_not_a_candidate_either() -> None:
+    """D267: the page printed on the ticket is the provider's own, so BR-F14 does not offer it either."""
     reading = Reading(fields={}, document_url=None, printed_url=BIZLINKS_URL)
     check = _Check(1, Addressee("whatsapp", "p"), reading, "", frozenset())
 
@@ -102,3 +112,27 @@ def test_a_misread_host_in_the_strip_still_finds_the_provider_page() -> None:
     )
 
     assert _provider_page(reading) == BIZLINKS_URL
+
+
+def test_the_guessed_provider_page_and_the_fetchers_page_are_one() -> None:
+    """D267: BR-F14's provider host and path are built from the page the fetch fills, so they cannot drift."""
+    path = "/".join(PROVIDER_PAGES[BIZLINKS_HOST])
+
+    assert f"https://{BIZLINKS_HOST}/{path}" == BIZLINKS_URL
+    assert is_provider_page(f"https://{BIZLINKS_HOST}/{path}")
+
+
+def test_provider_host_is_the_exact_host_of_a_provider_page_only() -> None:
+    """D267: the host a fetch is pinned to comes from a provider page, never from another address."""
+    assert provider_host(BIZLINKS_URL) == BIZLINKS_HOST
+    assert provider_host("https://sfe.bizlinks.com.pe.evil.example/sfeperu/public/loginAnonimo.jsf") is None
+    assert provider_host(None) is None
+
+
+def test_a_stored_provider_row_is_replaced_by_the_codes_entry_and_another_row_is_kept() -> None:
+    """D267: a row on a provider page is the code's entry; a taught row is returned as stored."""
+    stale = Portal(key=f"learned-{SYNTHETIC_RUC}", adapter="generic_form", url=BIZLINKS_URL, status="active")
+    taught = Portal(key=f"learned-{SYNTHETIC_RUC}", adapter="generic_form", url="https://shop.example/")
+
+    assert current_entry(stale, SYNTHETIC_RUC) == provider_portal_for(BIZLINKS_URL, SYNTHETIC_RUC)
+    assert current_entry(taught, SYNTHETIC_RUC) is taught

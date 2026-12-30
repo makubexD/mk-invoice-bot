@@ -41,7 +41,7 @@ from invoicebot.fetchers.base import FetchedFile, Fetcher, FetchInvoice, FetchRe
 from invoicebot.fetchers.browser.protocol import CaptchaForm
 from invoicebot.fetchers.link_template import FollowedLink, LinkFormat, LinkParam, LinkTemplate
 from invoicebot.fetchers.perunio import PerunioFetcher
-from invoicebot.fetchers.provider_portals import BIZLINKS_URL
+from invoicebot.fetchers.provider_portals import BIZLINKS_URL, provider_portal_for
 from invoicebot.gaps.kinds import fingerprint
 from invoicebot.pipeline import fetch as fetch_module
 from invoicebot.pipeline.captcha_timeout import make_captcha_timeout_handler
@@ -1954,6 +1954,26 @@ async def test_inbox_first_wait_hides_the_portal_button_with_a_taught_link(
     assert buttons == [[f"{invoice_id}:{SEND_PDF_ACTION}", f"{invoice_id}:{LATER_ACTION}"]]
 
 
+@pytest.mark.parametrize(("tipo", "buttons_offered"), [("01", False), ("07", True)])
+async def test_inbox_first_wait_offers_the_portal_button_only_when_the_provider_page_did_not_run(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, tipo: str, buttons_offered: bool
+) -> None:
+    """D267 (BR-F13): a provider page that ran hides [🔗]; one with no label for the type did not run."""
+    profile_id = f"fetch-{uuid4().hex}"
+    fields = {**_reading_for(UNKNOWN_RUC).fields, "tipo": _field(tipo)}
+    reading = Reading(fields=fields, document_url=BIZLINKS_URL)
+    invoice_id = await _fetching_invoice(db_pool, profile_id, reading=reading)
+
+    await _run_portal_then_inbox(db_pool, invoice_id, tmp_path)
+
+    async with db_pool.connection() as conn:
+        buttons = await _outbox_buttons(conn, profile_id)
+    portal_button = f"{invoice_id}:{TEACH_PORTAL_ACTION}"
+    assert [button for row in buttons for button in row if button == portal_button] == (
+        [portal_button] if buttons_offered else []
+    )
+
+
 async def test_inbox_second_wait_sends_no_new_message(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
@@ -2519,6 +2539,35 @@ async def test_broken_learned_portal_gets_the_br_f03_line(
 
 
 @pytest.mark.usefixtures("_clean_fetch_attempts")
+async def test_broken_provider_row_gap_is_raised_with_the_codes_entry(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+) -> None:
+    """D267, D157: the gap's digest is the code's provider entry, so a code fix can fix the gap.
+
+    The stored row is a stale copy that never changes by itself.
+    """
+    stale = Portal(key=f"learned-{UNKNOWN_RUC}", adapter="generic_form", url=BIZLINKS_URL, status="active")
+    code_entry = provider_portal_for(BIZLINKS_URL, UNKNOWN_RUC)
+    assert code_entry is not None
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM gaps")
+        await learned_portals.save(conn, int(UNKNOWN_RUC), 0, stale, learned_portals.WORKED)
+    reading = Reading(fields={**_reading().fields, "ruc_emisor": _field(UNKNOWN_RUC)}, document_url=None)
+    fetcher = FakeFetcher(FetchReason.TECHNICAL, portal_key=f"learned-{UNKNOWN_RUC}")
+    profile_id = f"fetch-{uuid4().hex}"
+    for _ in range(3):
+        invoice_id = await _fetching_invoice(db_pool, profile_id, reading=reading)
+        await _run(db_pool, fetcher, invoice_id, tmp_path)
+
+    async with db_pool.connection() as conn:
+        gap = await get_gap(conn, fingerprint("PORTAL_BROKEN", stale.key))
+    assert gap is not None
+    assert gap.raised_with == config_digest(code_entry)
+    assert gap.raised_with != config_digest(stale)
+
+
+@pytest.mark.usefixtures("_clean_fetch_attempts")
 async def test_broken_third_invoices_br_f07_names_the_broken_portal(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
     tmp_path: Path,
@@ -2946,6 +2995,31 @@ async def test_found_through_a_provider_page_remembers_the_issuer(
         row = await learned_portals.get(conn, int(STORE_RUC))
     assert row is not None
     assert (row.state, row.entry.url) == (learned_portals.WORKED, BIZLINKS_URL)
+
+
+async def test_found_through_a_provider_page_never_overwrites_a_stored_row(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D267: a row stored meanwhile (a taught or probed entry) is kept, not replaced by the provider's."""
+    reading = dataclasses.replace(_reading(), document_url=BIZLINKS_URL)
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}", reading=reading)
+    own = Portal(
+        key=f"learned-{STORE_RUC}", adapter="generic_form", url="https://own.example/", status="active"
+    )
+    async with db_pool.connection() as conn:
+        await learned_portals.save(conn, int(STORE_RUC), 1, own, learned_portals.APPROVED)
+
+    async def sees_nothing(_conn: AsyncConnection[Any], _ruc_emisor: int) -> None:
+        """The row lands between the fetch's read and its write: its read still sees nothing."""
+
+    monkeypatch.setattr(learned_portals, "get", sees_nothing)
+    await _run(db_pool, KeyedFetcher(f"learned-{STORE_RUC}"), invoice_id, tmp_path)
+    monkeypatch.undo()
+
+    async with db_pool.connection() as conn:
+        row = await learned_portals.get(conn, int(STORE_RUC))
+    assert row is not None
+    assert (row.state, row.entry.url, row.link_version) == (learned_portals.APPROVED, own.url, 1)
 
 
 async def test_found_through_a_learned_key_without_a_provider_page_saves_nothing(

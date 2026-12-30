@@ -10,7 +10,16 @@ from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.config.models import Portal, PortalCaptcha
-from invoicebot.store.learned_portals import APPROVED, REJECTED, TRIAL, WORKED, get, save, set_state
+from invoicebot.store.learned_portals import (
+    APPROVED,
+    REJECTED,
+    TRIAL,
+    WORKED,
+    get,
+    save,
+    save_if_absent,
+    set_state,
+)
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -63,6 +72,21 @@ async def test_save_twice_keeps_one_row_with_the_newer_entry(
     assert count == (1,)
     assert row is not None
     assert (row.link_version, row.entry, row.state) == (2, newer, WORKED)
+
+
+async def test_save_if_absent_stores_a_new_entry_and_keeps_an_existing_one(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D267: the insert-if-absent stores for an issuer with no row and never replaces a row."""
+    newer = ENTRY.model_copy(update={"submit": "#other"})
+    async with db_pool.connection() as conn:
+        first = await save_if_absent(conn, RUC, 0, ENTRY, WORKED)
+        second = await save_if_absent(conn, RUC, 0, newer, WORKED)
+        row = await get(conn, RUC)
+
+    assert (first, second) == (True, False)
+    assert row is not None
+    assert (row.link_version, row.entry, row.state) == (0, ENTRY, WORKED)
 
 
 async def test_get_without_a_row_is_none(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:

@@ -18,6 +18,7 @@ from psycopg import AsyncConnection
 from invoicebot.config.digest import config_digest
 from invoicebot.config.models import Config, StoreDirectory
 from invoicebot.fetchers.portal_draft import learned_ruc
+from invoicebot.fetchers.provider_portals import current_entry
 from invoicebot.gaps.kinds import GAP_KINDS
 from invoicebot.pipeline.deliver import RULE_TEMPLATE_INVALID
 from invoicebot.pipeline.gaps import close_gap
@@ -111,8 +112,9 @@ async def _with_learned(conn: AsyncConnection[Any], gap: GapRow, directory: Stor
     key = _fingerprint_parts(gap)[0]
     ruc = learned_ruc(key)
     entry = None if ruc is None else await learned_portals.usable_entry(conn, ruc)
-    if entry is None:
+    if entry is None or ruc is None:
         return directory
+    entry = current_entry(entry, str(ruc))  # a remembered provider row is the code's entry (D267)
     return directory.model_copy(update={"portals": {**directory.portals, key: entry}})
 
 

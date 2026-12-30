@@ -13,11 +13,12 @@ from urllib.parse import urlsplit
 from invoicebot.config.models import CalendarField, CalendarSpec, PickField, Portal, PortalDownloads
 from invoicebot.fetchers.portal_draft import LEARNED_KEY_PREFIX
 
+#: The Bizlinks page's exact host; the one host a fetch through it may talk to (D267).
+BIZLINKS_HOST = "sfe.bizlinks.com.pe"
 #: The Bizlinks anonymous query page (D267): one form for every store that issues through it.
-BIZLINKS_URL = "https://sfe.bizlinks.com.pe/sfeperu/public/loginAnonimo.jsf"
+BIZLINKS_URL = f"https://{BIZLINKS_HOST}/sfeperu/public/loginAnonimo.jsf"
 #: The ``link_version`` of an entry remembered from a provider page: no taught link has it (D267).
 PROVIDER_LINK_VERSION = 0
-_BIZLINKS_HOST = "sfe.bizlinks.com.pe"
 #: The note the entry carries, so a stored copy says where it came from.
 _NOTES = "Bizlinks public query form (D267): provider page, no captcha, PDF and XML free."
 
@@ -58,10 +59,15 @@ def is_provider_page(url: str | None) -> bool:
     parts = urlsplit(url)
     return (
         parts.scheme == "https"
-        and (parts.hostname or "").lower() == _BIZLINKS_HOST
-        and parts.netloc.lower() == _BIZLINKS_HOST
+        and (parts.hostname or "").lower() == BIZLINKS_HOST
+        and parts.netloc.lower() == BIZLINKS_HOST
         and parts.path == urlsplit(BIZLINKS_URL).path
     )
+
+
+def provider_host(url: str | None) -> str | None:
+    """Return the exact host of a provider's page, or ``None`` when ``url`` is no provider page (D267)."""
+    return BIZLINKS_HOST if is_provider_page(url) else None
 
 
 def provider_portal_for(url: str | None, ruc_emisor: str) -> Portal | None:
@@ -73,3 +79,13 @@ def provider_portal_for(url: str | None, ruc_emisor: str) -> Portal | None:
     if not is_provider_page(url):
         return None
     return _bizlinks(f"{LEARNED_KEY_PREFIX}{ruc_emisor}")
+
+
+def current_entry(portal: Portal, ruc_emisor: str) -> Portal:
+    """Return ``portal`` as the code defines it when it is a remembered provider row, else as stored (D267).
+
+    A row saved from a provider's page holds a copy of the code's entry at that time. Everything
+    that compares or runs a learned entry goes through here, so a fix to the code reaches every
+    remembered issuer, and a gap raised with the old copy is fixed by the code's new one.
+    """
+    return provider_portal_for(portal.url, ruc_emisor) or portal

@@ -13,6 +13,7 @@ from psycopg_pool import AsyncConnectionPool
 from invoicebot.config.digest import config_digest
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Brand, Config, Portal, Store, StoreDirectory
+from invoicebot.fetchers.provider_portals import BIZLINKS_URL, provider_portal_for
 from invoicebot.gaps.kinds import fingerprint
 from invoicebot.pipeline.reevaluate import reevaluate
 from invoicebot.pipeline.steps import DELIVER_STEP, FETCH_STEP
@@ -279,6 +280,34 @@ async def test_a_learned_portal_broken_gap_fixes_only_once_the_entry_changed(
     async with db_pool.connection() as conn, conn.transaction():
         await learned_portals.save(conn, int(ISSUER_RUC), 1, _learned(url), state)
         await _seed_gap(conn, "PORTAL_BROKEN", LEARNED_BROKEN_FP, raised_with=digest)
+        await _link(conn, invoice_id, LEARNED_BROKEN_FP)
+
+    await reevaluate(db_pool, _config(), _directory())
+
+    async with db_pool.connection() as conn:
+        assert await _gap_state(conn, LEARNED_BROKEN_FP) == gap_state
+        assert await _job_count(conn, invoice_id, FETCH_STEP) == (1 if gap_state == "fixed" else 0)
+
+
+@pytest.mark.parametrize(("raised_on_current_code", "gap_state"), [(True, "open"), (False, "fixed")])
+async def test_a_provider_row_broken_gap_follows_the_codes_entry_not_the_stored_copy(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    raised_on_current_code: bool,
+    gap_state: str,
+) -> None:
+    """D267, D157: a stored provider row never changes, so the gap compares with the code's entry.
+
+    A gap raised with the entry the code had before this fix is fixed now; one raised with the
+    code's current entry stays open.
+    """
+    code_entry = provider_portal_for(BIZLINKS_URL, ISSUER_RUC)
+    assert code_entry is not None
+    stored = _learned(BIZLINKS_URL)
+    raised_with = config_digest(code_entry if raised_on_current_code else stored)
+    invoice_id = await _manual_invoice(db_pool, f"reeval-{uuid4().hex}")
+    async with db_pool.connection() as conn, conn.transaction():
+        await learned_portals.save(conn, int(ISSUER_RUC), 0, stored, learned_portals.WORKED)
+        await _seed_gap(conn, "PORTAL_BROKEN", LEARNED_BROKEN_FP, raised_with=raised_with)
         await _link(conn, invoice_id, LEARNED_BROKEN_FP)
 
     await reevaluate(db_pool, _config(), _directory())

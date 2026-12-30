@@ -93,7 +93,9 @@ used-up quota or a refused token alerts the admins (BR-O12). Mailbox filing, pur
 check yet.
 A receipt whose link (QR, printed address or strip) is Bizlinks' public query page is fetched free, PDF and XML, through
 that page's form by `portal_registry`, with no question and before Perunio; the issuer is then remembered as a Bizlinks
-store (D267).
+store (D267). The form is sent the document type's label, the series and number, the total, the issue date and the
+issuer's RUC, nothing else, and the browser is pinned to that one host (`docs/security-notes.md`). Credit notes have no
+label there, so they never go through it.
 The paid `perunio` fetcher runs from the fetch chain only after SUNAT answers code 1 for the receipt, so with the
 check off it never runs from the chain; the fetch by typed key does not check (D250). For an issuer with no portal and no taught link it runs right after
 `portal_registry`, and the store's gap opens at once and stays open (D259); any other receipt asks it after the
