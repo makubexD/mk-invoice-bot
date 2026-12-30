@@ -192,8 +192,9 @@ _LINK_SHOWN_MAX = 300
 _URL_SAFE = ":/?#[]!$&'()+,;=%"
 #: The fetchers that run only once SUNAT accepted the receipt (D250, D254).
 _SUNAT_GATED = (PERUNIO_FETCHER, QR_LINK_FETCHER)
-#: The results of a Perunio call that was surely or maybe charged (R-S5).
-_PAID_REASONS = frozenset({FetchReason.MISSING_DOCS, FetchReason.OK})
+#: The Perunio results whose try is kept when its commit fails: a maybe-charged call with no file (R-S5).
+#: An ``ok`` is not here: its files wait in ``perunio-paid/``, so the retry reads them free (R-S5, E-D055).
+_PAID_REASONS = frozenset({FetchReason.MISSING_DOCS})
 #: How long a Perunio call may run before its in-flight marker is ignored (R-S5, D268).
 PERUNIO_INFLIGHT_SECONDS = 600
 #: How one fetcher's retry delays are chosen from its flow and invoice (D65, D98).
@@ -670,10 +671,11 @@ _KEEP_TRY_TIMEOUT_S = 10
 
 
 async def _keep_perunio_try_after_failed_commit(inputs: _Inputs, call: _Call, ran: _Ran) -> None:
-    """Best effort: keep a failed-commit Perunio try (`missing_docs` or `ok`) on its own connection (R-S5).
+    """Best effort: keep a failed-commit Perunio `missing_docs` try on its own connection (R-S5).
 
-    The call was made and maybe charged (an `ok` surely), but its transaction rolled back, so the retried job
-    would find no attempt and call Perunio again; it is written as an unconfirmed `missing_docs` try.
+    The call was made and maybe charged, but its transaction rolled back, so the retried job would find no
+    attempt and call Perunio again; it is written as an unconfirmed `missing_docs` try. An `ok` is not kept:
+    its paid files wait in ``perunio-paid/`` and the retry reads them without a second call.
     Never raises over the original error. It cannot cover a database that is down right now; a commit that
     did go through before the error leaves a second attempt row, which is harmless.
     """
@@ -698,8 +700,8 @@ async def _record_lost_perunio_try(
 ) -> None:
     """Keep the attempt of a paid Perunio call whose result is not stored, as ``missing_docs`` (R-S5).
 
-    That is a call ended by ``missing_docs`` or ``ok`` whose job was superseded, whose invoice moved on, or
-    whose commit failed. It may have been charged (an ``ok`` surely, its files are dropped), so it is
+    That is a call ended by ``missing_docs`` whose job was superseded, whose invoice moved on, or
+    whose commit failed. It may have been charged, so it is
     recorded as an unconfirmed try: the next round asks no second call and only a press can pay again. A
     chosen round's choice is spent with it. If a newer round began meanwhile its press asked its own call:
     that choice stays and the old try is dated before the round, so the round does not count it. Nothing
