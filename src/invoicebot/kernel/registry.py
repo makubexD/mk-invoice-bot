@@ -416,6 +416,11 @@ class FileOffer:
 
     ``recognise`` gives the values of the question, or None when the file is not the module's. ``take``
     files it as at the module's own step. The other fields are the text ids and the ``record`` heading.
+
+    ``kinds`` are the attachment kinds the offer covers. ``capture_button`` is the text id of the button
+    that hands the file to capture (default "Es una factura"). ``eligible``, when given, is asked by the
+    front door first, with the message and the idle window; only a true answer holds the file for this
+    module, and a failing check says no.
     """
 
     recognise: Callable[[TaskContext, InboundMessage], Awaitable[Mapping[str, object] | None]]
@@ -424,6 +429,9 @@ class FileOffer:
     yes: str
     released: str
     record: str
+    kinds: frozenset[str] = frozenset({"pdf"})
+    capture_button: str | None = None
+    eligible: Callable[[AsyncConnection[Any], InboundMessage, timedelta], Awaitable[bool]] | None = None
 
 
 @dataclass(frozen=True)

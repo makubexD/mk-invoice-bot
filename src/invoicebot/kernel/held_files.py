@@ -201,7 +201,7 @@ def check_job(
                 return  # a row already released is never asked about
             buttons = (
                 Button(id=button_id("yes", row_id), title=texts[offer.yes]),
-                Button(id=button_id("cap", row_id), title=texts[BUTTON_IS_INVOICE]),
+                Button(id=button_id("cap", row_id), title=texts[offer.capture_button or BUTTON_IS_INVOICE]),
             )
             await ctx.reply(offer.question, record=offer.record, buttons=buttons, **values)
 

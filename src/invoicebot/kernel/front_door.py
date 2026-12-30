@@ -426,18 +426,54 @@ class FrontDoor:
         return await self._hold(conn, msg, module, close_focus=close_focus, after=after)
 
     def _may_hold(self, msg: InboundMessage) -> bool:
-        """Whether ``msg`` may be held for a module's question: a PDF press-free from a person (R-G54)."""
-        if msg.button_id is not None:
-            return False
-        if not msg.attachments or msg.attachments[0].kind != "pdf":
+        """Whether ``msg`` may be held for a module's question: a file press-free from a person (R-G54)."""
+        if msg.button_id is not None or not msg.attachments:
             return False
         return not self._is_db_person(msg.profile_id)
 
     async def _offering_module(self, conn: AsyncConnection[Any], msg: InboundMessage) -> Module | None:
-        """The enabled module that offers about files and whose area the sender holds, or None (R-G54)."""
-        granted = await store.granted_areas(conn, msg.profile_id, msg.received_at)
-        areas = areas_for(msg.sender_role, granted)
-        return next((m for m in self.registry.modules if m.offer is not None and m.area in areas), None)
+        """The first module whose offer covers the file kind, is eligible and whose area the sender holds.
+
+        None when no module qualifies (R-G54). A module's ``eligible`` check that fails says no.
+        """
+        kind = msg.attachments[0].kind
+        candidates = [m for m in self.registry.modules if m.offer is not None and kind in m.offer.kinds]
+        if not candidates:
+            return None
+        # Read inside one transaction, so the connection is idle when ``_hold`` opens its own (a real commit).
+        async with conn.transaction():
+            granted = await store.granted_areas(conn, msg.profile_id, msg.received_at)
+            areas = areas_for(msg.sender_role, granted)
+            for module in candidates:
+                offer = module.offer
+                if offer is None or module.area not in areas:
+                    continue
+                if offer.eligible is None or await self._offer_eligible(conn, module, offer.eligible, msg):
+                    return module
+        return None
+
+    async def _offer_eligible(
+        self,
+        conn: AsyncConnection[Any],
+        module: Module,
+        check: Callable[[AsyncConnection[Any], InboundMessage, timedelta], Awaitable[bool]],
+        msg: InboundMessage,
+    ) -> bool:
+        """Ask a module whether it wants this file now; a failing check says no (R-G54)."""
+        try:
+            async with conn.transaction():
+                return await check(conn, msg, self.focus_timeout)
+        except Exception as exc:  # a module failure is contained here, the file goes to capture
+            logger.error(
+                "ERP module %s failed to check its file offer",
+                module.name,
+                extra={
+                    "erp_module": module.name,
+                    "error_type": type(exc).__name__,
+                    "where": error_where(exc),
+                },
+            )
+            return False
 
     async def _hold(
         self,

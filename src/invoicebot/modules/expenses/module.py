@@ -32,6 +32,7 @@ from invoicebot.modules.expenses import (
     handler,
     live,
     month_message,
+    proof_offer,
     rights,
     screens,
     screens_actions,
@@ -163,4 +164,5 @@ def build(
         ),
         settings=settings,
         summary=daily.MissingSummary(),
+        offer=proof_offer.build(seams),
     )

@@ -12,8 +12,8 @@ from invoicebot.modules.expenses.texts_es import PIECES
 
 Conn = AsyncConnection[Any]
 
-_OFFER = "GA-664"
-_PROOF_KIND = "payment_proof"
+OFFER = "GA-664"
+PROOF_KIND = "payment_proof"
 
 
 async def offer(task: TaskContext, conn: Conn, expense_id: int, person: str) -> None:
@@ -26,7 +26,7 @@ async def offer(task: TaskContext, conn: Conn, expense_id: int, person: str) -> 
     if expense is None:
         return
     expected = changes.waiting(await expenses.documents(conn, expense_id))
-    if not any(document.kind == _PROOF_KIND for document in expected):
+    if not any(document.kind == PROOF_KIND for document in expected):
         return
     send_proof = screens.button("capproof", task.texts[PIECES["capture_send_proof"]], str(expense_id))
-    await task.notify(conn, person, _OFFER, buttons=(send_proof,), number=expense.number)
+    await task.notify(conn, person, OFFER, buttons=(send_proof,), number=expense.number)

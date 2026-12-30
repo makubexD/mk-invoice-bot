@@ -463,6 +463,14 @@ EXPENSES = Catalog(
         ),
         "GA-724": "Banco en soles",
         "GA-725": "Banco en dólares",
+        # R-G69: a file sent right after GA-664, without its button.
+        "GA-726": "¿Este archivo es la constancia de pago del gasto {number}?",
+        "GA-727": "Es la constancia",
+        "GA-728": "Es otro comprobante",
+        "GA-729": (
+            "No respondiste: traté el archivo como un comprobante nuevo. "
+            'Si era la constancia de pago del gasto {number}, toca "Enviar constancia" y envíala otra vez.'
+        ),
     },
     title=AREA_TITLES["gastos"],
     kinds={
@@ -548,7 +556,7 @@ EXPENSES = Catalog(
         "GA-717": SUMMARY_LINE,
         "GA-718": LABEL,
         "GA-720": LABEL,
-        **dict.fromkeys(("GA-721", "GA-724", "GA-725"), LABEL),
+        **dict.fromkeys(("GA-721", "GA-724", "GA-725", "GA-727", "GA-728"), LABEL),
     },
     samples={
         "length": ("cuántos dígitos tiene", "10"),
