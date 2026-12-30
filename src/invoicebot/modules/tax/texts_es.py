@@ -149,7 +149,10 @@ TAX = Catalog(
         "IM-151": "No entendí la fecha, o es anterior a la presentación. Escribe por ejemplo 05/11.",
         "IM-152": "Elige el mes, o envía la resolución como foto o PDF.",
         "IM-153": "No pude leer la resolución con seguridad. Elige el mes y escribe el importe como siempre.",
-        "IM-155": "Ya tengo una resolución esperando tu respuesta. Elige «Sí, registrar» o «No es eso».",
+        "IM-155": (
+            "Ya tengo una resolución esperando tu respuesta: elige uno de los dos botones de abajo. "
+            "Si enviaste otro archivo, no lo guardé; envíalo de nuevo después."
+        ),
         "IM-154": (
             "Leí la resolución: devolución de {month} {year} por S/ {amount}, presentada el {filed} "
             "y resuelta el {resolved}. ¿La registro como aprobada?"

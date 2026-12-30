@@ -147,7 +147,6 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
                 screens_files.AMOUNT_STEP,
                 screens_refunds.REFUND_STEP,
                 screens_refunds.APPROVE_STEP,
-                screens_resolution.CONFIRM_STEP,
             }
         ),
     )

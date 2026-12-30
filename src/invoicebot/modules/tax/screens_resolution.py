@@ -63,9 +63,7 @@ async def _sent_resolution(ctx: ModuleContext, seams: Seams, msg: InboundMessage
     ctx.after_commit(partial(_read_job, msg, seams))
 
 
-async def _read_job(  # noqa: PLR0911 - one early answer for each way the page cannot be read
-    msg: InboundMessage, seams: Seams, task: TaskContext
-) -> None:
+async def _read_job(msg: InboundMessage, seams: Seams, task: TaskContext) -> None:
     """Read the page, put it in Drive and propose the record, or fall back to the typed request."""
     try:
         file = await seams.media.read(msg.channel, msg.attachments[0])
@@ -107,19 +105,19 @@ async def _read_job(  # noqa: PLR0911 - one early answer for each way the page c
         "drive_id": uploaded.drive_id,
         "name": uploaded.name,
     }
+    waiting: object = None
+    proposed = False
     async with task.transaction() as conn:
         ctx = await task.message_context(conn, msg)
         if ctx.focus is not None and ctx.focus.step == CONFIRM_STEP:
-            # Another page was proposed while this one was read: say so, and drop this page if it is another.
+            # Another page was proposed while this one was read: say so; this page is dropped below.
             waiting = ctx.focus.state.get("drive_id")
             await _remind(ctx)
-        elif ctx.focus is None or ctx.focus.step != RESOLUTION_STEP:
-            return
-        else:
-            waiting = None
+        elif ctx.focus is not None and ctx.focus.step == RESOLUTION_STEP:
             await ctx.set_focus(CONFIRM_STEP, state)
             await _propose(ctx, read, uploaded)
-    if waiting is not None and waiting != uploaded.drive_id:
+            proposed = True
+    if not proposed and waiting != uploaded.drive_id:
         await _bin_page(seams, uploaded.drive_id, task)
 
 
