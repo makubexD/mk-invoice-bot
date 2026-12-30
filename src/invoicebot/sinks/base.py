@@ -184,8 +184,13 @@ class RowSheet(Protocol):
         """Return the browser link to ``row_number`` in ``tab``."""
         ...
 
-    async def read_row(self, spreadsheet_id: str, tab: str, row_number: int) -> list[str]:
-        """Return the cells of ``row_number`` in ``tab`` as text, without trailing empty cells."""
+    async def update_cells(
+        self, spreadsheet_id: str, tab: str, row_number: int, cells: Mapping[int, str]
+    ) -> None:
+        """Write only ``cells`` (0-based column to text) of the row at ``row_number`` in ``tab``.
+
+        Every other cell of the row is left as the sheet holds it.
+        """
         ...
 
 
