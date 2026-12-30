@@ -41,9 +41,16 @@ def sender_of(ctx: ModuleContext, entry: records.Entry) -> str:
     return shown.address(entry.sender) or ctx.texts[texts_es.NO_SENDER]
 
 
+#: The card line for each reason the scan left a mail on the list (R-I16).
+_SCAN_NOTES = {"unconfirmed": texts_es.UNCONFIRMED, "sunat_down": texts_es.SUNAT_DOWN}
+
+
 def warning(ctx: ModuleContext, entry: records.Entry) -> str:
-    """The line added when the mailbox does not vouch for the sender (R-I7)."""
-    return "" if entry.verified else f"\n{ctx.texts[texts_es.UNVERIFIED]}"
+    """The lines for a sender the mailbox does not vouch for (R-I7) or SUNAT does not confirm (R-I16)."""
+    lines = [] if entry.verified else [ctx.texts[texts_es.UNVERIFIED]]
+    if entry.scan_note in _SCAN_NOTES:
+        lines.append(ctx.texts[_SCAN_NOTES[entry.scan_note]])
+    return "".join(f"\n{line}" for line in lines)
 
 
 def _when(ctx: ModuleContext, at: datetime) -> str:
@@ -117,7 +124,16 @@ async def card_buttons(ctx: ModuleContext, entry: records.Entry) -> list[Button]
 
 
 async def card(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
-    """One mail, with a warning when the mailbox does not vouch for its sender (R-I7)."""
+    """One mail, with a warning when the mailbox does not vouch for its sender (R-I7).
+
+    A mail the scan registered is off the list; its card says which invoice it became (R-I19).
+    """
+    held = await records.get_any(ctx.conn, number(arg))
+    if held is not None and held.capture_id is not None:
+        await reply(
+            ctx, texts_es.REGISTERED, [button("list", ctx.texts[texts_es.SEE], 0)], id=held.capture_id
+        )
+        return
     if (entry := await open_entry(ctx, arg)) is None:
         return
     await reply(

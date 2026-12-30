@@ -129,3 +129,52 @@ async def test_a_colleague_without_admin_sees_no_mail(db_pool: Pool, tmp_path: P
     replies = await chat.send("/correo")
 
     assert "Secreto del banco" not in said(replies)
+
+
+async def _kept_pdf_mail(db_pool: Pool, tmp_path: Path) -> tuple[object, dict[str, str]]:
+    """Keep one mail with a PDF and return the chat and the list's buttons."""
+    mail = FakeMail()
+    chat = chat_for(db_pool, tmp_path, "telegram", mail)
+    await watching(chat)
+    mail.add("t1", subject="Factura F001-1", sender=BANK, verified=True, attachment_names=("c.pdf",))
+    await arrive(chat)
+    return chat, buttons(await chat.send("/correo"))  # type: ignore[attr-defined]  # the chat is a CatalogChat
+
+
+@pytest.mark.parametrize(
+    ("note", "line"),
+    [("unconfirmed", "SUNAT no la confirma"), ("sunat_down", "No pude consultar a SUNAT")],
+)
+async def test_the_card_of_a_mail_the_scan_left_says_why_and_keeps_its_buttons(
+    db_pool: Pool, tmp_path: Path, note: str, line: str
+) -> None:
+    """R-I16: the card ends with the note and still offers Ya está visto and Ignorar remitente."""
+    chat, listed = await _kept_pdf_mail(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE inbox_mail SET scan_note = %s", (note,))
+
+    card = await chat.press(listed["1"])  # type: ignore[attr-defined]  # the chat is a CatalogChat
+
+    assert line in said(card)
+    assert {"Ya está visto", "Ignorar remitente"} <= set(buttons(card))
+
+
+async def test_a_registered_mail_is_off_the_list_and_its_old_card_names_the_receipt(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I19: a press on the old card says "Registrada como #NNN"; a press to file it files nothing."""
+    chat, listed = await _kept_pdf_mail(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE inbox_mail SET state = 'seen', capture_id = 412")
+        mail_id = (await (await conn.execute("SELECT id FROM inbox_mail")).fetchone())[0]  # type: ignore[index]
+
+    card = await chat.press(listed["1"])  # type: ignore[attr-defined]  # the chat is a CatalogChat
+    link = await chat.press(f"bz_link_{mail_id}")  # type: ignore[attr-defined]  # the chat is a CatalogChat
+
+    assert "Registrada como #412" in said(card)
+    assert "Volver" not in said(card)
+    assert "Registrada como #412" in said(link)  # the filing screens fall back to the card: nothing is filed
+    async with db_pool.connection() as conn:
+        row = await (await conn.execute("SELECT state, expense_id FROM inbox_mail")).fetchone()
+    assert row == ("seen", None)
+    assert "No hay correo sin atender" in said(await chat.send("/correo"))  # type: ignore[attr-defined]  # a CatalogChat
