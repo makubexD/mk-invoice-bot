@@ -212,6 +212,13 @@ async def _bin_page(seams: Seams, drive_id: str, task: TaskContext) -> None:
         async with task.transaction() as conn:
             if drive_id in await records.recorded_drive_ids(conn):
                 return
+            # Another admin may hold a proposal of the very same page (``find_same`` reuses it): keep it.
+            cur = await conn.execute(
+                "SELECT 1 FROM k_focus WHERE module = 'tax' AND step = %s AND state ->> 'drive_id' = %s",
+                (CONFIRM_STEP, drive_id),
+            )
+            if await cur.fetchone() is not None:
+                return
         await seams.folders.trash_file(drive_id)
-    except StorageUnavailable:
-        logger.warning("the page of a refused refund resolution stays in Drive")
+    except StorageUnavailable as exc:
+        logger.warning("the page of a refused refund resolution stays in Drive (%s)", type(exc).__name__)

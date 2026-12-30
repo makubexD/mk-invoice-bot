@@ -3,7 +3,8 @@
 Nothing here deletes; a move is only of a file the reader saved (R-G10, E-D882).
 The one rename is for a folder the bot created (R-G10, R-Q13).
 ``trash_file`` has two uses: the mailbox filing tool's undo, only for files that tool made, and the
-reader's file left in the tray whose bytes an expense's invoice file already holds (E-D882).
+reader's file left in the tray whose bytes an expense's invoice file already holds (E-D882), and
+the page of a refused tax refund resolution that no record holds (E-D884).
 """
 
 from __future__ import annotations

@@ -12,6 +12,7 @@ from uuid import uuid4
 import pytest
 import pytest_asyncio
 from psycopg import AsyncConnection
+from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
 from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
@@ -541,17 +542,20 @@ async def test_no_to_the_proposal_bins_the_filed_page(db_pool: Pool, tmp_path: P
     proposed = await _send_resolution(chat)
     year_folder = folders.mkdir("root/Impuestos 2026")
     assert list(folders.files_in(year_folder)) == ["Devolucion_09-2026.jpg"]
+    [drive_id] = [item.id for item in await folders.children(year_folder)]
 
     await _press(chat, _button(proposed, "No es eso"))
 
-    assert len(folders.trashed) == 1
+    assert folders.trashed == [drive_id]
     assert folders.files_in(year_folder) == {}
     again = await _send_resolution(chat)
     assert again.texts_with("IM-154")
     assert list(folders.files_in(year_folder)) == ["Devolucion_09-2026.jpg"]
 
 
-async def test_no_keeps_the_page_when_drive_will_not_bin_it(db_pool: Pool, tmp_path: Path) -> None:
+async def test_no_keeps_the_page_when_drive_will_not_bin_it(
+    db_pool: Pool, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     """R-TX22: a Drive failure while binning still asks the month; the page stays for reuse."""
     folders = FakeFolders("root")
     chat = _chat(db_pool, tmp_path, folders, reader=FakeReader({_PHOTO: FileText(_RESOLUTION)}))
@@ -561,7 +565,9 @@ async def test_no_keeps_the_page_when_drive_will_not_bin_it(db_pool: Pool, tmp_p
     again = await _press(chat, _button(proposed, "No es eso"))
 
     assert again.texts_with("IM-023")
+    assert [call for call in folders.calls if call[0] == "trash_file"]
     assert folders.trashed == []
+    assert "stays in Drive (StorageUnavailable)" in caplog.text
     assert list(folders.files_in(folders.mkdir("root/Impuestos 2026"))) == ["Devolucion_09-2026.jpg"]
 
 
@@ -581,7 +587,27 @@ async def test_no_never_bins_a_page_a_record_holds(db_pool: Pool, tmp_path: Path
 
     await _press(chat, _button(proposed, "No es eso"))
 
-    assert folders.trashed == []
+    assert [call for call in folders.calls if call[0] == "trash_file"] == []
+
+
+async def test_no_keeps_a_page_another_admin_still_proposes(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX22: a page reused by another admin's open proposal is not binned by this admin's No."""
+    folders = FakeFolders("root")
+    chat = _chat(db_pool, tmp_path, folders, reader=FakeReader({_PHOTO: FileText(_RESOLUTION)}))
+    proposed = await _send_resolution(chat)
+    [drive_id] = [item.id for item in await folders.children(folders.mkdir("root/Impuestos 2026"))]
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO k_focus (profile_id, module, step, state) VALUES ('other-admin', 'tax', %s, %s)",
+            ("tax_resolution_ok", Jsonb({"drive_id": drive_id})),
+        )
+
+    again = await _press(chat, _button(proposed, "No es eso"))
+
+    assert again.texts_with("IM-023")
+    assert [call for call in folders.calls if call[0] == "trash_file"] == []
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM k_focus WHERE profile_id = 'other-admin'")
 
 
 async def test_a_resolution_of_a_different_amount_is_not_filed_twice(db_pool: Pool, tmp_path: Path) -> None:
