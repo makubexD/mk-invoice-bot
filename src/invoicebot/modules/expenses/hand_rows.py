@@ -31,7 +31,7 @@ def adoptable(row: BookRow, *, with_document: bool = False) -> bool:
         or (row.out_pen is None) == (row.out_usd is None)
     ):
         return False
-    if names.PENDING_MARK.search(row.concept):
+    if names.WAITS_FOR_INVOICE.search(row.concept):
         return True
     parsed = names.parse_concept(row.concept)
     return with_document and parsed is not None and parsed.doc is not None

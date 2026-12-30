@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from invoicebot.modules.expenses import names
 from invoicebot.modules.expenses.names import (
     InvoiceState,
     ParsedConcept,
@@ -322,3 +323,9 @@ def test_folder_key_reads_the_number_and_the_folded_payee(
 def test_fold_name_drops_accents_and_case() -> None:
     """R-G17: two spellings of a name compare equal."""
     assert fold_name("Árbol ÑU") == "arbol nu"
+
+
+def test_a_pending_mark_typed_by_hand_is_replaced_by_the_document() -> None:
+    """E-D869: ``__PENDING`` is a pending mark, so the filed label does not keep it."""
+    assert "PENDING" not in names.linked_concept("(06_Acme) -- __PENDING", ["F001-1"]).upper()
+    assert names.HAND_PENDING_MARK.sub("", "(06_Acme) -- __pending").strip(" -_)") == "(06_Acme"

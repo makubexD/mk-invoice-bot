@@ -34,14 +34,21 @@ _TIP_MARK: Final = re.compile(r"\s*\[\+\d+(?:\.\d{2})?\s+DE\s+PROPINA\]\s*$", re
 PENDING_TAIL: Final = "FACTURA PENDIENTE"
 #: The pending mark in a book concept, with the separators before it and a closing ``)`` after it.
 PENDING_MARK: Final = re.compile(
-    r"(?<![\s\-_(])[\s\-_(]*(?<![^\W_])(?:FACTURA\s+)?PENDIENTE(?!\w)\)?", re.IGNORECASE
+    r"(?<![\s\-_(])[\s\-_(]*(?<![^\W_])(?:FACTURA\s+)?(?:PENDIENTE|PENDING)(?!\w)\)?", re.IGNORECASE
 )
 #: The label of the photo that stands in for an invoice no PDF of which exists yet (D260).
 PHOTO_LABEL: Final = "Foto del comprobante"
 #: The mark of a hand row or folder, also ``PENDIENTE COMPROBANTE`` (E-D869); the link keeps the one above.
 HAND_PENDING_MARK: Final = re.compile(
-    r"(?<![\s\-_(])[\s\-_(]*(?<![^\W_])(?:FACTURA\s+)?PENDIENTE(?:\s+COMPROBANTE)?(?!\w)\)?",
+    r"(?<![\s\-_(])[\s\-_(]*(?<![^\W_])(?:FACTURA\s+)?(?:PENDIENTE(?:\s+COMPROBANTE)?|PENDING)(?!\w)\)?",
     re.IGNORECASE,
+)
+#: A hand row that waits for its invoice: ``__PENDING``, ``FACTURA PENDIENTE`` or ``PENDIENTE COMPROBANTE``
+#: anywhere, a bare ``PENDIENTE`` only inside a ``(NN_name)`` concept: a bank's own fee wording is not one (R-G70).
+WAITS_FOR_INVOICE: Final = re.compile(
+    r"^\s*\(\d{1,3}_.*?(?<![^\W_])(?:PENDIENTE|PENDING)(?!\w)"
+    r"|(?<![^\W_])(?:FACTURA\s+PENDIENTE|PENDIENTE\s+COMPROBANTE|PENDING)(?!\w)",
+    re.IGNORECASE | re.DOTALL,
 )
 _DATE_TEXT: Final = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
 _PAIR_FORMS: Final = (
