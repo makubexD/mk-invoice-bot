@@ -474,7 +474,7 @@ def _without_a_pdf_nobody_needs(
     """Drop a PDF that is no PDF when the flow needs none and an XML came with it (R-5.6).
 
     The sender's own PDF is held, so only the XML is wanted: an error page saved as the portal's
-    PDF must not take a matching XML down with it, or flow A goes on to a paid call for nothing.
+    PDF must not take a matching XML down with it.
     """
     if invoice.pdf_required or not any(file.kind == "xml" for file in files):
         return files

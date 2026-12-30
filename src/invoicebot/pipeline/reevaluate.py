@@ -125,7 +125,7 @@ async def _with_learned(conn: AsyncConnection[Any], gap: GapRow, directory: Stor
         # The fetch runs the code's provider entry, so the gap is closed against that one (D267). An
         # issuer with no row yet (its first receipts failed) is judged against it too.
         entry = (
-            resolve_provider_entry(BIZLINKS_URL, None if entry is None else entry.url, ruc_emisor=str(ruc))
+            resolve_provider_entry(None, BIZLINKS_URL if entry is None else entry.url, ruc_emisor=str(ruc))
             or entry
         )
     if entry is None:

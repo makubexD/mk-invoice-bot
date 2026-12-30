@@ -3600,6 +3600,53 @@ async def test_provider_link_with_the_stores_own_portal_elsewhere_still_alerts(
     assert len(sent) == len(admins)
 
 
+@pytest.mark.parametrize(
+    ("url", "state", "alerts"),
+    [
+        (BIZLINKS_URL, learned_portals.APPROVED, 0),
+        ("https://other.example.pe/", learned_portals.APPROVED, 1),
+        ("https://other.example.pe/", learned_portals.REJECTED, 0),
+    ],
+)
+async def test_provider_link_with_a_learned_entry_alerts_at_once_only_if_it_is_not_the_providers(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    url: str,
+    state: str,
+    alerts: int,
+) -> None:
+    """BR-F31, D267: a learned entry that is not the provider's follows nothing on the link.
+
+    A rejected entry is skipped.
+    The alert is judged on the qr_url run, before the portal fetcher has run.
+    """
+    async with db_pool.connection() as conn:
+        await learned_portals.save(
+            conn,
+            int(STORE_RUC),
+            1,
+            Portal(key="learned", adapter="generic_form", url=url, status="active"),
+            state,
+        )
+    reading = dataclasses.replace(_reading(), document_url=BIZLINKS_URL)
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}", reading=reading)
+    cfg = _config(("qr_url", "portal_registry", "manual"), required_docs=("pdf",))
+    registry = {
+        "qr_url": FakeFetcher(FetchReason.GUARD_BLOCKED),
+        "portal_registry": FakeFetcher(FetchReason.NOT_FOUND),
+    }
+    handler = make_fetch_handler(
+        db_pool, cfg, StoreDirectory(stores={}, portals={}), {FLOW: registry}, tmp_path
+    )
+
+    await handler(_job(invoice_id))
+
+    async with db_pool.connection() as conn:
+        sent = await _link_alerts(conn, invoice_id)
+    admins = [profile for profile in _config().profiles.values() if profile.admin]
+    assert len(sent) == alerts * len(admins)
+
+
 async def test_long_blocked_qr_link_is_cut(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
