@@ -11,6 +11,7 @@ from invoicebot.config.checks import portal_entry_problems
 from invoicebot.extract.fields import Reading
 from invoicebot.fetchers.browser.fields import SAMPLE, field_problems, render_fields
 from invoicebot.fetchers.provider_portals import BIZLINKS_URL, is_provider_page, provider_portal_for
+from invoicebot.pipeline.fetch import _provider_page
 from invoicebot.pipeline.outgoing import Addressee
 from invoicebot.pipeline.portal_check import _candidates, _Check
 
@@ -96,8 +97,6 @@ def test_a_printed_provider_page_is_not_a_candidate_either() -> None:
 
 def test_a_misread_host_in_the_strip_still_finds_the_provider_page() -> None:
     """The look-alike repair (`1` for `l`) gives the page, as portal_check drops it (D267)."""
-    from invoicebot.pipeline.fetch import _provider_page
-
     reading = Reading(
         fields={}, document_url=None, url_strip="sfe.biz1inks.com.pe/sfeperu/public/loginAnonimo.jsf"
     )
