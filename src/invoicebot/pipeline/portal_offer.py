@@ -280,8 +280,8 @@ async def answer(
     accepts is echoed as BR-F14 with the invoice's candidate stored, and anything else
     repeats BR-F15. BR-F14 takes only one ``http`` or ``https`` URL (``http`` becomes ``https``),
     and only while its candidate still waits on an invoice that is not settled: the URL is the
-    correction and is echoed as the new BR-F14, replacing the candidate. BR-F02 takes only "no sé" or one ``http`` or ``https`` URL,
-    echoed the same way; any other text over BR-F14 or BR-F02 is left to the edit paths. Returns
+    correction and is echoed as the new BR-F14, replacing the candidate.
+    BR-F02 takes only "no sé" or one ``http`` or ``https`` URL, echoed the same way; any other text over BR-F14 or BR-F02 is left to the edit paths. Returns
     True when the text was handled, so the caller does not run the usual edit/override paths.
     """
     question = await outbox.last_question(conn, msg.profile_id, NOT_QUESTIONS)
