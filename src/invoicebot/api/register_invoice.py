@@ -55,9 +55,18 @@ class CaptureRegistrar:
         await conn.execute(store.LOCK_SQL, (LOCK_PREFIX + profile_id,))
 
     async def register(
-        self, conn: AsyncConnection[Any], profile_id: str, channel: ChannelName, pdf: bytes
+        self,
+        conn: AsyncConnection[Any],
+        profile_id: str,
+        channel: ChannelName,
+        pdf: bytes,
+        *,
+        ack: bool = True,
     ) -> int:
         """Create the invoice, its file and its ``extract`` job in the caller's transaction.
+
+        ``ack=False`` queues no BR-S09 acknowledgement: the caller sends its own message in the same
+        transaction (inbox R-I18).
 
         The same bytes registered twice are two invoices here; capture's route step answers
         the second one as a duplicate (BR-E04).
@@ -96,10 +105,12 @@ class CaptureRegistrar:
             size=len(pdf),
         )
         await add_file(conn, invoice_id, record)
-        # shortcut: no BR-S01 queue cap, as one person's press registers one already filed invoice.
+        # shortcut: no BR-S01 queue cap; a press registers one invoice, and the inbox's scan is capped by
+        # ``max_registered_per_day``.
         await enqueue(conn, invoice_id, EXTRACT_STEP)
-        text = MESSAGES[RULE_ACK].format(id=invoice_id)
-        await queue_message(conn, Addressee(channel, profile_id), text, rule_id=RULE_ACK)
+        if ack:
+            text = MESSAGES[RULE_ACK].format(id=invoice_id)
+            await queue_message(conn, Addressee(channel, profile_id), text, rule_id=RULE_ACK)
         return invoice_id
 
 

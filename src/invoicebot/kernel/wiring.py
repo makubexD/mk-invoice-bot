@@ -101,9 +101,18 @@ class InvoiceRegistrar(Protocol):
         """Serialise with capture's intake for this person; take it before reading what to register."""
 
     async def register(
-        self, conn: AsyncConnection[Any], profile_id: str, channel: ChannelName, pdf: bytes
+        self,
+        conn: AsyncConnection[Any],
+        profile_id: str,
+        channel: ChannelName,
+        pdf: bytes,
+        *,
+        ack: bool = True,
     ) -> int:
-        """Return the new invoice's id; ``InvoiceRefused`` for a file capture refuses."""
+        """Return the new invoice's id; ``InvoiceRefused`` for a file capture refuses.
+
+        ``ack=False`` leaves capture's acknowledgement out: the caller sends its own message.
+        """
 
 
 @dataclass(frozen=True, slots=True)
