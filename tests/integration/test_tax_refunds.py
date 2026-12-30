@@ -507,6 +507,7 @@ async def test_an_unreadable_resolution_falls_back_to_the_typed_request(
     replies = await _send_resolution(chat)
 
     assert replies.texts_with("IM-153")
+    assert _titles(replies), "the unread answer carries the month buttons"
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT count(*) FROM tax_refunds")
         assert await cur.fetchone() == (0,)
@@ -585,6 +586,33 @@ async def test_an_older_proposals_yes_is_refused(db_pool: Pool, tmp_path: Path) 
     )
 
     assert stale.texts_with("IM-030")
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM tax_refunds")
+        assert await cur.fetchone() == (0,)
+
+
+async def test_a_resolution_without_a_reader_falls_back_with_month_buttons(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-TX22: with no reader wired the page is not read, and the admin picks the month as before."""
+    chat = _chat(db_pool, tmp_path, reader=None)
+
+    replies = await _send_resolution(chat)
+
+    assert replies.texts_with("IM-153")
+    assert _titles(replies)
+
+
+async def test_a_resolution_media_error_answers_and_files_nothing(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX22: an unavailable or refused file answers IM-018 or IM-019 and writes no record."""
+    for refused, text_id in ((False, "IM-018"), (True, "IM-019")):
+        media = FakeMedia()
+        media.fail(refused=refused)
+        chat = _chat(db_pool, tmp_path, media=media, reader=FakeReader({_PHOTO: FileText(_RESOLUTION)}))
+
+        replies = await _send_resolution(chat)
+
+        assert replies.texts_with(text_id)
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT count(*) FROM tax_refunds")
         assert await cur.fetchone() == (0,)

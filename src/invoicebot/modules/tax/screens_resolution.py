@@ -21,7 +21,7 @@ from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.tax import files, records, refund_read, texts_es
 from invoicebot.modules.tax.screens import Seams, amount_text, button, closed, month_key, screen, step
-from invoicebot.modules.tax.screens_refunds import RESOLUTION_STEP, ask_month, show_refund
+from invoicebot.modules.tax.screens_refunds import RESOLUTION_STEP, ask_month, month_buttons, show_refund
 
 #: The focus step that waits for the Sí or No (the one for the page itself is ``RESOLUTION_STEP``).
 CONFIRM_STEP = "tax_resolution_ok"
@@ -34,6 +34,14 @@ def _day(value: object) -> date | None:
         return date.fromisoformat(value) if isinstance(value, str) else None
     except ValueError:
         return None
+
+
+async def _unread(task: TaskContext, seams: Seams, msg: InboundMessage) -> None:
+    """The page could not be read: say so with the month buttons, so the typed request goes on as before."""
+    today = task.now().astimezone(ZoneInfo(task.timezone)).date()
+    async with task.transaction() as conn:
+        ctx = await task.message_context(conn, msg)
+        await ctx.reply(texts_es.RESOLUTION_UNREAD, buttons=month_buttons(seams, today))
 
 
 async def _answer(task: TaskContext, msg: InboundMessage, text_id: str, **values: Any) -> None:
@@ -68,12 +76,12 @@ async def _read_job(  # noqa: PLR0911 - one early answer for each way the page c
         await _answer(task, msg, "IM-019")
         return
     if seams.reader is None:
-        await _answer(task, msg, texts_es.RESOLUTION_UNREAD)
+        await _unread(task, seams, msg)
         return
     today = task.now().astimezone(ZoneInfo(task.timezone)).date()
     read = refund_read.read_resolution((await seams.reader.read(file)).text, today)
     if read is None or (read.year, read.month) not in closed(seams, today):
-        await _answer(task, msg, texts_es.RESOLUTION_UNREAD)
+        await _unread(task, seams, msg)
         return
     try:
         async with task.transaction() as conn:
