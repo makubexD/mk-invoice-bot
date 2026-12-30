@@ -1569,6 +1569,21 @@ async def test_teach_with_only_a_done_invoice_probes_it(
     assert state[0] == DONE
 
 
+async def test_teach_does_not_probe_another_profiles_done_invoice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D272: a proposal never probes on the filed receipt of a profile other than the proposer's."""
+    async with db_pool.connection() as conn:
+        invoice_id = await _waiting_invoice(conn, DONE)
+        await conn.execute("UPDATE invoices SET profile_id = 'otro' WHERE id = %s", (invoice_id,))
+        await teach(conn, _context(), ISSUER_RUC, RAZON_SOCIAL, GOOD_URL)
+        jobs = await _probe_jobs(conn)
+        probe = await portal_probes.get(conn, ISSUER_RUC)
+
+    assert jobs == []
+    assert probe is None
+
+
 async def test_approve_after_the_at_once_probe_starts_no_second_job(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:

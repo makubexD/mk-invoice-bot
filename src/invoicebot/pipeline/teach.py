@@ -163,7 +163,7 @@ async def teach(
     proposed = await taught_links.propose(conn, ruc_emisor, url, ctx.sender.profile_id)
     await queue_message(conn, ctx.sender, MESSAGES[RULE_TEACH], rule_id=RULE_TEACH)
     if proposed is not None:
-        await _start_probe(conn, ruc_emisor, proposed)
+        await _start_probe(conn, ruc_emisor, proposed, ctx.sender.profile_id)
         await _ask_owner(
             conn,
             ctx,
@@ -184,12 +184,12 @@ async def _ask_owner(
     await queue_message(conn, addressee, text, rule_id=RULE_TEACH, buttons=buttons)
 
 
-async def _start_probe(conn: AsyncConnection[Any], ruc_emisor: int, version: int) -> None:
-    """Probe the proposed link at once on the issuer's newest waiting invoice, else a filed one (D219, D272).
+async def _start_probe(conn: AsyncConnection[Any], ruc_emisor: int, version: int, proposer: str) -> None:
+    """Probe the proposed link at once on the newest waiting invoice, else a filed one of the proposer (D272).
 
     A new version replaces the earlier probe row. The caller owns the transaction.
     """
-    invoice_id = await probe_invoice(conn, ruc_emisor)
+    invoice_id = await probe_invoice(conn, ruc_emisor, profile_id=proposer)
     if invoice_id is None:
         return
     await portal_probes.start(conn, ruc_emisor, version, invoice_id)
