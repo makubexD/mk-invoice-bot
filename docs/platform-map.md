@@ -50,18 +50,18 @@ The docs call them by name (RK EXPORT, CIGNIUM); the config uses the flow key. O
 **XML (D242, owner 2026-12-22).** Only flow B (the employer's reimbursements) needs an XML. Elsewhere it is never
 needed or asked for. What each way in does with one today:
 
-| Way in                      | You give it                       | XML                                                      | Result                  |
-| --------------------------- | --------------------------------- | -------------------------------------------------------- | ----------------------- |
-| Flow A capture              | photo, PDF                        | not asked; a fetched one is not kept, an uploaded one is | Drive folder, Sheet row |
-| Flow B capture              | photo, PDF                        | required: fetched, else asked for                        | OneDrive, Excel, mail   |
-| Flow C, people's receipts   | photo, PDF                        | never                                                    | Sheet row or expense    |
-| Expenses: new or proof      | photo, PDF                        | refused                                                  | Drive folder, book row  |
-| Expenses: attach invoice    | PDF, photo, XML                   | optional                                                 | filed on the expense    |
-| Expenses: batch mail filing | mail attachments                  | optional: a PDF with no XML is read and filed            | Drive, book             |
-| Bank statements, tax        | PDF, zip (tax image)              | never                                                    | Drive                   |
-| Purchases, sales attach     | PDF, XML (image too in purchases) | optional                                                 | request or sale folder  |
-| Exports                     | PDF, image, XML                   | issuing creates it                                       | filed on the operation  |
-| Catalog first load          | Drive, mail                       | a source, as spreadsheets are                            | catalog rows            |
+| Way in                      | You give it                       | XML                                                                                                | Result                  |
+| --------------------------- | --------------------------------- | -------------------------------------------------------------------------------------------------- | ----------------------- |
+| Flow A capture              | photo, PDF                        | not asked; a fetched one is not kept but may confirm the reading (BR-F16), an uploaded one is kept | Drive folder, Sheet row |
+| Flow B capture              | photo, PDF                        | required: fetched, else asked for                                                                  | OneDrive, Excel, mail   |
+| Flow C, people's receipts   | photo, PDF                        | never                                                                                              | Sheet row or expense    |
+| Expenses: new or proof      | photo, PDF                        | refused                                                                                            | Drive folder, book row  |
+| Expenses: attach invoice    | PDF, photo, XML                   | optional                                                                                           | filed on the expense    |
+| Expenses: batch mail filing | mail attachments                  | optional: a PDF with no XML is read and filed                                                      | Drive, book             |
+| Bank statements, tax        | PDF, zip (tax image)              | never                                                                                              | Drive                   |
+| Purchases, sales attach     | PDF, XML (image too in purchases) | optional                                                                                           | request or sale folder  |
+| Exports                     | PDF, image, XML                   | issuing creates it                                                                                 | filed on the operation  |
+| Catalog first load          | Drive, mail                       | a source, as spreadsheets are                                                                      | catalog rows            |
 
 **Owner rules (D243, 2026-12-23).** What the owner expects, so it is not asked again. "Not built" means the code does
 not do it yet.
