@@ -171,10 +171,11 @@ def read_url_strip(
     the read is not an address. When the full-page text has no anchor and the photo is narrow, the anchor
     comes from an enlarged read of its lower part (``find_enlarged_anchor``), inside the same total time.
     """
-    deadline = time.monotonic() + STRIP_TOTAL_S
+    started = time.perf_counter()
     anchor = _anchor(straight, text, rules, ocr_cfg, command)
     if anchor is None:
         return None
+    deadline = time.monotonic() + STRIP_TOTAL_S - (time.perf_counter() - started)
     image_height, image_width = straight.shape[:2]
     boxes = strip_boxes(anchor, image_width, image_height)
     if not boxes:
