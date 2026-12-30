@@ -8,10 +8,8 @@ from datetime import date
 import pytest
 
 from invoicebot.config.checks import portal_entry_problems
-from invoicebot.extract.fields import Reading
 from invoicebot.fetchers.browser.fields import SAMPLE, field_problems, render_fields
 from invoicebot.fetchers.provider_portals import BIZLINKS_URL, is_provider_page, provider_portal_for
-from invoicebot.pipeline.outgoing import Addressee
 from invoicebot.pipeline.portal_guess import PROVIDER_PAGES
 
 #: From tests/synthetic_rucs.txt; no real RUC may appear here.
