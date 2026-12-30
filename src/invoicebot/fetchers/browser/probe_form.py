@@ -288,7 +288,10 @@ def _link_allowed(candidate: _RawCandidate, approved_host: str) -> bool:
     raw_href = (candidate.raw_href or "").strip()
     if _is_click_target(raw_href):
         return True
-    parts = urlsplit(candidate.href)
+    try:
+        parts = urlsplit(candidate.href)
+    except ValueError:  # the page wrote an address no parser reads, such as ``https://[abc``
+        return False
     if parts.scheme.lower() != _HTTPS:
         return False
     return is_approved_host((parts.hostname or "").lower(), approved_host)
