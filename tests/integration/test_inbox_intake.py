@@ -19,7 +19,7 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.registry import ModuleOff
-from invoicebot.modules.inbox import module
+from invoicebot.modules.inbox import module, records
 from invoicebot.modules.inbox.intake import entry_of
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -118,3 +118,96 @@ async def test_the_pdf_is_kept_even_among_many_attachments() -> None:
 
     assert "pdf" in kept.files
     assert len(kept.files.split(", ")) == 5
+
+
+class _Checker:
+    """Stands in for the mail-invoice checker; the keep path never calls it."""
+
+    async def read(self, pdf: bytes) -> None:
+        raise AssertionError("the keep path does no I/O")
+
+    async def confirm(self, invoice: object) -> None:
+        raise AssertionError("the keep path does no I/O")
+
+
+async def _scans(
+    db_pool: Pool, tmp_path: Path, *, settings: dict[str, object] | None, deps: bool = True, **mail: object
+) -> list[object]:
+    """Keep one mail through the watcher; return the ``scan`` mark of each kept row."""
+    box = FakeMail()
+    extra: dict[str, object] = {}
+    if deps:
+        extra = {"mail_invoices": _Checker(), "invoices": _Door()}
+    chat = chat_for(db_pool, tmp_path, "telegram", box, deps=extra)
+    if settings is not None:
+        chat.erp_modules["inbox"] = settings
+    await watching(chat)
+    box.add("t1", **{"sender": "facturas@servicios.example", "attachment_names": ("F001-1.pdf",), **mail})
+    await arrive(chat)
+    async with db_pool.connection() as conn:
+        rows = await (await conn.execute("SELECT scan FROM inbox_mail")).fetchall()
+    return [row[0] for row in rows]
+
+
+class _Door:
+    max_pdf_bytes = 1_000_000
+
+
+_ON: dict[str, object] = {"mail_invoices": True}
+
+
+async def test_switch_off_keeps_the_mail_with_no_scan_mark(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I14: off (the default), a vouched mail with a PDF is kept exactly as before."""
+    assert await _scans(db_pool, tmp_path, settings=None, verified=True) == [None]
+
+
+async def test_switch_on_marks_a_vouched_mail_with_a_pdf(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I14: on, the keep marks it 'todo' and does no I/O."""
+    assert await _scans(db_pool, tmp_path, settings=_ON, verified=True) == ["todo"]
+
+
+@pytest.mark.parametrize(
+    "mail",
+    [
+        {"verified": False},
+        {"verified": True, "attachment_names": ("a.xml", "b.docx")},
+        {"verified": True, "oversized": True},
+    ],
+    ids=["unvouched", "no-pdf", "oversized"],
+)
+async def test_switch_on_leaves_other_mail_unmarked(
+    db_pool: Pool, tmp_path: Path, mail: dict[str, object]
+) -> None:
+    """R-I14: an unvouched, no-PDF or oversized mail is kept and left on the list, unmarked."""
+    assert await _scans(db_pool, tmp_path, settings=_ON, **mail) == [None]
+
+
+async def test_an_ignored_sender_is_not_kept_even_with_the_switch_on(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I3, R-I14: ignoring wins; nothing is kept or marked."""
+    async with db_pool.connection() as conn:
+        await records.ignore(conn, "facturas@servicios.example", "x", verified=True)
+    assert await _scans(db_pool, tmp_path, settings=_ON, verified=True) == []
+
+
+async def test_without_the_sunat_check_the_scan_stays_off_with_one_warning(
+    db_pool: Pool, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-I14: on but with no checker, the module still runs and marks nothing."""
+    with caplog.at_level("WARNING"):
+        marks = await _scans(db_pool, tmp_path, settings=_ON, deps=False, verified=True)
+
+    assert marks == [None]
+    assert [r.getMessage() for r in caplog.records if "mail_invoices is on" in r.getMessage()] != []
+
+
+async def test_a_bad_inbox_section_keeps_the_module_on_and_the_scan_off(
+    db_pool: Pool, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-I21: a bad key never turns the inbox off; only the scan stays off, and the log names the key."""
+    with caplog.at_level("WARNING"):
+        marks = await _scans(
+            db_pool, tmp_path, settings={"mail_invoices": True, "max_pdfs_per_mail": 0}, verified=True
+        )
+
+    assert marks == [None]
+    assert any("max_pdfs_per_mail" in r.getMessage() for r in caplog.records)

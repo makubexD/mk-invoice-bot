@@ -6,6 +6,8 @@ import logging
 from collections.abc import Mapping
 from datetime import timedelta
 
+from pydantic import ValidationError
+
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
@@ -23,6 +25,7 @@ from invoicebot.modules.inbox import ids, records, screens, texts_es
 from invoicebot.modules.inbox.intake import Intake
 from invoicebot.modules.inbox.screens_link import Linking
 from invoicebot.modules.inbox.screens_tax import TaxFiling
+from invoicebot.modules.inbox.settings import InboxSettings
 from invoicebot.modules.inbox.summary import InboxSummary
 from invoicebot.modules.inbox.way import WAY_BACK
 
@@ -59,6 +62,28 @@ def _handler(buttons: Mapping[str, screens.Screen]) -> Handler:
     return handle
 
 
+def _settings(erp: ErpConfig) -> InboxSettings:
+    """The module's section; a bad one keeps the module on with the mail-invoice scan off (R-I14)."""
+    try:
+        return InboxSettings.from_erp(erp)
+    except ValidationError as err:
+        # Only the keys are named: the values are the admin's own, but a log keeps names, not content.
+        keys = sorted({".".join(str(part) for part in e["loc"]) for e in err.errors()})
+        logger.warning("%s: modules.inbox is invalid (%s); the mail-invoice scan stays off", NAME, keys)
+        return InboxSettings()
+
+
+def _scan_missing(settings: InboxSettings, deps: ModuleDeps) -> str | None:
+    """Name what the mail-invoice scan lacks, or None when it can run (R-I14)."""
+    if not settings.mail_invoices:
+        return None
+    if deps.mail_invoices is None:
+        return "an apiperu SUNAT check"
+    if deps.invoices is None:
+        return "capture's door"
+    return None
+
+
 def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
     """Return the inbox module.
 
@@ -69,6 +94,11 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
         raise ModuleOff("inbox needs the mail section", "missing", ("mail",))
     if deps is None or deps.company_mail is None:
         raise ModuleOff("inbox needs the company mailbox")
+    settings = _settings(erp)
+    missing = _scan_missing(settings, deps)
+    if missing is not None:
+        logger.warning("%s: mail_invoices is on but %s is missing; the scan stays off", NAME, missing)
+    scan = settings.mail_invoices and missing is None
     return Module(
         name=NAME,
         area=ids.AREA,
@@ -82,7 +112,7 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
         ),
         catalog=texts_es.INBOX,
         way_back=WAY_BACK,
-        mail=Intake(),
+        mail=Intake(scan=scan),
         summary=InboxSummary(),
         periodic=(PeriodicTask("release_stale", timedelta(minutes=10), _release_stale),),
     )
