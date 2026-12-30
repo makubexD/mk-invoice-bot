@@ -854,13 +854,14 @@ async def _prove_followed_link(
 
 
 async def _prove_learned_entry(
-    conn: AsyncConnection[Any], portal_key: str | None, document_url: str | None
+    conn: AsyncConnection[Any], portal_key: str | None, provider_page: str | None
 ) -> None:
     """Move the learned entry a found fetch ran through from ``trial`` to ``worked`` (D219).
 
     An entry in any other state keeps it, and a directory entry has no learned row. A learned
     key with no row is a fetch through a provider's page (D267): the issuer is remembered as
     that provider's store, so its next receipt needs no link. The caller owns the transaction.
+    ``provider_page`` is the provider page the receipt's link points to, if any.
     """
     ruc_emisor = None if portal_key is None else learned_ruc(portal_key)
     if ruc_emisor is None:
@@ -871,7 +872,7 @@ async def _prove_learned_entry(
             conn, row.ruc_emisor, row.link_version, (learned_portals.TRIAL,), learned_portals.WORKED
         )
         return
-    entry = provider_portal_for(document_url, str(ruc_emisor))
+    entry = provider_portal_for(provider_page, str(ruc_emisor))
     if entry is not None:
         await learned_portals.save(conn, ruc_emisor, PROVIDER_LINK_VERSION, entry, learned_portals.WORKED)
 
@@ -1041,7 +1042,7 @@ async def _offer_portal(conn: AsyncConnection[Any], inputs: _Inputs, reading: Re
         return False
     if await asked_portal(conn, inputs.job.invoice_id):
         return False
-    if portal_for(ruc_emisor, inputs.directory) is not None:
+    if portal_for(ruc_emisor, inputs.directory) is not None or inputs.invoice.provider_page is not None:
         return False
     return not await taught_links.exists(conn, int(ruc_emisor))
 

@@ -8,8 +8,11 @@ from datetime import date
 import pytest
 
 from invoicebot.config.checks import portal_entry_problems
+from invoicebot.extract.fields import Reading
 from invoicebot.fetchers.browser.fields import SAMPLE, field_problems, render_fields
 from invoicebot.fetchers.provider_portals import BIZLINKS_URL, is_provider_page, provider_portal_for
+from invoicebot.pipeline.outgoing import Addressee
+from invoicebot.pipeline.portal_check import _candidates, _Check
 
 #: From tests/synthetic_rucs.txt; no real RUC may appear here.
 SYNTHETIC_RUC = "20000000001"
@@ -74,3 +77,11 @@ def test_provider_portal_renders_the_forms_values() -> None:
     assert actions["#fechaEmision_input"].value == (
         '#ui-datepicker-div td[onclick*="\',11,2026,"] a:text-is("5")'
     )
+
+
+def test_a_providers_own_page_is_never_a_candidate_for_the_sender_to_confirm() -> None:
+    """D267: BR-F14 does not offer the provider's page; the fetch tries it with no question."""
+    strip = "httos://sfe bizlinks. com. pe/sfeperu/public/loginAnonirng ic"
+    check = _Check(1, Addressee("whatsapp", "p"), Reading(fields={}, document_url=None), strip, frozenset())
+
+    assert BIZLINKS_URL not in _candidates(check)

@@ -75,7 +75,7 @@ def render_fields(portal: Portal, invoice: FetchInvoice) -> list[FieldAction]:
 
     Raises:
         ValueError: a template names a value it may not use (a pick or calendar
-            selector may name only ``tipo_label``, ``doc_adq_label`` and ``fecha``), uses attribute
+            selector may name only ``tipo_label``, ``doc_adq_label``, ``fecha`` and ``mes0``), uses attribute
             or item access, or needs a value this invoice lacks (``tipo_label`` or
             ``doc_adq_label`` without a portal label, ``num_doc_adq`` without a buyer).
     """

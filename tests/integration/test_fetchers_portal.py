@@ -517,6 +517,42 @@ async def test_fetch_for_a_ruc_without_a_store_runs_the_provider_page_of_its_lin
     assert result.portal_key == f"learned-{UNKNOWN_RUC}"
 
 
+async def test_fetch_provider_not_found_is_final_so_the_chain_goes_on(tmp_path: Path) -> None:
+    """D267: the provider form answers only on an exact match, so its miss does not wait."""
+    invoice = replace(_invoice(UNKNOWN_RUC), provider_page=BIZLINKS_URL)
+
+    result = await _fetcher(tmp_path, "not_found_yet").fetch(invoice, tmp_path / OUT_DIR_NAME)
+
+    assert result.reason is FetchReason.NOT_FOUND
+
+
+async def test_fetch_other_portal_not_found_yet_still_waits(tmp_path: Path) -> None:
+    """D267: only a provider page's miss is final."""
+    result = await _fetcher(tmp_path, "not_found_yet").fetch(_invoice(), tmp_path / OUT_DIR_NAME)
+
+    assert result.reason is FetchReason.NOT_FOUND_YET
+
+
+async def test_fetch_provider_page_has_no_entry_for_a_credit_note(tmp_path: Path) -> None:
+    """D267: a document type the provider entry has no label for builds no portal, so no broken streak."""
+    invoice = replace(_invoice(UNKNOWN_RUC), tipo="07", provider_page=BIZLINKS_URL)
+
+    result = await _fetcher(tmp_path, "match").fetch(invoice, tmp_path / OUT_DIR_NAME)
+
+    assert result.reason is FetchReason.NO_PORTAL
+
+
+async def test_fetch_rebuilds_a_remembered_provider_row_from_code(tmp_path: Path) -> None:
+    """D267: a stored copy of the provider entry is replaced by the code's, with no link on the receipt."""
+    stale = Portal(key=f"learned-{UNKNOWN_RUC}", adapter="generic_form", url=BIZLINKS_URL, status="active")
+    fetcher = _fetcher(tmp_path, "match", learned=_FakeLearned({UNKNOWN_RUC: stale}))
+
+    result = await fetcher.fetch(_invoice(UNKNOWN_RUC), tmp_path / OUT_DIR_NAME)
+
+    # A stale entry has no tipo labels; the rebuilt one does, so the helper ran.
+    assert result.reason is FetchReason.XML_MISMATCH
+
+
 async def test_fetch_for_a_ruc_without_a_store_ignores_a_page_that_is_no_provider(tmp_path: Path) -> None:
     """D267: only the provider's own page counts, never another address."""
     invoice = replace(_invoice(UNKNOWN_RUC), provider_page="https://other.example/loginAnonimo.jsf")

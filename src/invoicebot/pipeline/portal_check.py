@@ -22,6 +22,7 @@ import httpx
 from psycopg import AsyncConnection
 
 from invoicebot.extract.fields import Reading
+from invoicebot.fetchers.provider_portals import is_provider_page
 from invoicebot.net.taught_url import taught_url_refusal
 from invoicebot.net.url_probe import Probed, first_answering
 from invoicebot.pipeline.outgoing import Addressee
@@ -98,7 +99,12 @@ def _candidates(check: _Check) -> tuple[str, ...]:
     The repair is made for a strip: it drops a query string and any top level it does not
     expect, and bends the path to the issuer's name; a printed URL needs none of that (D189).
     """
-    candidates = candidate_urls(check.text, check.reading.value("razon_social"), check.hosts)
+    # A provider's own page is tried by the fetch without a question (D267).
+    candidates = tuple(
+        url
+        for url in candidate_urls(check.text, check.reading.value("razon_social"), check.hosts)
+        if not is_provider_page(url)
+    )
     printed = check.reading.printed_url
     if printed is None or taught_url_refusal(printed) is not None:
         return candidates
