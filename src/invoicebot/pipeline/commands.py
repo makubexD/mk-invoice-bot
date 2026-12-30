@@ -738,7 +738,7 @@ async def _perunio(
     arg: str,
     context: CommandContext,
 ) -> None:
-    """Ask Perunio for the XML of a waiting invoice whose digital PDF is in hand (BR-F32, BR-F33, D261).
+    """Ask Perunio for the missing document of a waiting invoice (BR-F32, BR-F33, D261, R-S5).
 
     The choice is stored and a new fetch round runs Perunio alone. Without an id the command
     shows its help line: a Perunio call costs a credit, so there is no list of invoices to press.
@@ -751,6 +751,7 @@ async def _perunio(
         return
     invoice_id, head = target
     await lock_invoice(conn, invoice_id)  # two presses at once: the second sees the first's choice (R-S5)
+    head = await load_invoice_head(conn, invoice_id) or head  # the state may have moved before the lock
     started = (
         context.perunio_runs
         and await _stopped_for_the_xml(conn, invoice_id, head)

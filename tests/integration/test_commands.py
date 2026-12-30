@@ -4,6 +4,7 @@ Commands are reached through :func:`handle_inbound` and :func:`resolve_target`, 
 real Postgres; every test uses its own profile, so no outbox row leaks between them.
 """
 
+import asyncio
 import dataclasses
 from collections.abc import AsyncIterator, Callable, Sequence
 from datetime import UTC, date, datetime
@@ -1207,6 +1208,34 @@ async def test_perunio_press_in_fetching_docs_names_the_pdf_and_starts_a_round(
     assert jobs == ["fetch"]
     assert data[PERUNIO_CHOSEN] is True
     assert replies == [(f"🔎 Pido el PDF de #{invoice_id} a Perunio.", "BR-F32")]
+
+
+async def test_two_presses_at_once_from_the_owner_and_an_admin_start_one_round(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S5: the sender and an admin pressing together pay Perunio once; the second is refused (BR-F33)."""
+    owner, admin = _profile(), _profile()
+    invoice_id = await _flow_a_invoice(db_pool, owner, "missing_docs")
+    roles = IntakeRoles(reprocess_min_interval_s=0, admins=frozenset({admin}))
+
+    async def press(profile_id: str) -> None:
+        async with db_pool.connection() as conn:
+            await handle_inbound(
+                conn,
+                _message(profile_id, f"/perunio {invoice_id}"),
+                max_queued_per_sender=MAX_QUEUED,
+                media_max_bytes=MEDIA_MAX_BYTES,
+                timezone=TIMEZONE,
+                roles=roles,
+            )
+
+    await asyncio.gather(press(owner), press(admin))
+
+    async with db_pool.connection() as conn:
+        jobs = await _jobs(conn, invoice_id)
+        replies = [rule for profile in (owner, admin) for _text, rule in await _replies(conn, profile)]
+    assert jobs == ["fetch"]
+    assert sorted(replies) == ["BR-F32", "BR-F33"]
 
 
 @pytest.mark.parametrize("perunio", [None, "not_found", "ok"], ids=["never-ran", "not-found", "ok"])
