@@ -235,3 +235,32 @@ async def test_a_newer_receipt_question_gets_the_typed_link(
             (ADMIN, invoice_id),
         )
         assert await portal_teach_asks.get(conn, ADMIN) is None
+
+
+async def test_the_press_of_a_store_with_an_approved_learned_link_answers_known(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D275: a learned link the owner's bot approved by itself counts as known."""
+    async with db_pool.connection() as conn, conn.transaction():
+        await conn.execute("DELETE FROM learned_links WHERE ruc_emisor = %s", (ISSUER_RUC,))
+        await conn.execute(
+            "INSERT INTO learned_links (ruc_emisor, template, state, proofs, last_receipt) "
+            "VALUES (%s, '{}'::jsonb, 'approved', 1, 'x')",
+            (ISSUER_RUC,),
+        )
+        await gap_teach.handle_press(conn, _msg(ADMIN, button_id=BUTTON_ID), _setup())
+        rows = await _rows(conn, ADMIN)
+        asks = await portal_teach_asks.get(conn, ADMIN)
+        await conn.execute("DELETE FROM learned_links WHERE ruc_emisor = %s", (ISSUER_RUC,))
+    assert [text for text, _, _ in rows] == [MESSAGES["BR-S06_known"]]
+    assert asks is None
+
+
+async def test_a_link_from_a_profile_that_is_no_admin_is_not_taken(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D275: the admin flag is checked again when the link arrives."""
+    async with db_pool.connection() as conn, conn.transaction():
+        await portal_teach_asks.save(conn, SENDER, ISSUER_RUC)
+        assert not await gap_teach.answer(conn, _setup(), _msg(SENDER, text=GOOD_URL))
+        assert await taught_links.get(conn, ISSUER_RUC) is None
