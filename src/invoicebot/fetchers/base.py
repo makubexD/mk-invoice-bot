@@ -95,6 +95,9 @@ class FetchResult:
     challenge: CaptchaChallenge | None = None
     #: Set by ``qr_link`` when the files came from a link on the host of the receipt's own QR link (D254).
     link: FollowedLink | None = None
+    #: The bytes of an XML the pipeline dropped because the flow does not keep one (D242); it only
+    #: confirms the reading (BR-F16) and is never stored, delivered or asked for.
+    confirming_xml: bytes | None = None
 
     @property
     def ok(self) -> bool:

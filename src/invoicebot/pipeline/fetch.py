@@ -548,6 +548,7 @@ async def _run(
         inputs.flow,
         inputs.cfg,
         reading,
+        confirming=call.fetcher in CONFIRMING_FETCHERS,
     )
     # An asked captcha's PNG sits in out_dir until the ask moves it, so that folder goes after the commit.
     if not result.ok and result.challenge is None:
@@ -1123,12 +1124,17 @@ async def _found_lines(
     invoice_id = inputs.job.invoice_id
     text = FOUND_LINE.format(docs_desc=docs_desc(sorted({fetched.kind for fetched in result.files})))
     xml_file = next((fetched for fetched in result.files if fetched.kind == "xml"), None)
-    data = None
+    data = result.confirming_xml
     if xml_file is not None and fetcher in CONFIRMING_FETCHERS:
         data = await asyncio.to_thread(xml_file.path.read_bytes)
     # An XML naming another buyer confirms nothing: delivery asks about it (BR-F30, D246).
     if data is not None and other_xml_buyer(inputs.cfg, reading, data) is None:
-        xml_reading = parse_invoice_xml(data)
+        try:
+            xml_reading = parse_invoice_xml(data)
+        except XmlRejected:
+            if result.confirming_xml is None:
+                raise
+            return text  # a dropped XML that cannot be read must not fail the PDF
         confirmed = confirmed_by_xml(reading, xml_reading)
         await save_reading(conn, invoice_id, confirmed)
         today = await owner_today(conn, inputs.cfg.owner.timezone)
@@ -1522,22 +1528,31 @@ def _with_required_docs(result: FetchResult, required_docs: Sequence[str]) -> Fe
     return FetchResult(FetchReason.MISSING_DOCS, (), result.portal_key)
 
 
-def _without_unneeded_xml(result: FetchResult, flow: Flow, cfg: Config, reading: Reading) -> FetchResult:
+def _without_unneeded_xml(
+    result: FetchResult, flow: Flow, cfg: Config, reading: Reading, *, confirming: bool = False
+) -> FetchResult:
     """Drop an ``ok`` fetch's XML when the flow does not require one (D242).
 
-    It is not stored or delivered, and it no longer confirms the reading (BR-F16). One that
-    names another buyer is kept, so delivery asks BR-F30 (D246).
+    It is not stored or delivered or asked for. From a ``confirming`` fetcher (the issuer's portal
+    or the printed QR link) its bytes ride on the result so BR-F16 can still confirm the reading
+    with them, for nothing extra. One that names another buyer is kept, so delivery asks BR-F30 (D246).
     """
     if not result.ok or not flow.required_docs or "xml" in flow.required_docs:
         return result
     if any(fetched.kind == "xml" and _other_buyer_in(cfg, reading, fetched.path) for fetched in result.files):
         return result
+    data = None
     for fetched in result.files:
         if fetched.kind == "xml":
+            if confirming and data is None:
+                # a file that cannot be read confirms nothing; it must not fail the PDF
+                with contextlib.suppress(OSError):
+                    data = fetched.path.read_bytes()
             # best effort: the file only lingers until the invoice's folder is removed
             with contextlib.suppress(OSError):
                 fetched.path.unlink(missing_ok=True)
-    return replace(result, files=tuple(fetched for fetched in result.files if fetched.kind != "xml"))
+    kept = tuple(fetched for fetched in result.files if fetched.kind != "xml")
+    return replace(result, files=kept, confirming_xml=data)
 
 
 def _other_buyer_in(cfg: Config, reading: Reading, path: Path) -> str | None:
