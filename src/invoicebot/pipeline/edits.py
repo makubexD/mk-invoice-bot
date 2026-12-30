@@ -363,7 +363,8 @@ async def apply_fields(
         await captchas.delete(conn, invoice_id)
         await start_fetch_round(conn, invoice_id)
     # The Perunio choice belonged to the round this edit ends: the new round runs the flow as set (R-S5).
-    await merge_flow_data(conn, invoice_id, {PERUNIO_CHOSEN: False})
+    if (await load_flow_data(conn, invoice_id)).get(PERUNIO_CHOSEN):
+        await merge_flow_data(conn, invoice_id, {PERUNIO_CHOSEN: False})
     await set_state(conn, invoice_id, ROUTING, expected=state)
     await enqueue(conn, invoice_id, ROUTE_STEP)
     return invoice_id
