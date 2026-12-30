@@ -74,6 +74,10 @@ Rechecked 2026-12-22: applied the patches fastapi 0.168.4, publicsuffixlist 1.1.
 bump, and the newer `python:3.12.16-slim` digest (Debian package updates; 3.12.16 is still the newest 3.12). Not applied
 (minor or major): import-linter 2.18, mypy 2.5, pypdfium2 5.16, rapidfuzz 4.0, reportlab 5.2, uvicorn 0.58.
 
+Rechecked 2026-12-30: applied the newer `python:3.12.16-slim` digest (Debian package updates; 3.12.16 is still the newest
+3.12). No patch bump of a locked package is pending. Not applied (minor): annotated-types 0.9, anyio 4.17, fastapi 0.170,
+filelock 4.7, import-linter 2.18, markdown-it-py 4.4, mypy 2.5, numpy 2.6, platformdirs 4.16, starlette 1.11, uvicorn 0.58.
+
 Rechecked 2026-12-19: `pip-audit` and OSV report nothing for the 106 locked PyPI packages (`mk-sunat-api` is a git
 dependency at its newest tag, v0.3.0, and neither tool covers it). Applied: the `python:3.12.16-slim` digest (Debian
 security updates to OpenSSL, glibc, zstd and shadow; 3.12.16 is still the newest 3.12), uv 0.13.17 in the image, and

@@ -1,7 +1,7 @@
 # Multi-stage image for the invoice bot. Works unchanged with Docker or Podman:
 # every image reference is fully qualified and only classic Dockerfile syntax is used.
 
-FROM docker.io/library/python:3.12.16-slim@sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd AS builder
+FROM docker.io/library/python:3.12.16-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS builder
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.17@sha256:8378047194bd6f361220fb1a9af9cebb3f348ae967f2c7d5997d47fc3dd64fe9 /uv /usr/local/bin/uv
 
@@ -22,7 +22,7 @@ COPY src ./src
 RUN uv sync --frozen --no-dev
 
 
-FROM docker.io/library/python:3.12.16-slim@sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd
+FROM docker.io/library/python:3.12.16-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 
 WORKDIR /app
 
