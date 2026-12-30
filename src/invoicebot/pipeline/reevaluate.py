@@ -18,6 +18,7 @@ from psycopg import AsyncConnection
 from invoicebot.config.digest import config_digest
 from invoicebot.config.models import Config, StoreDirectory
 from invoicebot.fetchers.portal_draft import learned_ruc
+from invoicebot.fetchers.provider_portals import is_provider_page, provider_portal_for
 from invoicebot.gaps.kinds import GAP_KINDS
 from invoicebot.pipeline.deliver import RULE_TEMPLATE_INVALID
 from invoicebot.pipeline.gaps import close_gap
@@ -113,6 +114,9 @@ async def _with_learned(conn: AsyncConnection[Any], gap: GapRow, directory: Stor
     entry = None if ruc is None else await learned_portals.usable_entry(conn, ruc)
     if entry is None:
         return directory
+    if is_provider_page(entry.url):
+        # The fetch runs the code's provider entry, so the gap is closed against that one (D267).
+        entry = provider_portal_for(entry.url, str(ruc)) or entry
     return directory.model_copy(update={"portals": {**directory.portals, key: entry}})
 
 

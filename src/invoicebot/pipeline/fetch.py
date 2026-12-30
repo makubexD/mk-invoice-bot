@@ -860,6 +860,14 @@ async def _raise_broken_gap(
         if ruc is None
         else await learned_portals.usable_entry(conn, ruc)
     )
+    if ruc is not None and (portal is None or is_provider_page(portal.url)):
+        # The run used the code's provider entry, so the gap is raised and closed against that one (D267).
+        portal = (
+            provider_portal_for(
+                inputs.invoice.provider_page or (None if portal is None else portal.url), str(ruc)
+            )
+            or portal
+        )
     sighting = _broken_sighting(inputs, reading, result.portal_key, portal, result.reason)
     gap = await raise_gap(conn, ctx, sighting)
     return gap.state in _BROKEN_GAP_STATES
@@ -1035,7 +1043,9 @@ async def _prove_learned_entry(
         return
     entry = provider_portal_for(provider_page, str(ruc_emisor))
     if entry is not None:
-        await learned_portals.save(conn, ruc_emisor, PROVIDER_LINK_VERSION, entry, learned_portals.WORKED)
+        await learned_portals.save_if_absent(
+            conn, ruc_emisor, PROVIDER_LINK_VERSION, entry, learned_portals.WORKED
+        )
 
 
 async def _record_wait(
@@ -1197,13 +1207,15 @@ async def _offer_portal(conn: AsyncConnection[Any], inputs: _Inputs, reading: Re
 
     Teaching is on, the issuer has no portal or link, and the invoice was not asked about its
     portal yet, so a BR-F13 after ``/reprocesar`` never carries a stale button.
+    A provider's page the receipt points to changes nothing: its entry is built from code per
+    receipt, so the issuer still has no portal entry of its own (BR-F13, D267).
     """
     ruc_emisor = reading.value("ruc_emisor")
     if not inputs.cfg.gaps.teach_via_chat or ruc_emisor is None:
         return False
     if await asked_portal(conn, inputs.job.invoice_id):
         return False
-    if portal_for(ruc_emisor, inputs.directory) is not None or inputs.invoice.provider_page is not None:
+    if portal_for(ruc_emisor, inputs.directory) is not None:
         return False
     return not await taught_links.exists(conn, int(ruc_emisor))
 

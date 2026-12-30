@@ -70,6 +70,10 @@ class LearnedPortals(Protocol):
         """Return the usable learned entry of ``ruc_emisor``, or ``None``."""
         ...
 
+    async def rejected(self, ruc_emisor: str) -> bool:
+        """Return whether ``ruc_emisor``'s learned row was rejected by an admin (D219, D267)."""
+        ...
+
 
 class NoLearnedPortals:
     """A ``LearnedPortals`` with no entries, for callers that have no database (the ``portal-test`` CLI)."""
@@ -77,6 +81,10 @@ class NoLearnedPortals:
     async def portal_for(self, ruc_emisor: str) -> Portal | None:  # noqa: ARG002  # port signature
         """Return ``None``: nothing is learned."""
         return None
+
+    async def rejected(self, ruc_emisor: str) -> bool:  # noqa: ARG002  # port signature
+        """Return ``False``: nothing is learned, so nothing was rejected."""
+        return False
 
 
 class PortalFetcher:
@@ -149,8 +157,7 @@ class PortalFetcher:
             return FetchResult(FetchReason.NO_WEBSITE, (), None)
         portal = self._directory_portal(store.portal) if store is not None else None
         if portal is None:
-            portal = await self._learned.portal_for(ruc)
-        portal = _provider_entry(portal, invoice)
+            portal = await self._learned_or_provider_entry(invoice)
         if portal is None:
             return FetchResult(FetchReason.NO_PORTAL, (), None)
         if portal.captcha != "none" and not isinstance(portal.captcha, PortalCaptcha):
@@ -159,6 +166,18 @@ class PortalFetcher:
         if portal.status != "active":
             return FetchResult(FetchReason.PORTAL_INACTIVE, (), portal.key)
         return portal
+
+    async def _learned_or_provider_entry(self, invoice: FetchInvoice) -> Portal | None:
+        """Return the learned entry of the issuer, or a provider's entry the code builds (D219, D267).
+
+        A directory portal never reaches here, so a store's own entry that points at a provider's page
+        is run as it is. An admin's rejection of the issuer's row also stops the provider fallback.
+        """
+        ruc = invoice.ruc_emisor
+        learned = await self._learned.portal_for(ruc)
+        if learned is None and await self._learned.rejected(ruc):
+            return None
+        return _provider_entry(learned, invoice)
 
     def _directory_portal(self, key: str | None) -> Portal | None:
         """Return the directory's portal for a store's ``key``, or ``None`` when it names none."""

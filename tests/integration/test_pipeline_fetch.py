@@ -1844,6 +1844,27 @@ async def test_inbox_first_wait_offers_the_docs_needed_buttons(
     ]
 
 
+async def test_a_receipt_with_a_provider_page_still_offers_the_teach_button(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F13, D267: the [🔗] shows for an issuer with no portal entry, though the link is a provider page."""
+    profile_id = f"fetch-{uuid4().hex}"
+    reading = dataclasses.replace(_reading_for(UNKNOWN_RUC), document_url=BIZLINKS_URL)
+    invoice_id = await _fetching_invoice(db_pool, profile_id, reading=reading)
+
+    await _run_portal_then_inbox(db_pool, invoice_id, tmp_path)
+
+    async with db_pool.connection() as conn:
+        buttons = await _outbox_buttons(conn, profile_id)
+    assert buttons == [
+        [
+            f"{invoice_id}:{TEACH_PORTAL_ACTION}",
+            f"{invoice_id}:{SEND_PDF_ACTION}",
+            f"{invoice_id}:{LATER_ACTION}",
+        ]
+    ]
+
+
 async def test_a_second_fetch_round_sends_no_second_br_f13(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:

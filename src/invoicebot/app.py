@@ -2201,6 +2201,14 @@ class PoolLearnedPortals:
         async with self._pool.connection() as conn:
             return await learned_portals.usable_entry(conn, int(ruc_emisor))
 
+    async def rejected(self, ruc_emisor: str) -> bool:
+        """Return whether ``ruc_emisor``'s row was rejected; ``False`` when missing or not numeric."""
+        if not ruc_emisor.isdecimal():
+            return False
+        async with self._pool.connection() as conn:
+            row = await learned_portals.get(conn, int(ruc_emisor))
+        return row is not None and row.state == learned_portals.REJECTED
+
 
 class PoolLearnedLinks:
     """``LearnedLinks`` over the pool: a connection only during the lookup, not the fetch (D254)."""

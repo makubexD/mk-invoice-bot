@@ -17,7 +17,9 @@ from invoicebot.fetchers.portal_draft import LEARNED_KEY_PREFIX
 BIZLINKS_URL = "https://sfe.bizlinks.com.pe/sfeperu/public/loginAnonimo.jsf"
 #: The ``link_version`` of an entry remembered from a provider page: no taught link has it (D267).
 PROVIDER_LINK_VERSION = 0
-_BIZLINKS_HOST = "sfe.bizlinks.com.pe"
+#: The one definition of the Bizlinks host and page path segments; BR-F14's repair reads them too.
+BIZLINKS_HOST = urlsplit(BIZLINKS_URL).hostname or ""
+BIZLINKS_PATH_SEGMENTS = tuple(part for part in urlsplit(BIZLINKS_URL).path.split("/") if part)
 #: The note the entry carries, so a stored copy says where it came from.
 _NOTES = "Bizlinks public query form (D267): provider page, no captcha, PDF and XML free."
 
@@ -58,8 +60,8 @@ def is_provider_page(url: str | None) -> bool:
     parts = urlsplit(url)
     return (
         parts.scheme == "https"
-        and (parts.hostname or "").lower() == _BIZLINKS_HOST
-        and parts.netloc.lower() == _BIZLINKS_HOST
+        and (parts.hostname or "").lower() == BIZLINKS_HOST
+        and parts.netloc.lower() == BIZLINKS_HOST
         and parts.path == urlsplit(BIZLINKS_URL).path
     )
 

@@ -69,6 +69,20 @@ async def test_pool_learned_portals_ignores_a_rejected_entry(
     assert await PoolLearnedPortals(db_pool).portal_for(str(RUC)) is None
 
 
+async def test_pool_learned_portals_reports_only_a_rejected_row_as_rejected(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D219, D267: rejected is true for a rejected row only, not for a missing, trial or non-numeric one."""
+    portals = PoolLearnedPortals(db_pool)
+    assert [await portals.rejected(str(RUC)), await portals.rejected("not-a-ruc")] == [False, False]
+    async with db_pool.connection() as conn:
+        await save(conn, RUC, 1, ENTRY, TRIAL)
+    assert await portals.rejected(str(RUC)) is False
+    async with db_pool.connection() as conn:
+        await save(conn, RUC, 1, ENTRY, REJECTED)
+    assert await portals.rejected(str(RUC)) is True
+
+
 @pytest.mark.parametrize("ruc", [str(RUC), "not-a-ruc"])
 async def test_pool_learned_portals_without_a_row_is_none(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], ruc: str
