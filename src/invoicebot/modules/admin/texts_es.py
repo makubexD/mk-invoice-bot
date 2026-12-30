@@ -111,6 +111,7 @@ _DATA_LABELS = tuple(f"AD-{number}" for number in (184, 185, 186, *range(189, 19
 CREDITS_LEFT = "AD-671"
 CREDITS_NONE = "AD-672"
 CREDITS_LOW = "AD-673"
+CREDITS_UNCONFIRMED = "AD-674"
 DOWNLOADS_ON = "AD-661"
 DOWNLOADS_OFF = "AD-662"
 LOOKUPS_ON = "AD-663"
@@ -532,6 +533,7 @@ ADMIN_CATALOG = Catalog(
         CREDITS_LEFT: "Créditos de Perunio: {credits}.",
         CREDITS_NONE: "Créditos de Perunio: aún no se leyó ninguno; se leen con cada descarga.",
         CREDITS_LOW: "⚠️ Quedan pocos créditos (el aviso salta con {threshold} o menos).",
+        CREDITS_UNCONFIRMED: "Créditos de Perunio: {credits} (último intento sin confirmar, quizá cobrado).",
         DOWNLOADS_ON: "activas y se pagan",
         DOWNLOADS_OFF: "apagadas",
         LOOKUPS_ON: "encendidas",

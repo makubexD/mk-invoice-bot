@@ -23,7 +23,7 @@ from invoicebot.extract.fields import REQUIRED
 from invoicebot.net.taught_url import TaughtUrlError
 from invoicebot.pipeline.actions import cancel_invoice
 from invoicebot.pipeline.deliver import DELIVER_STEP
-from invoicebot.pipeline.flow_docs import perunio_offerable, perunio_retryable
+from invoicebot.pipeline.flow_docs import holds_digital_pdf, perunio_offerable, perunio_retryable
 from invoicebot.pipeline.manual_message import RULE_EXHAUSTED
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.payments import pagado
@@ -87,6 +87,7 @@ from invoicebot.rules.messages_es import (
     SALUD_FAILING,
     SALUD_LOOPING,
     SALUD_OK,
+    docs_desc,
     fields_desc,
     state_desc,
 )
@@ -121,6 +122,7 @@ from invoicebot.store.invoices import (
     load_flow,
     load_invoice_head,
     load_reading,
+    lock_invoice,
     set_state,
 )
 from invoicebot.store.mail_jobs import has_mail_job
@@ -736,7 +738,7 @@ async def _perunio(
     arg: str,
     context: CommandContext,
 ) -> None:
-    """Ask Perunio for the XML of a waiting invoice whose digital PDF is in hand (BR-F32, BR-F33, D261).
+    """Ask Perunio for the missing document of a waiting invoice (BR-F32, BR-F33, D261, R-S5).
 
     The choice is stored and a new fetch round runs Perunio alone. Without an id the command
     shows its help line: a Perunio call costs a credit, so there is no list of invoices to press.
@@ -748,23 +750,35 @@ async def _perunio(
     if target is None:
         return
     invoice_id, head = target
-    if not context.perunio_runs or not await _stopped_for_the_xml(conn, invoice_id, head):
+    await lock_invoice(conn, invoice_id)  # two presses at once: the second sees the first's choice (R-S5)
+    head = await load_invoice_head(conn, invoice_id) or head  # the state may have moved before the lock
+    started = (
+        context.perunio_runs
+        and await _stopped_for_the_xml(conn, invoice_id, head)
+        and await retry_documents(conn, invoice_id, head.state)
+    )
+    if not started:
         text = MESSAGES[RULE_PERUNIO_NOT_ALLOWED].format(id=invoice_id)
         await _reply(conn, msg, RULE_PERUNIO_NOT_ALLOWED, text, invoice_id=invoice_id)
         return
     await merge_flow_data(conn, invoice_id, {PERUNIO_CHOSEN: True})
-    await retry_documents(conn, invoice_id, head.state)
+    wanted = docs_desc(["xml"] if await holds_digital_pdf(conn, invoice_id) else ["pdf"])
     await _reply(
         conn,
         msg,
         RULE_PERUNIO_ASKED,
-        MESSAGES[RULE_PERUNIO_ASKED].format(id=invoice_id),
+        MESSAGES[RULE_PERUNIO_ASKED].format(id=invoice_id, docs=wanted),
         invoice_id=invoice_id,
     )
 
 
 async def _stopped_for_the_xml(conn: AsyncConnection[Any], invoice_id: int, head: InvoiceHead) -> bool:
-    """Return whether BR-F07 stopped the invoice and offers Perunio or one more press (BR-F32, R-S5)."""
+    """Return whether Perunio may be pressed now: BR-F07 offers it or the last try is unconfirmed (R-S5).
+
+    An unconfirmed try may be pressed again while the invoice still waits for its documents too.
+    """
+    if head.state == FETCHING_DOCS:
+        return await perunio_retryable(conn, invoice_id)
     waiting = await get_state_rule(conn, invoice_id)
     return (
         head.state == MANUAL_REQUIRED
