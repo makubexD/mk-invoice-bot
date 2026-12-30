@@ -329,3 +329,8 @@ def test_a_pending_mark_typed_by_hand_is_replaced_by_the_document() -> None:
     """E-D869: ``__PENDING`` is a pending mark, so the filed label does not keep it."""
     assert "PENDING" not in names.linked_concept("(06_Acme) -- __PENDING", ["F001-1"]).upper()
     assert names.HAND_PENDING_MARK.sub("", "(06_Acme) -- __pending").strip(" -_)") == "(06_Acme"
+
+
+def test_linking_a_hand_row_that_cites_the_document_does_not_repeat_it() -> None:
+    """E-D869: a ``__PENDING`` row that already holds the document keeps it once."""
+    assert names.linked_concept("(06_Acme) -- F001-1  __PENDING", ["F001-1"]) == "(06_Acme) -- F001-1"

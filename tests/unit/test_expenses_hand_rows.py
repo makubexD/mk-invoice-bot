@@ -73,6 +73,8 @@ def test_a_row_citing_a_document_is_adoptable_only_on_request() -> None:
     [
         ("Mantenimiento Pendiente", False),
         ("MANTENIMIENTO PENDIENT  30/06/2025", False),
+        ("MANTENIMIENTO PENDIENTE 30/06/2025", False),
+        ("PENDING TRANSFER", False),
         ("(06_Comida_Acme) -- F001-12  __PENDING", True),
         ("(07_Comida_Acme) -- FE01-34  __pending [118.7 + 3 propina]", True),
         ("(05_Acme - PALLETS  -- FACTURA PENDIENTE)", True),
