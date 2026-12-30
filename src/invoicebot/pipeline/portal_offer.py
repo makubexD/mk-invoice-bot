@@ -16,6 +16,7 @@ from invoicebot.extract.fields import Reading
 from invoicebot.net.taught_url import (
     TaughtUrlError,
     check_taught_url,
+    https_form,
     is_dont_know,
     looks_like_url,
     taught_url_refusal,
@@ -505,7 +506,7 @@ async def _offer_typed_url(
     A reading without an issuer could never be taught, so it logs and offers nothing.
     """
     try:
-        url = await check_taught_url(text, setup.resolver)
+        url = await check_taught_url(https_form(text), setup.resolver)
     except TaughtUrlError:
         await _ask_br_f15_retry(conn, addressee, invoice_id)
         return

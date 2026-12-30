@@ -52,6 +52,7 @@ _VALUE_SEPARATOR = " · "
 #: Where BR-F21's heading ends and its values begin.
 _HEADING_END = ": "
 _DISPLAY_DATE = "%d/%m/%Y"
+_RUC_LENGTH = 11
 
 
 def _values(reading: Reading) -> dict[str, str | None]:
@@ -59,8 +60,11 @@ def _values(reading: Reading) -> dict[str, str | None]:
     serie, numero = reading.value("serie"), reading.value("numero")
     tipo = reading.value("tipo")
     fecha, total = reading.fecha(), reading.amount("total")
+    buyer = reading.value("num_doc_adq")
     return {
         "ruc_emisor": reading.value("ruc_emisor"),
+        # Only a RUC (11 digits) is the buyer's to copy; a boleta's DNI adds nothing.
+        "num_doc_adq": buyer if buyer is not None and len(buyer) == _RUC_LENGTH and buyer.isdigit() else None,
         "tipo_label": None if tipo is None else TIPO_DESC.get(tipo, tipo),
         "serie": serie,
         "numero": numero,
