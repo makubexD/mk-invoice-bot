@@ -41,7 +41,14 @@ from invoicebot.rules.messages_es import BUTTON_APPROVE, BUTTON_REJECT, MESSAGES
 from invoicebot.states import DELIVERING, DONE, FETCHING_DOCS
 from invoicebot.store import learned_portals, portal_probes, taught_links
 from invoicebot.store.gaps import get_gap, set_hint
-from invoicebot.store.invoices import issuer_ruc, load_invoice_head, probe_invoice
+from invoicebot.store.invoices import (
+    PROBEABLE_STATES,
+    get_state,
+    issuer_ruc,
+    load_invoice_head,
+    newest_waiting_invoice,
+    probe_invoice,
+)
 from invoicebot.store.taught_links import TaughtLink
 
 logger = logging.getLogger(__name__)
@@ -279,8 +286,8 @@ async def _apply_decision(
     """Act on a decided link and return the rule id of the admin's answer (BR-S06, D193).
 
     Rejection releases the gap's held issue. Approval records the hint, then starts the
-    probe on the issuer's newest waiting invoice (BR-S06_approved_probe), or, with none,
-    releases the issue (BR-S06_approved). A probe already at the link's version (started by
+    probe on the issuer's newest waiting invoice, else a filed one (BR-S06_approved_probe, D272), or, with
+    none, releases the issue (BR-S06_approved). A probe already at the link's version (started by
     :func:`teach`, D219) is not started again and answers BR-S06_approved; the probe's own
     end releases the issue. The caller owns the transaction.
 
@@ -306,11 +313,30 @@ async def _apply_decision(
         await outbox.release_issue(conn, portal_gap_fingerprint(ruc_emisor))
         return RULE_APPROVED
     probe = await portal_probes.get(conn, ruc_emisor)
-    if probe is not None and probe.link_version == link.version:
+    if (
+        probe is not None
+        and probe.link_version == link.version
+        and not await _look_overtaken(conn, probe, invoice_id)
+    ):
         return RULE_APPROVED
     await portal_probes.start(conn, ruc_emisor, link.version, invoice_id)
     await enqueue(conn, invoice_id, PORTAL_PROBE_STEP)
     return RULE_APPROVED_PROBE
+
+
+async def _look_overtaken(
+    conn: AsyncConnection[Any], probe: portal_probes.PortalProbe, invoice_id: int
+) -> bool:
+    """Return True when ``probe`` waits on a filed receipt while ``invoice_id`` is a waiting one (D272).
+
+    A look must not use up the version's only probe: the waiting receipt is the one to file. Does not commit.
+    """
+    if probe.state != "queued" or probe.invoice_id is None or probe.invoice_id == invoice_id:
+        return False
+    looked = await get_state(conn, probe.invoice_id)
+    if looked is None or looked[0] not in PROBEABLE_STATES:
+        return False
+    return await newest_waiting_invoice(conn, probe.ruc_emisor) == invoice_id
 
 
 async def _answer_stale_press(

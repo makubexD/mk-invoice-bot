@@ -1,4 +1,4 @@
-"""Open an approved portal link once for a waiting invoice and file what it gives (D193, R-11.5).
+"""Open a taught portal link once for an invoice and file what it gives (D193, R-11.5, D272).
 
 :func:`make_portal_probe_handler` builds the handler of the ``portal_probe`` job step. It reads
 the queued probe, the approved link and the invoice, probes the link with no connection held,
@@ -8,8 +8,9 @@ probe whose report drafts an image-captcha entry saves it as ``trial`` and sends
 back to the fetch with no admin message (D219); otherwise the admins hear what the portal
 looks like (BR-S06). Either way the held issue is released and its
 draft report queued. A busy portal is tried again after 15 minutes, 1 hour and 6 hours. A probe
-that is gone writes nothing; a link that moved, an invoice that left the waiting states or an
-error ends the probe as ``technical`` and releases the issue.
+that is gone writes nothing; a link that moved, an invoice that is neither waiting nor filed or an
+error ends the probe as ``technical`` and releases the issue. On a filed receipt (``DONE``, ``BATCHED``) the
+probe is a look only: nothing is filed, moved or sent to its sender, yet a working portal is learned (D272).
 """
 
 from __future__ import annotations
@@ -69,11 +70,12 @@ from invoicebot.rules.messages_es import (
     PROBE_OUTCOME_DESC,
     UNKNOWN_ISSUER,
 )
-from invoicebot.states import BATCHED, DELIVERING, DONE, FETCHING_DOCS, MANUAL_REQUIRED
+from invoicebot.states import DELIVERING, FETCHING_DOCS, MANUAL_REQUIRED
 from invoicebot.store import learned_portals, portal_probes, taught_links
 from invoicebot.store.db import Pool
 from invoicebot.store.gaps import get_gap
 from invoicebot.store.invoices import (
+    PROBEABLE_STATES,
     FileRecord,
     InvoiceHead,
     add_file,
@@ -89,7 +91,7 @@ logger = logging.getLogger(__name__)
 #: The states a probe may still file into (D193).
 _WAITING = frozenset({FETCHING_DOCS, MANUAL_REQUIRED})
 #: A filed receipt may be probed as a look only: nothing is filed, moved or sent to its sender (D272).
-_LOOKABLE = _WAITING | {DONE, BATCHED}
+_LOOKABLE = _WAITING | set(PROBEABLE_STATES)
 #: The probe outcomes after which the sender is sent to the portal themselves (BR-F22, D219).
 _QUIET_OUTCOMES = frozenset({ProbeOutcome.BUSY, ProbeOutcome.TECHNICAL})
 #: How long a busy portal waits before each new try; after the last one the probe ends as busy (D193).
@@ -139,10 +141,11 @@ class _Target:
 def make_portal_probe_handler(deps: ProbeDeps) -> Handler:
     """Build the handler of the ``portal_probe`` step (D193).
 
-    The handler ends quietly when no probe is queued for the invoice. An invoice that left
-    ``FETCHING_DOCS``/``MANUAL_REQUIRED``, a link no longer approved at the probe's version, or
-    a missing reading or flow ends the probe as ``technical`` and releases its issue. Any other
-    error also ends it as ``technical`` and tells the admins, so the optional probe never fails
+    The handler ends quietly when no probe is queued for the invoice. An invoice that is neither
+    waiting (``FETCHING_DOCS``/``MANUAL_REQUIRED``) nor filed (``DONE``/``BATCHED``: a look, D272), a
+    link no longer approved at the probe's version, or a missing reading or flow ends the probe as
+    ``technical`` and releases its issue. Any other error also ends it as ``technical`` and tells the
+    admins, so the optional probe never fails
     the invoice (BR-S03). The folder the probe wrote into is deleted unless its files were filed.
     """
 
@@ -265,12 +268,9 @@ async def _conclude(
         return False
     head = await load_invoice_head(conn, invoice_id)
     waiting_state = None if head is None or head.state not in _WAITING else head.state
+    looked_at = head is not None and head.state in _LOOKABLE
     report = probe.report
-    if (
-        report.outcome is ProbeOutcome.BUSY
-        and waiting_state is not None
-        and current.tries < len(PROBE_RETRY_DELAYS)
-    ):
+    if report.outcome is ProbeOutcome.BUSY and looked_at and current.tries < len(PROBE_RETRY_DELAYS):
         await _retry_later(conn, job, current)
         return False
     ruc = current.ruc_emisor
@@ -286,11 +286,12 @@ async def _conclude(
         and await _hand_to_fetch(conn, invoice_id, target, current, report, waiting_state)
     ):
         return False
-    filed = waiting_state is not None and _covers(target.flow, probe.files)
-    learned = None
+    covered = _covers(target.flow, probe.files)
+    filed = waiting_state is not None and covered
     if filed and waiting_state is not None:
         await _file(conn, invoice_id, probe.files, waiting_state)
-        learned = await _learn(conn, target, current, report)
+    # A look at a filed receipt files nothing but still teaches the fetch what worked (D272).
+    learned = await _learn(conn, target, current, report) if covered else None
     rule_id, text = _answer(ruc, invoice_id, report, filed=filed, posted=posted, learned=learned)
     await queue_admin_alert(conn, deps.cfg.profiles, rule_id, text)
     link = await taught_links.get(conn, ruc)

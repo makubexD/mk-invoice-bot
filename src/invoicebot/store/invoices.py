@@ -184,7 +184,7 @@ async def newest_waiting_invoice(conn: AsyncConnection[Any], ruc_emisor: int) ->
 
 
 #: States of a receipt that was read and filed: a probe may look at it without changing it (D272).
-_PROBEABLE_STATES = (DONE, BATCHED)
+PROBEABLE_STATES = (DONE, BATCHED)
 
 
 async def probe_invoice(
@@ -203,7 +203,7 @@ async def probe_invoice(
     cur = await conn.execute(
         "SELECT id FROM invoices WHERE ruc_emisor = %s AND state = ANY(%s)"
         " AND (%s::text IS NULL OR profile_id = %s) ORDER BY id DESC LIMIT 1",
-        (ruc_emisor, list(_PROBEABLE_STATES), profile_id, profile_id),
+        (ruc_emisor, list(PROBEABLE_STATES), profile_id, profile_id),
     )
     row = await cur.fetchone()
     return None if row is None else int(row[0])

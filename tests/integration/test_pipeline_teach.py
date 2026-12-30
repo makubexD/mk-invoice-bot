@@ -1584,6 +1584,23 @@ async def test_teach_does_not_probe_another_profiles_done_invoice(
     assert probe is None
 
 
+async def test_approve_requeues_a_look_on_the_waiting_receipt_that_arrived_since(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D272: a look on a DONE receipt does not use up the version's probe once a receipt waits again."""
+    async with db_pool.connection() as conn:
+        done = await _waiting_invoice(conn, DONE)
+        await teach(conn, _context(), ISSUER_RUC, RAZON_SOCIAL, GOOD_URL)
+        waiting = await _waiting_invoice(conn, MANUAL_REQUIRED)
+        await handle_press(conn, _press(ADMIN, approved=True), _setup())
+        jobs = await _probe_jobs(conn)
+        probe = await portal_probes.get(conn, ISSUER_RUC)
+
+    assert jobs == [done, waiting]
+    assert probe is not None
+    assert (probe.state, probe.invoice_id) == ("queued", waiting)
+
+
 async def test_approve_after_the_at_once_probe_starts_no_second_job(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
