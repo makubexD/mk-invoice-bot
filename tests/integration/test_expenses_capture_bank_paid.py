@@ -216,6 +216,7 @@ async def test_statements_in_and_no_line_fits_tells_the_person_once(db_pool: Poo
 
     assert _rules(first) == ["GA-723"]
     assert "pagado por el banco" in first[0].text
+    assert first[0].profile_id == OWNER
     assert _rules(second) == []
 
 
@@ -236,3 +237,16 @@ async def test_the_notice_waits_for_the_statements_and_stays_silent_when_a_line_
 
     assert _rules(missing_november) == []
     assert _rules(linked) == []
+
+
+async def test_a_bank_tap_naming_an_account_that_is_not_active_is_an_old_button(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G76: a button whose account code is no active account of the currency opens nothing."""
+    company = _Company(db_pool, tmp_path)
+    _, told = await _told(company)
+
+    answer = await company.chat.press(f"{_button(told, BANK)}_GONE")
+
+    assert "GA-617" not in _rules(answer)
+    assert await company.expenses() == []

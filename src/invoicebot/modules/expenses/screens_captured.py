@@ -47,6 +47,7 @@ from invoicebot.modules.expenses import (
 )
 from invoicebot.modules.expenses.after import Job
 from invoicebot.modules.expenses.capture_store import Awaited, Captured
+from invoicebot.modules.expenses.format import cut
 from invoicebot.modules.expenses.records import ExpensesEnv
 from invoicebot.modules.expenses.screens import SCREENS, Seams, ask_at, button, choice, screen, step
 from invoicebot.modules.expenses.screens_new import categories, category_page
@@ -79,8 +80,6 @@ ARG: Final = re.compile(r"([0-9]{1,18})_(.+)")
 _CASH_ARG: Final = re.compile(r"([0-9]{1,18})_(PEN|USD)")
 #: ``<invoice id>_<currency>`` of a bank button, and ``_<account code>`` once the person chose the account.
 _BANK_ARG: Final = re.compile(r"([0-9]{1,18})_(PEN|USD)(?:_([A-Za-z0-9-]{1,16}))?")
-#: The longest button title, which an account's name is cut to.
-_LABEL_MAX: Final = 20
 #: ``<invoice id>_<expense id>`` of GA-631's buttons, both bounded as in ``ARG``.
 _EXPENSE_ARG: Final = re.compile(r"([0-9]{1,18})_([0-9]{1,18})")
 #: A receipt in one of these states has no expense yet and may still get another payment.
@@ -170,7 +169,7 @@ async def _paid_by_bank(ctx: ModuleContext, seams: Seams, msg: InboundMessage, a
         await stale(ctx, seams, msg)
     elif found[3] is None and len(chosen) > 1:
         buttons = tuple(
-            button("capbank", account.name[:_LABEL_MAX], f"{row.invoice_id}_{found[2]}_{account.code}")
+            button("capbank", cut(account.name), f"{row.invoice_id}_{found[2]}_{account.code}")
             for account in chosen
         )
         await ctx.reply("GA-722", buttons=buttons, **capture_task.receipt_values(ctx.settings, row))
