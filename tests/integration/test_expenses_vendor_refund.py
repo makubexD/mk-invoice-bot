@@ -1,4 +1,4 @@
-""" "Llegó devolución" on an expense paid above its invoice (R-G77, E-D885, R-Q16)."""
+""" "Llegó devolución" on an expense paid above its invoice (R-G77, E-D886, R-Q16)."""
 
 from __future__ import annotations
 
@@ -150,11 +150,11 @@ async def test_the_overpaid_amount_in_one_tap_writes_the_refund(db_pool: Pool, t
     proof = await chat.send("20/11/2026")
     done = await _tap(chat, proof, "gas_refskip_")
 
-    assert [r.rule_id for r in asked] == ["GA-732"]
+    assert [r.rule_id for r in asked] == ["GA-734"]
     assert tap.title == "S/ 200.00"
-    assert [r.rule_id for r in day] == ["GA-734"]
-    assert [r.rule_id for r in proof] == ["GA-735"]
-    assert [r.rule_id for r in done] == ["GA-737", "GA-009"]
+    assert [r.rule_id for r in day] == ["GA-736"]
+    assert [r.rule_id for r in proof] == ["GA-737"]
+    assert [r.rule_id for r in done] == ["GA-739", "GA-009"]
     assert "(pagado de más)" not in done[-1].text
     assert await _refunds(db_pool, expense) == [("in", Decimal("200.00"), date(2026, 11, 20))]
     async with db_pool.connection() as conn:
@@ -176,13 +176,13 @@ async def test_a_proof_is_filed_as_a_refund_proof(db_pool: Pool, tmp_path: Path)
     await chat.send("20/11/2026")
     done = await chat.send_file("proof.jpg", "image/jpeg", PROOF)
 
-    assert [r.rule_id for r in done] == ["GA-737", "GA-009"]
+    assert [r.rule_id for r in done] == ["GA-739", "GA-009"]
     folder = fakes.folders.mkdir("root/2026/11/Compras - Pagos/01_Grifo Sur/Comprobantes")
     assert fakes.folders.files_in(folder)["Devolucion_01.jpg"] == PROOF
 
 
 async def test_a_typed_amount_is_capped_at_the_overpaid_amount(db_pool: Pool, tmp_path: Path) -> None:
-    """R-G77: more than what is paid above is GA-733 and asks again; a smaller one leaves the rest owed."""
+    """R-G77: more than what is paid above is GA-735 and asks again; a smaller one leaves the rest owed."""
     expense = await _expense(db_pool)
     chat = _chat(db_pool, tmp_path)
 
@@ -192,7 +192,7 @@ async def test_a_typed_amount_is_capped_at_the_overpaid_amount(db_pool: Pool, tm
     proof = await chat.send("20/11/2026")
     done = await _tap(chat, proof, "gas_refskip_")
 
-    assert [r.rule_id for r in refused] == ["GA-733"]
+    assert [r.rule_id for r in refused] == ["GA-735"]
     assert await _refunds(db_pool, expense) == [("in", Decimal("50.00"), date(2026, 11, 20))]
     assert "(pagado de más)" in done[-1].text
     again = await chat.press(f"gas_card_{expense.id}")
@@ -208,7 +208,7 @@ async def test_a_day_that_is_not_a_date_is_asked_again(db_pool: Pool, tmp_path: 
     await _tap(chat, asked, "gas_refamt_")
     again = await chat.send("ayer")
 
-    assert [r.rule_id for r in again] == ["GA-734"]
+    assert [r.rule_id for r in again] == ["GA-736"]
     assert await _refunds(db_pool, expense) == []
 
 
@@ -226,13 +226,13 @@ async def test_a_person_who_cannot_see_the_expense_cannot_record_a_refund(
 
 
 async def test_a_refund_after_the_expense_is_settled_says_so(db_pool: Pool, tmp_path: Path) -> None:
-    """R-G77: the button of an old card, once nothing is paid above the invoice, answers GA-738."""
+    """R-G77: the button of an old card, once nothing is paid above the invoice, answers GA-740."""
     expense = await _expense(db_pool, invoice=SETTLED)
     chat = _chat(db_pool, tmp_path)
 
     refused = await chat.press(f"gas_refund_{expense.id}")
 
-    assert [r.rule_id for r in refused] == ["GA-738", "GA-009"]
+    assert [r.rule_id for r in refused] == ["GA-740", "GA-009"]
     assert await _refunds(db_pool, expense) == []
 
 
@@ -266,7 +266,7 @@ async def test_a_statement_inflow_links_to_the_refund_row_with_no_question(
     chat.erp_modules = {"expenses": {**SETTINGS, "itf_start": "01/11/2026"}, "bank": BANK_FULL}
     asked = await chat.press(f"gas_refund_{expense.id}")
     day = await _tap(chat, asked, "gas_refamt_")
-    assert [r.rule_id for r in day] == ["GA-734"]
+    assert [r.rule_id for r in day] == ["GA-736"]
     await _tap(chat, await chat.send("20/11/2026"), "gas_refskip_")
     settings = ExpenseSettings.model_validate(
         {**SETTINGS, "accounts": BANK["accounts"], "itf_start": "01/11/2026"}
@@ -355,7 +355,7 @@ async def test_one_overpaid_expense_proposes_the_inflow_and_yes_links_one_row(
         assert KEY in await line_holds.held(conn)
     done = await chat.press(yes)
 
-    assert [r.rule_id for r in done] == ["GA-741"]
+    assert [r.rule_id for r in done] == ["GA-743"]
     assert await _refunds(db_pool, expense) == [("in", Decimal("200.00"), date(2026, 11, 22))]
     async with db_pool.connection() as conn:
         rows = [r for r in await expenses.book_rows(conn, expense.id) if r.in_pen is not None]
@@ -385,9 +385,10 @@ async def test_no_to_the_proposal_asks_the_plain_question_once(db_pool: Pool, tm
         assert stored.asked
     again = await _ask(db_pool, tmp_path, chat, None)  # the statement is already filed
     assert _button(again, "gas_lin_rf") is None
+    assert again == []  # asked once: the plain question is not sent a second time
 
 
-async def test_two_candidates_or_another_amount_get_the_plain_question(db_pool: Pool, tmp_path: Path) -> None:
+async def test_two_candidates_get_the_plain_question(db_pool: Pool, tmp_path: Path) -> None:
     """R-G77: never a guess: two expenses paid 200.00 above, or an inflow of another amount, is R-G45 only."""
     await _expense(db_pool)
     await _expense(db_pool)
@@ -405,6 +406,64 @@ async def test_an_inflow_of_another_amount_gets_the_plain_question(db_pool: Pool
     chat = _chat(db_pool, tmp_path)
 
     sent = await _ask(db_pool, tmp_path, chat, Line(date(2026, 11, 22), "TRAN", "in", Decimal("150.00")))
+
+    assert _button(sent, "gas_lin_rf") is None
+    assert _button(sent, "gas_lin_x:") is not None
+
+
+async def test_a_second_press_of_yes_is_stale_and_writes_nothing(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G77: the proposal is answered once; a second press says GA-571 and adds no refund."""
+    expense = await _expense(db_pool)
+    chat = _chat(db_pool, tmp_path)
+    yes = _button(await _ask(db_pool, tmp_path, chat), "gas_lin_rfy:")
+    assert yes is not None
+    await chat.press(yes)
+
+    again = await chat.press(yes)
+
+    assert [r.rule_id for r in again] == ["GA-571"]
+    assert len(await _refunds(db_pool, expense)) == 1
+
+
+async def test_yes_after_the_expense_was_refunded_by_hand_adds_no_second_refund(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G77: a refund by hand came first: yes writes nothing and asks the plain question."""
+    expense = await _expense(db_pool)
+    chat = _chat(db_pool, tmp_path)
+    yes = _button(await _ask(db_pool, tmp_path, chat), "gas_lin_rfy:")
+    assert yes is not None
+    async with db_pool.connection() as conn:
+        await changes.add_payment(
+            conn,
+            expense.id,
+            NewPayment(Decimal("200.00"), "PEN", date(2026, 11, 21), ACCOUNT, None, "in"),
+            actor=OWNER,
+            now=OPENED,
+        )
+        await conn.commit()
+
+    await chat.press(yes)
+
+    assert len(await _refunds(db_pool, expense)) == 1
+    async with db_pool.connection() as conn:
+        assert await bank_store.linked_rows(conn) == set()
+        [stored] = await bank_store.open_lines(conn)
+        assert stored.asked
+
+
+async def test_a_cancelled_expense_is_not_a_candidate(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G77: a cancelled expense is never proposed."""
+    expense = await _expense(db_pool)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE expenses_expenses SET state = 'cancelled', cancelled_at = now() WHERE id = %s",
+            (expense.id,),
+        )
+        await conn.commit()
+    chat = _chat(db_pool, tmp_path)
+
+    sent = await _ask(db_pool, tmp_path, chat)
 
     assert _button(sent, "gas_lin_rf") is None
     assert _button(sent, "gas_lin_x:") is not None

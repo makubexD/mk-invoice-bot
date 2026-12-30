@@ -1,4 +1,4 @@
-"""Answer the proposal of a statement inflow as an expense's refund: yes or no (R-G77, E-D885)."""
+"""Answer the proposal of a statement inflow as an expense's refund: yes or no (R-G77, E-D886)."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from invoicebot.modules.expenses.screens import Seams
 from invoicebot.modules.expenses.screens_actions import allowed_expense
 
 _STALE = "GA-571"
-_DONE = "GA-741"
+_DONE = "GA-743"
 
 
 def _next_job(env: ExpensesEnv) -> Job:
@@ -53,13 +53,20 @@ async def answer(ctx: ModuleContext, seams: Seams, yes: bool, key: bank_api.Line
         await ctx.reply(_STALE)
         return False
     env = seams.env(ctx.timezone)
-    await line_holds.release(ctx.conn, key)  # the plain question and the link both read the line as free
+    # The right is checked before the hold goes, so a refused yes leaves the proposal for the others.
     expense = await allowed_expense(ctx, expense_id, "change") if yes else None
-    over = None if expense is None else await changes.paid_over(ctx.conn, expense)
+    if yes and expense is None:
+        return False
+    await line_holds.release(ctx.conn, key)  # the plain question and the link both read the line as free
+    over = None
+    if expense is not None:
+        await expenses.lock_for_naming(ctx.conn, expense.id)
+        expense = await expenses.get(ctx.conn, expense.id)
+        over = None if expense is None else await changes.paid_over(ctx.conn, expense)
     line = open_line.line
-    if not yes or expense is None or over != line.amount:
-        # No, a person who may not change the expense, or an expense no longer paid above its invoice by
-        # this amount: the line is asked as an unknown line, once.
+    if not yes or expense is None or over != line.amount or expense.invoice_currency != account.currency:
+        # No, or an expense no longer paid above its invoice by this amount: the line is asked as an
+        # unknown line, once.
         await bank_api.mark_asked(ctx.conn, key)
         return True
     payment = NewPayment(line.amount, account.currency, line.day, account, None)
@@ -80,8 +87,8 @@ async def answer(ctx: ModuleContext, seams: Seams, yes: bool, key: bank_api.Line
     row = next(
         (each for each in await expenses.book_rows(ctx.conn, expense.id) if each.payment_id == added.id), None
     )
-    if row is not None:
-        await bank_api.link_line(ctx.conn, key, row.id)
+    if row is None or not await bank_api.link_line(ctx.conn, key, row.id):
+        raise RuntimeError(f"the refund of expense {expense.id} could not be linked to line {key}")
     ctx.after_commit(after.after_message(env, expense.id, person=ctx.person, rewrite=False))
     ctx.after_commit(_next_job(env))
     await ctx.reply(

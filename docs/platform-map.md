@@ -253,7 +253,7 @@ depend on is refused (`kernel/module_control.py`).
 "RK side" means the company's own books (flow A's owner). The code does not tie a module to flow A: no module imports
 a flow, and `modules/admin/texts_es.py` is the only ERP module file that names `personal_google`. See the gaps.
 
-**A vendor's refund (R-G77, E-D885).** An expense paid above its invoice gets "Llegó devolución" on its card (`screens_refund.py`: amount, account, day, proof, then `add_refund`). An unknown inflow equal to the overpaid amount of exactly one expense is proposed as that refund before the plain question (`refunds.py`, `ask_next`; the line is held in `k_line_holds`; `screens_refund_line.py` takes the yes or no). Yes links the line to the refund's one book row; no asks the plain question once.
+**A vendor's refund (R-G77, E-D886).** An expense paid above its invoice gets "Llegó devolución" on its card (`screens_refund.py`: amount, account, day, proof, then `add_refund`). An unknown inflow equal to the overpaid amount of exactly one expense is proposed as that refund before the plain question (`refunds.py`, `ask_next`; the line is held in `k_line_holds`; `screens_refund_line.py` takes the yes or no). Yes links the line to the refund's one book row; no asks the plain question once.
 
 **Unknown bank lines** (`modules/expenses/unknown.py`, `screens_unknown.py`) are asked one at a time. After **Cobro de
 cliente** the unlinked plain book rows of the same account, direction and amount dated within `sale_offer_days`

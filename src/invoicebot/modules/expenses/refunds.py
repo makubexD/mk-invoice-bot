@@ -1,4 +1,4 @@
-"""Propose a statement inflow as the refund of the one expense paid above its invoice (R-G77, E-D885).
+"""Propose a statement inflow as the refund of the one expense paid above its invoice (R-G77, E-D886).
 
 An unknown inflow whose amount is what exactly one open expense of the account's currency is paid above its
 invoice is asked in one question, "¿Es la devolución de <vendor> por <number>?", before the plain unknown-line
@@ -28,7 +28,7 @@ from invoicebot.modules.expenses.texts_es import PIECES
 Conn = AsyncConnection[Any]
 
 HOLDER = "expenses_refund"
-_PROPOSAL = "GA-739"
+_PROPOSAL = "GA-741"
 _PREFIX = "gas_lin_"
 _ANSWER_ARG = re.compile(rf"rf([yn]):{reconcile.KEY_ARG.pattern}:([0-9]+)")
 

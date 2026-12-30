@@ -1,4 +1,4 @@
-""" "Llegó devolución": money a vendor sent back on an ordinary expense (R-G77, E-D885).
+""" "Llegó devolución": money a vendor sent back on an ordinary expense (R-G77, E-D886).
 
 The card of an expense that reads "pagado de más" offers it. It asks the amount (the overpaid amount is one
 tap), the account (only when more than one holds the invoice's currency), the day and the proof, which a
@@ -53,7 +53,7 @@ async def _overpaid(ctx: ModuleContext, draft: Draft) -> tuple[Expense, Decimal]
         return None
     over = await changes.paid_over(ctx.conn, expense)
     if over is None:
-        await ctx.reply("GA-738", number=expense.number)
+        await ctx.reply("GA-740", number=expense.number)
         await show_card(ctx, expense.id, expense.number)
         return None
     return expense, over
@@ -68,7 +68,7 @@ async def _start(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: s
 
 
 async def _ask_amount(ctx: ModuleContext, draft: Draft) -> None:
-    """GA-732 with the overpaid amount as one tap and "Volver" to the card."""
+    """GA-734 with the overpaid amount as one tap and "Volver" to the card."""
     found = await _overpaid(ctx, draft)
     if found is None:
         return
@@ -77,7 +77,7 @@ async def _ask_amount(ctx: ModuleContext, draft: Draft) -> None:
     await ask_at(ctx, AMOUNT_STEP, {**draft, "currency": currency})
     tap = choice("refamt", over, draft["ask"], names.money(over, currency))
     back = button(f"card_{expense.id}", ctx.texts[PIECES["back"]])
-    await ctx.reply("GA-732", buttons=(tap, back), number=expense.number, over=names.money(over, currency))
+    await ctx.reply("GA-734", buttons=(tap, back), number=expense.number, over=names.money(over, currency))
 
 
 async def _reask_amount(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
@@ -97,7 +97,7 @@ async def _typed_amount(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, 
         await _ask_amount(ctx, draft)
         return
     if typed[0] > over:
-        await ctx.reply("GA-733", over=names.money(over, draft["currency"]))
+        await ctx.reply("GA-735", over=names.money(over, draft["currency"]))
         return
     await _take_amount(ctx, seams, draft, typed[0])
 
@@ -135,7 +135,7 @@ async def _after_account(ctx: ModuleContext, _seams: Seams, draft: Draft) -> Non
 
 async def _ask_day(ctx: ModuleContext, draft: Draft) -> None:
     await ask_at(ctx, DAY_STEP, draft)
-    await ctx.reply("GA-734", buttons=(back_row(ctx),))
+    await ctx.reply("GA-736", buttons=(back_row(ctx),))
 
 
 async def _reask_day(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
@@ -153,10 +153,10 @@ async def _typed_day(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, te
 
 
 async def _ask_proof(ctx: ModuleContext, draft: Draft) -> None:
-    """GA-735 with "Sin constancia" and "Volver"."""
+    """GA-737 with "Sin constancia" and "Volver"."""
     await ask_at(ctx, PROOF_STEP, draft)
     skip = choice("refskip", "x", draft["ask"], ctx.texts[PIECES["no_proof"]])
-    await ctx.reply("GA-735", buttons=(skip, back_row(ctx)))
+    await ctx.reply("GA-737", buttons=(skip, back_row(ctx)))
 
 
 async def _reask_proof(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
@@ -200,7 +200,7 @@ async def _payment(seams: Seams, draft: Draft) -> tuple[NewPayment, bytes | None
 
 
 async def _record(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
-    """Write the refund under the expense's lock, confirm it with GA-737 and show the card again."""
+    """Write the refund under the expense's lock, confirm it with GA-739 and show the card again."""
     found = await _overpaid(ctx, draft)
     if found is None:
         return
@@ -237,7 +237,7 @@ async def _record(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
         await drive.stage(env.data_dir, staged)
     ctx.after_commit(after.after_message(env, expense.id, person=ctx.person, rewrite=False))
     await ctx.reply(
-        "GA-737",
+        "GA-739",
         number=expense.number,
         amount=names.money(payment.amount, payment.currency),
         account=account_title(payment.account),

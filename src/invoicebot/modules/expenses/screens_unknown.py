@@ -247,7 +247,7 @@ async def _send_pending(task: TaskContext, env: ExpensesEnv, person: str) -> Non
 
 @screen("lin")
 async def _line(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    """Take the choice of an unknown line's button (R-G45, E-D738, E-D824, E-D885)."""
+    """Take the choice of an unknown line's button (R-G45, E-D738, E-D824, E-D886)."""
     proposed = refunds.parse_answer(arg)
     if proposed is not None:
         await _drop_name(ctx)
