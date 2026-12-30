@@ -69,6 +69,11 @@ def invoice_state(expense: Expense) -> State:
     return {**_state_for(expense), "kind": "invoice"}
 
 
+def proof_state(expense: Expense) -> State:
+    """The state of an Adjuntar whose next file is the expense's payment proof (R-G69)."""
+    return {**_state_for(expense), "kind": _PROOF_KIND}
+
+
 @screen("attach")
 async def _start(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
     expense = await allowed_expense(ctx, row_id(arg), "change")
@@ -115,7 +120,7 @@ async def _captured_proof(ctx: ModuleContext, seams: Seams, msg: InboundMessage,
         # Filed, or dropped with "Ya no falta", since the button was sent.
         await stale(ctx, seams, msg)
         return
-    await _ask_file(ctx, {**_state_for(expense), "kind": _PROOF_KIND})
+    await _ask_file(ctx, proof_state(expense))
 
 
 @screen("kind")
