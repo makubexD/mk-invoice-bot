@@ -668,7 +668,16 @@ async def _resend_fix(
         return None
     await save_reading(conn, duplicate.invoice_id, fix.reading)
     await merge_flow_data(
-        conn, invoice_id, {"correct_row": {"receipt": duplicate.invoice_id, "changed": list(fix.changed)}}
+        conn,
+        invoice_id,
+        {
+            "correct_row": {
+                "receipt": duplicate.invoice_id,
+                "changed": list(fix.changed),
+                # The values the fix replaced, so a wrong fix can be undone by hand (one dict per copy).
+                "before": {name: stored.value(name) for name in fix.changed} if stored else {},
+            }
+        },
     )
     await enqueue(conn, invoice_id, CORRECT_ROW_STEP)
     return fix
