@@ -34,6 +34,10 @@ _PAGE = 8
 _MONTHS = 6
 #: The focus step that waits for a refund request typed as ``<amount> [dd/mm]``.
 REFUND_STEP = "tax_refund"
+#: The focus step that waits for a resolution's photo or PDF, or for the month (R-TX22).
+RESOLUTION_STEP = "tax_resolution"
+#: The focus step that waits for the resolution day of an approval (R-TX8).
+APPROVE_STEP = "tax_approve"
 _REFUND_ID = re.compile(r"[0-9]{1,18}")
 _CREDIT_ARG = re.compile(r"([0-9]{1,18})(?:_([0-9]{1,4}|all))?")
 _DECIDE_ARG = re.compile(r"([0-9]{1,18})_(approved|rejected)")
@@ -85,7 +89,7 @@ def _card_buttons(ctx: ModuleContext, refund: records.Refund) -> tuple[Button, .
     refund_id = refund.id
     buttons: list[Button] = []
     if refund.state == "filed":
-        buttons.append(button("refunddecide", ctx.texts[texts_es.APPROVED], f"{refund_id}_approved"))
+        buttons.append(button("refundapprove", ctx.texts[texts_es.APPROVED], refund_id))
     if refund.state in _OPEN_STATES:
         buttons.append(button("refundcredit", ctx.texts[texts_es.MARK_CREDIT], refund_id))
         buttons.append(button("refunddecide", ctx.texts[texts_es.REJECTED], f"{refund_id}_rejected"))
@@ -166,15 +170,20 @@ async def _refund(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: 
     await show_refund(ctx, int(arg))
 
 
+async def ask_month(ctx: ModuleContext, seams: Seams, today: date) -> None:
+    """Ask which closed month the new request is for, or wait for the resolution's page (R-TX7, R-TX22)."""
+    await ctx.set_focus(RESOLUTION_STEP, {})
+    buttons = tuple(
+        button("newrefundmonth", month_label(month), month_key(year, month))
+        for year, month in closed(seams, today)[:_MONTHS]
+    )
+    await ctx.reply("IM-023", buttons=buttons)
+
+
 @screen("newrefund")
 async def _new_refund(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, _arg: str) -> None:
     """Ask which closed month the new request is for (R-TX7)."""
-    await ctx.close_focus()
-    months = closed(seams, kernel_screens.today(ctx))[:_MONTHS]
-    buttons = tuple(
-        button("newrefundmonth", month_label(month), month_key(year, month)) for year, month in months
-    )
-    await ctx.reply("IM-023", buttons=buttons)
+    await ask_month(ctx, seams, kernel_screens.today(ctx))
 
 
 @screen("newrefundmonth")
@@ -214,6 +223,45 @@ async def _typed_request(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage
     )
     await ctx.close_focus()
     await show_refund(ctx, refund_id)
+
+
+@screen("refundapprove")
+async def _approve(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """Ask for the day the resolution came out; "Hoy" approves it with today's date (R-TX8)."""
+    await ctx.close_focus()
+    refund = await records.get_refund(ctx.conn, int(arg)) if _REFUND_ID.fullmatch(arg) else None
+    if refund is None or refund.state != "filed":
+        await ctx.reply("IM-030")
+        return
+    await ctx.set_focus(APPROVE_STEP, {"refund_id": refund.id})
+    await ctx.reply(
+        texts_es.APPROVE_ASK,
+        buttons=(
+            button("refunddecide", ctx.texts[texts_es.TODAY], f"{refund.id}_approved"),
+            button("refund", ctx.texts[texts_es.BACK], refund.id),
+        ),
+    )
+
+
+@step(APPROVE_STEP)
+async def _typed_approval(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, text: str) -> None:
+    """Approve on the typed resolution day; a future day or one before the filing asks again."""
+    refund_id = ctx.focus.state.get("refund_id") if ctx.focus is not None else None
+    refund = await records.get_refund(ctx.conn, refund_id) if isinstance(refund_id, int) else None
+    if refund is None or refund.state != "filed":
+        await ctx.close_focus()
+        await ctx.reply("IM-030")
+        return
+    day = expenses_api.typed_date(text, kernel_screens.today(ctx))
+    if day is None or day < refund.filed_on:
+        await ctx.reply(texts_es.APPROVE_BAD)
+        return
+    await ctx.close_focus()
+    if not await records.decide_refund(ctx.conn, refund.id, "approved", day):
+        await ctx.reply("IM-030")
+        return
+    await ctx.audit("tax_refund_approved", str(refund.id), {"decided_on": day.isoformat()})
+    await show_refund(ctx, refund.id)
 
 
 @screen("refunddecide")

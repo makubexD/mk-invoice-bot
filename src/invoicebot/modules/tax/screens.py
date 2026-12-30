@@ -11,7 +11,7 @@ from typing import Protocol
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel import screens as kernel_screens
-from invoicebot.kernel.files import Media
+from invoicebot.kernel.files import FileReader, Media
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import Folders
@@ -56,6 +56,8 @@ class Seams:
     expenses: SeamSlot = field(default_factory=SeamSlot)
     #: The mailbox search, None while the module has no company mailbox (R-TX18).
     search: Searcher | None = None
+    #: Reads a refund resolution's photo or PDF text, None when the deployment has no reader (R-TX22).
+    reader: FileReader | None = None
 
     @property
     def settings(self) -> TaxSettings:

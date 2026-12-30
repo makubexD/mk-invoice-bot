@@ -25,7 +25,8 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from integration.expenses_db import clear_expenses
 from integration.expenses_fakes import SETTINGS as EXPENSE_SETTINGS
-from integration.expenses_fakes import FakeFolders, FakeMedia, FakeSheet
+from integration.expenses_fakes import FakeFolders, FakeMedia, FakeReader, FakeSheet
+from invoicebot.kernel.files import FileText
 from invoicebot.kernel.pdf_unlock import PdfLocked, UnlockedPdf
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
@@ -64,11 +65,12 @@ async def _no_data(db_pool: Pool) -> AsyncIterator[None]:
         await clear(conn)
 
 
-def _chat(
+def _chat(  # noqa: PLR0913 - the deps a test may swap, then the tax settings
     pool: Pool,
     tmp_path: Path,
     folders: FakeFolders | None = None,
     media: FakeMedia | None = None,
+    reader: FakeReader | None = None,
     channel: Channel = CHANNELS[0],
     sender: str = OWNER,
     **tax: Any,
@@ -81,6 +83,7 @@ def _chat(
         media=media or FakeMedia(),
         data_dir=tmp_path,
         pdf_unlocker=_Unlocker(),
+        reader=reader,
     )
     chat = CatalogChat(pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=sender)
     chat.erp_modules = {
@@ -172,6 +175,12 @@ async def _start_request(chat: CatalogChat, month_title: str, text: str) -> Repl
     return await _send(chat, text)
 
 
+async def _approve_today(chat: CatalogChat, card: Replies) -> Replies:
+    asked = await _press(chat, _button(card, "Aprobada"))
+    assert asked.texts_with("IM-149")
+    return await _press(chat, _button(asked, "Hoy"))
+
+
 async def _open_card(chat: CatalogChat, title: str = "1") -> Replies:
     listed = await _open_list(chat)
     return await _press(chat, _button(listed, title))
@@ -252,7 +261,7 @@ async def test_approved_request_lists_credit_inflows_and_becomes_paid(db_pool: P
 
     card = await _open_card(chat)
     assert "Estado: presentada 10/10" in card.texts_with("IM-021")[0]
-    approved = await _press(chat, _button(card, "Aprobada"))
+    approved = await _approve_today(chat, card)
     assert "Estado: aprobada 20/12" in approved.texts_with("IM-021")[0]
     assert _titles(approved) == ["Marcar abono", "Rechazada", "Adjuntar archivo", "Volver"]
 
@@ -339,7 +348,7 @@ async def test_a_stale_approve_press_on_a_paid_request_is_refused(db_pool: Pool,
     await _book_row(db_pool, day=date(2026, 8, 20), in_pen="8500.00", concept="Devolucion")
     chat = _chat(db_pool, tmp_path)
     card = await _open_card(chat)
-    approve_button = _button(card, "Aprobada")
+    approve_button = _button(await _press(chat, _button(card, "Aprobada")), "Hoy")
     approved = await _press(chat, approve_button)
     offered = await _press(chat, _button(approved, "Marcar abono"))
     paid = await _press(chat, _button(offered, "Sí, es ese"))
@@ -405,7 +414,7 @@ async def test_a_credit_row_for_a_closed_refund_gets_no_link(
     await _book_row(db_pool, day=date(2026, 10, 15), in_pen="8500.00", concept="Devolucion")
     chat = _chat(db_pool, tmp_path)
     card = await _open_card(chat)
-    approved = await _press(chat, _button(card, "Aprobada"))
+    approved = await _approve_today(chat, card)
     offered = await _press(chat, _button(approved, "Marcar abono"))
     row_button = _button(offered, "Sí, es ese")
     async with db_pool.connection() as conn:
@@ -432,3 +441,107 @@ async def test_a_paid_refund_without_paid_on_shows_its_decision_day(db_pool: Poo
         )
     card = await _open_card(_chat(db_pool, tmp_path))
     assert "Estado: abonada 03/11" in card.texts_with("IM-021")[0]
+
+
+async def test_a_typed_resolution_day_is_kept_as_the_approval_day(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX8: "Aprobada" waits for the resolution day; a bad or earlier-than-filing one asks again."""
+    await _seed_refund(db_pool, month=9, filed_on=date(2026, 10, 21))
+    chat = _chat(db_pool, tmp_path)
+    asked = await _press(chat, _button(await _open_card(chat), "Aprobada"))
+
+    for bad in ("mañana", "20/10", "30/12"):
+        assert (await _send(chat, bad)).texts_with("IM-151")
+    done = await _send(chat, "05/11")
+
+    assert "Estado: aprobada 05/11" in done.texts_with("IM-021")[0]
+    assert asked.texts_with("IM-149")
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT state, decided_on FROM tax_refunds")
+        assert await cur.fetchone() == ("approved", date(2026, 11, 5))
+
+
+_RESOLUTION = (
+    "RESOLUCION DE INTENDENCIA Formulario 1649 presentado el 21/10/2026 "
+    "Periodo SETIEMBRE 2026 devolucion por S/ 78,526.00 Lima, 05/11/2026"
+)
+_PHOTO = b"\xff\xd8\xff\xe0 resolution photo"
+
+
+async def _send_resolution(chat: CatalogChat) -> Replies:
+    listed = await _open_list(chat)
+    await _press(chat, _button(listed, "Nueva solicitud"))
+    return await _send_file(chat, "res.jpg", "image/jpeg", _PHOTO)
+
+
+async def test_a_resolution_page_is_read_and_filed_with_one_yes(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX22: a full read proposes the record, Sí files it approved on the resolution day with its page."""
+    folders = FakeFolders("root")
+    reader = FakeReader({_PHOTO: FileText(_RESOLUTION)})
+    chat = _chat(db_pool, tmp_path, folders, reader=reader)
+
+    proposed = await _send_resolution(chat)
+    [text] = proposed.texts_with("IM-154")
+    assert "setiembre 2026 por S/ 78,526.00" in text
+    assert "21/10/2026" in text
+    assert "05/11/2026" in text
+
+    done = await _press(chat, _button(proposed, "Sí, registrar"))
+
+    assert "Estado: aprobada 05/11" in done.texts_with("IM-021")[0]
+    assert "Archivos: Devolucion_09-2026.jpg" in done.texts_with("IM-021")[0]
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT year, month, amount, filed_on, state, decided_on FROM tax_refunds")
+        assert await cur.fetchall() == [
+            (2026, 9, Decimal("78526.00"), date(2026, 10, 21), "approved", date(2026, 11, 5))
+        ]
+        cur = await conn.execute("SELECT kind, name FROM tax_files")
+        assert await cur.fetchall() == [("refund", "Devolucion_09-2026.jpg")]
+
+
+async def test_an_unreadable_resolution_falls_back_to_the_typed_request(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-TX22: a page that does not read in full says so and files nothing."""
+    chat = _chat(db_pool, tmp_path, reader=FakeReader({_PHOTO: FileText("borroso S/ 1.00")}))
+
+    replies = await _send_resolution(chat)
+
+    assert replies.texts_with("IM-153")
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM tax_refunds")
+        assert await cur.fetchone() == (0,)
+        cur = await conn.execute("SELECT count(*) FROM tax_files")
+        assert await cur.fetchone() == (0,)
+
+
+async def test_no_to_the_proposal_asks_for_the_month_and_a_stale_yes_is_refused(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-TX22: "No es eso" shows the months again; the old "Sí" then answers IM-030 and files nothing."""
+    chat = _chat(db_pool, tmp_path, reader=FakeReader({_PHOTO: FileText(_RESOLUTION)}))
+    proposed = await _send_resolution(chat)
+
+    again = await _press(chat, _button(proposed, "No es eso"))
+    stale = await _press(chat, _button(proposed, "Sí, registrar"))
+
+    assert again.texts_with("IM-023")
+    assert stale.texts_with("IM-030")
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM tax_refunds")
+        assert await cur.fetchone() == (0,)
+
+
+async def test_a_resolution_for_a_month_that_has_a_request_is_not_filed_twice(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-TX22: Sí on a month that already has a live request answers IM-028 and adds no row."""
+    await _seed_refund(db_pool, month=9)
+    chat = _chat(db_pool, tmp_path, reader=FakeReader({_PHOTO: FileText(_RESOLUTION)}))
+    proposed = await _send_resolution(chat)
+
+    refused = await _press(chat, _button(proposed, "Sí, registrar"))
+
+    assert refused.texts_with("IM-028")
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM tax_refunds")
+        assert await cur.fetchone() == (1,)

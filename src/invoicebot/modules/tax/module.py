@@ -31,6 +31,7 @@ from invoicebot.modules.tax import (  # noqa: F401  imports register their scree
     screens_pay,
     screens_proposal,
     screens_refunds,
+    screens_resolution,
     screens_search,
     texts_es,
 )
@@ -127,13 +128,19 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
         title=texts_es.TAX.title,
         commands=(MenuEntry(ids.COMMAND, "IM-101"),),
         button_prefix=ids.PREFIX,
-        handle=Handler(screens.Seams(settings, folders, media, expenses_slot, searcher)),
+        handle=Handler(screens.Seams(settings, folders, media, expenses_slot, searcher, deps.reader)),
         catalog=texts_es.TAX,
         way_back=WAY_BACK,
         settings=settings,
         mail=taker,
         periodic=periodic,
         summary=TaxSummary(),
-        files=FileSteps(frozenset({screens_files.FILE_STEP}), _no_record, screens_files.FILE_STEP),
-        text_steps=frozenset({screens_files.AMOUNT_STEP, screens_refunds.REFUND_STEP}),
+        files=FileSteps(
+            frozenset({screens_files.FILE_STEP, screens_refunds.RESOLUTION_STEP}),
+            _no_record,
+            screens_files.FILE_STEP,
+        ),
+        text_steps=frozenset(
+            {screens_files.AMOUNT_STEP, screens_refunds.REFUND_STEP, screens_refunds.APPROVE_STEP}
+        ),
     )
