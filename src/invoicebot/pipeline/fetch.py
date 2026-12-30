@@ -94,7 +94,14 @@ from invoicebot.pipeline.flow_docs import (
     without_inflight_perunio,
     without_unconfirmed_perunio,
 )
-from invoicebot.pipeline.gaps import GapContext, GapSighting, close_if_fixed, close_served, raise_gap
+from invoicebot.pipeline.gaps import (
+    GapContext,
+    GapSighting,
+    close_if_fixed,
+    close_open,
+    close_served,
+    raise_gap,
+)
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
 from invoicebot.pipeline.link_learning import FoundByLink, mirror_repo, record_found
 from invoicebot.pipeline.manual_message import PORTAL_FETCHER as PORTAL_FETCHER
@@ -107,8 +114,9 @@ from invoicebot.pipeline.manual_message import (
     portal_for,
 )
 from invoicebot.pipeline.outgoing import Addressee, outbound, queue_admin_alert, queue_outbound
+from invoicebot.pipeline.person_only import person_only_reason
 from invoicebot.pipeline.portal_guess import candidate_urls
-from invoicebot.pipeline.portal_link import portal_offer
+from invoicebot.pipeline.portal_link import open_portal_link, portal_offer
 from invoicebot.pipeline.questions import (
     RULE_DOCS_NEEDED,
     RULE_LINK_BLOCKED,
@@ -174,6 +182,7 @@ from invoicebot.store.invoices import (
     set_state,
     sunat_answer,
 )
+from invoicebot.store.taught_links import TaughtLink
 from invoicebot.sunat.verdict import accepted
 
 logger = logging.getLogger(__name__)
@@ -1256,15 +1265,15 @@ async def _wait_notice(
     last_at = next_at + sum(inbox_schedule[1:], timedelta())
     today = await owner_today(conn, inputs.cfg.owner.timezone)
     looks = LookTimes(last_at.astimezone(owner_timezone), today)
-    taught_url = await _approved_link_url(conn, reading)
-    text = docs_needed_text(
-        invoice_id,
-        reading,
-        inputs.flow,
-        inputs.attempts,
-        StoreFacts(inputs.directory, taught_url is not None),
-        looks,
+    taught = await _approved_link(conn, reading)
+    taught_url = None if taught is None else taught.url
+    facts = StoreFacts(
+        inputs.directory,
+        taught_url is not None,
+        person_only=await person_only_reason(conn, taught) is not None,
+        ask_pdf=_open_link(inputs, reading, taught_url) is not None,
     )
+    text = docs_needed_text(invoice_id, reading, inputs.flow, inputs.attempts, facts, looks)
     offer_portal = await _offer_portal(conn, inputs, reading)
     retry_perunio = await perunio_unconfirmed(conn, invoice_id)
     if retry_perunio:
@@ -1274,22 +1283,31 @@ async def _wait_notice(
     await _notify(conn, inputs, RULE_DOCS_NEEDED, text, buttons, links)
 
 
-async def _approved_link_url(conn: AsyncConnection[Any], reading: Reading) -> str | None:
-    """Return the URL of the issuer's approved taught link, or None when it has none (D208)."""
+async def _approved_link(conn: AsyncConnection[Any], reading: Reading) -> TaughtLink | None:
+    """Return the issuer's approved taught link, or None when it has none (D208)."""
     ruc_emisor = reading.value("ruc_emisor")
     if ruc_emisor is None:
         return None
     link = await taught_links.get(conn, int(ruc_emisor))
-    return link.url if link is not None and link.state == "approved" else None
+    return link if link is not None and link.state == "approved" else None
+
+
+def _store_portal(inputs: _Inputs, reading: Reading) -> Portal | None:
+    """Return the issuer's configured portal, or None when it has none (R-5.8)."""
+    ruc_emisor = reading.value("ruc_emisor")
+    return None if ruc_emisor is None else portal_for(ruc_emisor, inputs.directory)
+
+
+def _open_link(inputs: _Inputs, reading: Reading, taught_url: str | None) -> Link | None:
+    """Return the "open the portal" link D208 offers, or None when it offers none."""
+    return open_portal_link(inputs.attempts, _store_portal(inputs, reading), taught_url)
 
 
 def _portal_links(
     text: str, inputs: _Inputs, reading: Reading, taught_url: str | None
 ) -> tuple[str, Sequence[Link]]:
     """Return ``text`` and the "open the portal" link D208 offers, with BR-F21's line when there is one."""
-    ruc_emisor = reading.value("ruc_emisor")
-    portal = None if ruc_emisor is None else portal_for(ruc_emisor, inputs.directory)
-    return portal_offer(text, inputs.attempts, portal, taught_url, reading)
+    return portal_offer(text, inputs.attempts, _store_portal(inputs, reading), taught_url, reading)
 
 
 async def _offer_portal(conn: AsyncConnection[Any], inputs: _Inputs, reading: Reading) -> bool:
@@ -1337,8 +1355,12 @@ async def _exhausted(inputs: _Inputs, reading: Reading) -> _Outcome:
         if not await _is_current(conn, inputs.job):
             return _Outcome(fetcher=None, portal_key=None, reason=RULE_EXHAUSTED)
         await post_summary(conn, inputs.cfg, inputs.job.invoice_id)
-        gap = await _raise_portal_gap(conn, inputs, reading)
-        taught_url = await _approved_link_url(conn, reading)
+        taught = await _approved_link(conn, reading)
+        taught_url = None if taught is None else taught.url
+        person_only = await person_only_reason(conn, taught) is not None
+        if person_only:
+            await _close_person_only_gap(conn, inputs, reading)
+        gap = None if person_only else await _raise_portal_gap(conn, inputs, reading)
         own_company = reading.value("num_doc_adq") == inputs.cfg.owner.ruc
         text = manual_message(
             reading,
@@ -1349,6 +1371,7 @@ async def _exhausted(inputs: _Inputs, reading: Reading) -> _Outcome:
                 taught_url is not None,
                 await _portal_is_broken(conn, reading, inputs.directory),
                 own_company,
+                person_only,
             ),
             gap_line=_gap_line(gap),
             # shortcut: Gastos also needs a kept photo; the buyer, the type and the total are checked here.
@@ -1455,12 +1478,26 @@ async def _ask_to_teach(conn: AsyncConnection[Any], inputs: _Inputs, reading: Re
     await _notify(conn, inputs, RULE_ASK_PORTAL, text, ask_portal_buttons(inputs.job.invoice_id))
 
 
+async def _close_person_only_gap(conn: AsyncConnection[Any], inputs: _Inputs, reading: Reading) -> None:
+    """Close the person-only issuer's gap, if one is still open, and its issue (D270).
+
+    Covers a store that was person-only before D270 was deployed. A no-op when the gap is closed
+    or was never raised. Does not commit.
+    """
+    ruc_emisor = reading.value("ruc_emisor")
+    if ruc_emisor is None:
+        return
+    github = inputs.cfg.gaps.github
+    await close_open(conn, fingerprint(PORTAL_MISSING, ruc_emisor), github.repo if github.enabled else None)
+
+
 async def _raise_early_gap(
     conn: AsyncConnection[Any], inputs: _Inputs, reading: Reading, result: FetchResult
 ) -> None:
     """Open the issuer's PORTAL_MISSING gap as soon as the portal lookup finds none (BR-F02, D259).
 
-    Only where Perunio runs at once; elsewhere BR-F07 raises it. One gap per issuer.
+    Only where Perunio runs at once, which needs no taught link, so a person-only store (an approved
+    link) never reaches this and BR-F07 is where its gap is closed (D270). One gap per issuer.
     """
     ruc_emisor = reading.value("ruc_emisor")
     if not inputs.perunio_may_go_early or result.reason is not FetchReason.NO_PORTAL or ruc_emisor is None:

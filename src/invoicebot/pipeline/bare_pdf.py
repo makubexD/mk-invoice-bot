@@ -49,7 +49,7 @@ def ambiguous_upload_text(
 
     The list is newest first (highest id) and shows at most ``BR_D14_MAX_ITEMS``
     invoices, then ``, …`` when there are more (BR-D14, D140). With ``ask_alone`` one invoice is
-    asked about too: a receipt that fetches is never given a file unasked (D270).
+    asked about too: a receipt that fetches is never given a file unasked (D271).
     """
     if len(open_invoices) <= (0 if ask_alone else 1):
         return None
@@ -178,7 +178,7 @@ async def take_digital_pdf(
 
 
 async def hand_pdf_to_fetching(conn: AsyncConnection[Any], msg: InboundMessage, holder_id: int) -> bool:
-    """Give a fetching receipt the PDF of ``msg``, which the sender named or chose as its file (D270).
+    """Give a fetching receipt the PDF of ``msg``, which the sender named or chose as its file (D271).
 
     The message's first PDF becomes the holder's folded ref, so ``attach_upload`` stores it, marks the
     receipt as holding the sender's PDF and delivers it when nothing else is missing, as after the
@@ -230,7 +230,7 @@ async def settle_unreadable(
     *,
     expected: str,
 ) -> bool:
-    """Keep D102's matching for a bare PDF whose key cannot be read (D262, D270).
+    """Keep D102's matching for a bare PDF whose key cannot be read (D262, D271).
 
     The profile's only other open invoice takes the PDF. A receipt that still fetches asked the sender for
     nothing, so it is never given the file unasked: with one, or with several candidates, BR-D14 asks the

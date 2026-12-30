@@ -185,7 +185,7 @@ async def list_open_invoices(
 async def list_fetching_invoices(
     conn: AsyncConnection[Any], profile_id: str
 ) -> list[tuple[int, str | None, str | None]]:
-    """Return the profile's read receipts still fetching their documents as ``(id, serie, numero)`` (D270).
+    """Return the profile's read receipts still fetching their documents as ``(id, serie, numero)`` (D271).
 
     They are in ``FETCHING_DOCS`` or ``WAITING_CAPTCHA`` and have a reading. They are no "open" invoice
     (:data:`OPEN_STATES` stays as it is for the other callers): only a PDF with no place to go, or one

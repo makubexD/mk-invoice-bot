@@ -214,7 +214,7 @@ async def _fetching(
     flow: str = PDF_FLOW,
     state: str = "FETCHING_DOCS",
 ) -> int:
-    """Create a read receipt of ``flow`` that the bot still fetches documents for (D270)."""
+    """Create a read receipt of ``flow`` that the bot still fetches documents for (D271)."""
     async with pool.connection() as conn, conn.transaction():
         invoice_id = await create_invoice(conn, profile_id, "whatsapp")
         await conn.execute(
@@ -226,7 +226,7 @@ async def _fetching(
 
 
 async def _unreadable_copy(conn: AsyncConnection[Any], profile_id: str) -> tuple[int, str]:
-    """Create the invoice of a PDF whose key could not be read, with its stored file (D270)."""
+    """Create the invoice of a PDF whose key could not be read, with its stored file (D271)."""
     invoice_id = await create_invoice(conn, profile_id, "whatsapp")
     ref = f"ref-{uuid4().hex}"
     await add_file(
@@ -251,7 +251,7 @@ async def _settle(
 async def test_unreadable_pdf_with_only_a_fetching_receipt_asks_instead_of_taking_it(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], state: str
 ) -> None:
-    """D270, BR-D14: a receipt that fetches asked for nothing, so even alone it is offered the PDF."""
+    """D271, BR-D14: a receipt that fetches asked for nothing, so even alone it is offered the PDF."""
     profile_id = _profile()
     fetching = await _fetching(db_pool, profile_id, state=state)
 
@@ -272,7 +272,7 @@ async def test_unreadable_pdf_with_only_a_fetching_receipt_asks_instead_of_takin
 async def test_unreadable_pdf_with_a_fetching_and_a_waiting_receipt_asks_which(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D270, BR-D14: both receipts are candidates, so the sender is asked; nothing moves."""
+    """D271, BR-D14: both receipts are candidates, so the sender is asked; nothing moves."""
     profile_id = _profile()
     fetching = await _fetching(db_pool, profile_id)
     waiting = await _waiting(db_pool, profile_id)
@@ -291,7 +291,7 @@ async def test_unreadable_pdf_with_a_fetching_and_a_waiting_receipt_asks_which(
 async def test_unreadable_pdf_skips_a_fetching_receipt_whose_flow_takes_no_pdf(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D270: a receipt of a flow with no PDF upload is no candidate, so the normal failure answer stands."""
+    """D271: a receipt of a flow with no PDF upload is no candidate, so the normal failure answer stands."""
     profile_id = _profile()
     fetching = await _fetching(db_pool, profile_id, flow="flow-no-pdf")
 
@@ -306,7 +306,7 @@ async def test_unreadable_pdf_skips_a_fetching_receipt_whose_flow_takes_no_pdf(
 async def test_choosing_the_fetching_receipt_gives_it_the_pdf_and_leaves_the_other_alone(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D270, D263: the BR-D14 button of a fetching receipt hands it the PDF; no other receipt moves."""
+    """D271, D263: the BR-D14 button of a fetching receipt hands it the PDF; no other receipt moves."""
     profile_id = _profile()
     fetching = await _fetching(db_pool, profile_id)
     waiting = await _waiting(db_pool, profile_id)
@@ -329,7 +329,7 @@ async def _no_receipt(_conn: AsyncConnection[Any], _msg: InboundMessage) -> None
 async def test_a_pdf_quoting_a_fetching_notice_is_that_receipts_file(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], state: str
 ) -> None:
-    """D270, R-1.5: a PDF replying to a fetching receipt's notice goes to it, no new receipt."""
+    """D271, R-1.5: a PDF replying to a fetching receipt's notice goes to it, no new receipt."""
     profile_id = _profile()
     fetching = await _fetching(db_pool, profile_id, state=state)
     notice = f"wamid-{uuid4().hex}"
@@ -356,7 +356,7 @@ async def test_a_pdf_quoting_a_fetching_notice_is_that_receipts_file(
 async def test_a_pdf_quoting_a_finished_receipt_is_not_taken_by_a_fetching_one(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D270, D264: a quote of a DONE receipt's notice is unchanged; the fetching receipt gets nothing."""
+    """D271, D264: a quote of a DONE receipt's notice is unchanged; the fetching receipt gets nothing."""
     profile_id = _profile()
     fetching = await _fetching(db_pool, profile_id)
     done = await _fetching(db_pool, profile_id)
@@ -387,7 +387,7 @@ async def test_a_pdf_quoting_a_finished_receipt_is_not_taken_by_a_fetching_one(
 async def test_a_pdf_with_only_a_fetching_receipt_is_flagged_bare(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D270, D262: a receipt that fetches is a place for a PDF, so the new invoice is flagged bare."""
+    """D271, D262: a receipt that fetches is a place for a PDF, so the new invoice is flagged bare."""
     profile_id = _profile()
     await _fetching(db_pool, profile_id)
     async with db_pool.connection() as conn:
@@ -411,7 +411,7 @@ async def test_a_pdf_with_only_a_fetching_receipt_is_flagged_bare(
 async def test_a_tap_for_a_receipt_that_now_holds_a_digital_pdf_says_gone_and_changes_nothing(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D270, BR-D32: the receipt got its digital PDF before the tap, so the waiting PDF is not handed over."""
+    """D271, BR-D32: the receipt got its digital PDF before the tap, so the waiting PDF is not handed over."""
     profile_id = _profile()
     fetching = await _fetching(db_pool, profile_id)
     msg = _pdf_message(profile_id)
@@ -433,7 +433,7 @@ async def test_a_tap_for_a_receipt_that_now_holds_a_digital_pdf_says_gone_and_ch
 async def test_a_pdf_quoting_a_fetching_receipt_that_holds_a_digital_pdf_starts_no_hand_over(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D270, D269: the hand-over is refused: the PDF starts its own receipt, not bare."""
+    """D271, D269: the hand-over is refused: the PDF starts its own receipt, not bare."""
     profile_id = _profile()
     fetching = await _fetching(db_pool, profile_id)
     notice = f"wamid-{uuid4().hex}"
@@ -469,7 +469,7 @@ async def test_a_pdf_quoting_a_fetching_receipt_that_holds_a_digital_pdf_starts_
 async def test_hand_pdf_to_a_receipt_that_already_holds_a_digital_pdf_changes_nothing(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D270, D269: a second PDF would replace the held one, so the hand-over is refused."""
+    """D271, D269: a second PDF would replace the held one, so the hand-over is refused."""
     profile_id = _profile()
     fetching = await _fetching(db_pool, profile_id)
     async with db_pool.connection() as conn, conn.transaction():

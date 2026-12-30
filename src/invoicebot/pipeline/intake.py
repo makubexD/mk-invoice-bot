@@ -333,7 +333,7 @@ async def _start_receipt_or_refuse(
     """Start a receipt from a PDF with no open invoice, or refuse a lone XML (D121).
 
     A PDF flagged bare while a receipt still fetches has a place to go even when its key cannot be
-    read (D270).
+    read (D271).
     """
     kinds = {attachment.kind for attachment in msg.attachments}
     if PDF_KIND not in kinds:
@@ -356,7 +356,7 @@ async def _lock_profile(conn: AsyncConnection[Any], profile_id: str) -> None:
 
 
 async def _quoted_fetching_receipt(conn: AsyncConnection[Any], msg: InboundMessage) -> int | None:
-    """Return the receipt still fetching whose notice a lone PDF quotes, else None (R-1.5, D270).
+    """Return the receipt still fetching whose notice a lone PDF quotes, else None (R-1.5, D271).
 
     The quote wins, as it does for a receipt in ``MANUAL_REQUIRED``: the sender said whose file it is.
     """
