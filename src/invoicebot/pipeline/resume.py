@@ -34,6 +34,7 @@ async def retry_documents(conn: AsyncConnection[Any], invoice_id: int, state: st
     A key invoice with no file has nothing to fetch documents for: its key is fetched again (R-S12).
     The sender's Perunio choice ends here: a retry never pays unsaid (R-S5). S4.9, D96, D166, D226.
     """
+    await end_perunio_choice(conn, invoice_id)  # the press that asks Perunio sets it again after this (R-S5)
     if await awaiting_key(conn, invoice_id) is not None:
         return await retry_key_fetch(conn, invoice_id, state)
     if state == FAILED and await load_flow(conn, invoice_id) is None:
@@ -41,7 +42,6 @@ async def retry_documents(conn: AsyncConnection[Any], invoice_id: int, state: st
     if state == MANUAL_REQUIRED and await ask_sunat_again(conn, invoice_id):
         return True
     await set_state(conn, invoice_id, FETCHING_DOCS, expected=state)
-    await end_perunio_choice(conn, invoice_id)  # the press that asks Perunio sets it again after this (R-S5)
     await start_fetch_round(conn, invoice_id)
     await enqueue(conn, invoice_id, FETCH_STEP)
     return True
