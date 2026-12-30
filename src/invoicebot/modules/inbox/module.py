@@ -23,6 +23,7 @@ from invoicebot.kernel.registry import (
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.inbox import ids, records, screens, texts_es
 from invoicebot.modules.inbox.intake import Intake
+from invoicebot.modules.inbox.scan import Scanner
 from invoicebot.modules.inbox.screens_link import Linking
 from invoicebot.modules.inbox.screens_tax import TaxFiling
 from invoicebot.modules.inbox.settings import InboxSettings
@@ -84,6 +85,14 @@ def _scan_missing(settings: InboxSettings, deps: ModuleDeps) -> str | None:
     return None
 
 
+def _scan_tasks(settings: InboxSettings, deps: ModuleDeps, scan: bool) -> tuple[PeriodicTask, ...]:
+    """The mail-invoice scan's one periodic task, only when it can run (R-I14)."""
+    if not scan or deps.company_mail is None or deps.mail_invoices is None or deps.invoices is None:
+        return ()
+    scanner = Scanner(deps.company_mail, deps.mail_invoices, deps.invoices, settings)
+    return (PeriodicTask("scan_mail", timedelta(minutes=1), scanner.run),)
+
+
 def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
     """Return the inbox module.
 
@@ -114,5 +123,8 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
         way_back=WAY_BACK,
         mail=Intake(scan=scan),
         summary=InboxSummary(),
-        periodic=(PeriodicTask("release_stale", timedelta(minutes=10), _release_stale),),
+        periodic=(
+            PeriodicTask("release_stale", timedelta(minutes=10), _release_stale),
+            *_scan_tasks(settings, deps, scan),
+        ),
     )

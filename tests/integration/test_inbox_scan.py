@@ -1,0 +1,321 @@
+"""R-I14 to R-I21: a kept mail with an invoice PDF is read, confirmed and registered in capture."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+import pytest_asyncio
+from mail_rig import FakeMail
+
+from integration.catalog_chat import OWNER, CatalogChat, _config
+from integration.inbox_chat import (
+    Pool,
+    _empty_inbox,  # noqa: F401  autouse
+    arrive,
+    chat_for,
+    watching,
+)
+from invoicebot.api.register_invoice import CaptureRegistrar
+from invoicebot.kernel.files import MediaFile
+from invoicebot.kernel.mail_invoice import Confirmation, MailInvoice
+from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.modules.inbox import records
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+_SELLER = "20000000001"
+_ON: dict[str, object] = {"mail_invoices": True}
+
+
+class _Checker:
+    """Reads a PDF as the invoice its bytes name (``%PDF-F001-7``) and answers SUNAT as told."""
+
+    def __init__(self) -> None:
+        self.answer = Confirmation.CONFIRMED
+        self.asked = 0
+        self.reads = 0
+
+    async def read(self, pdf: bytes) -> MailInvoice | None:
+        self.reads += 1
+        marker = pdf.removeprefix(b"%PDF-").decode()
+        if not marker.startswith("F"):
+            return None
+        return MailInvoice(_SELLER, marker, object())
+
+    async def confirm(self, invoice: MailInvoice) -> Confirmation:
+        self.asked += 1
+        return self.answer
+
+
+@pytest_asyncio.fixture(loop_scope="session", autouse=True)
+async def _clean_capture(db_pool: Pool) -> AsyncIterator[None]:
+    """Remove the capture rows the scan creates for the owner."""
+
+    async def wipe() -> None:
+        async with db_pool.connection() as conn:
+            for sql in (
+                "DELETE FROM jobs WHERE invoice_id IN (SELECT id FROM invoices WHERE profile_id = %s)",
+                "DELETE FROM files WHERE invoice_id IN (SELECT id FROM invoices WHERE profile_id = %s)",
+                "DELETE FROM messages WHERE profile_id = %s",
+                "DELETE FROM invoices WHERE profile_id = %s",
+            ):
+                await conn.execute(sql, (OWNER,))
+            await conn.execute("DELETE FROM outbox")
+
+    await wipe()
+    yield
+    await wipe()
+
+
+class _Rig:
+    def __init__(self, db_pool: Pool, tmp_path: Path, settings: dict[str, object] | None = None) -> None:
+        self.pool, self.mail, self.checker = db_pool, FakeMail(), _Checker()
+        deps: dict[str, Any] = {
+            "mail_invoices": self.checker,
+            "invoices": CaptureRegistrar(_config(), tmp_path),
+        }
+        self.chat: CatalogChat = chat_for(db_pool, tmp_path, "telegram", self.mail, deps=deps)
+        self.chat.erp_modules["inbox"] = {**_ON, **(settings or {})}
+
+    async def start(self) -> None:
+        await watching(self.chat)
+
+    def add(
+        self, thread: str, *docs: str, verified: bool = True, sender: str = "ventas@proveedor.example"
+    ) -> str:
+        names = tuple(f"{d}.pdf" for d in docs)
+        mail = self.mail.add(
+            thread, sender=sender, subject=f"Factura {thread}", verified=verified, attachment_names=names
+        )
+        self.mail.files[mail.id] = tuple(
+            MediaFile(f"%PDF-{d}".encode(), "application/pdf", f"{d}.pdf") for d in docs
+        )
+        return mail.id
+
+    async def scan(self) -> None:
+        """Let the watcher keep what arrived, then run the scan task as the kernel does."""
+        await arrive(self.chat)
+        (loop,) = [
+            loop
+            for loop in self.chat.periodic
+            if getattr(getattr(loop, "args", (None, None))[1], "key", "") == "scan_mail"
+        ]
+        await loop.args[1].run(loop.args[2])
+
+    async def rows(self, sql: str) -> list[tuple[Any, ...]]:
+        async with self.pool.connection() as conn:
+            return await (await conn.execute(sql)).fetchall()
+
+    async def invoices(self) -> int:
+        return int((await self.rows("SELECT count(*) FROM invoices"))[0][0])
+
+    async def notices(self) -> list[str]:
+        rows = await self.rows("SELECT payload_json->>'text' FROM outbox ORDER BY id")
+        return [row[0] for row in rows]
+
+    async def listed(self) -> int:
+        return int((await self.rows("SELECT count(*) FROM inbox_open"))[0][0])
+
+
+async def _rig(db_pool: Pool, tmp_path: Path, settings: dict[str, object] | None = None) -> _Rig:
+    rig = _Rig(db_pool, tmp_path, settings)
+    await rig.start()
+    return rig
+
+
+async def test_an_invoice_pdf_is_registered_with_one_message_naming_the_mail(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I14, R-I18, R-I19: one capture invoice, one admin message with sender and subject, mail unlisted."""
+    rig = await _rig(db_pool, tmp_path)
+    rig.add("t1", "F001-7")
+
+    await rig.scan()
+
+    assert await rig.invoices() == 1
+    [notice] = await rig.notices()
+    assert "ventas@proveedor.example" in notice
+    assert "Factura t1" in notice
+    assert await rig.listed() == 0
+    [(state, capture_id)] = await rig.rows("SELECT state, capture_id FROM inbox_mail")
+    assert state == "seen"
+    assert capture_id is not None
+    assert [r[0] for r in await rig.rows("SELECT step FROM jobs")] == ["extract"]
+
+
+async def test_a_pdf_that_is_no_invoice_to_the_company_registers_nothing_and_stays_listed(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I15: a non-invoice PDF is silent: no invoice, no message, no SUNAT call, mail still listed."""
+    rig = await _rig(db_pool, tmp_path)
+    rig.add("t1", "estado-de-cuenta")
+
+    await rig.scan()
+
+    assert (await rig.invoices(), await rig.notices(), rig.checker.asked, await rig.listed()) == (0, [], 0, 1)
+
+
+async def test_a_mail_without_a_pdf_or_unvouched_is_never_read(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I14: no PDF, or a sender the mailbox does not vouch for, never reaches the reader."""
+    rig = await _rig(db_pool, tmp_path)
+    rig.mail.add("t0", sender="a@proveedor.example", verified=True, attachment_names=("nota.docx",))
+    rig.add("t1", "F001-8", verified=False)
+
+    await rig.scan()
+
+    assert (rig.checker.reads, await rig.invoices(), await rig.listed()) == (0, 0, 2)
+
+
+async def test_the_same_invoice_mailed_twice_or_twice_in_one_mail_registers_once(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I17: one invoice, one message, one SUNAT call; the second mail leaves the list too."""
+    rig = await _rig(db_pool, tmp_path)
+    rig.add("t1", "F001-9", "F001-9")
+    rig.add("t2", "F001-9")
+
+    await rig.scan()
+
+    assert (await rig.invoices(), len(await rig.notices()), rig.checker.asked, await rig.listed()) == (
+        1,
+        1,
+        1,
+        0,
+    )
+
+
+async def test_an_invoice_capture_already_holds_is_not_registered_and_makes_no_noise(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I17: a held number registers nothing and sends nothing, and its mail leaves the list."""
+    rig = await _rig(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO invoices (profile_id, origin_channel, state, ruc_emisor, tipo, serie, numero)"
+            " VALUES (%s, 'telegram', 'DONE', %s, '01', 'F001', '0000010')",
+            (OWNER, int(_SELLER)),
+        )
+    rig.add("t1", "F001-10")
+
+    await rig.scan()
+
+    assert (await rig.invoices(), await rig.notices(), rig.checker.asked, await rig.listed()) == (1, [], 0, 0)
+
+
+@pytest.mark.parametrize("answer", [Confirmation.UNCONFIRMED])
+async def test_an_invoice_sunat_does_not_confirm_is_not_saved_and_the_card_says_so(
+    db_pool: Pool, tmp_path: Path, answer: Confirmation
+) -> None:
+    """R-I16: nothing saved, no message, the mail stays listed with the note."""
+    rig = await _rig(db_pool, tmp_path)
+    rig.checker.answer = answer
+    rig.add("t1", "F001-11")
+
+    await rig.scan()
+
+    assert (await rig.invoices(), await rig.notices(), await rig.listed()) == (0, [], 1)
+    assert await rig.rows("SELECT scan_note, scan FROM inbox_mail") == [("unconfirmed", "done")]
+
+
+async def test_no_sunat_answer_is_retried_then_given_up(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I16: three tries ten minutes apart, then the mail says SUNAT could not be asked."""
+    rig = await _rig(db_pool, tmp_path)
+    rig.checker.answer = Confirmation.NO_ANSWER
+    rig.add("t1", "F001-12")
+
+    for _ in range(3):
+        await rig.scan()
+        await rig.rows("SELECT 1")
+        async with db_pool.connection() as conn:
+            await conn.execute("UPDATE inbox_mail SET scan_at = now() - interval '11 minutes'")
+
+    assert await rig.rows("SELECT scan, scan_note, scan_tries FROM inbox_mail") == [("done", "sunat_down", 3)]
+    assert (await rig.invoices(), await rig.notices(), await rig.listed()) == (0, [], 1)
+
+
+async def test_over_the_daily_registration_limit_the_mail_waits_and_registers_next_day(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I21: the second invoice is not registered and stays listed; a day later it is."""
+    rig = await _rig(db_pool, tmp_path, {"max_registered_per_day": 1})
+    rig.add("t1", "F001-13")
+    rig.add("t2", "F001-14")
+
+    await rig.scan()
+
+    assert (await rig.invoices(), await rig.listed()) == (1, 1)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE inbox_invoice_reads SET at = at - interval '25 hours'")
+
+    await rig.scan()
+
+    assert (await rig.invoices(), await rig.listed()) == (2, 0)
+
+
+async def test_the_daily_read_limit_stops_the_reader(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I21: with two reads allowed, five PDF mails cost two reads and no more."""
+    rig = await _rig(db_pool, tmp_path, {"max_reads_per_day": 2})
+    for n in range(5):
+        rig.add(f"t{n}", f"estado-{n}")
+
+    for _ in range(3):
+        await rig.scan()
+
+    assert rig.checker.reads == 2
+
+
+async def test_with_the_switch_off_nothing_is_scheduled_or_changed(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I14: off, there is no scan task and the mail is only kept."""
+    rig = _Rig(db_pool, tmp_path, {"mail_invoices": False})
+    await rig.start()
+    rig.add("t1", "F001-15")
+    await arrive(rig.chat)
+
+    keys = [getattr(getattr(loop, "args", (0, 0))[1], "key", "") for loop in rig.chat.periodic]
+    assert "scan_mail" not in keys
+    assert (await rig.invoices(), await rig.notices(), await rig.listed()) == (0, [], 1)
+
+
+async def test_an_unreachable_mailbox_is_retried_without_a_message_and_the_task_survives(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I14: a failed download retries later; the task does not raise and says nothing."""
+    rig = await _rig(db_pool, tmp_path)
+    rig.add("t1", "F001-16")
+    rig.mail.fail["attachments"] = [StorageUnavailable("down")]
+
+    await rig.scan()
+
+    assert (await rig.invoices(), await rig.notices(), await rig.listed()) == (0, [], 1)
+    assert await rig.rows("SELECT scan, scan_tries FROM inbox_mail") == [("todo", 1)]
+
+
+async def test_a_subject_with_braces_and_marks_is_delivered_as_plain_text(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I5, R-I18: the one message never formats or marks up the sender's words."""
+    rig = await _rig(db_pool, tmp_path)
+    mail_id = rig.add("t1", "F001-17")
+    rig.mail.messages[mail_id] = rig.mail.messages[mail_id].__class__(
+        **{**vars(rig.mail.messages[mail_id]), "subject": "{x} *negrita* {0}"}
+    )
+
+    await rig.scan()
+
+    [notice] = await rig.notices()
+    assert "{x}" in notice
+    assert "*negrita*" not in notice
+
+
+async def test_records_keep_matches_the_ledger_after_a_registration(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I21: the day's registration count is the ledger's."""
+    rig = await _rig(db_pool, tmp_path)
+    rig.add("t1", "F001-18")
+
+    await rig.scan()
+
+    async with db_pool.connection() as conn:
+        assert (await records.registered_today(conn), await records.reads_today(conn)) == (1, 1)
