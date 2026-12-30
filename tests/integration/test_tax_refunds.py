@@ -783,3 +783,22 @@ async def test_find_same_reuses_the_unrecorded_page_of_an_earlier_attempt(tmp_pa
     second = await files.upload(folders, "root", 2026, 9, "refund", data)
     assert second.name == "Devolucion_09-2026_2.jpg"
     assert await files.find_same(folders, "root", 2026, 9, "refund", data, {first.drive_id}) == second
+
+
+async def test_a_second_page_while_a_proposal_waits_gets_a_reminder_with_its_buttons(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-TX22: a photo (or text) sent before the Sí or No is answered, and the same two buttons still work."""
+    folders = FakeFolders("root")
+    chat = _chat(db_pool, tmp_path, folders, reader=FakeReader({_PHOTO: FileText(_RESOLUTION)}))
+    proposed = await _send_resolution(chat)
+
+    second = await _send_file(chat, "res2.jpg", "image/jpeg", b"\xff\xd8\xff\xe0 another photo")
+    typed = await _send(chat, "hola")
+
+    for replies in (second, typed):
+        assert replies.texts_with("IM-155")
+        assert _titles(replies) == ["Sí, registrar", "No es eso"]
+    assert list(folders.files_in(folders.mkdir("root/Impuestos 2026"))) == ["Devolucion_09-2026.jpg"]
+    done = await _press(chat, _button(proposed, "Sí, registrar"))
+    assert "Estado: aprobada 05/11" in done.texts_with("IM-021")[0]

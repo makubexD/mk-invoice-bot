@@ -109,21 +109,56 @@ async def _read_job(  # noqa: PLR0911 - one early answer for each way the page c
     }
     async with task.transaction() as conn:
         ctx = await task.message_context(conn, msg)
-        if ctx.focus is None or ctx.focus.step != RESOLUTION_STEP:
+        if ctx.focus is not None and ctx.focus.step == CONFIRM_STEP:
+            # Another page was proposed while this one was read: say so, and drop this page if it is another.
+            waiting = ctx.focus.state.get("drive_id")
+            await _remind(ctx)
+        elif ctx.focus is None or ctx.focus.step != RESOLUTION_STEP:
             return
-        await ctx.set_focus(CONFIRM_STEP, state)
-        await ctx.reply(
-            texts_es.RESOLUTION_PROPOSAL,
-            month=bank_api.month_name(read.month),
-            year=read.year,
-            amount=amount_text(read.amount),
-            filed=f"{read.filed_on:%d/%m/%Y}",
-            resolved=f"{read.resolved_on:%d/%m/%Y}",
-            buttons=(
-                button("resolutionyes", ctx.texts[texts_es.PROPOSAL_YES], uploaded.drive_id),
-                button("resolutionno", ctx.texts[texts_es.PROPOSAL_NO], uploaded.drive_id),
-            ),
-        )
+        else:
+            waiting = None
+            await ctx.set_focus(CONFIRM_STEP, state)
+            await _propose(ctx, read, uploaded)
+    if waiting is not None and waiting != uploaded.drive_id:
+        await _bin_page(seams, uploaded.drive_id, task)
+
+
+async def _propose(ctx: ModuleContext, read: refund_read.Resolution, uploaded: files.Uploaded) -> None:
+    """Ask the admin to confirm the record read from the page (R-TX22)."""
+    await ctx.reply(
+        texts_es.RESOLUTION_PROPOSAL,
+        month=bank_api.month_name(read.month),
+        year=read.year,
+        amount=amount_text(read.amount),
+        filed=f"{read.filed_on:%d/%m/%Y}",
+        resolved=f"{read.resolved_on:%d/%m/%Y}",
+        buttons=(
+            button("resolutionyes", ctx.texts[texts_es.PROPOSAL_YES], uploaded.drive_id),
+            button("resolutionno", ctx.texts[texts_es.PROPOSAL_NO], uploaded.drive_id),
+        ),
+    )
+
+
+async def _remind(ctx: ModuleContext) -> None:
+    """Say a proposal already waits for its Sí or No, and offer its two buttons again (R-TX22)."""
+    held = ctx.focus.state if ctx.focus is not None else {}
+    drive_id = held.get("drive_id")
+    if not isinstance(drive_id, str):
+        await ctx.reply(texts_es.RESOLUTION_WAITING)
+        return
+    await ctx.reply(
+        texts_es.RESOLUTION_WAITING,
+        buttons=(
+            button("resolutionyes", ctx.texts[texts_es.PROPOSAL_YES], drive_id),
+            button("resolutionno", ctx.texts[texts_es.PROPOSAL_NO], drive_id),
+        ),
+    )
+
+
+@step(CONFIRM_STEP)
+async def _waiting_for_answer(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, _text: str) -> None:
+    """A page or text sent while a proposal waits gets the reminder, not silence (R-TX22)."""
+    await _remind(ctx)
 
 
 @screen("resolutionyes")
