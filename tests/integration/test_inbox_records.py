@@ -7,13 +7,14 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 import pytest_asyncio
+from psycopg.errors import CheckViolation, UniqueViolation
 
 from invoicebot.modules.inbox import records
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
-_TABLES = "TRUNCATE inbox_mail, inbox_ignored RESTART IDENTITY"
+_TABLES = "TRUNCATE inbox_mail, inbox_ignored, inbox_invoice_reads RESTART IDENTITY"
 
 
 @pytest_asyncio.fixture(loop_scope="session", autouse=True)
@@ -228,3 +229,28 @@ async def test_a_stale_hold_of_an_ignored_sender_becomes_ignored(db_pool: Pool) 
         row = await (await conn.execute("SELECT state FROM inbox_mail")).fetchone()
         assert row is not None
         assert row[0] == "ignored"
+
+
+async def test_scan_columns_and_the_reads_ledger_hold_their_constraints(db_pool: Pool) -> None:
+    """R-I14, R-I21: a scan state outside the three, and a doubled read or registration, are refused."""
+    insert = (
+        "INSERT INTO inbox_invoice_reads (message_id, position, issuer, doc, outcome) "
+        "VALUES (%s, %s, %s, %s, %s)"
+    )
+    async with db_pool.connection() as conn:
+        await records.keep(conn, _mail("m1"))
+    async with db_pool.connection() as conn:
+        with pytest.raises(CheckViolation):
+            await conn.execute("UPDATE inbox_mail SET scan = 'other' WHERE message_id = 'm1'")
+    async with db_pool.connection() as conn:
+        await conn.execute(insert, ("m1", 0, "20000000001", "F001-1", "registered"))
+    async with db_pool.connection() as conn:
+        with pytest.raises(UniqueViolation):  # one row for each (message, position)
+            await conn.execute(insert, ("m1", 0, None, None, "not_invoice"))
+    async with db_pool.connection() as conn:
+        with pytest.raises(UniqueViolation):  # one registration for each invoice
+            await conn.execute(insert, ("m2", 0, "20000000001", "F001-1", "registered"))
+    async with db_pool.connection() as conn:
+        await conn.execute(insert, ("m2", 0, "20000000001", "F001-1", "held"))
+        row = await (await conn.execute("SELECT scan, scan_tries FROM inbox_open")).fetchone()
+        assert row == (None, 0)
