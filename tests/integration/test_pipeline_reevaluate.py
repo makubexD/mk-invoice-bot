@@ -13,6 +13,7 @@ from psycopg_pool import AsyncConnectionPool
 from invoicebot.config.digest import config_digest
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Brand, Config, Portal, Store, StoreDirectory
+from invoicebot.fetchers.provider_portals import BIZLINKS_URL, provider_portal_for
 from invoicebot.gaps.kinds import fingerprint
 from invoicebot.pipeline.reevaluate import reevaluate
 from invoicebot.pipeline.steps import DELIVER_STEP, FETCH_STEP
@@ -278,6 +279,33 @@ async def test_a_learned_portal_broken_gap_fixes_only_once_the_entry_changed(
     digest = None if raised_on is None else config_digest(_learned(raised_on))
     async with db_pool.connection() as conn, conn.transaction():
         await learned_portals.save(conn, int(ISSUER_RUC), 1, _learned(url), state)
+        await _seed_gap(conn, "PORTAL_BROKEN", LEARNED_BROKEN_FP, raised_with=digest)
+        await _link(conn, invoice_id, LEARNED_BROKEN_FP)
+
+    await reevaluate(db_pool, _config(), _directory())
+
+    async with db_pool.connection() as conn:
+        assert await _gap_state(conn, LEARNED_BROKEN_FP) == gap_state
+        assert await _job_count(conn, invoice_id, FETCH_STEP) == (1 if gap_state == "fixed" else 0)
+
+
+@pytest.mark.parametrize(("raised_on_provider_entry", "gap_state"), [(True, "open"), (False, "fixed")])
+async def test_a_provider_page_broken_gap_is_judged_against_the_code_entry(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    raised_on_provider_entry: bool,
+    gap_state: str,
+) -> None:
+    """BR-F03, D267: a remembered provider page is compared with the code's provider entry.
+
+    The fetch runs the code's entry, so a gap raised with that entry's digest stays open and
+    one raised with any other digest is fixed.
+    """
+    invoice_id = await _manual_invoice(db_pool, f"reeval-{uuid4().hex}")
+    entry = provider_portal_for(BIZLINKS_URL, ISSUER_RUC)
+    assert entry is not None
+    digest = config_digest(entry) if raised_on_provider_entry else "other-digest"
+    async with db_pool.connection() as conn, conn.transaction():
+        await learned_portals.save(conn, int(ISSUER_RUC), 0, _learned(BIZLINKS_URL), learned_portals.WORKED)
         await _seed_gap(conn, "PORTAL_BROKEN", LEARNED_BROKEN_FP, raised_with=digest)
         await _link(conn, invoice_id, LEARNED_BROKEN_FP)
 
