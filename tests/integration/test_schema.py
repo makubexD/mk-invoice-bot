@@ -24,6 +24,7 @@ EXPECTED_TABLES = {
     "tax_files",
     "tax_mail_files",
     "tax_proposals",
+    "tax_refund_proposals",
     "tax_searched",
     "tax_links",
     "tax_months",
