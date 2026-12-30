@@ -405,6 +405,7 @@ async def hand_candidates(conn: Conn) -> list[BookRow]:
         await cur.execute(
             "SELECT * FROM expenses_book_rows WHERE origin IN ('owner', 'backfill') AND kind = 'expense' "
             "AND expense_id IS NULL AND state = 'present' AND row_date IS NOT NULL "
-            "AND concept ILIKE '%%pendiente%%' ORDER BY row_date DESC, id DESC"
+            "AND (concept ILIKE '%%pendiente%%' OR concept ILIKE '%%pending%%') "
+            "ORDER BY row_date DESC, id DESC"
         )
         return await cur.fetchall()

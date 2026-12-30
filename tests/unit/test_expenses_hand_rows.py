@@ -68,6 +68,25 @@ def test_a_row_citing_a_document_is_adoptable_only_on_request() -> None:
     assert adoptable(row, with_document=True)
 
 
+@pytest.mark.parametrize(
+    ("concept", "waits"),
+    [
+        ("Mantenimiento Pendiente", False),
+        ("MANTENIMIENTO PENDIENT  30/06/2025", False),
+        ("MANTENIMIENTO PENDIENTE 30/06/2025", False),
+        ("PENDING TRANSFER", False),
+        ("(06_Comida_Acme) -- F001-12  __PENDING", True),
+        ("(07_Comida_Acme) -- FE01-34  __pending [118.7 + 3 propina]", True),
+        ("(05_Acme - PALLETS  -- FACTURA PENDIENTE)", True),
+        ("(05_Acme) -- PENDIENTE", True),
+        ("ACME PENDIENTE COMPROBANTE", True),
+    ],
+)
+def test_only_a_row_that_waits_for_an_invoice_is_pending(concept: str, waits: bool) -> None:
+    """R-G70, E-D869: __PENDING counts; a bank's bare fee wording with no (NN_name) head does not."""
+    assert adoptable(_row(concept)) is waits
+
+
 def _folders(*names: str) -> list[DriveItem]:
     return [DriveItem(f"id{i}", name, True) for i, name in enumerate(names)]
 
