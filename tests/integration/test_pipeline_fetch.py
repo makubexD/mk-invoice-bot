@@ -70,6 +70,7 @@ from invoicebot.rules.messages_es import (
     LINK_OPEN_PORTAL,
     MESSAGES,
     PERUNIO_OFFER_LINE,
+    PERUNIO_RETRY_LINE,
     STORE_FALLBACK_OF,
     SUMMARY_MOVING_QUIET,
     fetcher_desc,
@@ -1467,6 +1468,7 @@ class _OfferCase:
     chosen: bool = False
     listed: bool = False
     registered: bool = True
+    perunio_reason: FetchReason = FetchReason.NOT_FOUND
 
 
 async def _br_f07_after_flow_b_miss(
@@ -1490,7 +1492,7 @@ async def _br_f07_after_flow_b_miss(
             await merge_flow_data(conn, invoice_id, {PERUNIO_CHOSEN: True})
     registry: dict[str, Fetcher] = {"portal_registry": FakeFetcher(FetchReason.NOT_FOUND)}
     if registered:
-        registry["perunio"] = FakeFetcher(FetchReason.NOT_FOUND, kinds=("xml",))
+        registry["perunio"] = FakeFetcher(case.perunio_reason, kinds=("xml",))
     fetchers = ("portal_registry", "perunio") if listed else ("portal_registry",)
     cfg = _config(fetchers, required_docs=("pdf", "xml"))
     await _drain(pool, make_fetch_handler(pool, cfg, _directory(), {FLOW: registry}, data_dir), invoice_id)
@@ -1509,6 +1511,17 @@ async def test_br_f07_offers_perunio_for_the_xml_to_a_sender_with_a_digital_pdf(
 
     assert [button.split(" ")[0] for button in buttons] == ["/reprocesar", "/perunio", "/cancelar"]
     assert text.endswith(PERUNIO_OFFER_LINE)
+
+
+async def test_br_f07_offers_one_more_perunio_press_after_an_unconfirmed_try(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5: a Perunio try that failed, maybe charged, adds the retry line and button, not a silent retry."""
+    case = _OfferCase(listed=True, perunio_reason=FetchReason.MISSING_DOCS)
+    buttons, text = await _br_f07_after_flow_b_miss(db_pool, tmp_path, case)
+
+    assert [button.split(" ")[0] for button in buttons] == ["/reprocesar", "/perunio", "/cancelar"]
+    assert text.endswith(PERUNIO_RETRY_LINE)
 
 
 @pytest.mark.parametrize(

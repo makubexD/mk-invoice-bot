@@ -98,6 +98,8 @@ from invoicebot.store import taught_links
 from invoicebot.store.fetch_attempts import list_attempts, record_attempt
 from invoicebot.store.flow_b import (
     PERUNIO_CHOSEN,
+    PERUNIO_TRIED,
+    PERUNIO_UNCONFIRMED,
     SENT_PDF_DIGITAL,
     get_batch_state,
     load_flow_data,
@@ -1146,6 +1148,30 @@ async def test_perunio_press_stores_the_choice_and_starts_a_round(
     assert jobs == ["fetch"]
     assert data[PERUNIO_CHOSEN] is True
     assert replies == [(MESSAGES["BR-F32"].format(id=invoice_id), "BR-F32")]
+
+
+async def test_perunio_press_is_allowed_again_after_an_unconfirmed_try(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S5: a try that ended unconfirmed lets the sender press once more, whatever SUNAT said."""
+    profile_id = _profile()
+    invoice_id = await _perunio_invoice(db_pool, profile_id, code=0)
+    async with db_pool.connection() as conn, conn.transaction():
+        await merge_flow_data(conn, invoice_id, {PERUNIO_TRIED: True, PERUNIO_UNCONFIRMED: True})
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            _message(profile_id, f"/perunio {invoice_id}"),
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+        )
+        jobs = await _jobs(conn, invoice_id)
+        data = await load_flow_data(conn, invoice_id)
+
+    assert jobs == ["fetch"]
+    assert data[PERUNIO_CHOSEN] is True
 
 
 @pytest.mark.parametrize(
