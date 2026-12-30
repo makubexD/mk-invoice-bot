@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 import pytest_asyncio
 from mail_rig import FakeMail, Records, clear_mail_tables, sales_task
+from psycopg.types.json import Jsonb
 
 from invoicebot.kernel.daily import KernelTaskContext
 from invoicebot.kernel.files import MediaFile
@@ -537,3 +538,120 @@ async def test_sends_on_without_a_list_send_to_anyone(rig: Rig) -> None:
     await on.send()
 
     assert len(on.mail.sent) == 1
+
+
+FENCE = "fence@example.test"
+CUSTOMER = "cust@example.test"
+
+
+async def _give_correo(rig: Rig, email: str) -> None:
+    await rig.execute(
+        "INSERT INTO k_people (profile_id, display_name, source, email, created_at) "
+        "VALUES (%s, 'Seller', 'config', %s, now()) "
+        "ON CONFLICT (profile_id) DO UPDATE SET email = EXCLUDED.email",
+        SELLER,
+        email,
+    )
+
+
+async def test_a_correo_equal_to_a_customer_does_not_lift_the_fence(rig: Rig) -> None:
+    """R-Q14, E-D724: a sender whose Correo is the customer's address is still held for that customer."""
+    await _give_correo(rig, CUSTOMER)
+    on = Rig(rig.pool, SendPolicy(True, frozenset({FENCE})))
+
+    await on.send(draft=replace(DRAFT, to=(CUSTOMER,)))
+
+    assert on.mail.sent == []
+    assert len(on.mail.drafts) == 1
+    assert on.handler.held == [SEND_NOT_LISTED]
+
+
+async def test_the_correo_copy_leaves_with_a_fenced_mail_and_is_not_checked(rig: Rig) -> None:
+    """R-Q14, E-D724: the copy that was added goes along with a listed mail and is not counted."""
+    await _give_correo(rig, CUSTOMER)
+    on = Rig(rig.pool, SendPolicy(True, frozenset({FENCE})))
+
+    await on.send(draft=replace(DRAFT, to=(FENCE,)))
+
+    assert [(d.to, d.cc) for d in on.mail.sent] == [((FENCE,), (CUSTOMER,))]
+
+
+@pytest.mark.parametrize("field", ["to", "cc"])
+async def test_a_sender_writing_their_own_correo_on_purpose_is_held(rig: Rig, field: str) -> None:
+    """R-Q14, E-D724: the Correo written in To or CC by the person is checked like any address."""
+    await _give_correo(rig, CUSTOMER)
+    on = Rig(rig.pool, SendPolicy(True, frozenset({FENCE})))
+    draft = (
+        replace(DRAFT, to=(FENCE, CUSTOMER)) if field == "to" else replace(DRAFT, to=(FENCE,), cc=(CUSTOMER,))
+    )
+
+    await on.send(draft=draft)
+
+    assert on.mail.sent == []
+    assert on.handler.held == [SEND_NOT_LISTED]
+
+
+async def test_the_stored_mail_names_the_copy_and_the_gmail_draft_does_not_carry_it(rig: Rig) -> None:
+    """R-Q14: the row says which CC entry is the copy; the Gmail draft has just the recipients."""
+    await _give_correo(rig, CUSTOMER)
+    on = Rig(rig.pool, SendPolicy(True, frozenset({"nobody@example.test"})))
+    on.mail.fail["save_draft"] = [StorageUnavailable()]
+    await on.send(draft=replace(DRAFT, to=(FENCE,)))
+    assert await on.execute("SELECT mail->>'copy' FROM k_mail_sends") == [(CUSTOMER,)]
+
+    await on.sweep()
+
+    ((saved, _, _),) = on.mail.drafts.values()
+    assert (saved.to, saved.cc) == ((FENCE,), (CUSTOMER,))
+    assert not hasattr(saved, "copy")
+
+
+async def test_a_mail_that_added_no_copy_stores_none(rig: Rig) -> None:
+    """R-Q14: a Correo the person wrote is not a copy, so the row names none."""
+    await _give_correo(rig, CUSTOMER)
+    on = Rig(rig.pool, SendPolicy(True, frozenset({FENCE})))
+    on.mail.fail["save_draft"] = [StorageUnavailable()]
+
+    await on.send(draft=replace(DRAFT, to=(FENCE, CUSTOMER)))
+
+    assert await on.execute("SELECT mail->'copy' = 'null'::jsonb FROM k_mail_sends") == [(True,)]
+
+
+async def test_a_row_stored_before_the_copy_field_still_sends_and_holds_a_to(rig: Rig) -> None:
+    """R-Q14, E-D724: with no copy field, only a last CC equal to the Correo is the copy, never a To."""
+    await _give_correo(rig, CUSTOMER)
+    on = Rig(rig.pool, SendPolicy(True, frozenset({FENCE})))
+    await _old_row(on, "C-1", to=(FENCE,), cc=(CUSTOMER,))
+    await _old_row(on, "C-2", to=(CUSTOMER,), cc=())
+
+    await on.sweep()
+
+    assert [(d.to, d.cc) for d in on.mail.sent] == [((FENCE,), (CUSTOMER,))]
+    assert on.handler.held == [SEND_NOT_LISTED]
+
+
+async def _old_row(rig: Rig, record: str, to: tuple[str, ...], cc: tuple[str, ...]) -> None:
+    """Insert a send as it was stored before the copy field: the draft without it."""
+    send_id = f"old-{record}"
+    stored = {"to": list(to), "cc": list(cc), "body": "Hola", "subject": "Cotizacion", "thread_id": None}
+    await rig.execute(
+        "INSERT INTO k_mail_sends (rfc_message_id, module, record, sent_by, state, mail, next_try_at) "
+        "VALUES (%s, 'sales', %s, %s, 'sending', %s, now())",
+        send_id,
+        record,
+        SELLER,
+        Jsonb({**stored, "files": []}),
+    )
+
+
+async def test_a_retry_after_a_failed_first_attempt_keeps_the_recipients(rig: Rig) -> None:
+    """R-Q14, E-D724: the retry reads the same stored mail, so the fence check gives the same answer."""
+    await _give_correo(rig, CUSTOMER)
+    on = Rig(rig.pool, SendPolicy(True, frozenset({FENCE})))
+    on.mail.fail["save_draft"] = [StorageUnavailable()]
+
+    await on.send(draft=replace(DRAFT, to=(FENCE,)))
+    assert on.mail.sent == []
+    await on.sweep()
+
+    assert [(d.to, d.cc) for d in on.mail.sent] == [((FENCE,), (CUSTOMER,))]

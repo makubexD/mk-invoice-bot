@@ -96,9 +96,10 @@ class _Row:
     mail: dict[str, Any] | None
 
 
-def _stored(draft: MailDraft) -> dict[str, Any]:
+def _stored(draft: MailDraft, copy: str | None) -> dict[str, Any]:
+    """The draft as kept in ``k_mail_sends.mail``; ``copy`` is the CC entry the send added (R-Q14)."""
     files = [{**asdict(f), "data": base64.b64encode(f.data).decode()} for f in draft.files]
-    return {**asdict(replace(draft, files=())), "files": files}
+    return {**asdict(replace(draft, files=())), "files": files, "copy": copy}
 
 
 def _draft(stored: Mapping[str, Any]) -> MailDraft:
@@ -256,8 +257,8 @@ class MailSender:
         if module not in self._handlers:
             raise ValueError(f"{module} has no mail handler")
         send_id = uuid4().hex
-        draft = await self._with_copy(conn, draft, sent_by)
-        stored = _stored(draft)
+        draft, copy = await self._with_copy(conn, draft, sent_by)
+        stored = _stored(draft, copy)
         values = (send_id, module, record, sent_by, draft.thread_id, Jsonb(stored), _LEASE_MINUTES)
         inserted = await (await conn.execute(_INSERT_SQL, values)).fetchone()
         if inserted is None:
@@ -302,11 +303,14 @@ class MailSender:
         row = await cur.fetchone()
         return None if row is None else row[0]
 
-    async def _with_copy(self, conn: AsyncConnection[Any], draft: MailDraft, sent_by: str) -> MailDraft:
+    async def _with_copy(
+        self, conn: AsyncConnection[Any], draft: MailDraft, sent_by: str
+    ) -> tuple[MailDraft, str | None]:
+        """The draft with the sender in copy, and the address added (None when nothing was)."""
         email = await self._copy_address(conn, sent_by)
         if not email or email.lower() in {a.lower() for a in (*draft.to, *draft.cc)}:
-            return draft
-        return replace(draft, cc=(*draft.cc, email))
+            return draft, None
+        return replace(draft, cc=(*draft.cc, email)), email
 
     async def _attempt(self, task: TaskContext, row: _Row) -> None:
         if row.attempts > MAX_ATTEMPTS:
@@ -364,13 +368,25 @@ class MailSender:
         return self._policy.refusal(addresses)
 
     async def _recipients(self, task: TaskContext, row: _Row) -> list[str] | None:
-        """The addresses the person who pressed send wrote to, without the copy that goes to them (R-Q14)."""
+        """The addresses the person who pressed send wrote to, without the copy this send added (R-Q14).
+
+        The copy is the one the stored mail names, never found by the person's Correo as it is now: a
+        Correo set to a customer's address must not take that customer out of the fence check. A row
+        stored before ``copy`` existed has no such key; for it only a last CC entry equal to the
+        current Correo is taken for the copy.
+        """
         if row.mail is None:
             return None
-        async with task.transaction() as conn:
-            copy = await self._copy_address(conn, row.sent_by)
-        found = [*row.mail.get("to", ()), *row.mail.get("cc", ())]
-        return [a for a in found if copy is None or a.lower() != copy.lower()]
+        to, cc = [*row.mail.get("to", ())], [*row.mail.get("cc", ())]
+        if "copy" in row.mail:
+            copy = row.mail["copy"]
+        else:
+            async with task.transaction() as conn:
+                current = await self._copy_address(conn, row.sent_by)
+            copy = cc[-1] if cc and current and cc[-1].lower() == current.lower() else None
+        if copy is not None and cc and cc[-1].lower() == copy.lower():
+            cc.pop()
+        return [*to, *cc]
 
     async def _already_left(self, task: TaskContext, row: _Row) -> bool:
         """Whether this mail is already in Sent: this send, or before it drafts, an earlier failed one."""
