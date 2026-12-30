@@ -141,6 +141,11 @@ elif MODE == "match":
     ])
 elif MODE == "pdf_only":
     report("ok", [write("pdf", "invoice.pdf", b"%PDF-1.4 synthetic")])
+elif MODE == "html_pdf":
+    report("ok", [
+        write("xml", "invoice.xml", xml_bytes()),
+        write("pdf", "invoice.pdf", b"<html><body>error page</body></html>"),
+    ])
 elif MODE == "undersize":
     pdf = write("pdf", "invoice.pdf", b"%PDF-1.4 synthetic")
     pdf["size"] = 1
@@ -371,6 +376,18 @@ async def test_fetch_matching_xml_and_pdf_is_ok(tmp_path: Path) -> None:
         assert file.sha256 == hashlib.sha256(content).hexdigest()
 
 
+async def test_fetch_an_html_error_page_saved_as_the_pdf_is_refused_next_to_a_matching_xml(
+    tmp_path: Path,
+) -> None:
+    """R-5.6: the PDF must start like a PDF; a matching XML does not make an error page one."""
+    out_dir = tmp_path / OUT_DIR_NAME
+
+    result = await _fetcher(tmp_path, "html_pdf").fetch(_invoice(), out_dir)
+
+    assert result.reason is FetchReason.TECHNICAL
+    assert result.files == ()
+
+
 async def test_fetch_pdf_only_is_missing_docs_and_removes_the_pdf(tmp_path: Path) -> None:
     """R-5.6: a helper that reports only a PDF is missing_docs and leaves no file in out_dir."""
     out_dir = tmp_path / OUT_DIR_NAME
@@ -539,12 +556,13 @@ async def test_fetch_other_portal_not_found_yet_still_waits(tmp_path: Path) -> N
 
 
 async def test_fetch_provider_page_has_no_entry_for_a_credit_note(tmp_path: Path) -> None:
-    """D267: a document type the provider entry has no label for builds no portal, so no broken streak."""
+    """D267: a document type the provider entry has no label for ends final, with no portal key."""
     invoice = replace(_invoice(UNKNOWN_RUC), tipo="07", provider_page=BIZLINKS_URL)
 
     result = await _fetcher(tmp_path, "match").fetch(invoice, tmp_path / OUT_DIR_NAME)
 
-    assert result.reason is FetchReason.NO_PORTAL
+    assert result.reason is FetchReason.NO_URL
+    assert result.portal_key is None
 
 
 async def test_fetch_rebuilds_a_remembered_provider_row_from_code(tmp_path: Path) -> None:
@@ -559,13 +577,13 @@ async def test_fetch_rebuilds_a_remembered_provider_row_from_code(tmp_path: Path
 
 
 async def test_fetch_a_credit_note_of_a_remembered_provider_issuer_has_no_portal(tmp_path: Path) -> None:
-    """D267: a remembered provider row builds no entry for a type the form has no label for."""
+    """D267: a remembered issuer's credit note is no unknown store: NO_URL, never NO_PORTAL (no BR-F02)."""
     stored = Portal(key=f"learned-{UNKNOWN_RUC}", adapter="generic_form", url=BIZLINKS_URL, status="active")
     fetcher = _fetcher(tmp_path, "match", learned=_FakeLearned({UNKNOWN_RUC: stored}))
 
     result = await fetcher.fetch(replace(_invoice(UNKNOWN_RUC), tipo="07"), tmp_path / OUT_DIR_NAME)
 
-    assert result.reason is FetchReason.NO_PORTAL
+    assert result.reason is FetchReason.NO_URL
     assert result.portal_key is None
 
 

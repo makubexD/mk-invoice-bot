@@ -1865,6 +1865,21 @@ async def test_a_receipt_with_a_provider_page_still_offers_the_teach_button(
     ]
 
 
+async def test_a_qr_link_urlsplit_cannot_parse_does_not_fail_the_fetch(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D267: a QR link such as ``https://[abc`` is no provider page and the chain runs, never raises."""
+    profile_id = f"fetch-{uuid4().hex}"
+    reading = dataclasses.replace(_reading_for(UNKNOWN_RUC), document_url="https://[abc")
+    invoice_id = await _fetching_invoice(db_pool, profile_id, reading=reading)
+
+    await _run_portal_then_inbox(db_pool, invoice_id, tmp_path)
+
+    async with db_pool.connection() as conn:
+        buttons = await _outbox_buttons(conn, profile_id)
+    assert buttons
+
+
 async def test_a_second_fetch_round_sends_no_second_br_f13(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
@@ -2190,6 +2205,23 @@ async def test_teach_first_no_portal_exhaustion_queues_f07_then_f02(
         {"id": f"u{invoice_id}:fix", "title": BUTTON_WRITE_PORTAL},
         {"id": f"u{invoice_id}:dk", "title": BUTTON_DONT_KNOW},
     ]
+
+
+async def test_no_url_exhaustion_of_a_known_issuer_asks_nothing_about_the_portal(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D267: a remembered issuer's credit note ends NO_URL, so no BR-F02 and no PORTAL_MISSING gap."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id)
+    await _seed_attempts(db_pool, invoice_id, "no_url", 1)
+
+    await _run(db_pool, FakeFetcher(FetchReason.NO_URL), invoice_id, tmp_path)
+
+    async with db_pool.connection() as conn:
+        outbox = await _outbox(conn, profile_id)
+        gap = await get_gap(conn, fingerprint("PORTAL_MISSING", STORE_RUC))
+    assert "BR-F02" not in [rule_id for _text, rule_id in outbox]
+    assert gap is None
 
 
 async def test_teach_second_no_portal_exhaustion_of_the_issuer_queues_f07_only(
@@ -3315,11 +3347,18 @@ async def _link_alerts(conn: AsyncConnection[Any], invoice_id: int) -> list[str]
 
 
 async def _run_qr_url(
-    pool: AsyncConnectionPool[AsyncConnection[Any]], data_dir: Path, reason: FetchReason, link: str
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    data_dir: Path,
+    reason: FetchReason,
+    link: str,
+    *,
+    portal_reason: str | None = None,
 ) -> int:
     """Run one ``qr_url`` turn ending in ``reason`` for a reading that holds ``link``."""
     reading = dataclasses.replace(_reading(), document_url=link)
     invoice_id = await _fetching_invoice(pool, f"fetch-{uuid4().hex}", reading=reading)
+    if portal_reason is not None:
+        await _seed_attempts(pool, invoice_id, portal_reason, 1)
     cfg = _config(("qr_url", "manual"), required_docs=("pdf",))
     registry = {"qr_url": FakeFetcher(reason)}
     handler = make_fetch_handler(pool, cfg, _directory(), {FLOW: registry}, data_dir)
@@ -3354,6 +3393,27 @@ async def test_qr_link_that_was_not_blocked_sends_no_notice(
 
     async with db_pool.connection() as conn:
         assert await _link_alerts(conn, invoice_id) == []
+
+
+@pytest.mark.parametrize(
+    ("portal_reason", "alerts"),
+    [("not_found", 0), ("no_url", 1), (None, 1)],
+)
+async def test_blocked_qr_link_that_is_a_provider_page_alerts_only_when_the_provider_form_never_ran(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    portal_reason: str | None,
+    alerts: int,
+) -> None:
+    """BR-F31, D267: no alert when the provider's form ran on the link; a credit note still alerts."""
+    invoice_id = await _run_qr_url(
+        db_pool, tmp_path, FetchReason.GUARD_BLOCKED, BIZLINKS_URL, portal_reason=portal_reason
+    )
+
+    async with db_pool.connection() as conn:
+        sent = await _link_alerts(conn, invoice_id)
+    admins = [profile for profile in _config().profiles.values() if profile.admin]
+    assert len(sent) == alerts * len(admins)
 
 
 async def test_long_blocked_qr_link_is_cut(
@@ -4440,6 +4500,34 @@ async def test_a_perunio_ok_whose_commit_failed_with_its_files_kept_pays_no_seco
     assert fake.calls == [("fetch", key)]
     async with pool.connection() as conn:
         assert [attempt[3] for attempt in await _attempts(conn, invoice_id)] == ["ok"]
+
+
+async def test_a_chosen_perunio_ok_for_the_xml_only_with_a_failed_commit_is_kept_not_a_try(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-S5, D261: the on-choice fetcher asks the XML only, so a kept XML needs no kept PDF."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")
+    await _sunat_says(db_pool, invoice_id, 1)
+    async with db_pool.connection() as conn, conn.transaction():
+        await merge_flow_data(conn, invoice_id, {PERUNIO_CHOSEN: True})
+        await start_fetch_round(conn, invoice_id)
+    key = doc_key_text(DocKey(STORE_RUC, "01", SERIE, int(NUMERO), "recibido"))
+    fake = FakeSunat({}, {key: {"xml": XML_BYTES}})
+    cfg = _config(("portal_registry",), required_docs=("xml",))
+    fetcher = PerunioFetcher(fake, frozenset({"xml"}), cfg.limits.media.max_bytes)
+    registry: dict[str, Fetcher] = {"portal_registry": FakeFetcher(FetchReason.NO_PORTAL), "perunio": fetcher}
+    handler = make_fetch_handler(db_pool, cfg, _directory(), {FLOW: registry}, tmp_path)
+
+    async def failing_record_run(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("the commit failed")
+
+    monkeypatch.setattr(fetch_module, "_record_run", failing_record_run)
+    with pytest.raises(RuntimeError, match="the commit failed"):
+        await handler(_job(invoice_id))
+
+    async with db_pool.connection() as conn:
+        assert await _attempts(conn, invoice_id) == []
+        assert (await load_flow_data(conn, invoice_id))[PERUNIO_CHOSEN] is True
 
 
 async def test_a_perunio_ok_whose_commit_failed_and_whose_keep_failed_is_kept_as_a_try(

@@ -9,7 +9,12 @@ import pytest
 
 from invoicebot.config.checks import portal_entry_problems
 from invoicebot.fetchers.browser.fields import SAMPLE, field_problems, render_fields
-from invoicebot.fetchers.provider_portals import BIZLINKS_URL, is_provider_page, provider_portal_for
+from invoicebot.fetchers.provider_portals import (
+    BIZLINKS_URL,
+    is_provider_page,
+    provider_portal_for,
+    resolve_provider_entry,
+)
 from invoicebot.pipeline.portal_guess import PROVIDER_PAGES
 
 #: From tests/synthetic_rucs.txt; no real RUC may appear here.
@@ -82,3 +87,26 @@ def test_provider_portal_renders_the_forms_values() -> None:
     assert actions["#fechaEmision_input"].value == (
         '#ui-datepicker-div td[onclick*="\',11,2026,"] a:text-is("5")'
     )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://[abc",
+        "https://sfe.biz[inks.com.pe/sfeperu/public/loginAnonimo.jsf",
+        "https://sfe.bizlinks.com.pe]/x",
+        "https://\u2100.com/",
+    ],
+)
+def test_a_link_urlsplit_cannot_parse_is_no_provider_page(url: str) -> None:
+    """D267: a QR link that raises in ``urlsplit`` answers False, so it cannot fail the fetch job."""
+    assert is_provider_page(url) is False
+
+
+def test_resolver_takes_the_first_provider_link_and_none_otherwise() -> None:
+    """D267: one resolver rebuilds the entry for the fetch, the broken gap and the gap re-check."""
+    entry = resolve_provider_entry("https://shop.example/", None, BIZLINKS_URL, ruc_emisor=SYNTHETIC_RUC)
+
+    assert entry is not None
+    assert entry.key == f"learned-{SYNTHETIC_RUC}"
+    assert resolve_provider_entry("https://shop.example/", None, ruc_emisor=SYNTHETIC_RUC) is None

@@ -67,12 +67,13 @@ from invoicebot.fetchers.chain import (
 )
 from invoicebot.fetchers.link_template import FollowedLink
 from invoicebot.fetchers.perunio import paid_files_kept
-from invoicebot.fetchers.portal_draft import LEARNED_KEY_PREFIX, learned_ruc
+from invoicebot.fetchers.portal_draft import LEARNED_KEY_PREFIX, learned_ruc, loggable_portal_key
 from invoicebot.fetchers.provider_portals import (
     BIZLINKS_URL,
     PROVIDER_LINK_VERSION,
     is_provider_page,
     provider_portal_for,
+    resolve_provider_entry,
 )
 from invoicebot.fetchers.qr_link import QR_LINK_FETCHER
 from invoicebot.fetchers.qr_url import QR_URL_FETCHER
@@ -231,6 +232,8 @@ class _Inputs:
     perunio_offer: bool = False
     #: The sender chose Perunio and this round runs it alone; when it ends the choice is spent (BR-F33).
     perunio_chosen: bool = False
+    #: The chosen Perunio is the on-choice fetcher no flow lists: it asks for the XML only (D261).
+    perunio_xml_only: bool = False
     #: When this job's fetch round started; a different value at commit means a newer round began (R-S5).
     round_at: datetime | None = None
 
@@ -394,6 +397,9 @@ def make_fetch_handler(
             and not any(attempt.fetcher == PERUNIO_FETCHER for attempt in attempts),
             perunio_offer=offer_perunio,
             perunio_chosen=perunio_chosen,
+            perunio_xml_only=perunio_chosen
+            and resolved is not None
+            and PERUNIO_FETCHER not in resolved.fetchers,
             round_at=round_at,
         )
         outcome = await _step(inputs, reading, registry, pending)
@@ -403,7 +409,7 @@ def make_fetch_handler(
                 "step": FETCH_STEP,
                 "invoice_id": job.invoice_id,
                 "fetcher": outcome.fetcher,
-                "portal_key": outcome.portal_key,
+                "portal_key": loggable_portal_key(outcome.portal_key),
                 "reason": outcome.reason,
                 "duration_ms": int((time.perf_counter() - started) * 1000),
                 **gate,
@@ -702,9 +708,13 @@ async def _files_are_kept(inputs: _Inputs, ran: _Ran) -> bool:
     """Return whether every kind of an ``ok`` result waits in ``perunio-paid/``; any error means no (R-S5)."""
     # The kinds the fetcher may have asked for, not only those it returned: a held PDF hides "pdf" from the
     # chain's flow but not from Perunio, and a missing kept kind would be paid for again on the retry.
-    kinds = frozenset(file.kind for file in ran.result.files) | {"pdf"}
-    if inputs.invoice.xml_required:
-        kinds |= {"xml"}
+    # Only the on-choice fetcher no flow lists is known to ask for the XML alone.
+    kinds = frozenset(file.kind for file in ran.result.files)
+    if not inputs.perunio_xml_only:
+        kinds |= {"pdf"}
+        if inputs.invoice.xml_required:
+            kinds |= {"xml"}
+    # else Perunio runs on the sender's choice and asks for the XML only (D261): the sent PDF stays.
     folder = inputs.data_dir / TMP_DIRECTORY / str(inputs.job.invoice_id)
     try:
         return await asyncio.to_thread(paid_files_kept, folder, inputs.invoice, kinds)
@@ -757,7 +767,7 @@ async def _record_run(
         conn, invoice_id, call.fetcher, result.portal_key, result.reason.value, ran.duration_ms
     )
     await _raise_early_gap(conn, inputs, reading, result)
-    if _link_not_followed(inputs, call.fetcher, ran):
+    if _link_not_followed(inputs, reading, call.fetcher, ran):
         await _report_blocked_link(conn, inputs, reading)
     if call.answered is not None:
         # Before a new ask's put, so a resume that asks again keeps the new row.
@@ -772,7 +782,11 @@ async def _record_run(
     await _record_result(conn, inputs, reading, call.fetcher, result, delay)
 
 
-def _link_not_followed(inputs: _Inputs, fetcher: str, ran: _Ran) -> bool:
+#: The portal reasons that mean the provider's form was never run (D267).
+_PROVIDER_NOT_RUN = frozenset({FetchReason.NO_URL, FetchReason.NO_PORTAL})
+
+
+def _link_not_followed(inputs: _Inputs, reading: Reading, fetcher: str, ran: _Ran) -> bool:
     """Whether this run leaves the receipt's QR link followed by nothing (BR-F31, D254).
 
     Either ``qr_url`` was just blocked and no ``qr_link`` will take the link, or ``qr_link``
@@ -781,6 +795,12 @@ def _link_not_followed(inputs: _Inputs, fetcher: str, ran: _Ran) -> bool:
     flow lists it before ``qr_url``, which runs only once every earlier fetcher is used up.
     """
     result = ran.result
+    if is_provider_page(reading.document_url) and any(
+        attempt.fetcher == PORTAL_FETCHER and attempt.reason not in _PROVIDER_NOT_RUN
+        for attempt in inputs.attempts
+    ):
+        # The QR link is a provider's page and the provider fetcher ran on it (D267).
+        return False
     if fetcher == QR_URL_FETCHER:
         qr_link_is_over = any(attempt.fetcher == QR_LINK_FETCHER for attempt in inputs.attempts)
         return result.reason is FetchReason.GUARD_BLOCKED and (not inputs.link_follows or qr_link_is_over)
@@ -863,8 +883,8 @@ async def _raise_broken_gap(
     if ruc is not None and (portal is None or is_provider_page(portal.url)):
         # The run used the code's provider entry, so the gap is raised and closed against that one (D267).
         portal = (
-            provider_portal_for(
-                inputs.invoice.provider_page or (None if portal is None else portal.url), str(ruc)
+            resolve_provider_entry(
+                inputs.invoice.provider_page, None if portal is None else portal.url, ruc_emisor=str(ruc)
             )
             or portal
         )

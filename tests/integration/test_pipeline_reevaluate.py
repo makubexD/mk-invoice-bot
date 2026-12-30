@@ -316,6 +316,27 @@ async def test_a_provider_page_broken_gap_is_judged_against_the_code_entry(
         assert await _job_count(conn, invoice_id, FETCH_STEP) == (1 if gap_state == "fixed" else 0)
 
 
+@pytest.mark.parametrize(("rejected", "gap_state"), [(False, "fixed"), (True, "open")])
+async def test_a_provider_gap_of_an_issuer_with_no_row_is_judged_against_the_code_entry(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], rejected: bool, gap_state: str
+) -> None:
+    """BR-F03, D267: no row at all is judged against the code's entry; a rejected row is left as it is."""
+    invoice_id = await _manual_invoice(db_pool, f"reeval-{uuid4().hex}")
+    async with db_pool.connection() as conn, conn.transaction():
+        if rejected:
+            await learned_portals.save(
+                conn, int(ISSUER_RUC), 0, _learned(BIZLINKS_URL), learned_portals.REJECTED
+            )
+        await _seed_gap(conn, "PORTAL_BROKEN", LEARNED_BROKEN_FP, raised_with="other-digest")
+        await _link(conn, invoice_id, LEARNED_BROKEN_FP)
+
+    await reevaluate(db_pool, _config(), _directory())
+
+    async with db_pool.connection() as conn:
+        assert await _gap_state(conn, LEARNED_BROKEN_FP) == gap_state
+        assert await _job_count(conn, invoice_id, FETCH_STEP) == (1 if gap_state == "fixed" else 0)
+
+
 async def test_template_invalid_with_a_changed_sink_resumes_delivery(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
