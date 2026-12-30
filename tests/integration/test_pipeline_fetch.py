@@ -6,6 +6,7 @@ import asyncio
 import dataclasses
 import hashlib
 import logging
+import sys
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
@@ -42,6 +43,7 @@ from invoicebot.fetchers.base import FetchedFile, Fetcher, FetchInvoice, FetchRe
 from invoicebot.fetchers.browser.protocol import CaptchaForm
 from invoicebot.fetchers.link_template import FollowedLink, LinkFormat, LinkParam, LinkTemplate
 from invoicebot.fetchers.perunio import PerunioFetcher
+from invoicebot.fetchers.portal import NoLearnedPortals, PortalFetcher
 from invoicebot.fetchers.provider_portals import BIZLINKS_URL
 from invoicebot.gaps.kinds import fingerprint
 from invoicebot.pipeline import fetch as fetch_module
@@ -2224,6 +2226,49 @@ async def test_no_url_exhaustion_of_a_known_issuer_asks_nothing_about_the_portal
     assert gap is None
 
 
+async def test_a_credit_note_on_a_provider_page_goes_to_the_mailbox_then_perunio_after_the_real_portal(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D267, D260: the real portal fetcher has no form label for a credit note, so the chain goes on.
+
+    The portal ends ``no_url``, the mailbox gets its one look, then Perunio tries before the wait.
+    """
+    fields = {**_reading_for(UNKNOWN_RUC).fields, "tipo": _field("07")}
+    reading = Reading(fields=fields, document_url=BIZLINKS_URL)
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}", reading=reading)
+    await _sunat_says(db_pool, invoice_id, 1)
+    cfg = _config(("portal_registry", "email_inbox", "perunio"), required_docs=("pdf",))
+    directory = StoreDirectory(stores={}, portals={})
+    portal = PortalFetcher(
+        directory,
+        cfg.limits.media.max_bytes,
+        5.0,
+        learned=NoLearnedPortals(),
+        helper_command=(sys.executable, "-c", "raise SystemExit(9)"),
+    )
+    mailbox = FakeFetcher(FetchReason.NOT_FOUND_YET)
+    perunio = FakeFetcher(FetchReason.OK, kinds=("pdf",))
+    registry: dict[str, Fetcher] = {"portal_registry": portal, "email_inbox": mailbox, "perunio": perunio}
+    handler = make_fetch_handler(
+        db_pool,
+        cfg,
+        directory,
+        {FLOW: registry},
+        tmp_path,
+        FetchOptions(schedules={EMAIL_INBOX_FETCHER: _inbox_schedule}),
+    )
+
+    await _drain(db_pool, handler, invoice_id)
+
+    async with db_pool.connection() as conn:
+        attempts = await _attempts(conn, invoice_id)
+    assert [(attempt[0], attempt[3]) for attempt in attempts] == [
+        ("portal_registry", "no_url"),
+        ("email_inbox", "not_found_yet"),
+        ("perunio", "ok"),
+    ]
+
+
 async def test_teach_second_no_portal_exhaustion_of_the_issuer_queues_f07_only(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
@@ -3427,6 +3472,7 @@ async def _run_qr_url(
     link: str,
     *,
     portal_reason: str | None = None,
+    directory: StoreDirectory | None = None,
 ) -> int:
     """Run one ``qr_url`` turn ending in ``reason`` for a reading that holds ``link``."""
     reading = dataclasses.replace(_reading(), document_url=link)
@@ -3435,7 +3481,7 @@ async def _run_qr_url(
         await _seed_attempts(pool, invoice_id, portal_reason, 1)
     cfg = _config(("qr_url", "manual"), required_docs=("pdf",))
     registry = {"qr_url": FakeFetcher(reason)}
-    handler = make_fetch_handler(pool, cfg, _directory(), {FLOW: registry}, data_dir)
+    handler = make_fetch_handler(pool, cfg, directory or _directory(), {FLOW: registry}, data_dir)
     await handler(_job(invoice_id))
     return invoice_id
 
@@ -3481,13 +3527,77 @@ async def test_blocked_qr_link_that_is_a_provider_page_alerts_only_when_the_prov
 ) -> None:
     """BR-F31, D267: no alert when the provider's form ran on the link; a credit note still alerts."""
     invoice_id = await _run_qr_url(
-        db_pool, tmp_path, FetchReason.GUARD_BLOCKED, BIZLINKS_URL, portal_reason=portal_reason
+        db_pool,
+        tmp_path,
+        FetchReason.GUARD_BLOCKED,
+        BIZLINKS_URL,
+        portal_reason=portal_reason,
+        directory=StoreDirectory(stores={}, portals={}),
     )
 
     async with db_pool.connection() as conn:
         sent = await _link_alerts(conn, invoice_id)
     admins = [profile for profile in _config().profiles.values() if profile.admin]
     assert len(sent) == alerts * len(admins)
+
+
+@pytest.mark.parametrize(
+    ("portal_reason", "alerts"),
+    [
+        (FetchReason.NOT_FOUND, 0),
+        (FetchReason.OK, 0),
+        (FetchReason.TECHNICAL, 0),
+        (FetchReason.NO_URL, 1),
+        (FetchReason.NO_WEBSITE, 1),
+        (FetchReason.PORTAL_INACTIVE, 1),
+        (FetchReason.CAPTCHA_UNSOLVABLE, 1),
+    ],
+)
+async def test_provider_link_in_the_shipped_order_alerts_only_if_the_form_never_ran(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    portal_reason: FetchReason,
+    alerts: int,
+) -> None:
+    """BR-F31, D267: qr_url comes first and is blocked; the form runs next and decides the alert.
+
+    No alert while the provider's form is still to run in the round; one when it ends without having run.
+    """
+    reading = dataclasses.replace(_reading(), document_url=BIZLINKS_URL)
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}", reading=reading)
+    cfg = _config(("qr_url", "portal_registry", "manual"), required_docs=("pdf",))
+    registry = {
+        "qr_url": FakeFetcher(FetchReason.GUARD_BLOCKED),
+        "portal_registry": FakeFetcher(portal_reason),
+    }
+    handler = make_fetch_handler(
+        db_pool, cfg, StoreDirectory(stores={}, portals={}), {FLOW: registry}, tmp_path
+    )
+
+    await handler(_job(invoice_id))
+    async with db_pool.connection() as conn:
+        assert await _link_alerts(conn, invoice_id) == []
+        job_id = await _latest_fetch_job_id(conn, invoice_id)
+    await handler(_job(invoice_id, job_id))
+
+    async with db_pool.connection() as conn:
+        sent = await _link_alerts(conn, invoice_id)
+    admins = [profile for profile in _config().profiles.values() if profile.admin]
+    assert len(sent) == alerts * len(admins)
+
+
+async def test_provider_link_with_the_stores_own_portal_elsewhere_still_alerts(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F31, D267: the store's own portal ran, not the provider's form, so nothing followed the link."""
+    invoice_id = await _run_qr_url(
+        db_pool, tmp_path, FetchReason.GUARD_BLOCKED, BIZLINKS_URL, portal_reason="not_found"
+    )
+
+    async with db_pool.connection() as conn:
+        sent = await _link_alerts(conn, invoice_id)
+    admins = [profile for profile in _config().profiles.values() if profile.admin]
+    assert len(sent) == len(admins)
 
 
 async def test_long_blocked_qr_link_is_cut(
@@ -4581,6 +4691,7 @@ async def test_a_chosen_perunio_ok_for_the_xml_only_with_a_failed_commit_is_kept
 ) -> None:
     """R-S5, D261: the on-choice fetcher asks the XML only, so a kept XML needs no kept PDF."""
     invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")
+    await _store_sent_pdf(db_pool, invoice_id, digital=True)
     await _sunat_says(db_pool, invoice_id, 1)
     async with db_pool.connection() as conn, conn.transaction():
         await merge_flow_data(conn, invoice_id, {PERUNIO_CHOSEN: True})

@@ -228,7 +228,7 @@ def _provider_entry(portal: Portal | None, invoice: FetchInvoice) -> Portal | No
     if portal is not None and not is_provider_page(portal.url):
         return portal
     return resolve_provider_entry(
-        None if portal is None else portal.url, invoice.provider_page, ruc_emisor=ruc
+        invoice.provider_page, None if portal is None else portal.url, ruc_emisor=ruc
     )
 
 
@@ -247,10 +247,14 @@ def _https_on_host_of(url: str, portal: Portal) -> bool:
     """Return whether ``url`` is https on the site of the portal's own URL (D209, D221)."""
     if portal.url is None:
         return False
-    parts = urlsplit(url)
-    return parts.scheme == "https" and is_approved_host(
-        (parts.hostname or "").lower(), (urlsplit(portal.url).hostname or "").lower()
-    )
+    try:
+        parts = urlsplit(url)
+        own_host = (urlsplit(portal.url).hostname or "").lower()
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        # A form action such as ``https://[abc`` is no address; it must not fail the fetch job.
+        return False
+    return parts.scheme == "https" and is_approved_host(host, own_host)
 
 
 def _asked_result(
@@ -403,12 +407,16 @@ def result_from(
     root = out_dir.resolve()
     digests: dict[Path, str] = {}
     reason = output.reason
+    files: Sequence[HelperFile] = output.files
     if reason is FetchReason.OK:
-        reason = _validate_files(output.files, root, invoice, max_bytes, digests)
+        reason = check_files(files, root, max_bytes, digests)
+    if reason is FetchReason.OK:
+        files = _without_a_pdf_nobody_needs(files, root, invoice)
+        reason = _validate_files(files, invoice)
     if reason is not FetchReason.OK:
         delete_inside(output.files, root)
         return FetchResult(reason, (), key)
-    return _ok_result(output.files, digests, key)
+    return _ok_result(files, digests, key)
 
 
 async def _pdf_only_result(
@@ -460,17 +468,23 @@ def _ok_result(files: Sequence[HelperFile], digests: dict[Path, str], key: str) 
     return FetchResult(FetchReason.OK, fetched, key)
 
 
-def _validate_files(
-    files: Sequence[HelperFile],
-    root: Path,
-    invoice: FetchInvoice,
-    max_bytes: MediaMaxBytes,
-    digests: dict[Path, str],
-) -> FetchReason:
+def _without_a_pdf_nobody_needs(
+    files: Sequence[HelperFile], root: Path, invoice: FetchInvoice
+) -> Sequence[HelperFile]:
+    """Drop a PDF that is no PDF when the flow needs none and an XML came with it (R-5.6).
+
+    The sender's own PDF is held, so only the XML is wanted: an error page saved as the portal's
+    PDF must not take a matching XML down with it, or flow A goes on to a paid call for nothing.
+    """
+    if invoice.pdf_required or not any(file.kind == "xml" for file in files):
+        return files
+    bad = [file for file in files if file.kind == "pdf" and not _has_pdf_head(file.path)]
+    delete_inside(bad, root)
+    return [file for file in files if file not in bad]
+
+
+def _validate_files(files: Sequence[HelperFile], invoice: FetchInvoice) -> FetchReason:
     """Return why the helper's files are unusable, or ``OK`` when they carry a matching XML (R-5.6)."""
-    reason = check_files(files, root, max_bytes, digests)
-    if reason is not FetchReason.OK:
-        return reason
     if not all(_has_pdf_head(file.path) for file in files if file.kind == "pdf"):
         # An error page saved as the PDF must never be filed beside a matching XML.
         return FetchReason.TECHNICAL

@@ -146,6 +146,8 @@ elif MODE == "html_pdf":
         write("xml", "invoice.xml", xml_bytes()),
         write("pdf", "invoice.pdf", b"<html><body>error page</body></html>"),
     ])
+elif MODE == "html_only":
+    report("ok", [write("pdf", "invoice.pdf", b"<html><body>error page</body></html>")])
 elif MODE == "undersize":
     pdf = write("pdf", "invoice.pdf", b"%PDF-1.4 synthetic")
     pdf["size"] = 1
@@ -187,7 +189,7 @@ elif MODE == "outside":
         "size": len(path.read_bytes()),
         "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
     }])
-elif MODE in ("asked", "asked_host", "asked_sibling", "asked_outside", "asked_not_png"):
+elif MODE in ("asked", "asked_host", "asked_sibling", "asked_outside", "asked_not_png", "asked_bad_url"):
     data = b"%PDF-1.4 not a png" if MODE == "asked_not_png" else b"\\x89PNG\\r\\n\\x1a\\n synthetic captcha"
     target = out_dir.parent if MODE == "asked_outside" else out_dir
     png = target / "captcha.png"
@@ -195,6 +197,7 @@ elif MODE in ("asked", "asked_host", "asked_sibling", "asked_outside", "asked_no
     actions = {
         "asked_host": "https://other.example/go",
         "asked_sibling": "https://api.ask.example/go",
+        "asked_bad_url": "https://[abc",
     }
     action = actions.get(MODE, "https://ask.example/go")
     print(json.dumps({"reason": "captcha_asked", "files": [], "captcha": {
@@ -270,7 +273,9 @@ def _directory() -> StoreDirectory:
     )
 
 
-def _invoice(ruc: str = SYNTHETIC_RUC, *, xml_required: bool = True) -> FetchInvoice:
+def _invoice(
+    ruc: str = SYNTHETIC_RUC, *, xml_required: bool = True, pdf_required: bool = True
+) -> FetchInvoice:
     """Return the invoice the fake helper's XML matches."""
     return FetchInvoice(
         ruc_emisor=ruc,
@@ -280,6 +285,7 @@ def _invoice(ruc: str = SYNTHETIC_RUC, *, xml_required: bool = True) -> FetchInv
         fecha=FECHA,
         total=TOTAL,
         xml_required=xml_required,
+        pdf_required=pdf_required,
     )
 
 
@@ -386,6 +392,46 @@ async def test_fetch_an_html_error_page_saved_as_the_pdf_is_refused_next_to_a_ma
 
     assert result.reason is FetchReason.TECHNICAL
     assert result.files == ()
+
+
+async def test_fetch_an_error_page_as_the_pdf_keeps_a_matching_xml_when_no_pdf_is_needed(
+    tmp_path: Path,
+) -> None:
+    """R-5.6: the sender's PDF is held, so a bad portal PDF is dropped alone and the XML stays."""
+    out_dir = tmp_path / OUT_DIR_NAME
+
+    result = await _fetcher(tmp_path, "html_pdf").fetch(_invoice(pdf_required=False), out_dir)
+
+    assert result.reason is FetchReason.OK
+    assert [file.kind for file in result.files] == ["xml"]
+    assert [path.name for path in out_dir.iterdir()] == [XML_NAME]
+
+
+async def test_fetch_an_error_page_as_the_only_file_is_technical_even_when_no_pdf_is_needed(
+    tmp_path: Path,
+) -> None:
+    """R-5.6: with no XML beside it there is nothing to keep, so the bad PDF is still technical."""
+    out_dir = tmp_path / OUT_DIR_NAME
+
+    result = await _fetcher(tmp_path, "html_only").fetch(
+        _invoice(xml_required=False, pdf_required=False), out_dir
+    )
+
+    assert result.reason is FetchReason.TECHNICAL
+    assert result.files == ()
+    assert list(out_dir.iterdir()) == []
+
+
+async def test_fetch_pdf_only_path_refuses_a_file_that_is_no_pdf(tmp_path: Path) -> None:
+    """R-5.6: with XML not required, text naming the invoice does not make an error page a PDF."""
+    out_dir = tmp_path / OUT_DIR_NAME
+    reader = _FakeReader(f"{SERIE}-{NUMERO} {TOTAL}")
+
+    result = await _pdf_fetcher(tmp_path, "html_only", reader).fetch(_invoice(xml_required=False), out_dir)
+
+    assert result.reason is FetchReason.TECHNICAL
+    assert result.files == ()
+    assert list(out_dir.iterdir()) == []
 
 
 async def test_fetch_pdf_only_is_missing_docs_and_removes_the_pdf(tmp_path: Path) -> None:
@@ -903,6 +949,29 @@ async def test_d209_d221_fetch_captcha_action_on_a_sibling_host_is_asked(tmp_pat
     assert result.challenge is not None
     assert result.challenge.form == _form().model_copy(update={"action_url": "https://api.ask.example/go"})
     assert (out_dir / "captcha.png").exists()
+
+
+async def test_fetch_captcha_action_that_is_no_address_is_technical(tmp_path: Path) -> None:
+    """D209: a form action ``urlsplit`` cannot parse is technical, and does not raise."""
+    out_dir = tmp_path / OUT_DIR_NAME
+
+    result = await _fetcher(tmp_path, "asked_bad_url").fetch(_invoice(ASK_RUC), out_dir)
+
+    assert result.reason is FetchReason.TECHNICAL
+    assert result.challenge is None
+    assert list(out_dir.iterdir()) == []
+
+
+async def test_resume_with_an_action_that_is_no_address_is_technical(tmp_path: Path) -> None:
+    """D209: resume refuses a form action ``urlsplit`` cannot parse instead of raising."""
+    form = _form().model_copy(update={"action_url": "https://[abc"})
+
+    result = await _fetcher(tmp_path, "echo_resume", extra_args=(str(tmp_path / "x"),)).resume(
+        _invoice(ASK_RUC), form, "AB12", tmp_path / OUT_DIR_NAME
+    )
+
+    assert result.reason is FetchReason.TECHNICAL
+    assert not (tmp_path / "x").exists()
 
 
 async def test_fetch_captcha_png_outside_out_dir_is_technical(tmp_path: Path) -> None:
