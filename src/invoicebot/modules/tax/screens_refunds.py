@@ -62,7 +62,12 @@ def _period(refund: records.Refund) -> str:
 
 def _state_text(ctx: ModuleContext, refund: records.Refund) -> str:
     """The refund's state worded with its date, filed or decided (IM-513 to IM-516)."""
-    when = refund.filed_on if refund.state == "filed" else (refund.decided_on or refund.filed_on)
+    if refund.state == "filed":
+        when = refund.filed_on
+    elif refund.state == "paid":
+        when = refund.paid_on or refund.decided_on or refund.filed_on
+    else:
+        when = refund.decided_on or refund.filed_on
     return ctx.texts[_STATE_TEXT[refund.state]].format(date=f"{when:%d/%m}")
 
 
@@ -305,13 +310,14 @@ async def _credit_row(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, a
     if row_id in await records.linked_rows(ctx.conn):
         await ctx.reply("IM-026")
         return
-    if row_id not in {move.id for move in await _credit_offered(ctx, refund)}:
+    credited = next((move for move in await _credit_offered(ctx, refund) if move.id == row_id), None)
+    if credited is None:
         await ctx.reply("IM-030")
         return
     if not await records.link_refund(ctx.conn, row_id, refund_id):
         await ctx.reply("IM-026")
         return
-    if not await records.decide_refund(ctx.conn, refund_id, "paid", kernel_screens.today(ctx)):
+    if not await records.decide_refund(ctx.conn, refund_id, "paid", credited.day):
         await ctx.reply("IM-030")
         return
     await ctx.audit("tax_refund_paid", str(refund_id), {"row": row_id})

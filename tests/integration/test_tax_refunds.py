@@ -265,11 +265,13 @@ async def test_approved_request_lists_credit_inflows_and_becomes_paid(db_pool: P
 
     paid = await _press(chat, _button(offered, "1"))
     [after] = paid.texts_with("IM-021")
-    assert "Estado: abonada 20/12" in after
+    assert "Estado: abonada 15/10" in after
     assert _titles(paid) == ["Adjuntar archivo", "Volver"]
     async with db_pool.connection() as conn:
-        cur = await conn.execute("SELECT state, decided_on FROM tax_refunds WHERE id = %s", (refund_id,))
-        assert await cur.fetchone() == ("paid", date(2026, 12, 20))
+        cur = await conn.execute(
+            "SELECT state, decided_on, paid_on FROM tax_refunds WHERE id = %s", (refund_id,)
+        )
+        assert await cur.fetchone() == ("paid", date(2026, 12, 20), date(2026, 10, 15))
         cur = await conn.execute(
             "SELECT book_row_id, refund_id FROM tax_links WHERE book_row_id = %s", (inflow,)
         )
@@ -375,3 +377,15 @@ async def test_a_credit_row_for_a_closed_refund_gets_no_link(
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT count(*) FROM tax_links")
         assert await cur.fetchone() == (0,)
+
+
+async def test_a_paid_refund_without_paid_on_shows_its_decision_day(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX8: a refund an older image marked paid has no paid_on, so the card shows its decision day."""
+    refund_id = await _seed_refund(db_pool, month=10, amount="8500.00")
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE tax_refunds SET state = 'paid', decided_on = %s, paid_on = NULL WHERE id = %s",
+            (date(2026, 11, 3), refund_id),
+        )
+    card = await _open_card(_chat(db_pool, tmp_path))
+    assert "Estado: abonada 03/11" in card.texts_with("IM-021")[0]
