@@ -148,6 +148,55 @@ async def test_held_rows_do_not_count_as_a_backlog(
     assert await _alert_texts(db_pool, RULE_OUTBOX_BACKLOG) == []
 
 
+async def _schedule_old_row(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], run_after: str, attempts: int
+) -> None:
+    """Insert one pending row created 6 hours ago, due ``run_after`` from now, tried ``attempts`` times."""
+    await _queue_pending(pool, rows=1, age=timedelta(hours=6))
+    async with pool.connection() as conn:
+        await conn.execute(
+            "UPDATE outbox SET run_after = now() + %s::interval, attempts = %s", (run_after, attempts)
+        )
+
+
+async def test_a_row_scheduled_for_later_and_never_tried_does_not_alert(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-O01: a pending row with no attempt and a future run_after is held on purpose, not stuck."""
+    cfg = load_config(EXAMPLE)
+    await _schedule_old_row(db_pool, "6 hours", attempts=0)
+
+    await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0)
+
+    assert await _alert_texts(db_pool, RULE_OUTBOX_BACKLOG) == []
+
+
+async def test_a_row_tried_and_put_back_still_alerts(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-O01: a row that failed and was put back for later counts, so a GitHub outage is seen."""
+    cfg = load_config(EXAMPLE)
+    await _schedule_old_row(db_pool, "1 hour", attempts=2)
+
+    await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0)
+
+    texts = await _alert_texts(db_pool, RULE_OUTBOX_BACKLOG)
+    assert len(texts) == 1
+    assert "6 h" in texts[0]
+
+
+async def test_a_row_past_its_run_after_still_alerts(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-O01: a never-tried row whose run_after has passed is due and unsent, so it counts."""
+    cfg = load_config(EXAMPLE)
+    await _schedule_old_row(db_pool, "-1 hour", attempts=0)
+
+    await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0)
+
+    assert len(await _alert_texts(db_pool, RULE_OUTBOX_BACKLOG)) == 1
+
+
 async def test_disk_above_threshold_alerts(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
