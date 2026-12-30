@@ -419,6 +419,7 @@ the clone, so a bad card stops the deploy before anything changes. This repo hol
 gap of another kind, so an open gap is never silent. Besides the re-check at a start (D157), a `PORTAL_MISSING` gap
 closes when a receipt is fetched by its issuer's approved learned link, and a `PARSER_MISS` gap when a receipt of its
 issuer is read whole; a person-only store's `PORTAL_MISSING` gap closes too (D270).
+The `PORTAL_MISSING` alert carries [🔗 Enseñar el portal]: an admin's press asks for the link and the next typed link is proposed to the owner as BR-S06 does, with no receipt waiting (D276).
 
 Channels (`src/invoicebot/channels/`): `telegram`, `whatsapp`, `console` (rehearsal), `fake` (tests). The pipeline sees
 only canonical messages (`channels/base.py`); wiring is in `src/invoicebot/wiring/`.
