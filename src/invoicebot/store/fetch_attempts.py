@@ -34,6 +34,30 @@ async def record_attempt(
     )
 
 
+async def record_attempt_before_round(
+    conn: AsyncConnection[Any],
+    invoice_id: int,
+    fetcher: str,
+    portal_key: str | None,
+    reason: str,
+    ms: int,
+) -> None:
+    """Insert one attempt dated just before the invoice's current round, so the round skips it (R-S5).
+
+    For a paid call that ended after a newer round began: the log keeps it (a later press knows the try
+    may have been charged) but the new round, which asked its own call, still runs. Does not commit.
+    """
+    await conn.execute(
+        """
+        INSERT INTO fetch_attempts (invoice_id, fetcher, portal_key, ok, reason, ms, at)
+        SELECT id, %s::text, %s::text, %s::boolean, %s::text, %s::integer,
+               coalesce(fetch_round_at - interval '1 microsecond', now())
+        FROM invoices WHERE id = %s
+        """,
+        (fetcher, portal_key, reason == OK_REASON, reason, ms, invoice_id),
+    )
+
+
 async def technical_streak(conn: AsyncConnection[Any], portal_key: str, n: int) -> bool:
     """Return True when the newest ``n`` invoices that tried the portal all ended technical (BR-F03, D170).
 

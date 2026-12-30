@@ -211,6 +211,13 @@ async def start_fetch_round(conn: AsyncConnection[Any], invoice_id: int) -> None
     )
 
 
+async def fetch_round_start(conn: AsyncConnection[Any], invoice_id: int) -> datetime | None:
+    """Return when invoice_id's current fetch round started, or None when it has none (D166)."""
+    cur = await conn.execute("SELECT fetch_round_at FROM invoices WHERE id = %s", (invoice_id,))
+    row = await cur.fetchone()
+    return None if row is None else row[0]
+
+
 async def fetch_round_started_within(conn: AsyncConnection[Any], invoice_id: int, seconds: int) -> bool:
     """Whether invoice_id's fetch round started within the last ``seconds`` (D171).
 
