@@ -67,7 +67,12 @@ from invoicebot.fetchers.chain import (
 )
 from invoicebot.fetchers.link_template import FollowedLink
 from invoicebot.fetchers.portal_draft import LEARNED_KEY_PREFIX, learned_ruc
-from invoicebot.fetchers.provider_portals import PROVIDER_LINK_VERSION, is_provider_page, provider_portal_for
+from invoicebot.fetchers.provider_portals import (
+    BIZLINKS_URL,
+    PROVIDER_LINK_VERSION,
+    is_provider_page,
+    provider_portal_for,
+)
 from invoicebot.fetchers.qr_link import QR_LINK_FETCHER
 from invoicebot.fetchers.qr_url import QR_URL_FETCHER
 from invoicebot.gaps.kinds import fingerprint
@@ -1295,13 +1300,13 @@ def _provider_page(reading: Reading) -> str | None:
     snaps to that page (BR-F14's repair), so a photo that lost half the address still finds it.
     """
     if is_provider_page(reading.document_url):
-        return reading.document_url
+        return BIZLINKS_URL
     for text in (reading.printed_url, reading.url_strip):
         if text is None:
             continue
         for url in candidate_urls(text, None, frozenset())[:1]:
             if is_provider_page(url):
-                return url
+                return BIZLINKS_URL
     return None
 
 

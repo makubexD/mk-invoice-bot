@@ -53,12 +53,13 @@ def _bizlinks(key: str) -> Portal:
 
 def is_provider_page(url: str | None) -> bool:
     """Return whether ``url`` is a provider's query page: https, its exact host and its path (D267)."""
-    if url is None:
+    if url is None or url != url.strip() or "\\" in url or any(c.isspace() for c in url):
         return False
     parts = urlsplit(url)
     return (
         parts.scheme == "https"
         and (parts.hostname or "").lower() == _BIZLINKS_HOST
+        and parts.netloc.lower() == _BIZLINKS_HOST
         and parts.path == urlsplit(BIZLINKS_URL).path
     )
 

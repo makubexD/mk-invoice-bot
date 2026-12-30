@@ -24,6 +24,10 @@ SYNTHETIC_RUC = "20000000001"
         ("https://sfe.bizlinks.com.pe.evil.example/sfeperu/public/loginAnonimo.jsf", False),
         ("https://sfe.bizlinks.com.pe/other", False),
         ("https://evil.example/https://sfe.bizlinks.com.pe/sfeperu/public/loginAnonimo.jsf", False),
+        ("https://evil.example@sfe.bizlinks.com.pe/sfeperu/public/loginAnonimo.jsf", False),
+        ("https://evil.example\\@sfe.bizlinks.com.pe/sfeperu/public/loginAnonimo.jsf", False),
+        ("https://sfe.bizlinks.com.pe:8443/sfeperu/public/loginAnonimo.jsf", False),
+        (" https://sfe.bizlinks.com.pe/sfeperu/public/loginAnonimo.jsf", False),
         (None, False),
     ],
 )
