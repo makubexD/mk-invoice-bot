@@ -50,7 +50,15 @@ class FakeResolver(Resolver):
 async def clean_tables(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> AsyncIterator[None]:
     """Start each test from empty links, gaps, asks and outbox rows."""
     async with db_pool.connection() as conn:
-        for table in ("taught_links", "invoice_gaps", "gaps", "outbox", "portal_teach_asks", "portal_probes"):
+        for table in (
+            "taught_links",
+            "invoice_gaps",
+            "gaps",
+            "outbox",
+            "portal_teach_asks",
+            "portal_probes",
+            "learned_links",
+        ):
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608 - fixed table names
     yield
 
@@ -106,15 +114,7 @@ async def test_press_then_typed_link_proposes_it_with_no_receipt_waiting(
     async with db_pool.connection() as conn, conn.transaction():
         await gap_teach.handle_press(conn, _msg(ADMIN, button_id=BUTTON_ID), setup)
         asked = await _rows(conn, ADMIN)
-        dbg1 = await (
-            await conn.execute("""SELECT id, invoice_id, payload_json->>'rule_id', "to" FROM outbox""")
-        ).fetchall()
-        dbg2 = await (
-            await conn.execute(
-                "SELECT profile_id, ruc_emisor, asked_at, after_outbox_id, now() FROM portal_teach_asks"
-            )
-        ).fetchall()
-        assert await portal_teach_asks.get(conn, ADMIN) == ISSUER_RUC, (dbg1, dbg2)
+        assert await portal_teach_asks.get(conn, ADMIN) == ISSUER_RUC
     assert [rule for _, rule, _ in asked] == ["BR-F15"]
     assert str(ISSUER_RUC) in asked[0][0]
 
