@@ -28,11 +28,18 @@ _ALIASES = {"septiembre": 9}
 _FIRST_YEAR = 2000
 _LAST_YEAR = 2099
 _LABELS = r"(?:total\s+a\s+pagar|importe\s+a\s+pagar|monto\s+a\s+pagar|total\s+deuda|total)"
-#: A label, then within a short gap an amount like 1,723.00 or 1723.00 (S/ and spaces allowed between).
+#: A total label and what may separate it from its amount.
+_LABEL = re.compile(rf"(?<![a-z]){_LABELS}\s{{0,10}}(?:[:.\-]\s{{0,10}})?", re.IGNORECASE)
+#: One amount: 1,723.00 or 1723.00 with or without S/ before it, or whole soles (557 or 1,240) only after S/,
+#: so a bare number after a label (a count, a year, a day) is never an amount.
 _AMOUNT = re.compile(
-    rf"(?<![a-z]){_LABELS}\s{{0,10}}(?:[:.\-]\s{{0,10}})?(?:s/\.?\s{{0,10}})?(\d{{1,3}}(?:,\d{{3}})*(?:\.\d{{2}})|\d+\.\d{{2}})(?![\d,])",
+    r"\s{0,10}(?:"
+    r"(?:s/\.?\s{0,10})?(\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2})"
+    r"|s/\.?\s{0,10}(\d{1,3}(?:,\d{3})+|\d+)"
+    r")(?![\d,]|\.\d)",
     re.IGNORECASE,
 )
+_CENTS = Decimal("0.01")
 _YEAR = re.compile(r"(?<!\d)(20\d\d)(?!\d)")
 _MAX_TEXT_CHARS = 200_000
 #: ``tax_months.amount`` is numeric(14,2): a larger value is not an amount the bot can store.
@@ -92,15 +99,30 @@ def month_in_numbers(name: str) -> tuple[int, int] | None:
     return next(iter(found)) if len(found) == 1 else None
 
 
+def _amounts_after(text: str, start: int) -> list[str]:
+    """Return the run of amounts that starts at ``start``: one, or one per column (a guide's pay days)."""
+    found: list[str] = []
+    while (match := _AMOUNT.match(text, start)) is not None:
+        found.append(match.group(1) or match.group(2))
+        start = match.end()
+    return found
+
+
 def amount_of_text(text: str) -> Decimal | None:
-    """Return the guide's amount when exactly one distinct value follows a total label, else None."""
+    """Return the guide's amount when exactly one distinct value follows a total label, else None.
+
+    A label followed by several amounts in a row (SUNAT's payment slip has one column per pay day) names
+    one amount only when they are all the same.
+    """
+    flat = re.sub(r"\s+", " ", text[:_MAX_TEXT_CHARS])
     values: set[Decimal] = set()
-    for match in _AMOUNT.finditer(re.sub(r"\s+", " ", text[:_MAX_TEXT_CHARS])):
-        try:
-            values.add(Decimal(match.group(1).replace(",", "")))
-        except InvalidOperation:
-            return None
+    for label in _LABEL.finditer(flat):
+        for amount in _amounts_after(flat, label.end()):
+            try:
+                values.add(Decimal(amount.replace(",", "")))
+            except InvalidOperation:
+                return None
     values.discard(Decimal(0))
     if any(value > _MAX_AMOUNT for value in values):
         return None
-    return next(iter(values)) if len(values) == 1 else None
+    return next(iter(values)).quantize(_CENTS) if len(values) == 1 else None

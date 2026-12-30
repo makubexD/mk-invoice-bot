@@ -54,7 +54,10 @@ texts are the `IM-` catalog in `src/invoicebot/modules/tax/texts_es.py`, their o
 - **R-TX14** The month and year are taken from each mail's own subject (a Spanish month name and a four-digit year),
   never from its thread. They are checked against the guide's own text or file name when it can be read; if they
   disagree or none is found, the admin is asked for the month (IM-120). The guide's PDF is saved as the month's guide
-  (R-TX6, R-TX10). Its amount is read from the PDF's text under one strict pattern, never a sum. With a clean read
+  (R-TX6, R-TX10). Its amount is read from the PDF's text under one strict pattern, never a sum: the one distinct value after a total
+  label, with two decimals, or in whole soles only when it carries the currency sign (SUNAT's payment slip prints
+  "Total S/ 557"); a label followed by several amounts in a row, one per pay day, names an amount only when they are
+  all the same. With a clean read
   and no amount typed, the bot says in one message the month, the amount and the file saved, with a button to
   correct the amount (IM-121). With no readable amount the file is saved and "Escribir importe" is offered (IM-122).
   When an amount was already typed and differs, the admin chooses "Usar el de la guía" or "Dejar el escrito" (IM-126).

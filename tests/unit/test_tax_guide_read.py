@@ -63,11 +63,50 @@ def test_the_numeric_file_name() -> None:
         ("Subtotal 10.00", None),
         ("Total a pagar 1723", None),
         ("Total a pagar 1,723.005", None),
+        ("Total S/ 557 S/ 557 S/ 557", Decimal("557.00")),
+        ("Total S/ 1,240", Decimal("1240.00")),
+        ("Total a pagar: S/. 80", Decimal("80.00")),
+        ("Total S/ 557 S/ 558 S/ 559", None),
+        ("Total S/ 557.00 S/ 558.00", None),
+        ("Total S/ 557.00 S/ 557.00", Decimal("557.00")),
+        ("Total 2026", None),
+        ("Total 3 días", None),
+        ("Total S/ 1,24", None),
+        ("Total S/ 557.5", None),
+        ("Total a pagar S/ 1.723,00", None),
+        ("Total a pagar S/ 0", None),
+        ("Monto Proyectado S/ 557 S/ 557", None),
     ],
 )
 def test_the_amount(text: str, expected: Decimal | None) -> None:
     """R-TX14: exactly one distinct amount after a total label; never a sum or a guess."""
     assert amount_of_text(text) == expected
+
+
+def test_a_whole_amount_is_stored_with_cents() -> None:
+    """R-TX14: whole soles after S/ are an amount with two decimals, as ``tax_months.amount`` holds it."""
+    assert str(amount_of_text("Total S/ 557")) == "557.00"
+
+
+def test_the_payment_slip_with_one_column_per_pay_day() -> None:
+    """R-TX14: SUNAT's payment slip repeats one whole amount per pay day; that is one amount."""
+    slip = (
+        "Fecha de Pago 18/12/2026 19/12/2026 20/12/2026\r\n"
+        "Monto Proyectado S/ 557 S/ 557 S/ 557\r\n"
+        "202611 3121-RENTA - REGIMEN MYPE TRIBUTARIO - S/ 557 S/ 557 S/ 557\r\n"
+        "Total S/ 557 S/ 557 S/ 557\r\n"
+        "El NPS tendrá vigencia durante 15 días calendario."
+    )
+    assert amount_of_text(slip) == Decimal("557.00")
+
+
+def test_long_runs_of_digits_and_amounts_are_read_quickly() -> None:
+    """R-TX14 (R-I5): a label before 200k digits, or before 20k amounts in a row, is answered fast."""
+    start = time.monotonic()
+    assert amount_of_text("total s/ " + "9" * 190_000) is None
+    assert amount_of_text("total" + " s/ 5" * 20_000) == Decimal("5.00")
+    assert amount_of_text("total s/ 1" * 20_000) == Decimal("1.00")
+    assert time.monotonic() - start < 1
 
 
 def test_a_long_run_of_blanks_after_a_label_is_read_quickly() -> None:
