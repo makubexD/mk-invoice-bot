@@ -382,7 +382,7 @@ async def _issue_queued(conn: AsyncConnection[Any], gap_fingerprint: str) -> boo
 
 
 def _alert_buttons(gaps_cfg: Gaps, kind: str, gap_fingerprint: str) -> list[Button]:
-    """Return the alert's [Enseñar portal] button for a PORTAL_MISSING gap when chat teaching is on (D275)."""
+    """Return the alert's [Enseñar portal] button for a PORTAL_MISSING gap when chat teaching is on (D276)."""
     ruc = gap_fingerprint.rsplit(":", 1)[-1]
     if kind != "PORTAL_MISSING" or not gaps_cfg.teach_via_chat or not ruc.isdigit():
         return []

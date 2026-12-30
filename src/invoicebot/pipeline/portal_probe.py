@@ -294,7 +294,10 @@ async def _conclude(
     if filed and waiting_state is not None:
         await _file(conn, invoice_id, probe.files, waiting_state)
     # A look at a filed receipt files nothing but still teaches the fetch what worked (D273).
-    learned = await _learn(conn, target, current, report) if covered else None
+    # An unapproved link is learned only from a receipt that waited: a look must not make the fetch use a
+    # host nobody approved (security audit 2026-12-30).
+    may_learn = waiting_state is not None or await taught_links.approved_url(conn, ruc, current.link_version)
+    learned = await _learn(conn, target, current, report) if covered and may_learn else None
     reading = await load_reading(conn, invoice_id)
     link = await taught_links.get(conn, ruc)
     rule_id, text = _answer(

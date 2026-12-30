@@ -21,6 +21,7 @@ from invoicebot.extract.fields import FULL_CONFIDENCE
 from invoicebot.extract.ocr import OcrWord
 from invoicebot.extract.pdf import (
     DEFAULT_RENDER_DPI,
+    MAX_TEXT_LAYER_CHARS,
     PDF_POINTS_PER_INCH,
     TooManyPages,
     document_pages,
@@ -484,3 +485,21 @@ def test_text_pdf_total_below_base_plus_igv_by_a_discount_is_kept(
     fields = _run_helper(monkeypatch, capsys, pdf)["reading"]["fields"]
 
     assert fields["total"]["value"] == "108.00"
+
+
+def test_document_pages_stops_reading_once_the_text_budget_is_spent() -> None:
+    """R-9.2 (audit 2026-12-30): pages after the budget is spent are not read at all."""
+    read: list[int] = []
+
+    class _Page:
+        def __init__(self, number: int) -> None:
+            self._number = number
+
+        def get_textpage(self) -> SimpleNamespace:
+            read.append(self._number)
+            return SimpleNamespace(get_text_range=lambda: "x" * MAX_TEXT_LAYER_CHARS)
+
+    pages = document_pages([_Page(0), _Page(1), _Page(2)])  # type: ignore[arg-type]
+
+    assert len(pages) == 1
+    assert read == [0]

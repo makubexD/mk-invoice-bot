@@ -1,4 +1,4 @@
-"""[🔗 Enseñar el portal] on the portal gap alert: teach a store with no receipt question open (D275).
+"""[🔗 Enseñar el portal] on the portal gap alert: teach a store with no receipt question open (D276).
 
 The alert of a PORTAL_MISSING gap carries the button. A press by an admin whose store has no
 approved link asks for the link and remembers the store; the admin's next typed link goes through
@@ -26,14 +26,14 @@ from invoicebot.store import learned_links, padron, portal_teach_asks, taught_li
 logger = logging.getLogger(__name__)
 
 _PRESS_PATTERN = rf"{BUTTON_PREFIX}([0-9]{{11}})"
-#: The rule of the ask and its retry; no invoice is attached, so no invoice question hides behind it (D275).
+#: The rule of the ask and its retry; no invoice is attached, so no invoice question hides behind it (D276).
 RULE_ASK = "BR-F15"
 MESSAGE_ASK = "BR-F15_gap"
 MESSAGE_RETRY = "BR-F15_gap_retry"
 
 
 async def handle_press(conn: AsyncConnection[Any], msg: InboundMessage, setup: TeachSetup) -> None:
-    """Ask the pressing admin for the store's link, or say it is known already (D275).
+    """Ask the pressing admin for the store's link, or say it is known already (D276).
 
     A malformed id, or a press by a profile that is no admin, is logged and changes nothing.
     """
@@ -59,7 +59,7 @@ async def handle_press(conn: AsyncConnection[Any], msg: InboundMessage, setup: T
 
 
 async def answer(conn: AsyncConnection[Any], setup: TeachSetup, msg: InboundMessage) -> bool:
-    """Take the admin's typed link for the store of their press, and return True when it did (D275).
+    """Take the admin's typed link for the store of their press, and return True when it did (D276).
 
     Only a link typed within an hour of the press counts. A link the guard refuses repeats the
     ask and keeps it; an accepted one goes through :func:`teach.teach` and ends the ask.

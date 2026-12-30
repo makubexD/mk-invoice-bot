@@ -1,4 +1,4 @@
-"""The store an admin pressed [🔗 Enseñar el portal] for, waiting for the typed link (D275).
+"""The store an admin pressed [🔗 Enseñar el portal] for, waiting for the typed link (D276).
 
 One row per admin profile: a new press replaces the earlier one. A row older than the caller's
 ``max_age`` is not seen. Every function takes the caller's connection and never commits.
@@ -9,14 +9,14 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-#: How long a press waits for the typed link before a later link is left to other paths (D275).
+#: How long a press waits for the typed link before a later link is left to other paths (D276).
 ASK_MAX_AGE = timedelta(hours=1)
-#: The receipt questions (BR-F14, BR-F02, BR-F15) that take a typed link when asked after the press (D275).
+#: The receipt questions (BR-F14, BR-F02, BR-F15) that take a typed link when asked after the press (D276).
 RECEIPT_PORTAL_QUESTIONS = ("BR-F14", "BR-F02", "BR-F15")
 
 
 async def save(conn: AsyncConnection[Any], profile_id: str, ruc_emisor: int) -> None:
-    """Remember that ``profile_id`` will type the link of ``ruc_emisor`` next (D275)."""
+    """Remember that ``profile_id`` will type the link of ``ruc_emisor`` next (D276)."""
     await conn.execute("DELETE FROM portal_teach_asks WHERE asked_at < now() - %s::interval", (ASK_MAX_AGE,))
     await conn.execute(
         """

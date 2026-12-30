@@ -178,7 +178,7 @@ Presses are dispatched by the id's prefix, in this order: `/` is a command
 button, parsed and run through `handle_command` like a typed command; `p` is a
 payment proposal (R-7.12); `t` is a BR-S06 decision; `u` is a BR-F14 portal
 offer press (`pipeline/portal_offer.py`); `g:<ruc>` is the portal gap alert's teach button
-(`pipeline/gap_teach.py`, D275: it asks the admin for the link, keeps the store in `portal_teach_asks` for
+(`pipeline/gap_teach.py`, D276: it asks the admin for the link, keeps the store in `portal_teach_asks` for
 an hour, and the next typed link is taught before any open invoice question is looked at); anything else goes to
 `actions.handle_press`. Bare `/cancelar` and `/reprocesar` answer with one
 button per open invoice, each carrying the command and the invoice id it runs

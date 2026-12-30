@@ -289,7 +289,7 @@ async def _handle_own_flow_press(
     roles: IntakeRoles,
     max_queued_per_sender: int,
 ) -> bool:
-    """Run a payment, Perunio, gap teach (D275), key flow or BR-D14 press; return False for any other."""
+    """Run a payment, Perunio, gap teach (D276), key flow or BR-D14 press; return False for any other."""
     if button_id.startswith(PAYMENT_BUTTON_PREFIX):
         await handle_payment_press(conn, msg)
     elif is_perunio_button(button_id):

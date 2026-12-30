@@ -2333,6 +2333,7 @@ async def clean_teach_tables(
     """Start each test from empty taught links and outbox rows."""
     async with db_pool.connection() as conn:
         await conn.execute("DELETE FROM taught_links")
+        await conn.execute("DELETE FROM portal_proposals")
         await conn.execute("DELETE FROM outbox")
     yield
 

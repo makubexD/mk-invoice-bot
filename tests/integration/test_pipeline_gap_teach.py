@@ -1,4 +1,4 @@
-"""Integration tests for the portal gap alert's teach button and the typed link after it (D275)."""
+"""Integration tests for the portal gap alert's teach button and the typed link after it (D276)."""
 
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -90,7 +90,7 @@ async def _rows(conn: AsyncConnection[Any], recipient: str) -> list[tuple[str, s
 
 
 async def test_the_alert_carries_the_teach_button(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
-    """D275: the GAP_admin alert of a PORTAL_MISSING gap has [Enseñar el portal] for that issuer."""
+    """D276: the GAP_admin alert of a PORTAL_MISSING gap has [Enseñar el portal] for that issuer."""
     cfg = load_config(EXAMPLE)
     async with db_pool.connection() as conn:
         await conn.execute(
@@ -109,7 +109,7 @@ async def test_the_alert_carries_the_teach_button(db_pool: AsyncConnectionPool[A
 async def test_press_then_typed_link_proposes_it_with_no_receipt_waiting(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D275: press asks for the link; the typed link reaches BR-S06's owner approval and starts no probe."""
+    """D276: press asks for the link; the typed link reaches BR-S06's owner approval and starts no probe."""
     setup = _setup()
     async with db_pool.connection() as conn, conn.transaction():
         await gap_teach.handle_press(conn, _msg(ADMIN, button_id=BUTTON_ID), setup)
@@ -137,7 +137,7 @@ async def test_press_then_typed_link_proposes_it_with_no_receipt_waiting(
 async def test_the_press_of_a_known_store_answers_known(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D275: an approved link answers BR-S06_known and remembers no ask."""
+    """D276: an approved link answers BR-S06_known and remembers no ask."""
     setup = _setup()
     async with db_pool.connection() as conn, conn.transaction():
         await taught_links.propose(conn, ISSUER_RUC, GOOD_URL, SENDER)
@@ -152,7 +152,7 @@ async def test_the_press_of_a_known_store_answers_known(
 async def test_a_press_by_a_non_admin_changes_nothing(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D275: only an admin's press counts."""
+    """D276: only an admin's press counts."""
     async with db_pool.connection() as conn, conn.transaction():
         await gap_teach.handle_press(conn, _msg(SENDER, button_id=BUTTON_ID), _setup())
         assert await portal_teach_asks.get(conn, SENDER) is None
@@ -162,7 +162,7 @@ async def test_a_press_by_a_non_admin_changes_nothing(
 async def test_a_refused_link_repeats_the_ask_and_keeps_it(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D275: a link the guard refuses answers the retry text and the ask stays."""
+    """D276: a link the guard refuses answers the retry text and the ask stays."""
     setup = _setup()
     async with db_pool.connection() as conn, conn.transaction():
         await gap_teach.handle_press(conn, _msg(ADMIN, button_id=BUTTON_ID), setup)
@@ -177,13 +177,13 @@ async def test_a_refused_link_repeats_the_ask_and_keeps_it(
 async def test_a_link_with_no_press_is_left_to_the_other_paths(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D275: with no ask the typed link is not taken."""
+    """D276: with no ask the typed link is not taken."""
     async with db_pool.connection() as conn, conn.transaction():
         assert not await gap_teach.answer(conn, _setup(), _msg(ADMIN, text=GOOD_URL))
 
 
 async def test_an_expired_ask_is_not_taken(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
-    """D275: an ask older than an hour leaves the link to the other paths."""
+    """D276: an ask older than an hour leaves the link to the other paths."""
     async with db_pool.connection() as conn, conn.transaction():
         await portal_teach_asks.save(conn, ADMIN, ISSUER_RUC)
         await conn.execute("UPDATE portal_teach_asks SET asked_at = now() - interval '2 hours'")
@@ -193,7 +193,7 @@ async def test_an_expired_ask_is_not_taken(db_pool: AsyncConnectionPool[AsyncCon
 async def test_a_live_ask_ignores_text_that_is_no_link(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D275: plain text is not taken and the ask stays."""
+    """D276: plain text is not taken and the ask stays."""
     async with db_pool.connection() as conn, conn.transaction():
         await portal_teach_asks.save(conn, ADMIN, ISSUER_RUC)
         assert not await gap_teach.answer(conn, _setup(), _msg(ADMIN, text="hola"))
@@ -202,7 +202,7 @@ async def test_a_live_ask_ignores_text_that_is_no_link(
 
 @pytest.mark.parametrize(("kind", "via_chat"), [("PORTAL_MISSING", False), ("PARSER_MISS", True)])
 async def test_other_alerts_carry_no_teach_button(kind: str, via_chat: bool) -> None:
-    """D275: no button when chat teaching is off or the gap is another kind."""
+    """D276: no button when chat teaching is off or the gap is another kind."""
     gaps_cfg = load_config(EXAMPLE).gaps.model_copy(update={"teach_via_chat": via_chat})
     assert _alert_buttons(gaps_cfg, kind, GAP_FINGERPRINT) == []
 
@@ -210,7 +210,7 @@ async def test_other_alerts_carry_no_teach_button(kind: str, via_chat: bool) -> 
 async def test_intake_routes_the_press_and_the_typed_link(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D275: handle_inbound sends the button and the next typed link to the gap teach path."""
+    """D276: handle_inbound sends the button and the next typed link to the gap teach path."""
     setup = _setup()
     roles = IntakeRoles(reprocess_min_interval_s=0, teach=setup, owner_profile=ADMIN)
     async with db_pool.connection() as conn:
@@ -231,7 +231,7 @@ async def test_intake_routes_the_press_and_the_typed_link(
 async def test_a_newer_receipt_question_gets_the_typed_link(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D275: a BR-F02 asked for a receipt after the press is the newest question, so the ask yields."""
+    """D276: a BR-F02 asked for a receipt after the press is the newest question, so the ask yields."""
     setup = _setup()
     async with db_pool.connection() as conn, conn.transaction():
         await gap_teach.handle_press(conn, _msg(ADMIN, button_id=BUTTON_ID), setup)
@@ -248,7 +248,7 @@ async def test_a_newer_receipt_question_gets_the_typed_link(
 async def test_the_press_of_a_store_with_an_approved_learned_link_answers_known(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D275: a learned link the owner's bot approved by itself counts as known."""
+    """D276: a learned link the owner's bot approved by itself counts as known."""
     async with db_pool.connection() as conn, conn.transaction():
         await conn.execute("DELETE FROM learned_links WHERE ruc_emisor = %s", (ISSUER_RUC,))
         await conn.execute(
@@ -267,7 +267,7 @@ async def test_the_press_of_a_store_with_an_approved_learned_link_answers_known(
 async def test_a_link_from_a_profile_that_is_no_admin_is_not_taken(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D275: the admin flag is checked again when the link arrives."""
+    """D276: the admin flag is checked again when the link arrives."""
     async with db_pool.connection() as conn, conn.transaction():
         await portal_teach_asks.save(conn, SENDER, ISSUER_RUC)
         assert not await gap_teach.answer(conn, _setup(), _msg(SENDER, text=GOOD_URL))
