@@ -116,16 +116,28 @@ def test_is_dont_know_refuses_other_text(text: str) -> None:
     assert is_dont_know(text) is False
 
 
-def test_https_form_upgrades_only_an_http_scheme() -> None:
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (" HTTP://portal.example.pe/a ", "https://portal.example.pe/a"),
+        ("https://portal.example.pe/a", "https://portal.example.pe/a"),
+        ("ftp://portal.example.pe/a", "ftp://portal.example.pe/a"),
+    ],
+)
+def test_https_form_upgrades_only_an_http_scheme(text: str, expected: str) -> None:
     """R-11.4: http://host/x becomes https://host/x; other text stays as typed."""
-    assert https_form(" HTTP://portal.example.pe/a ") == "https://portal.example.pe/a"
-    assert https_form("https://portal.example.pe/a") == "https://portal.example.pe/a"
-    assert https_form("ftp://portal.example.pe/a") == "ftp://portal.example.pe/a"
+    assert https_form(text) == expected
 
 
-def test_looks_like_url_takes_http_and_https_only() -> None:
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("http://portal.example.pe/a", True),
+        ("https://portal.example.pe/a", True),
+        ("ftp://portal.example.pe/a", False),
+        ("portal.example.pe/a", False),
+    ],
+)
+def test_looks_like_url_takes_http_and_https_only(text: str, expected: bool) -> None:
     """R-11.4: the ticket's http address is an address; ftp and bare text are not."""
-    assert looks_like_url("http://portal.example.pe/a")
-    assert looks_like_url("https://portal.example.pe/a")
-    assert not looks_like_url("ftp://portal.example.pe/a")
-    assert not looks_like_url("portal.example.pe/a")
+    assert looks_like_url(text) is expected

@@ -64,7 +64,9 @@ def _values(reading: Reading) -> dict[str, str | None]:
     return {
         "ruc_emisor": reading.value("ruc_emisor"),
         # Only a RUC (11 digits) is the buyer's to copy; a boleta's DNI adds nothing.
-        "num_doc_adq": buyer if buyer is not None and len(buyer) == _RUC_LENGTH and buyer.isdigit() else None,
+        "num_doc_adq": buyer
+        if buyer is not None and len(buyer) == _RUC_LENGTH and buyer.isascii() and buyer.isdigit()
+        else None,
         "tipo_label": None if tipo is None else TIPO_DESC.get(tipo, tipo),
         "serie": serie,
         "numero": numero,

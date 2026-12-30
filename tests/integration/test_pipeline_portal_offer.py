@@ -1070,6 +1070,40 @@ async def test_typed_url_after_dont_know_still_answers_the_br_f15_question(
     assert rows[-1] == (expected, "BR-F14", _offer_buttons(invoice_id, TYPED_URL))
 
 
+async def test_typed_http_url_under_a_later_notice_answers_the_br_f15_question(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D226, R-11.4: an http link typed after "no sé" and notices is echoed as its https form."""
+    reading = _reading()
+    async with db_pool.connection() as conn:
+        invoice_id = await _invoice_with_reading(conn, SENDER, reading)
+        await set_state(conn, invoice_id, "MANUAL_REQUIRED", rule_id="BR-F07")
+        await ask_write_portal(conn, Addressee("whatsapp", SENDER), invoice_id, reading)
+        await _later_notice(conn, invoice_id, "BR-F02_dont_know")
+        await _later_notice(conn, invoice_id, "BR-F07")
+        handled = await answer(conn, _setup(), _text_message(SENDER, "http://b.example.pe/portal"))
+        rows = await _outbox(conn, SENDER)
+
+    expected = MESSAGES["BR-F14"].format(razon_social=RAZON_SOCIAL, url=TYPED_URL)
+    assert handled is True
+    assert rows[-1] == (expected, "BR-F14", _offer_buttons(invoice_id, TYPED_URL))
+
+
+async def test_typed_http_url_with_a_port_asks_br_f15_retry(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-11.4: http://host:80/ becomes https://host:80/, which the guard refuses for its port."""
+    reading = _reading()
+    async with db_pool.connection() as conn:
+        invoice_id = await _invoice_with_reading(conn, SENDER, reading)
+        await offer_candidate(conn, Addressee("whatsapp", SENDER), invoice_id, reading, PRINTED_URL)
+        handled = await answer(conn, _setup(), _text_message(SENDER, "http://b.example.pe:80/x"))
+        rows = await _outbox(conn, SENDER)
+
+    assert handled is True
+    assert rows[-1] == (MESSAGES["BR-F15_retry"], "BR-F15", _br_f15_buttons(invoice_id))
+
+
 @pytest.mark.parametrize(
     ("state", "rule_id"), [("DELIVERING", None), ("BATCHED", None), ("FAILED", "BR-S03")]
 )
