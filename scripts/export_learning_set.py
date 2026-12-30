@@ -2,7 +2,8 @@
 """Export the kept receipt cases as a private golden set with their telemetry (R-2.16, D127).
 
 Usage: ``export_learning_set.py --out DIR``. ``DIR`` holds real photos and values, so it must be
-outside every git checkout. Every case gets ``telemetry/<id>.json``; a case whose six required
+outside every git checkout and out of
+any synced folder (Drive, OneDrive, Dropbox), which would upload them. Every case gets ``telemetry/<id>.json``; a case whose six required
 fields are proven also gets the golden pair ``<id>.jpg|png`` and ``<id>.json``, which is never
 rewritten. Questions already in ``DIR``'s telemetry are kept, because the outbox drops old rows.
 A purge does not reach ``DIR``. Prints one line of counts, never a value.
@@ -46,7 +47,12 @@ _FILE_MODE = 0o600
 def main(argv: list[str] | None = None) -> int:
     """Export every kept case under the data folder into ``--out`` (R-2.16)."""
     parser = argparse.ArgumentParser(description="Export the kept receipt cases.")
-    parser.add_argument("--out", type=Path, required=True, help="a private folder outside the repo")
+    parser.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help="a private folder outside the repo and out of any synced folder (Drive, OneDrive, Dropbox)",
+    )
     out = parser.parse_args(argv).out.resolve()
     if out.is_relative_to(REPO) or any((path / ".git").exists() for path in (out, *out.parents)):
         print("error: --out must be outside every git checkout", file=sys.stderr)
