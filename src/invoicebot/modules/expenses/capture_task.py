@@ -169,11 +169,31 @@ async def run(env: ExpensesEnv, task: TaskContext) -> None:
             await capture_late.attach(env, task, invoice_id)
         except Exception as err:  # as above: one failure leaves the PDF for the next run
             left.append(f"{invoice_id} ({type(err).__name__} at {error_where(err)})")
+    await _tell_unseen_payments(task)
     left += await _move_no_expense(env, task)
     left += await _move_foreign(env, task)
     if left:
         logger.warning("captured receipts left for the next run: %s", ", ".join(left))
         raise TaskDegraded(f"{len(left)} captured receipt(s) left for the next run")
+
+
+async def _tell_unseen_payments(task: TaskContext) -> None:
+    """Tell who said the bank paid a receipt, once, when its statements show no such payment (R-G76).
+
+    The statements of the payment's months must all be in (R-G60) and no bank line hold its book row. The
+    row is locked meanwhile, so a line linked or a payment changed in between is seen.
+    """
+    async with task.transaction() as conn:
+        months_in = await _months_in(conn)
+        for row, number in await capture_store.bank_paid_unlined(conn):
+            if row.bank_account is None or not capture_pick.covered(
+                row.issued_on, (row.bank_account,), months_in
+            ):
+                continue
+            about = receipt_values(task.settings, row)
+            person = row.person or task.owner
+            await task.notify(conn, person, capture_store.NOT_IN_STATEMENT, number=number, **about)
+            await capture_store.save(conn, replace(row, told=capture_store.NOT_IN_STATEMENT))
 
 
 async def _move_no_expense(env: ExpensesEnv, task: TaskContext) -> list[str]:

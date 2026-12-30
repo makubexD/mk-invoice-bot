@@ -7,6 +7,7 @@ account and no bank line. The company, its chat and its tasks are ``test_expense
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
@@ -177,3 +178,61 @@ async def test_a_line_with_a_tip_on_the_day_is_asked_by_the_bank_not_linked_alon
         pair = await cur.fetchone()
     assert pair == (None, row.id)
     assert len(await company.book_rows()) == 1
+
+
+async def _statement(company: _Company, month: int, lines: tuple[Line, ...]) -> None:
+    """File the account's statement of ``month`` 2026 with ``lines``, read and not yet matched."""
+    out = sum((line.amount for line in lines), Decimal("0.00"))
+    read = Read(lines=lines, total_in=Decimal("0.00"), total_out=out, closing=-out)
+    async with company.pool.connection() as conn:
+        await bank_store.record_statement(
+            conn,
+            account_code="BA-PEN",
+            year=2026,
+            month=month,
+            file_id=f"BA-PEN-{month}",
+            file_name=f"BA-PEN-2026-{month}.pdf",
+            total_in=read.total_in,
+            total_out=read.total_out,
+            closing_balance=read.closing,
+            filed_by=OWNER,
+        )
+        if lines:
+            assert await bank_store.save_lines(conn, "BA-PEN", 2026, month, read)
+
+
+async def test_statements_in_and_no_line_fits_tells_the_person_once(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G76: both months of the payment's window are in and no line holds the row: GA-723, said once."""
+    company = _with_bank(_Company(db_pool, tmp_path))
+    _, told = await _told(company)
+    await _register(company, told)
+    elsewhere = Line(ISSUED.replace(day=2), "OTRO COMERCIO", "out", Decimal("9.99"))
+    await _statement(company, 10, (elsewhere,))
+    await _statement(company, 11, (Line(date(2026, 11, 20), "OTRO", "out", Decimal("4.44")),))
+    await company.task("sync")
+
+    first = await company.task("capture")
+    second = await company.task("capture")
+
+    assert _rules(first) == ["GA-723"]
+    assert "pagado por el banco" in first[0].text
+    assert _rules(second) == []
+
+
+async def test_the_notice_waits_for_the_statements_and_stays_silent_when_a_line_fits(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G76: with a month of the window missing, or a fitting line linked, nothing is said."""
+    company = _with_bank(_Company(db_pool, tmp_path))
+    _, told = await _told(company)
+    await _register(company, told)
+
+    await _statement(company, 10, (Line(ISSUED, "COMPRA POS RESTAURANTE", "out", TOTAL),))
+    await company.task("sync")
+    missing_november = await company.task("capture")
+    await _statement(company, 11, (Line(date(2026, 11, 20), "OTRO", "out", Decimal("4.44")),))
+    await company.task("sync")
+    linked = await company.task("capture")
+
+    assert _rules(missing_november) == []
+    assert _rules(linked) == []

@@ -381,6 +381,37 @@ async def open_rows(conn: Conn) -> list[Captured]:
     return [_captured(row) for row in await cur.fetchall()]
 
 
+#: The text that says a receipt the bank was said to have paid shows in no statement (R-G76).
+NOT_IN_STATEMENT: Final = "GA-723"
+_UNLINED = """
+    SELECT c.capture_id, e.number FROM expenses_captured c
+    JOIN expenses_expenses e ON e.id = c.expense_id
+    WHERE c.state = 'done' AND c.bank_account IS NOT NULL AND c.told IS DISTINCT FROM %s
+      AND e.state <> 'cancelled'
+      AND EXISTS (
+          SELECT 1 FROM expenses_payments p JOIN expenses_book_rows b ON b.payment_id = p.id
+          WHERE p.expense_id = e.id AND p.account_code = c.bank_account AND b.state <> 'gone'
+            AND NOT EXISTS (SELECT 1 FROM bank_lines l
+                            WHERE l.book_row_id = b.id OR l.asked_row_id = b.id))
+    ORDER BY c.capture_id
+"""
+
+
+async def bank_paid_unlined(conn: Conn) -> list[tuple[Captured, str]]:
+    """Return the opened receipts a person said the bank paid, whose payment no bank line holds yet (R-G76).
+
+    Each comes with its expense's number. A receipt already told ``NOT_IN_STATEMENT`` is left out. The
+    caller says whether the statements of its payment's months are in.
+    """
+    cur = await conn.execute(_UNLINED, (NOT_IN_STATEMENT,))
+    found = []
+    for invoice_id, number in await cur.fetchall():
+        row = await get(conn, int(invoice_id), lock=True)
+        if row is not None:
+            found.append((row, str(number)))
+    return found
+
+
 async def photo_backed(conn: Conn) -> list[int]:
     """Return the invoice ids of the opened receipts whose expense still has only the photo for an invoice.
 
