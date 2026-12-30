@@ -11,7 +11,7 @@ from invoicebot.config.models import MediaMaxBytes, Portal
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.fetchers.base import FetchInvoice
 from invoicebot.fetchers.browser.protocol import HelperRequest
-from invoicebot.pipeline.fetch import fetch_invoice
+from invoicebot.pipeline.fetch import _provider_page, fetch_invoice
 
 #: From tests/synthetic_rucs.txt; no real RUC may appear here.
 SYNTHETIC_RUC = "20000000001"
@@ -101,3 +101,12 @@ def test_no_provider_page_for_another_link() -> None:
 
     assert invoice.provider_page is None
     assert invoice.document_url == "https://shop.example/x"
+
+
+def test_a_misread_host_in_the_strip_still_finds_the_provider_page() -> None:
+    """The look-alike repair (`1` for `l`) gives the page, as portal_check drops it (D267)."""
+    reading = Reading(
+        fields={}, document_url=None, url_strip="sfe.biz1inks.com.pe/sfeperu/public/loginAnonimo.jsf"
+    )
+
+    assert _provider_page(reading) == PROVIDER_PAGE
