@@ -14,7 +14,7 @@ Test commands run only the step's own files (owner rule 2026-12-14); CI runs the
    sender is not kept at all). A one-minute `PeriodicTask("scan_mail")` of the inbox does the I/O outside any
    transaction: download through `deps.company_mail.attachments`, read through `deps.reader`, ask SUNAT through
    `deps.validator`, then register in one short transaction.
-2. **Link record.** Migration `0105_inbox_mail_invoices` (expand only): columns on `inbox_mail` (`scan`, `scan_at`,
+2. **Link record.** Migration `0106_inbox_mail_invoices` (expand only): columns on `inbox_mail` (`scan`, `scan_at`,
    `scan_tries`, `capture_id`, `scan_note`) and a ledger table `inbox_invoice_reads` (one row per PDF judged: the
    limit counters and the dedupe ledger). A registered mail gets `state='seen'`, `decided_by='mail-invoice'`,
    `capture_id`; it leaves the list through the existing view.
@@ -61,7 +61,7 @@ out a mailed document whose number capture holds. Test: none (docs); run `uv run
 
 ## Step 2: Migration 0105 and the schema list `[inline: worker unavailable]`
 
-Files: `migrations/versions/0105_inbox_mail_invoices.py`, `tests/integration/test_schema.py`,
+Files: `migrations/versions/0106_inbox_mail_invoices.py`, `tests/integration/test_schema.py`,
 `tests/integration/inbox_chat.py`.
 
 Change: `inbox_mail` columns `scan text NULL CHECK (scan IN ('todo','busy','done'))`, `scan_at timestamptz NULL`,
@@ -71,7 +71,7 @@ IN ('registered','held','unconfirmed','not_invoice','too_big'), capture_id NULL,
 UNIQUE (message_id, position))`; unique partial index on `(issuer, doc) WHERE outcome='registered'`; index on `at`;
 `CREATE OR REPLACE VIEW inbox_open` as in 0066 (new columns last). Downgrade drops them. Harness `_TABLES` and the
 schema table list gain the ledger. Test: `uv run pytest -q tests/integration/test_schema.py
-tests/integration/test_inbox_records.py`. Cases: upgrade from 0104 and the previous image's explicit column
+tests/integration/test_inbox_records.py`. Cases: upgrade from 0105 and the previous image's explicit column
 `SELECT` on `inbox_open` still works; two `registered` rows with one (issuer, doc) are refused; two rows with one
 (message_id, position) are refused; a `scan` value outside the three is refused.
 
@@ -277,3 +277,38 @@ R1 the door edit needs the owner's nod; R2 look-back skips the claimers; R3 unve
 layout without committing it); R5 two SUNAT calls per registered invoice; R6 capture can still speak later for an
 annulled or duplicate invoice; R7 the switch is not live (a restart); R8 ledger has no purge; R9 the first message
 goes to the admin's last channel; R10 SUNAT proves existence, not that the attached PDF is the real file.
+
+## Review amendments (Opus plan review, binding; they override the steps above)
+
+1. **Migration is 0106** (main has `0105_portal_teach_asks`): `revision="0106"`, `down_revision="0105"`. Downgrade follows 0066:
+   drop the view, drop the columns and table, recreate the view. Step 2 also lists `tests/integration/test_inbox_records.py`.
+2. **Step 1** also amends R-W19 in `specs/erp/results/spec.md` (the door is no longer "never on its own": point to R-I14 and
+   E-D650). `docs/architecture.md` is updated in Step 15.
+3. **Reader (Step 6 is dropped, risk R4 gone).** The scan reads with capture's own PDF reader: `ModuleDeps.capture_pdf:
+PdfReader | None` from `app._extract_pdf_reader(...)` (wired in Step 7), returning a full `Reading`; "to the company" is
+   `pipeline.validate.qualifies`. The scan writes each PDF to `data_dir/tmp` and deletes it after. The scan checks the
+   Reading's required fields itself before `Validator.check`, because `check` returns None both for "no answer" and for "a
+   field is missing". Step 10 shrinks to `pick_pdfs` plus the field check. Steps are renumbered by skipping 6.
+4. **Ack (Step 5).** `register(..., *, ack: bool = True)`; with `False` no BR-S09 row is queued and the inbox queues BZ-050
+   through `task.notify` in the same transaction. The channel: use `last_inbound_channel(...) or recipient_channel(...)`
+   (question-sweep precedent). Update register's "no BR-S01 queue cap" comment to name `max_registered_per_day`.
+5. **Settings.** A bad `modules.inbox` section is NOT dropped by `usable_erp_config`: `build()` wraps
+   `InboxSettings.from_erp` in `try/except ValidationError`, logs key names only, uses defaults with the switch off. The test
+   moves from Step 3 to Step 9. `build()` clamps the byte cap: `min(settings.max_pdf_bytes, invoices.max_pdf_bytes)`.
+6. **Validator wiring (Step 7).** Build the module's validator only when `_sunat_secrets_problem(cfg, store) is None`, else
+   None; a test that a missing apiperu token still fails closed (503), not a startup crash.
+7. **Step 4.** `held()` returns id and state. `_found` drops a mailed candidate only when held by a not-yet-DONE invoice (a DONE
+   invoice whose PDF was purged must still be offered); the scan's dedupe uses any state but FAILED/CANCELLED. Test file is
+   `tests/integration/test_kernel_capture_lookup.py`. The ledger's partial unique index is only the race guard; dedupe reads live
+   state through `held()`.
+8. **Step 13 splits:** 13a kernel `never_routed` in `kernel/mail_watch.py` (message not in `k_mail_seen`) with its test; 13b
+   `records.queue_look_back`, `requeue_unscanned` with `test_inbox_records.py`; 13c `screens_scan.py`, `module.py`,
+   `texts_es.py`, `test_inbox_scan.py`. Filter ids against `k_mail_seen` and `inbox_mail` in one query before any `read()`.
+   BZ-115 needs the label range in `texts_es.py` widened to `range(102, 116)`.
+9. **Texts tests.** Steps 11 and 13c also run `tests/unit/test_inbox_texts.py`, with samples for every new placeholder.
+10. **Step 16 is folded** into Steps 10 and 11 (tests live with their code).
+11. **Step 11:** register as `task.owner` (must pass `can_register`); fixture cleans the capture `invoices`, `files`, `outbox`
+    and `jobs` rows the tests create.
+12. **Note 11:** memory is bounded by `google.max_message_bytes` (Gmail returns all files at once), not one PDF at a time.
+13. **Known gaps (Step 15):** unverified mail (R3: DMARC/DKIM) is skipped, a manual register button is a follow-up; the keep gate
+    checks the `.pdf` name while `pick_pdfs` also accepts the MIME.
