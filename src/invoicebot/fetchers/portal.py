@@ -29,7 +29,7 @@ from invoicebot.config.checks import MANUAL_PORTAL
 from invoicebot.config.models import MediaMaxBytes, Portal, PortalCaptcha, StoreDirectory
 from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Reading
 from invoicebot.extract.ubl import XmlRejected, matches_invoice, parse_invoice_xml
-from invoicebot.fetchers.base import FetchedFile, FetchInvoice, FetchReason, FetchResult
+from invoicebot.fetchers.base import FetchedFile, FetchInvoice, FetchReason, FetchResult, is_pdf
 from invoicebot.fetchers.browser.link_protocol import LinkReport
 from invoicebot.fetchers.browser.probe_protocol import ProbeReport
 from invoicebot.fetchers.browser.protocol import (
@@ -41,7 +41,8 @@ from invoicebot.fetchers.browser.protocol import (
     HelperRequest,
 )
 from invoicebot.fetchers.pdf_match import names_invoice
-from invoicebot.fetchers.provider_portals import is_provider_page, provider_portal_for
+from invoicebot.fetchers.portal_draft import loggable_portal_key
+from invoicebot.fetchers.provider_portals import is_provider_page, resolve_provider_entry
 from invoicebot.helper import run_helper
 from invoicebot.kernel.files import FileReader
 from invoicebot.net.site import is_approved_host
@@ -160,6 +161,10 @@ class PortalFetcher:
             portal = await self._learned_or_provider_entry(invoice)
         if portal is None:
             return FetchResult(FetchReason.NO_PORTAL, (), None)
+        if portal.tipo_labels and invoice.tipo not in portal.tipo_labels and is_provider_page(portal.url):
+            # The provider's form has no label for this document type (a credit note): the issuer is
+            # known, so this is no unknown store and opens no gap; the chain goes on (D267).
+            return FetchResult(FetchReason.NO_URL, (), None)
         if portal.captcha != "none" and not isinstance(portal.captcha, PortalCaptcha):
             # shortcut: only a captcha the sender types is handled (D209); others stay unsolvable (D99).
             return FetchResult(FetchReason.CAPTCHA_UNSOLVABLE, (), portal.key)
@@ -216,18 +221,14 @@ def _provider_entry(portal: Portal | None, invoice: FetchInvoice) -> Portal | No
     A learned row saved from a provider's page is rebuilt from the code's entry, so a later fix
     to its selectors reaches every remembered issuer. A receipt whose link is a provider page and
     whose store has no portal gets the same entry. A document type the entry has no label for
-    gets no provider entry, so a credit note builds no broken-portal streak.
+    is refused in ``_portal_for`` with a reason that opens no gap.
     """
     ruc = invoice.ruc_emisor
-    if portal is None:
-        built = provider_portal_for(invoice.provider_page, ruc)
-    elif is_provider_page(portal.url):
-        built = provider_portal_for(portal.url, ruc)
-    else:
+    if portal is not None and not is_provider_page(portal.url):
         return portal
-    if built is None or invoice.tipo not in built.tipo_labels:
-        return None
-    return built
+    return resolve_provider_entry(
+        None if portal is None else portal.url, invoice.provider_page, ruc_emisor=ruc
+    )
 
 
 def _provider_not_found_is_final(result: FetchResult) -> FetchResult:
@@ -331,13 +332,17 @@ async def run_browser_job[T: (HelperOutput, ProbeReport, LinkReport)](job: Brows
                 MAX_HELPER_OUTPUT_BYTES,
             )
     except TimeoutError:
-        logger.warning("portal helper timed out", extra={"fetcher": fetcher_name})
+        logger.warning("portal helper timed out", extra={"fetcher": loggable_portal_key(fetcher_name)})
         return FetchResult(FetchReason.TIMEOUT, (), fetcher_name)
     except RuntimeError as err:
         logger.warning(
             "portal helper failed",
             # Our own message, no page text (D169).
-            extra={"fetcher": fetcher_name, "error": type(err).__name__, "detail": str(err)},
+            extra={
+                "fetcher": loggable_portal_key(fetcher_name),
+                "error": type(err).__name__,
+                "detail": str(err),
+            },
         )
         return FetchResult(FetchReason.TECHNICAL, (), fetcher_name)
     try:
@@ -345,13 +350,13 @@ async def run_browser_job[T: (HelperOutput, ProbeReport, LinkReport)](job: Brows
     except ValidationError as err:
         logger.warning(
             "portal helper output invalid",
-            extra={"fetcher": fetcher_name, "error": type(err).__name__},
+            extra={"fetcher": loggable_portal_key(fetcher_name), "error": type(err).__name__},
         )
         return FetchResult(FetchReason.TECHNICAL, (), fetcher_name)
     if output.error_class is not None:
         logger.warning(
             "portal helper failed inside",
-            extra={"fetcher": fetcher_name, "error": output.error_class},
+            extra={"fetcher": loggable_portal_key(fetcher_name), "error": output.error_class},
         )
     return output
 
@@ -380,6 +385,10 @@ def helper_env(tmp_dir: Path) -> dict[str, str]:
         if value is not None:
             env[name] = value
     return env
+
+
+#: How much of a downloaded PDF is read to see that it is one; the header may follow a BOM and blanks.
+_PDF_HEAD_BYTES = 64
 
 
 def result_from(
@@ -420,7 +429,9 @@ async def _pdf_only_result(
         data = await asyncio.to_thread(pdf.path.read_bytes)
     except OSError:
         return None
-    if not await names_invoice(reader, data, invoice, need_issuer=False):
+    if not is_pdf(data[:_PDF_HEAD_BYTES]) or not await names_invoice(
+        reader, data, invoice, need_issuer=False
+    ):
         return None
     return _ok_result(output.files, digests, key)
 
@@ -459,10 +470,22 @@ def _validate_files(
     reason = check_files(files, root, max_bytes, digests)
     if reason is not FetchReason.OK:
         return reason
+    if not all(_has_pdf_head(file.path) for file in files if file.kind == "pdf"):
+        # An error page saved as the PDF must never be filed beside a matching XML.
+        return FetchReason.TECHNICAL
     xml = next((file for file in files if file.kind == "xml"), None)
     if xml is None:
         return FetchReason.MISSING_DOCS
     return xml_reason(xml.path, invoice) or FetchReason.OK
+
+
+def _has_pdf_head(path: Path) -> bool:
+    """Return whether the file at ``path`` starts like a PDF; only its head is read (R-5.6)."""
+    try:
+        with path.open("rb") as handle:
+            return is_pdf(handle.read(_PDF_HEAD_BYTES))
+    except OSError:
+        return False
 
 
 def check_files(

@@ -18,7 +18,11 @@ from psycopg import AsyncConnection
 from invoicebot.config.digest import config_digest
 from invoicebot.config.models import Config, StoreDirectory
 from invoicebot.fetchers.portal_draft import learned_ruc
-from invoicebot.fetchers.provider_portals import is_provider_page, provider_portal_for
+from invoicebot.fetchers.provider_portals import (
+    BIZLINKS_URL,
+    is_provider_page,
+    resolve_provider_entry,
+)
 from invoicebot.gaps.kinds import GAP_KINDS
 from invoicebot.pipeline.deliver import RULE_TEMPLATE_INVALID
 from invoicebot.pipeline.gaps import close_gap
@@ -111,12 +115,21 @@ async def _with_learned(conn: AsyncConnection[Any], gap: GapRow, directory: Stor
         return directory
     key = _fingerprint_parts(gap)[0]
     ruc = learned_ruc(key)
-    entry = None if ruc is None else await learned_portals.usable_entry(conn, ruc)
+    if ruc is None:
+        return directory
+    row = await learned_portals.get(conn, ruc)
+    if row is not None and row.state == learned_portals.REJECTED:
+        return directory
+    entry = None if row is None else row.entry
+    if entry is None or is_provider_page(entry.url):
+        # The fetch runs the code's provider entry, so the gap is closed against that one (D267). An
+        # issuer with no row yet (its first receipts failed) is judged against it too.
+        entry = (
+            resolve_provider_entry(None if entry is None else entry.url, BIZLINKS_URL, ruc_emisor=str(ruc))
+            or entry
+        )
     if entry is None:
         return directory
-    if is_provider_page(entry.url):
-        # The fetch runs the code's provider entry, so the gap is closed against that one (D267).
-        entry = provider_portal_for(entry.url, str(ruc)) or entry
     return directory.model_copy(update={"portals": {**directory.portals, key: entry}})
 
 

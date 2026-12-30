@@ -57,7 +57,11 @@ def is_provider_page(url: str | None) -> bool:
     """Return whether ``url`` is a provider's query page: https, its exact host and its path (D267)."""
     if url is None or url != url.strip() or "\\" in url or any(c.isspace() for c in url):
         return False
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        # A QR link such as ``https://[abc`` is no page; it must not fail the fetch job.
+        return False
     return (
         parts.scheme == "https"
         and (parts.hostname or "").lower() == BIZLINKS_HOST
@@ -75,3 +79,15 @@ def provider_portal_for(url: str | None, ruc_emisor: str) -> Portal | None:
     if not is_provider_page(url):
         return None
     return _bizlinks(f"{LEARNED_KEY_PREFIX}{ruc_emisor}")
+
+
+def resolve_provider_entry(*links: str | None, ruc_emisor: str) -> Portal | None:
+    """Return the code's provider entry for the first of ``links`` that is a provider page (D267).
+
+    The one place that rebuilds the entry a fetch, a broken-portal gap and a gap re-check run.
+    """
+    for link in links:
+        entry = provider_portal_for(link, ruc_emisor)
+        if entry is not None:
+            return entry
+    return None

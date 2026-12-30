@@ -19,7 +19,12 @@ from invoicebot.fetchers.browser.probe_protocol import (
     TIPO_OPTION_TEMPLATE,
     ProbeReport,
 )
-from invoicebot.fetchers.portal_draft import LEARNED_KEY_PREFIX, draft_portal, learned_ruc
+from invoicebot.fetchers.portal_draft import (
+    LEARNED_KEY_PREFIX,
+    draft_portal,
+    learned_ruc,
+    loggable_portal_key,
+)
 
 URL = "https://portal.example.pe/consulta"
 RUC = "20000000001"
@@ -211,3 +216,10 @@ def test_tipo_field_without_labels_is_refused() -> None:
 def test_learned_ruc_reads_only_a_learned_key(key: str, ruc: int | None) -> None:
     """D219: only a learned entry's key carries an issuer RUC."""
     assert learned_ruc(key) == ruc
+
+
+def test_a_learned_key_is_logged_without_its_ruc() -> None:
+    """R-9.16: a learned key carries the issuer's RUC, so a log line says only ``learned``."""
+    assert loggable_portal_key(f"{LEARNED_KEY_PREFIX}{RUC}") == "learned"
+    assert loggable_portal_key("shop-portal") == "shop-portal"
+    assert loggable_portal_key(None) is None

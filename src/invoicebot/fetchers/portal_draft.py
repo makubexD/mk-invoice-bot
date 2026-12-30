@@ -81,6 +81,13 @@ def learned_ruc(portal_key: str) -> int | None:
     return int(ruc) if ruc != portal_key and ruc.isdecimal() else None
 
 
+def loggable_portal_key(portal_key: str | None) -> str | None:
+    """Return ``portal_key`` for a log line; a learned key is just ``learned``, it carries a RUC (R-9.16)."""
+    if portal_key is None:
+        return None
+    return "learned" if learned_ruc(portal_key) is not None else portal_key
+
+
 def draft_portal(report: ProbeReport, url: str, ruc_emisor: str) -> Portal | None:
     """Return the ``generic_form`` entry the report describes, or None when it cannot run.
 
