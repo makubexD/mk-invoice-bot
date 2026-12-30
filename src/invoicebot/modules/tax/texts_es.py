@@ -44,6 +44,10 @@ REPLACE = "IM-130"
 KEEP_CURRENT = "IM-131"
 USE_GUIDE_AMOUNT = "IM-132"
 KEEP_TYPED_AMOUNT = "IM-133"
+REFUND_PROPOSAL = "IM-145"
+REFUND_YES_THAT = "IM-146"
+REFUND_OTHER = "IM-147"
+REFUND_SINGLE = "IM-148"
 
 DUE_LINE = "IM-501"
 NO_PROOF_LINE = "IM-502"
@@ -129,6 +133,10 @@ TAX = Catalog(
         "IM-142": "Sí, es suyo",
         "IM-143": "No es suyo",
         "IM-144": "Listo, dejo ese correo de lado.",
+        "IM-145": "Es el abono de la devolución de {month} (S/ {amount}). ¿Lo registro?",
+        "IM-146": "Sí, es ese",
+        "IM-147": "Otro",
+        "IM-148": "Devoluciones · ¿Es este el abono?\n{lines}",
         "IM-139": "Busco la guía en el correo. Si la encuentro, te aviso.",
         "IM-140": "Buscar en el correo",
         "IM-137": "Sí, registrar",
