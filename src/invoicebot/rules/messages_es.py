@@ -858,7 +858,7 @@ BUTTON_VOID = "✖️ Anular"
 BUTTON_PERUNIO = "🔎 Probar con Perunio"
 #: BR-F07's line when Perunio's last try failed unconfirmed: one more press, said to cost again (R-S5).
 PERUNIO_RETRY_LINE = (
-    "Puedo volver a pedírselo a Perunio, pero el primer intento puede haberse cobrado y este usa otro crédito."
+    "Puedo pedirlo de nuevo a Perunio, pero el primer intento puede haberse cobrado y este usa otro crédito."
 )
 #: BR-F07's extra line when the sender may choose Perunio (D261).
 PERUNIO_OFFER_LINE = "También puedo pedir el XML a Perunio (usa un crédito)."
