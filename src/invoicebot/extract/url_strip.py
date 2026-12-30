@@ -39,7 +39,7 @@ STRIP_TIMEOUT_S = 2
 #: Runs of characters that are not URL characters; each becomes one space (D191).
 URL_STRIP_JUNK = re.compile(r"[^A-Za-z0-9.:/_~%-]+")
 
-#: Seconds all bands may take together; the read stops at the first band past it (R-9.2).
+#: Seconds the anchor read and all bands may take together; the read stops at the first band past it (R-9.2).
 STRIP_TOTAL_S = 8.0
 #: What an address line keeps even when garbled: ``//``, or a separator before a top level. Any
 #: other line may be a name or an amount and is dropped (R-9.16, D191).
@@ -48,12 +48,14 @@ _ADDRESS_SHAPE = re.compile(r"//|[./\s](?:pe|com|net|org)\b", re.IGNORECASE)
 _MAX_WORD_HEIGHT = 100
 _MIN_WORD_HEIGHT = 1
 _MIN_BOX_HEIGHT = 1
-#: A photo no wider than this is a long ticket as the chat apps shrink it (a 598 px one read badly).
-NARROW_MAX_WIDTH = 800
+#: A long ticket is at most this wide, as the chat apps shrink it (receipt #121: 598 px, or 1196 px upscaled).
+NARROW_MAX_WIDTH = 1600
+#: ... and at least this many times taller than wide.
+NARROW_MIN_ASPECT = 2.0
 #: The enlarged anchor read starts at this share of the photo's height: the small print is below the totals.
 _ENLARGED_TOP = 0.4
-#: Upscale of the lower part for the anchor-only read (receipt #121: x3 found the sentence, x2 did not).
-ENLARGED_SCALE = 3
+#: The width the lower part is enlarged to (receipt #121: 3x of 598 px found the sentence, 2x did not).
+ENLARGED_WIDTH = 1800
 #: Page segmentation of that read: a block of lines, not a sparse page.
 ENLARGED_PSM = 6
 #: Seconds the anchor-only read may take.
@@ -98,26 +100,27 @@ def find_enlarged_anchor(
     """Return the consult anchor found in an enlarged copy of a narrow photo's lower part, or ``None``.
 
     The full-page read of a long, narrow ticket (receipt #121, 598 px wide) loses the small print.
-    The part below ``_ENLARGED_TOP`` of the height is read again at ``ENLARGED_SCALE`` as a block of
+    The part below ``_ENLARGED_TOP`` of the height is read again to ``ENLARGED_WIDTH`` px wide as a block of
     lines, only to find the anchor; the anchor is mapped back to the coordinates of ``straight`` so the
-    strip read crops the original. A wider photo gives ``None`` without a read.
+    strip read crops the original. A wider or less tall photo gives ``None`` without a read.
     """
     height, width = straight.shape[:2]
-    if width > NARROW_MAX_WIDTH:
+    if width > NARROW_MAX_WIDTH or height < NARROW_MIN_ASPECT * width:
         return None
+    scale = max(1, round(ENLARGED_WIDTH / width))
     top = round(height * _ENLARGED_TOP)
     crop = straight[top:, :]
     if crop.size == 0:
         return None
-    upscaled = cv2.resize(crop, None, fx=ENLARGED_SCALE, fy=ENLARGED_SCALE, interpolation=cv2.INTER_CUBIC)
+    upscaled = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
     timeout_s = min(ocr_cfg.timeout_s, ENLARGED_TIMEOUT_S)
     read_cfg = ocr_cfg.model_copy(update={"psm": ENLARGED_PSM, "timeout_s": timeout_s})
     read = read_text(upscaled, read_cfg, command)
     found = None if read is None else find_anchor(read, rules.anchor_pattern)
     if found is None:
         return None
-    word_height = max(_MIN_WORD_HEIGHT, round(found.word_height / ENLARGED_SCALE))
-    return Anchor(bottom=top + round(found.bottom / ENLARGED_SCALE), word_height=word_height)
+    word_height = max(_MIN_WORD_HEIGHT, round(found.word_height / scale))
+    return Anchor(bottom=top + round(found.bottom / scale), word_height=word_height)
 
 
 def strip_boxes(anchor: Anchor, image_width: int, image_height: int) -> list[OcrBox]:

@@ -52,6 +52,8 @@ def test_duplicate_host_is_refused() -> None:
         ("Este comprobante puede ser consultado en :", True),
         ("validado en https://sfe.example.pe", False),
         ("consultado en la tienda", False),
+        ("Consulte en: www", False),
+        ("consulte en: htt", False),
         ("TOTAL EN SOLES", False),
         ("VALIDADO POR", False),
     ],

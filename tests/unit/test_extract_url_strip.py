@@ -157,7 +157,7 @@ def test_read_url_strip_no_anchor_returns_none_without_running_ocr(
     monkeypatch.setattr(url_strip_module, "read_text", fail)
     text = OcrText(lines=((OcrWord(text="TOTAL", confidence=0.9, box=OcrBox(10, 10, 60, 20)),),))
 
-    wide = np.full((HEIGHT, url_strip_module.NARROW_MAX_WIDTH + 1), WHITE, dtype=np.uint8)
+    wide = np.full((HEIGHT, 1700), WHITE, dtype=np.uint8)
     assert read_url_strip(wide, text, rules, OCR_CONFIG) is None
 
 
@@ -265,15 +265,34 @@ def test_find_enlarged_anchor_narrow_photo_maps_the_anchor_back_to_the_photo(rul
     anchor = find_enlarged_anchor(NARROW, rules, OCR_CONFIG, (sys.executable, "-c", ENLARGED_SCRIPT))
 
     top = round(1280 * 0.4)
-    assert anchor == Anchor(bottom=top + round(324 / 3), word_height=8)
+    scale = 3
+    assert anchor == Anchor(bottom=top + round(324 / scale), word_height=round(24 / scale))
 
 
-def test_find_enlarged_anchor_wide_photo_runs_no_read(rules: ParsingRules) -> None:
+def test_find_enlarged_anchor_wide_photo_runs_no_read(
+    rules: ParsingRules, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """R-2.10: a photo wider than the narrow limit gives no anchor and runs no OCR."""
-    wide = np.full((1280, url_strip_module.NARROW_MAX_WIDTH + 1), WHITE, dtype=np.uint8)
 
-    command = (sys.executable, "-c", "raise SystemExit(9)")
-    assert find_enlarged_anchor(wide, rules, OCR_CONFIG, command) is None
+    def fail(*args: object, **kwargs: object) -> None:
+        raise AssertionError("read_text must not run for a wide photo")
+
+    monkeypatch.setattr(url_strip_module, "read_text", fail)
+    wide = np.full((4000, url_strip_module.NARROW_MAX_WIDTH + 1), WHITE, dtype=np.uint8)
+    squat = np.full((1000, 598), WHITE, dtype=np.uint8)
+
+    assert find_enlarged_anchor(wide, rules, OCR_CONFIG) is None
+    assert find_enlarged_anchor(squat, rules, OCR_CONFIG) is None
+
+
+def test_find_enlarged_anchor_upscaled_ticket_is_still_narrow(rules: ParsingRules) -> None:
+    """R-2.10: the 2x upscaled read of a 598 px ticket (1196 px wide) is still read."""
+    upscaled = np.full((2560, 1196), WHITE, dtype=np.uint8)
+
+    anchor = find_enlarged_anchor(upscaled, rules, OCR_CONFIG, (sys.executable, "-c", ENLARGED_SCRIPT))
+
+    scale = 2
+    assert anchor == Anchor(bottom=round(2560 * 0.4) + round(324 / scale), word_height=round(24 / scale))
 
 
 def test_find_enlarged_anchor_read_without_the_sentence_gives_none(rules: ParsingRules) -> None:
