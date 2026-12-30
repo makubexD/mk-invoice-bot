@@ -1423,7 +1423,7 @@ async def test_press_approve_probes_the_newest_waiting_invoice(
 async def test_press_approve_with_only_a_cancelled_invoice_releases_the_issue(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """BR-S06, D272: with only a CANCELLED invoice [Aprobar] queues no job, answers BR-S06_approved."""
+    """BR-S06, D273: with only a CANCELLED invoice [Aprobar] queues no job, answers BR-S06_approved."""
     async with db_pool.connection() as conn:
         await _waiting_invoice(conn, CANCELLED)
         await _propose_and_hold(conn)
@@ -1443,7 +1443,7 @@ async def test_press_approve_with_only_a_cancelled_invoice_releases_the_issue(
 async def test_press_approve_with_only_a_done_invoice_probes_it_as_a_look(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """BR-S06, D272: with only a DONE invoice [Aprobar] queues a probe on it and leaves it DONE."""
+    """BR-S06, D273: with only a DONE invoice [Aprobar] queues a probe on it and leaves it DONE."""
     async with db_pool.connection() as conn:
         invoice_id = await _waiting_invoice(conn, DONE)
         await _propose_and_hold(conn)
@@ -1467,7 +1467,7 @@ async def test_press_approve_with_only_a_done_invoice_probes_it_as_a_look(
 async def test_press_approve_prefers_a_waiting_invoice_to_a_newer_done_one(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """BR-S06, D193, D272: a waiting invoice is probed even when a DONE one is newer."""
+    """BR-S06, D193, D273: a waiting invoice is probed even when a DONE one is newer."""
     async with db_pool.connection() as conn:
         waiting = await _waiting_invoice(conn, MANUAL_REQUIRED)
         await _waiting_invoice(conn, DONE)
@@ -1540,7 +1540,7 @@ async def test_teach_with_a_waiting_invoice_starts_the_probe_at_once(
 async def test_teach_with_only_a_cancelled_invoice_starts_no_probe(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D219, D272: teaching a link with only a CANCELLED invoice queues no probe and no job."""
+    """D219, D273: teaching a link with only a CANCELLED invoice queues no probe and no job."""
     async with db_pool.connection() as conn:
         await _waiting_invoice(conn, CANCELLED)
         await teach(conn, _context(), ISSUER_RUC, RAZON_SOCIAL, GOOD_URL)
@@ -1554,7 +1554,7 @@ async def test_teach_with_only_a_cancelled_invoice_starts_no_probe(
 async def test_teach_with_only_a_done_invoice_probes_it(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D272: teaching a link with only a DONE invoice queues one probe on it, without changing it."""
+    """D273: teaching a link with only a DONE invoice queues one probe on it, without changing it."""
     async with db_pool.connection() as conn:
         invoice_id = await _waiting_invoice(conn, DONE)
         await teach(conn, _context(), ISSUER_RUC, RAZON_SOCIAL, GOOD_URL)
@@ -1572,7 +1572,7 @@ async def test_teach_with_only_a_done_invoice_probes_it(
 async def test_teach_does_not_probe_another_profiles_done_invoice(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D272: a proposal never probes on the filed receipt of a profile other than the proposer's."""
+    """D273: a proposal never probes on the filed receipt of a profile other than the proposer's."""
     async with db_pool.connection() as conn:
         invoice_id = await _waiting_invoice(conn, DONE)
         await conn.execute("UPDATE invoices SET profile_id = 'otro' WHERE id = %s", (invoice_id,))
@@ -1587,7 +1587,7 @@ async def test_teach_does_not_probe_another_profiles_done_invoice(
 async def test_approve_requeues_a_look_on_the_waiting_receipt_that_arrived_since(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D272: a look on a DONE receipt does not use up the version's probe once a receipt waits again."""
+    """D273: a look on a DONE receipt does not use up the version's probe once a receipt waits again."""
     async with db_pool.connection() as conn:
         done = await _waiting_invoice(conn, DONE)
         await teach(conn, _context(), ISSUER_RUC, RAZON_SOCIAL, GOOD_URL)

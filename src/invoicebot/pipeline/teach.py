@@ -192,7 +192,7 @@ async def _ask_owner(
 
 
 async def _start_probe(conn: AsyncConnection[Any], ruc_emisor: int, version: int, proposer: str) -> None:
-    """Probe the proposed link at once on the newest waiting invoice, else a filed one of the proposer (D272).
+    """Probe the proposed link at once on the newest waiting invoice, else a filed one of the proposer (D273).
 
     A new version replaces the earlier probe row. The caller owns the transaction.
     """
@@ -286,7 +286,7 @@ async def _apply_decision(
     """Act on a decided link and return the rule id of the admin's answer (BR-S06, D193).
 
     Rejection releases the gap's held issue. Approval records the hint, then starts the
-    probe on the issuer's newest waiting invoice, else a filed one (BR-S06_approved_probe, D272), or, with
+    probe on the issuer's newest waiting invoice, else a filed one (BR-S06_approved_probe, D273), or, with
     none, releases the issue (BR-S06_approved). A probe already at the link's version (started by
     :func:`teach`, D219) is not started again and answers BR-S06_approved; the probe's own
     end releases the issue. The caller owns the transaction.
@@ -327,7 +327,7 @@ async def _apply_decision(
 async def _look_overtaken(
     conn: AsyncConnection[Any], probe: portal_probes.PortalProbe, invoice_id: int
 ) -> bool:
-    """Return True when ``probe`` waits on a filed receipt while ``invoice_id`` is a waiting one (D272).
+    """Return True when ``probe`` waits on a filed receipt while ``invoice_id`` is a waiting one (D273).
 
     A look must not use up the version's only probe: the waiting receipt is the one to file. Does not commit.
     """

@@ -24,6 +24,8 @@ from invoicebot.extract.ocr import OcrText, OcrWord
 PDF_POINTS_PER_INCH = 72
 #: Resolution page 1 is rendered at for the QR cascade and the OCR fallback (D122).
 DEFAULT_RENDER_DPI = 200
+#: Cap on the joined text layer, defence in depth against a PDF that repeats a huge text stream (D272).
+MAX_TEXT_LAYER_CHARS = 200_000
 UNREADABLE_MESSAGE = "bytes are not a readable PDF"
 
 
@@ -66,6 +68,29 @@ def page_text(document: PdfDocument) -> str:
         return cast(str, text_page.get_text_range())
     except PdfiumError as err:
         raise ValueError(UNREADABLE_MESSAGE) from err
+
+
+def document_pages(document: PdfDocument) -> list[str]:
+    """Return the text layer of every page in page order, each cut so the total stays bounded (D122, D272).
+
+    The page cap was already applied by :func:`open_pdf`. A page after the first that pdfium cannot read is
+    skipped; the sum of the kept text is cut at :data:`MAX_TEXT_LAYER_CHARS`.
+
+    Raises:
+        ValueError: when pdfium cannot read page 1.
+    """
+    pages: list[str] = []
+    budget = MAX_TEXT_LAYER_CHARS
+    for index in range(len(document)):
+        try:
+            text = cast(str, document[index].get_textpage().get_text_range())
+        except PdfiumError as err:
+            if index == 0:
+                raise ValueError(UNREADABLE_MESSAGE) from err
+            text = ""
+        pages.append(text[:budget])
+        budget = max(0, budget - len(pages[-1]))
+    return pages
 
 
 def render_gray(document: PdfDocument, max_px: int, dpi: int = DEFAULT_RENDER_DPI) -> np.ndarray:

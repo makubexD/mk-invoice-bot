@@ -29,7 +29,7 @@ links after a lost database. `qr_link` stands aside only for an issuer whose sto
 `manual`; a card on a `todo` or `broken` portal leaves the issuer to it. A receipt fetched by its issuer's approved
 link closes that issuer's `PORTAL_MISSING` gap and its issue (D257).
 
-**A taught link probes a filed receipt when none waits (D272).** `probe_invoice` picks the newest waiting receipt, else the
+**A taught link probes a filed receipt when none waits (D273).** `probe_invoice` picks the newest waiting receipt, else the
 issuer's newest `DONE` or `BATCHED` one; on a filed receipt the probe is a look only (no file, no state move, no message
 to its sender), so a store whose receipts were all saved can still be flagged person-only.
 

@@ -183,14 +183,14 @@ async def newest_waiting_invoice(conn: AsyncConnection[Any], ruc_emisor: int) ->
     return None if row is None else int(row[0])
 
 
-#: States of a receipt that was read and filed: a probe may look at it without changing it (D272).
+#: States of a receipt that was read and filed: a probe may look at it without changing it (D273).
 PROBEABLE_STATES = (DONE, BATCHED)
 
 
 async def probe_invoice(
     conn: AsyncConnection[Any], ruc_emisor: int, *, profile_id: str | None = None
 ) -> int | None:
-    """Return the invoice a taught link is probed on: the issuer's newest waiting, else filed one (D272).
+    """Return the invoice a taught link is probed on: the issuer's newest waiting, else filed one (D273).
 
     Waiting wins (D193); a filed receipt (``DONE``, ``BATCHED``) is only looked at, so a store whose
     receipts all arrived by Perunio or a dropped PDF can still be flagged. With ``profile_id`` the filed

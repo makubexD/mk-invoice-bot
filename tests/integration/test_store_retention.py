@@ -201,7 +201,7 @@ async def _invoice_count(conn: AsyncConnection[Any]) -> int:
 async def test_stale_jobs_housekeeping_keeps_the_job_of_a_queued_portal_probe(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D272, R-9.12: a DONE receipt's job is deleted, unless a queued portal probe looks at that receipt."""
+    """D273, R-9.12: a DONE receipt's job is deleted, unless a queued portal probe looks at that receipt."""
     async with db_pool.connection() as conn:
         await _clear(conn)
         await conn.execute("DELETE FROM portal_probes")

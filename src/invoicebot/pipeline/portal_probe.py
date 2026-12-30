@@ -1,4 +1,4 @@
-"""Open a taught portal link once for an invoice and file what it gives (D193, R-11.5, D272).
+"""Open a taught portal link once for an invoice and file what it gives (D193, R-11.5, D273).
 
 :func:`make_portal_probe_handler` builds the handler of the ``portal_probe`` job step. It reads
 the queued probe, the approved link and the invoice, probes the link with no connection held,
@@ -10,7 +10,7 @@ looks like (BR-S06). Either way the held issue is released and its
 draft report queued. A busy portal is tried again after 15 minutes, 1 hour and 6 hours. A probe
 that is gone writes nothing; a link that moved, an invoice that is neither waiting nor filed or an
 error ends the probe as ``technical`` and releases the issue. On a filed receipt (``DONE``, ``BATCHED``) the
-probe is a look only: nothing is filed, moved or sent to its sender, yet a working portal is learned (D272).
+probe is a look only: nothing is filed, moved or sent to its sender, yet a working portal is learned (D273).
 """
 
 from __future__ import annotations
@@ -90,7 +90,7 @@ logger = logging.getLogger(__name__)
 
 #: The states a probe may still file into (D193).
 _WAITING = frozenset({FETCHING_DOCS, MANUAL_REQUIRED})
-#: A filed receipt may be probed as a look only: nothing is filed, moved or sent to its sender (D272).
+#: A filed receipt may be probed as a look only: nothing is filed, moved or sent to its sender (D273).
 _LOOKABLE = _WAITING | set(PROBEABLE_STATES)
 #: The probe outcomes after which the sender is sent to the portal themselves (BR-F22, D219).
 _QUIET_OUTCOMES = frozenset({ProbeOutcome.BUSY, ProbeOutcome.TECHNICAL})
@@ -142,7 +142,7 @@ def make_portal_probe_handler(deps: ProbeDeps) -> Handler:
     """Build the handler of the ``portal_probe`` step (D193).
 
     The handler ends quietly when no probe is queued for the invoice. An invoice that is neither
-    waiting (``FETCHING_DOCS``/``MANUAL_REQUIRED``) nor filed (``DONE``/``BATCHED``: a look, D272), a
+    waiting (``FETCHING_DOCS``/``MANUAL_REQUIRED``) nor filed (``DONE``/``BATCHED``: a look, D273), a
     link no longer approved at the probe's version, or a missing reading or flow ends the probe as
     ``technical`` and releases its issue. Any other error also ends it as ``technical`` and tells the
     admins, so the optional probe never fails
@@ -290,7 +290,7 @@ async def _conclude(
     filed = waiting_state is not None and covered
     if filed and waiting_state is not None:
         await _file(conn, invoice_id, probe.files, waiting_state)
-    # A look at a filed receipt files nothing but still teaches the fetch what worked (D272).
+    # A look at a filed receipt files nothing but still teaches the fetch what worked (D273).
     learned = await _learn(conn, target, current, report) if covered else None
     rule_id, text = _answer(ruc, invoice_id, report, filed=filed, posted=posted, learned=learned)
     await queue_admin_alert(conn, deps.cfg.profiles, rule_id, text)
