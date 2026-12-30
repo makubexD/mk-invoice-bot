@@ -14,7 +14,8 @@ texts are the `IM-` catalog in `src/invoicebot/modules/tax/texts_es.py`, their o
   payment or a bank answer without the admin's one tap on the proposal. Nothing is matched silently.
 - **R-TX3** A tax month is a year and month from the first month setting up to the current one. IM-001 lists this
   year's months that have data, newest first, with the refunds in progress, and offers the two latest closed months,
-  "Otro mes" and "Devoluciones".
+  "Otro mes" and "Devoluciones". "Otro mes" pages the closed months eight at a time; once the list is longer than
+  twelve months (a month name repeats) each button says its year ("Enero 2026").
 - **R-TX4** A month's state comes only from what is attached and marked: a guide with an amount and no payment is
   "por pagar"; paid without a proof is "falta la constancia"; guide, payment and proof is "completo"; paid without a
   guide is "falta la guía". No sum is compared with the guide. An amount

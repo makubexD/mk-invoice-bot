@@ -70,6 +70,9 @@ TABLE: kernel_screens.ScreenTable[Seams] = kernel_screens.ScreenTable(ids.PREFIX
 screen, step, button = TABLE.screen, TABLE.step, TABLE.button
 
 
+_MONTHS_IN_YEAR = 12
+
+
 def month_key(year: int, month: int) -> str:
     """The ``YYYYMM`` argument that names a month in a button."""
     return f"{year:04d}{month:02d}"
@@ -120,8 +123,9 @@ def allowed_month(ctx: ModuleContext, seams: Seams, arg: str) -> tuple[int, int]
     return found
 
 
-def _month_button(year: int, month: int) -> Button:
-    return button("month", month_label(month), month_key(year, month))
+def _month_button(year: int, month: int, with_year: bool = False) -> Button:
+    label = f"{month_label(month)} {year}" if with_year else month_label(month)
+    return button("month", label, month_key(year, month))
 
 
 def _offset(arg: str) -> int:
@@ -181,7 +185,9 @@ async def _other(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: st
     offset = _offset(arg)
     if offset >= len(months):
         offset = 0
-    buttons = [_month_button(year, month) for year, month in months[offset : offset + _PAGE]]
+    # A month name repeats once the list is longer than a year: then each label carries its year.
+    with_year = len(months) > _MONTHS_IN_YEAR
+    buttons = [_month_button(year, month, with_year) for year, month in months[offset : offset + _PAGE]]
     if offset + _PAGE < len(months):
         buttons.append(button("other", ctx.texts[texts_es.MORE], offset + _PAGE))
     buttons.append(button("home", ctx.texts[texts_es.BACK]))
