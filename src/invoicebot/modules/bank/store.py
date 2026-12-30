@@ -369,10 +369,11 @@ _ROW_FREE = (
     " AND NOT EXISTS (SELECT 1 FROM bank_lines AS o WHERE (o.book_row_id = %s OR o.asked_row_id = %s) "
     "AND (o.account_code, o.year, o.month, o.nn) IS DISTINCT FROM (l.account_code, l.year, l.month, l.nn))"
 )
-_ANSWER_LINE_SQL = (
+_ANSWER_LINE_NO_ROW_SQL = (
     "UPDATE bank_lines AS l SET answer = %s, counterpart = %s, book_row_id = %s "  # noqa: S608  # nosec B608  # fixed text above
-    "WHERE l.account_code = %s AND l.year = %s AND l.month = %s AND l.nn = %s AND " + _ANSWERABLE + _ROW_FREE
+    "WHERE l.account_code = %s AND l.year = %s AND l.month = %s AND l.nn = %s AND " + _ANSWERABLE
 )
+_ANSWER_LINE_SQL = _ANSWER_LINE_NO_ROW_SQL + _ROW_FREE
 _LINK_LINE_SQL = (
     "UPDATE bank_lines AS l SET book_row_id = %s "  # noqa: S608  # nosec B608  # fixed text above
     "WHERE l.account_code = %s AND l.year = %s AND l.month = %s AND l.nn = %s AND " + _ANSWERABLE + _ROW_FREE
@@ -385,6 +386,7 @@ async def _lock_row(conn: Conn, row_id: int) -> None:
 
     Under READ COMMITTED two updates of different lines cannot see each other's uncommitted link, so the
     free-row guard alone is not race-free: the second writer waits here, then its statement sees the first.
+    A caller that locks several rows takes them in ascending order, so two such callers never deadlock.
     """
     await conn.execute(_ROW_LOCK_SQL, (f"bank-line-row:{row_id}",))
 
@@ -472,7 +474,7 @@ async def answer_line(
     code, year, month, nn = key
     if row_id is None:
         cur = await conn.execute(
-            _ANSWER_LINE_SQL.replace(_ROW_FREE, ""),
+            _ANSWER_LINE_NO_ROW_SQL,
             (answer, counterpart, row_id, code, year, month, nn, list(OPEN_ANSWERS)),
         )
         return cur.rowcount == 1
@@ -578,8 +580,20 @@ async def save_matches(
     """Link each ``nn`` to its book row id, store ``asks`` and stamp ``matched_at``; never commits.
 
     ``asks`` maps each differing line's ``nn`` to the row id its question names. Returns False and changes
-    nothing when the statement is missing or already matched.
+    nothing when the statement is missing, already matched, or a row it names is now held by a line of
+    another statement (a pick got there first; the next run matches again).
     """
+    wanted = sorted({*links.values(), *(asks or {}).values()})
+    for row_id in wanted:
+        await _lock_row(conn, row_id)
+    if wanted:
+        taken = await conn.execute(
+            "SELECT 1 FROM bank_lines WHERE (book_row_id = ANY(%s) OR asked_row_id = ANY(%s)) "
+            "AND NOT (account_code = %s AND year = %s AND month = %s) LIMIT 1",
+            (wanted, wanted, code, year, month),
+        )
+        if await taken.fetchone() is not None:
+            return False
     cur = await conn.execute(
         """
         UPDATE bank_statements

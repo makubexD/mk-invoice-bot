@@ -477,6 +477,27 @@ async def test_a_row_held_by_one_line_is_never_given_to_a_second_line(conn: Conn
     assert await store.answer_line(conn, _key(1), "sale", row_id=821) is True
 
 
+async def test_a_row_another_line_asks_about_is_not_given_away(conn: Conn) -> None:
+    """R-G45, E-D824: a row held only as another line's asked row is refused; the asker may take it."""
+    await _matched(conn)
+    await conn.execute("UPDATE bank_lines SET asked_row_id = 831, answer = 'gone' WHERE nn = 2")
+
+    assert await store.link_line(conn, _key(1), 831) is False
+    assert await store.answer_line(conn, _key(1), "sale", row_id=831) is False
+    assert await store.answer_line(conn, _key(2), "sale", row_id=831) is True
+
+
+async def test_save_matches_refuses_a_row_another_statement_holds(conn: Conn) -> None:
+    """R-G45: the automatic match changes nothing when a row it names was taken by a line meanwhile."""
+    await _matched(conn)
+    assert await store.link_line(conn, _key(1), 841) is True
+    await _file(conn, month=12)
+    await store.save_lines(conn, "BA-PEN", 2026, 12, READ)
+
+    assert await store.save_matches(conn, "BA-PEN", 2026, 12, {1: 841}) is False
+    assert await store.save_matches(conn, "BA-PEN", 2026, 12, {1: 842}) is True
+
+
 async def test_unlink_line_unlinks_a_sale_line_and_opens_it_again(conn: Conn) -> None:
     """E-D824: unlink_line removes the link of a linked sale line and open_line returns it."""
     await _matched(conn)
