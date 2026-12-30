@@ -181,6 +181,9 @@ file too (D269): the person downloaded it from the store's page and dropped it w
 (`pipeline/fetch_exit.py`, shared with "📎 Te envío el PDF"); with the XML still missing the receipt keeps fetching for
 it. A scan saved as PDF stays BR-E04.
 
+D271 completes it: a PDF with an unreadable key counts fetching receipts as BR-D14 candidates (one candidate takes it),
+and a lone PDF quoting a fetching receipt's notice goes to that receipt, scan or not (`bare_pdf.hand_pdf_to_fetching`).
+
 ### D. Adding a flow
 
 1. Add `flows.<name>` (`label`, `accepted_tipos`, `fetchers`, `required_docs`, `deliver_without_docs` (required, no

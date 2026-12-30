@@ -302,6 +302,10 @@ MESSAGES: dict[str, str] = {
         "Tienes varios comprobantes esperando archivos: {invoices}. "
         "Toca el comprobante al que pertenece este archivo, o vuelve a enviarlo respondiendo a su foto."
     ),
+    "BR-D14_one": (
+        "¿Este archivo es del comprobante {invoices}, que sigo buscando? "
+        "Tócalo, o toca «Es otro comprobante»."
+    ),
     "BR-D15": "El archivo que enviaste no es un PDF válido; no lo guardé.",
     "BR-D16": "✅ Guardado {serie}-{numero} de {razon_social}, S/ {total}.",
     "BR-D17": ("⚠️ Guardado {serie}-{numero} de {razon_social}, S/ {total}, pero sin PDF."),

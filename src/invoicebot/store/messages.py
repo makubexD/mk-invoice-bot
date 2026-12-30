@@ -180,3 +180,27 @@ async def list_open_invoices(
             )
         )
     return invoices
+
+
+async def list_fetching_invoices(
+    conn: AsyncConnection[Any], profile_id: str
+) -> list[tuple[int, str | None, str | None]]:
+    """Return the profile's read receipts still fetching their documents as ``(id, serie, numero)`` (D271).
+
+    They are in ``FETCHING_DOCS`` or ``WAITING_CAPTCHA`` and have a reading. They are no "open" invoice
+    (:data:`OPEN_STATES` stays as it is for the other callers): only a PDF with no place to go, or one
+    that quotes such a receipt's notice, looks here. Newest first. Does not commit.
+    """
+    cur = await conn.execute(
+        """
+        SELECT id, fields_json FROM invoices
+        WHERE profile_id = %s AND state IN ('FETCHING_DOCS', 'WAITING_CAPTCHA') AND fields_json IS NOT NULL
+        ORDER BY created_at DESC, id DESC
+        """,
+        (profile_id,),
+    )
+    invoices: list[tuple[int, str | None, str | None]] = []
+    for invoice_id, fields_json in await cur.fetchall():
+        reading = reading_from_json(fields_json)
+        invoices.append((int(invoice_id), reading.value("serie"), reading.value("numero")))
+    return invoices
