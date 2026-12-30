@@ -109,6 +109,13 @@ class PerunioFetcher:
                 # a retry asks only for the kinds not kept, so only a kept timeout may be retried; paid
                 # files that could not be kept would be paid again, so that error is final: deliver them
                 if not files or (kept and reason is FetchReason.TIMEOUT):
+                    logger.warning(
+                        "perunio: failed: %s, reason %s, may_have_billed=%s",
+                        type(err).__name__,
+                        reason.value,
+                        err.may_have_billed,
+                        extra=where,
+                    )
                     return _failure(reason)
                 _log_delivered_despite(err, out_dir)
             else:

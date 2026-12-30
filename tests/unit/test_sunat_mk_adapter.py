@@ -156,6 +156,19 @@ async def test_unavailable_carries_retry_and_billing(monkeypatch: pytest.MonkeyP
     assert raised.value.paid_files == (DocFile("pdf", "a.pdf", LIB_PDF.content, "ab"),)
 
 
+async def test_a_failed_download_logs_its_cause_without_the_key(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-S5: the library's message (HTTP status or httpx type) and the billing flag are logged."""
+    error = mk_sunat.ProviderUnavailable("Perunio answered HTTP 502", may_have_billed=True)
+    monkeypatch.setattr(mk_sunat, "fetch_document", _raising(error))
+
+    with pytest.raises(SunatUnavailable):
+        await _port().fetch_document(KEY, frozenset({"pdf"}))
+
+    assert "ProviderUnavailable: Perunio answered HTTP 502 (may_have_billed=True)" in caplog.text
+
+
 async def test_blocked_carries_billing(monkeypatch: pytest.MonkeyPatch) -> None:
     """R-S2: SourceChanged keeps may_have_billed."""
     monkeypatch.setattr(

@@ -119,6 +119,17 @@ def _port_error(err: mk_sunat.SunatError) -> SunatPortError:
     return SunatBlocked("changed", **_billing(err))
 
 
+def _log_fetch_error(err: mk_sunat.SunatError) -> None:
+    """Warn of a failed download: the error's type, the library's own message and whether it may have billed.
+
+    The message names the HTTP status and code or the httpx error's type, never the key or the URL
+    (``perunio._error_for`` and its request handler build it so).
+    """
+    logger.warning(
+        "sunat: download failed: %s: %s (may_have_billed=%s)", type(err).__name__, err, err.may_have_billed
+    )
+
+
 class _PadronNotLoaded(Exception):
     """The RUC file was never loaded, so the padrón cannot answer."""
 
@@ -295,6 +306,7 @@ class MkSunatPort:
             vars(err)["paid_files"] = _paid_files(err)
             raise
         except mk_sunat.SunatError as err:
+            _log_fetch_error(err)
             raise _port_error(err) from None
         except Exception as err:
             logger.error("sunat: unexpected library failure: %s at %s", type(err).__name__, error_where(err))

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 
 from invoicebot.config.checks import MANUAL_PORTAL
-from invoicebot.config.models import Flow, Portal, Store, StoreDirectory
+from invoicebot.config.models import PERUNIO_FETCHER, Flow, Portal, Store, StoreDirectory
 from invoicebot.extract.fields import Reading
 from invoicebot.fetchers.base import TECHNICAL_REASONS, FetchReason
 from invoicebot.fetchers.chain import Attempt
@@ -22,6 +22,7 @@ from invoicebot.rules.messages_es import (
     FETCH_BLOCKED_LINE,
     FETCH_NO_PORTAL_LINE,
     FETCH_NOT_FOUND_LINE,
+    FETCH_PERUNIO_UNCONFIRMED_LINE,
     FETCH_PORTAL_TODO_LINE,
     FETCH_TAUGHT_PORTAL_LINE,
     FETCH_TECHNICAL_LINE,
@@ -208,6 +209,8 @@ def _fetcher_line(fetcher: str, reason: FetchReason) -> str:
         return FETCH_TECHNICAL_LINE.format(fetcher=fetcher_desc(fetcher))
     if reason is FetchReason.PROVIDER_BLOCKED:
         return FETCH_BLOCKED_LINE.format(fetcher=fetcher_desc(fetcher))
+    if fetcher == PERUNIO_FETCHER and reason is FetchReason.MISSING_DOCS:
+        return FETCH_PERUNIO_UNCONFIRMED_LINE
     fixed = _FIXED_LINES.get(reason)
     if fixed is not None:
         return fixed
