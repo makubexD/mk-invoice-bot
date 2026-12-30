@@ -813,9 +813,11 @@ class _Ctx:
         self.focus = SimpleNamespace(step=step, state={"drive_id": held}) if step else None
         self.texts = {"IM-137": "Sí, registrar", "IM-138": "No es eso"}
         self.replies: list[str] = []
+        self.buttons: list[Any] = []
 
-    async def reply(self, text_id: str, **_values: object) -> None:
+    async def reply(self, text_id: str, **values: Any) -> None:
         self.replies.append(text_id)
+        self.buttons.extend(values.get("buttons", ()))
 
     async def set_focus(self, *_args: object) -> None:
         raise AssertionError("a page read after another was proposed must not take the focus")
@@ -863,6 +865,8 @@ async def test_a_page_read_after_another_was_proposed_is_reminded_and_binned(db_
     ctx, folders, first_id = await _late_read(db_pool, screens_resolution.CONFIRM_STEP, same_bytes=False)
 
     assert ctx.replies == ["IM-155"]
+    assert len(ctx.buttons) == 2
+    assert all(first_id in b.id for b in ctx.buttons), "the buttons belong to the waiting page A"
     assert len(folders.trashed) == 1
     assert first_id not in folders.trashed
 

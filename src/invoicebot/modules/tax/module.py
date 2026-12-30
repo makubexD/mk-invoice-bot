@@ -143,10 +143,6 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
             screens_files.FILE_STEP,
         ),
         text_steps=frozenset(
-            {
-                screens_files.AMOUNT_STEP,
-                screens_refunds.REFUND_STEP,
-                screens_refunds.APPROVE_STEP,
-            }
+            {screens_files.AMOUNT_STEP, screens_refunds.REFUND_STEP, screens_refunds.APPROVE_STEP}
         ),
     )
