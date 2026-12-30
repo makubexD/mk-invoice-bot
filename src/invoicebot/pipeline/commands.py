@@ -27,7 +27,7 @@ from invoicebot.pipeline.flow_docs import holds_digital_pdf, perunio_offerable, 
 from invoicebot.pipeline.manual_message import RULE_EXHAUSTED
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.payments import pagado
-from invoicebot.pipeline.questions import RULE_REPROCESS
+from invoicebot.pipeline.questions import RULE_DOCS_NEEDED, RULE_REPROCESS
 from invoicebot.pipeline.resume import retry_delivery, retry_documents, retry_reading
 from invoicebot.pipeline.review import REVIEW_ASKED_KEY
 from invoicebot.pipeline.status import status_text
@@ -76,6 +76,7 @@ from invoicebot.rules.messages_es import (
     PENDING_MORE,
     PENDING_NO_ISSUER,
     PENDING_NONE,
+    PERUNIO_MAIL_STOPPED_LINE,
     REPROCESS_NOT_ALLOWED,
     REPROCESS_STARTED,
     REPROCESS_TOO_SOON,
@@ -763,32 +764,37 @@ async def _perunio(
         return
     await merge_flow_data(conn, invoice_id, {PERUNIO_CHOSEN: True})
     wanted = docs_desc(["xml"] if await holds_digital_pdf(conn, invoice_id) else ["pdf"])
-    await _reply(
-        conn,
-        msg,
-        RULE_PERUNIO_ASKED,
-        MESSAGES[RULE_PERUNIO_ASKED].format(id=invoice_id, docs=wanted),
-        invoice_id=invoice_id,
-    )
+    text = MESSAGES[RULE_PERUNIO_ASKED].format(id=invoice_id, docs=wanted)
+    if head.state == FETCHING_DOCS and await _promised_mailbox_looks(conn, invoice_id):
+        text = f"{text}\n{PERUNIO_MAIL_STOPPED_LINE}"
+    await _reply(conn, msg, RULE_PERUNIO_ASKED, text, invoice_id=invoice_id)
+
+
+async def _promised_mailbox_looks(conn: AsyncConnection[Any], invoice_id: int) -> bool:
+    """Return whether BR-F13 promised the mailbox looks the press ends (R-S5).
+
+    Only a flow that looks in the mailbox sends BR-F13, so the line is never said for another flow.
+    """
+    return await outbox.newest_rule(conn, invoice_id, (RULE_DOCS_NEEDED, RULE_REPROCESS)) == RULE_DOCS_NEEDED
 
 
 async def _stopped_for_the_xml(conn: AsyncConnection[Any], invoice_id: int, head: InvoiceHead) -> bool:
-    """Return whether Perunio may be pressed now: BR-F07 offers it or the last try is unconfirmed (R-S5).
+    """Return whether Perunio may be pressed now: BR-F07 offers it or a try is unconfirmed (R-S5).
 
-    An unconfirmed try may be pressed again while the invoice still waits for its documents too.
+    An unconfirmed try may be pressed again while the invoice still waits for its documents too, and
+    after [📎 Te envío el PDF] (BR-F13), which keeps the button.
     """
     if head.state == FETCHING_DOCS:
         return await perunio_retryable(conn, invoice_id)
+    if head.state != MANUAL_REQUIRED:
+        return False
     waiting = await get_state_rule(conn, invoice_id)
-    return (
-        head.state == MANUAL_REQUIRED
-        and waiting == (MANUAL_REQUIRED, RULE_EXHAUSTED)
-        and (
-            await perunio_retryable(conn, invoice_id)
-            or (
-                await get_file_path(conn, invoice_id, "xml") is None
-                and await perunio_offerable(conn, invoice_id)
-            )
+    if waiting == (MANUAL_REQUIRED, RULE_DOCS_NEEDED):
+        return await perunio_retryable(conn, invoice_id)
+    return waiting == (MANUAL_REQUIRED, RULE_EXHAUSTED) and (
+        await perunio_retryable(conn, invoice_id)
+        or (
+            await get_file_path(conn, invoice_id, "xml") is None and await perunio_offerable(conn, invoice_id)
         )
     )
 

@@ -860,6 +860,8 @@ BUTTON_PERUNIO = "🔎 Probar con Perunio"
 PERUNIO_RETRY_LINE = (
     "Puedo pedirlo de nuevo a Perunio, pero el primer intento puede haberse cobrado y este usa otro crédito."
 )
+#: BR-F32's extra line when the press ended the receipt's mailbox looks BR-F13 promised (R-S5).
+PERUNIO_MAIL_STOPPED_LINE = "Dejo de revisar tu correo por este recibo."
 #: BR-F07's extra line when the sender may choose Perunio (D261).
 PERUNIO_OFFER_LINE = "También puedo pedir el XML a Perunio (usa un crédito)."
 #: The [Ver #{id}] button that answers like ``/estado {id}`` (D188).

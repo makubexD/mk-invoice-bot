@@ -6,7 +6,7 @@ import asyncio
 import dataclasses
 import hashlib
 import logging
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -20,6 +20,7 @@ import pytest_asyncio
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
+from invoicebot.channels.base import InboundMessage
 from invoicebot.config.digest import config_digest
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import (
@@ -28,6 +29,7 @@ from invoicebot.config.models import (
     Brand,
     Config,
     Flow,
+    MediaMaxBytes,
     Portal,
     Store,
     StoreDirectory,
@@ -39,8 +41,11 @@ from invoicebot.fetchers.link_template import FollowedLink, LinkFormat, LinkPara
 from invoicebot.fetchers.perunio import PerunioFetcher
 from invoicebot.gaps.kinds import fingerprint
 from invoicebot.pipeline.captcha_timeout import make_captcha_timeout_handler
+from invoicebot.pipeline.edits import apply_fields, parse_field
 from invoicebot.pipeline.fetch import FETCH_STEP, PORTAL_FETCHER, FetchOptions, Schedule, make_fetch_handler
-from invoicebot.pipeline.flow_docs import perunio_offerable
+from invoicebot.pipeline.flow_docs import perunio_offerable, with_chosen_perunio
+from invoicebot.pipeline.handlers import MEGABYTE
+from invoicebot.pipeline.intake import handle_inbound
 from invoicebot.pipeline.manual_message import portal_for
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.questions import (
@@ -94,6 +99,7 @@ from invoicebot.store.invoices import (
     create_invoice,
     get_file_path,
     load_reading,
+    lock_invoice,
     save_reading,
     set_flow,
     set_state,
@@ -4073,3 +4079,429 @@ async def test_a_retry_round_leaves_perunio_out_after_an_unconfirmed_try_and_kee
     assert ["/reprocesar", "/perunio", "/cancelar"] in [
         [button.split(" ")[0] for button in row] for row in buttons
     ]
+
+
+# --- Review follow-ups of the Perunio retry press (R-S5) ---
+
+#: Flow A's chain, in the order the example config lists it.
+_FLOW_A_FETCHERS = ("qr_url", "portal_registry", "qr_link", "email_inbox", "perunio")
+
+
+def _inbound(profile_id: str, text: str) -> InboundMessage:
+    """Build a text message from the sender."""
+    return InboundMessage(
+        channel="whatsapp",
+        external_id=f"ext-{uuid4().hex}",
+        profile_id=profile_id,
+        sender_role="owner",
+        text=text,
+        attachments=[],
+        received_at=datetime.now(UTC),
+    )
+
+
+async def _press_perunio(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str, invoice_id: int
+) -> None:
+    """Send ``/perunio <id>`` through the real intake, as the sender's press does."""
+    msg = _inbound(profile_id, f"/perunio {invoice_id}")
+    media = MediaMaxBytes(image=MEGABYTE, pdf=MEGABYTE, xml=MEGABYTE, zip=MEGABYTE)
+    async with pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=10, media_max_bytes=media, timezone="America/Lima"
+        )
+
+
+def _flow_a_registry(perunio: FakeFetcher) -> dict[str, FakeFetcher]:
+    """Flow A's five fetchers, each a fake that finds nothing, except ``perunio``."""
+    return {
+        "qr_url": FakeFetcher(FetchReason.NO_URL),
+        "portal_registry": FakeFetcher(FetchReason.NO_PORTAL),
+        "qr_link": FakeFetcher(FetchReason.NO_URL),
+        "email_inbox": FakeFetcher(FetchReason.NOT_FOUND_YET),
+        "perunio": perunio,
+    }
+
+
+@pytest.mark.parametrize("second", [FetchReason.OK, FetchReason.MISSING_DOCS], ids=["ok", "missing-docs"])
+async def test_a_perunio_press_in_flow_a_asks_perunio_once_and_the_old_mailbox_job_does_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, second: FetchReason
+) -> None:
+    """R-S5, BR-F13, BR-F32: press, new job, then the delayed mailbox job: only Perunio runs, once."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id, reading=_reading_for(UNKNOWN_RUC))
+    await _sunat_says(db_pool, invoice_id, 1)
+    perunio = FakeFetcher(FetchReason.MISSING_DOCS, kinds=("pdf",))
+    registry = _flow_a_registry(perunio)
+    directory = _directory()
+    options = FetchOptions(
+        schedules={EMAIL_INBOX_FETCHER: _inbox_schedule, PORTAL_FETCHER: _portal_schedule(directory)}
+    )
+    handler = make_fetch_handler(
+        db_pool,
+        _config(_FLOW_A_FETCHERS, required_docs=("pdf",)),
+        directory,
+        {FLOW: dict(registry)},
+        tmp_path,
+        options,
+    )
+    job_id = 1
+    for _ in range(5):  # the first round, until BR-F13 went out and the mailbox job waits
+        await handler(_job(invoice_id, job_id))
+        async with db_pool.connection() as conn:
+            job_id = await _latest_fetch_job_id(conn, invoice_id)
+            if RULE_DOCS_NEEDED in [rule for _text, rule in await _outbox(conn, profile_id)]:
+                break
+    delayed_mailbox_job = job_id
+    first_round = {name: fetcher.calls for name, fetcher in registry.items()}
+    assert perunio.calls == 1
+
+    perunio.reason = second
+    await _press_perunio(db_pool, profile_id, invoice_id)
+    async with db_pool.connection() as conn:
+        press_job = await _latest_fetch_job_id(conn, invoice_id)
+    assert press_job > delayed_mailbox_job
+    await handler(_job(invoice_id, press_job))
+    await handler(_job(invoice_id, delayed_mailbox_job))
+    async with db_pool.connection() as conn:
+        follow_up = await _latest_fetch_job_id(conn, invoice_id)
+    await _drain(db_pool, handler, invoice_id, follow_up)  # a `missing_docs` ends in BR-F07 on the next job
+
+    ran = {name: fetcher.calls - first_round[name] for name, fetcher in registry.items()}
+    assert ran == {name: int(name == "perunio") for name in registry}
+    async with db_pool.connection() as conn:
+        state, rule, _text = await _invoice(conn, invoice_id)
+        data = await load_flow_data(conn, invoice_id)
+        buttons = await _outbox_buttons(conn, profile_id)
+        rows = await _outbox(conn, profile_id)
+        deliver = await _deliver_jobs(conn, invoice_id)
+    assert data[PERUNIO_CHOSEN] is False
+    if second is FetchReason.OK:
+        assert (state, len(deliver)) == ("DELIVERING", 1)
+        return
+    assert (state, rule) == ("MANUAL_REQUIRED", "BR-F07")
+    assert PERUNIO_RETRY_LINE in next(text for text, rule_id in rows if rule_id == "BR-F07")
+    assert ["/reprocesar", "/perunio", "/cancelar"] in [
+        [button.split(" ")[0] for button in row] for row in buttons
+    ]
+
+
+class _PressStillCommitting(FakeFetcher):
+    """A fetcher during whose call a press is committing: the invoice is locked with a newer job queued."""
+
+    def __init__(self, pool: AsyncConnectionPool[AsyncConnection[Any]], invoice_id: int) -> None:
+        super().__init__(FetchReason.OK, kinds=("pdf",))
+        self.pool = pool
+        self.invoice_id = invoice_id
+        self.press: asyncio.Task[None] | None = None
+
+    async def fetch(self, invoice: FetchInvoice, out_dir: Path) -> FetchResult:
+        queued = asyncio.Event()
+        self.press = asyncio.create_task(self._press(queued))
+        await queued.wait()
+        return await super().fetch(invoice, out_dir)
+
+    async def _press(self, queued: asyncio.Event) -> None:
+        async with self.pool.connection() as conn, conn.transaction():
+            await lock_invoice(conn, self.invoice_id)
+            await enqueue(conn, self.invoice_id, FETCH_STEP)
+            queued.set()
+            await asyncio.sleep(0.5)  # the press is still committing when the run reaches its own write
+
+
+async def test_a_run_waits_for_a_press_that_is_still_committing_and_writes_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5: a press that queued a newer job and is still committing supersedes the run; nothing is stored."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id, reading=_reading_for(UNKNOWN_RUC))
+    async with db_pool.connection() as conn, conn.transaction():
+        old_job = await enqueue(conn, invoice_id, FETCH_STEP)
+    fetcher = _PressStillCommitting(db_pool, invoice_id)
+    handler = make_fetch_handler(
+        db_pool,
+        _config(("portal_registry",), required_docs=("pdf",)),
+        _directory(),
+        {FLOW: {"portal_registry": fetcher}},
+        tmp_path,
+    )
+
+    await handler(_job(invoice_id, old_job))
+    assert fetcher.press is not None
+    await fetcher.press
+
+    async with db_pool.connection() as conn:
+        assert (await _invoice(conn, invoice_id))[0] == "FETCHING_DOCS"
+        assert await _attempts(conn, invoice_id) == []
+        assert await _deliver_jobs(conn, invoice_id) == []
+
+
+class _PressCommittedDuringCall(FakeFetcher):
+    """A Perunio fake that ends `missing_docs` after a press committed a newer chosen round meanwhile."""
+
+    def __init__(self, pool: AsyncConnectionPool[AsyncConnection[Any]], invoice_id: int) -> None:
+        super().__init__(FetchReason.MISSING_DOCS, kinds=("pdf",))
+        self.pool = pool
+        self.invoice_id = invoice_id
+
+    async def fetch(self, invoice: FetchInvoice, out_dir: Path) -> FetchResult:
+        async with self.pool.connection() as conn, conn.transaction():
+            await merge_flow_data(conn, self.invoice_id, {PERUNIO_CHOSEN: True})
+            await start_fetch_round(conn, self.invoice_id)
+            await enqueue(conn, self.invoice_id, FETCH_STEP)
+        return await super().fetch(invoice, out_dir)
+
+
+async def test_a_perunio_call_whose_job_was_superseded_still_records_its_missing_docs(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5: the call was paid, so its `missing_docs` is recorded and the chosen round pays no second call."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id, reading=_reading_for(UNKNOWN_RUC))
+    await _sunat_says(db_pool, invoice_id, 1)
+    perunio = _PressCommittedDuringCall(db_pool, invoice_id)
+    registry: dict[str, Fetcher] = {"portal_registry": FakeFetcher(FetchReason.NO_PORTAL), "perunio": perunio}
+    handler = make_fetch_handler(
+        db_pool,
+        _config(("portal_registry", "perunio"), required_docs=("pdf",)),
+        _directory(),
+        {FLOW: registry},
+        tmp_path,
+    )
+    await handler(_job(invoice_id))
+    async with db_pool.connection() as conn:
+        perunio_job = await _latest_fetch_job_id(conn, invoice_id)
+    await handler(_job(invoice_id, perunio_job))
+    async with db_pool.connection() as conn:
+        press_job = await _latest_fetch_job_id(conn, invoice_id)
+        recorded = [attempt[0::3] for attempt in await _attempts(conn, invoice_id)]
+    assert press_job > perunio_job
+    assert ("perunio", "missing_docs") in recorded
+
+    await _drain(db_pool, handler, invoice_id, press_job)
+
+    assert perunio.calls == 1
+
+
+async def test_a_chosen_round_that_found_the_file_spends_the_choice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5, BR-F33: a chosen round that ends `ok` clears the choice, so no later round runs Perunio alone."""
+    _portal, perunio, invoice_id = await _choose_perunio_round(db_pool, tmp_path, chosen=True)
+
+    async with db_pool.connection() as conn:
+        data = await load_flow_data(conn, invoice_id)
+        flow = _config(("portal_registry",)).flows[FLOW]
+        resolved = await with_chosen_perunio(conn, invoice_id, flow)
+    assert perunio.calls == 1
+    assert data[PERUNIO_CHOSEN] is False
+    assert resolved is flow
+
+
+@pytest.mark.parametrize("later", ["not_found", "timeout", "provider_blocked"])
+async def test_a_later_perunio_attempt_does_not_hide_the_missing_docs_try_from_a_new_round(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, later: str
+) -> None:
+    """R-S5: a try ending otherwise does not make the next round forget the `missing_docs` one."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id, reading=_reading_for(UNKNOWN_RUC))
+    await _sunat_says(db_pool, invoice_id, 1)
+    async with db_pool.connection() as conn, conn.transaction():
+        await record_attempt(conn, invoice_id, "perunio", None, "missing_docs", 1)
+    async with db_pool.connection() as conn, conn.transaction():
+        await record_attempt(conn, invoice_id, "perunio", None, later, 1)
+    async with db_pool.connection() as conn, conn.transaction():
+        await start_fetch_round(conn, invoice_id)
+    perunio = FakeFetcher(FetchReason.OK, kinds=("pdf",))
+    registry: dict[str, Fetcher] = {"portal_registry": FakeFetcher(FetchReason.NO_PORTAL), "perunio": perunio}
+    handler = make_fetch_handler(
+        db_pool,
+        _config(("portal_registry", "perunio"), required_docs=("pdf",)),
+        _directory(),
+        {FLOW: registry},
+        tmp_path,
+    )
+    await _drain(db_pool, handler, invoice_id)
+
+    assert perunio.calls == 0
+    async with db_pool.connection() as conn:
+        rows = [row for row in await _outbox(conn, profile_id) if row[1] == "BR-F07"]
+        buttons = await _outbox_buttons(conn, profile_id)
+    assert PERUNIO_RETRY_LINE in rows[0][0]
+    assert any("/perunio" in button for row in buttons for button in row)
+
+
+async def test_a_perunio_ok_after_the_missing_docs_try_leaves_the_next_round_its_perunio(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5: a try that ended `ok` after the `missing_docs` one confirmed it: no retry line, Perunio stays."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id, reading=_reading_for(UNKNOWN_RUC))
+    await _sunat_says(db_pool, invoice_id, 1)
+    async with db_pool.connection() as conn, conn.transaction():
+        await record_attempt(conn, invoice_id, "perunio", None, "missing_docs", 1)
+    async with db_pool.connection() as conn, conn.transaction():
+        await record_attempt(conn, invoice_id, "perunio", None, "ok", 1)
+    async with db_pool.connection() as conn, conn.transaction():
+        await start_fetch_round(conn, invoice_id)
+    perunio = FakeFetcher(FetchReason.NOT_FOUND)
+    registry: dict[str, Fetcher] = {"portal_registry": FakeFetcher(FetchReason.NO_PORTAL), "perunio": perunio}
+    handler = make_fetch_handler(
+        db_pool,
+        _config(("portal_registry", "perunio"), required_docs=("pdf",)),
+        _directory(),
+        {FLOW: registry},
+        tmp_path,
+    )
+    await _drain(db_pool, handler, invoice_id)
+
+    assert perunio.calls == 1
+    async with db_pool.connection() as conn:
+        rows = [row for row in await _outbox(conn, profile_id) if row[1] == "BR-F07"]
+    assert PERUNIO_RETRY_LINE not in rows[0][0]
+
+
+async def test_br_f07_offers_no_perunio_press_without_sunat_code_1(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5, D250: an unconfirmed try is not offered again while SUNAT has not answered code 1."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id, reading=_reading_for(UNKNOWN_RUC))
+    async with db_pool.connection() as conn, conn.transaction():
+        await record_attempt(conn, invoice_id, "perunio", None, "missing_docs", 1)
+    async with db_pool.connection() as conn, conn.transaction():
+        await start_fetch_round(conn, invoice_id)
+    registry: dict[str, Fetcher] = {
+        "portal_registry": FakeFetcher(FetchReason.NO_PORTAL),
+        "perunio": FakeFetcher(FetchReason.OK, kinds=("pdf",)),
+    }
+    handler = make_fetch_handler(
+        db_pool,
+        _config(("portal_registry", "perunio"), required_docs=("pdf",)),
+        _directory(),
+        {FLOW: registry},
+        tmp_path,
+    )
+    await _drain(db_pool, handler, invoice_id)
+
+    async with db_pool.connection() as conn:
+        rows = [row for row in await _outbox(conn, profile_id) if row[1] == "BR-F07"]
+        buttons = await _outbox_buttons(conn, profile_id)
+    assert PERUNIO_RETRY_LINE not in rows[0][0]
+    assert not any("/perunio" in button for row in buttons for button in row)
+
+
+class _CallOvertaken(FakeFetcher):
+    """A fetcher whose call is overtaken: ``during`` commits in its own transaction before it returns."""
+
+    def __init__(
+        self,
+        reason: FetchReason,
+        pool: AsyncConnectionPool[AsyncConnection[Any]],
+        during: Callable[[AsyncConnection[Any]], Awaitable[None]],
+    ) -> None:
+        super().__init__(reason, kinds=("pdf",))
+        self.pool = pool
+        self.during = during
+
+    async def fetch(self, invoice: FetchInvoice, out_dir: Path) -> FetchResult:
+        async with self.pool.connection() as conn, conn.transaction():
+            await self.during(conn)
+        return await super().fetch(invoice, out_dir)
+
+
+async def _chosen_round_overtaken(
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    data_dir: Path,
+    reason: FetchReason,
+    during: Callable[[AsyncConnection[Any], str, int], Awaitable[None]],
+) -> tuple[FakeFetcher, FakeFetcher, int, Handler]:
+    """Run a chosen Perunio round that ``during`` overtakes; return the fakes, the invoice and the handler."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(pool, profile_id, reading=_reading_for(UNKNOWN_RUC))
+    await _sunat_says(pool, invoice_id, 1)
+    async with pool.connection() as conn, conn.transaction():
+        await merge_flow_data(conn, invoice_id, {PERUNIO_CHOSEN: True})
+        job_id = await enqueue(conn, invoice_id, FETCH_STEP)
+
+    async def overtake(conn: AsyncConnection[Any]) -> None:
+        await during(conn, profile_id, invoice_id)
+
+    portal = FakeFetcher(FetchReason.NO_PORTAL)
+    perunio = _CallOvertaken(reason, pool, overtake)
+    handler = make_fetch_handler(
+        pool,
+        _config(("portal_registry", "perunio"), required_docs=("pdf",)),
+        _directory(),
+        {FLOW: {"portal_registry": portal, "perunio": perunio}},
+        data_dir,
+    )
+    await handler(_job(invoice_id, job_id))
+    return portal, perunio, invoice_id, handler
+
+
+async def test_a_chosen_call_overtaken_by_te_envio_el_pdf_spends_the_choice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5: the call ended `missing_docs` as [📎 Te envío el PDF] moved the invoice; no round repeats it."""
+
+    async def press_send_pdf(conn: AsyncConnection[Any], _profile_id: str, invoice_id: int) -> None:
+        await set_state(
+            conn, invoice_id, "MANUAL_REQUIRED", rule_id=RULE_DOCS_NEEDED, expected="FETCHING_DOCS"
+        )
+
+    _portal, perunio, invoice_id, handler = await _chosen_round_overtaken(
+        db_pool, tmp_path, FetchReason.MISSING_DOCS, press_send_pdf
+    )
+    async with db_pool.connection() as conn, conn.transaction():
+        assert await retry_documents(conn, invoice_id, "MANUAL_REQUIRED")
+    async with db_pool.connection() as conn:
+        job_id = await _latest_fetch_job_id(conn, invoice_id)
+    await _drain(db_pool, handler, invoice_id, job_id)
+
+    assert perunio.calls == 1
+    async with db_pool.connection() as conn:
+        assert (await load_flow_data(conn, invoice_id))[PERUNIO_CHOSEN] is False
+
+
+async def test_a_chosen_call_overtaken_by_an_edit_that_changes_no_document_does_not_leave_the_choice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5: an edit ends the chosen round, so the round it starts runs the whole flow, not Perunio alone."""
+
+    async def edit_the_total(conn: AsyncConnection[Any], profile_id: str, invoice_id: int) -> None:
+        await apply_fields(conn, _inbound(profile_id, ""), invoice_id, parse_field("total", "123.45"))
+
+    portal, _perunio, invoice_id, handler = await _chosen_round_overtaken(
+        db_pool, tmp_path, FetchReason.NOT_FOUND, edit_the_total
+    )
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_state(conn, invoice_id, "FETCHING_DOCS", expected="ROUTING")
+        await start_fetch_round(conn, invoice_id)
+        await enqueue(conn, invoice_id, FETCH_STEP)
+    await _sunat_says(db_pool, invoice_id, 1)
+    async with db_pool.connection() as conn:
+        job_id = await _latest_fetch_job_id(conn, invoice_id)
+    await _drain(db_pool, handler, invoice_id, job_id)
+
+    assert portal.calls == 1
+    async with db_pool.connection() as conn:
+        assert (await load_flow_data(conn, invoice_id))[PERUNIO_CHOSEN] is False
+
+
+async def test_a_perunio_call_for_an_invoice_forgotten_meanwhile_writes_nothing_and_does_not_raise(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5: `forget` during the call removes the invoice; its `missing_docs` has no row to belong to."""
+
+    async def forget(conn: AsyncConnection[Any], _profile_id: str, invoice_id: int) -> None:
+        await conn.execute("DELETE FROM jobs WHERE invoice_id = %s", (invoice_id,))
+        await conn.execute("DELETE FROM invoices WHERE id = %s", (invoice_id,))
+
+    _portal, perunio, invoice_id, _handler = await _chosen_round_overtaken(
+        db_pool, tmp_path, FetchReason.MISSING_DOCS, forget
+    )
+
+    assert perunio.calls == 1
+    async with db_pool.connection() as conn:
+        assert await _attempts(conn, invoice_id) == []

@@ -82,7 +82,7 @@ from invoicebot.states import (
     WAITING_CAPTCHA,
 )
 from invoicebot.store import captchas
-from invoicebot.store.flow_b import load_flow_data, merge_flow_data
+from invoicebot.store.flow_b import PERUNIO_CHOSEN, load_flow_data, merge_flow_data
 from invoicebot.store.invoices import (
     clear_editing,
     clear_sunat_status,
@@ -362,6 +362,9 @@ async def apply_fields(
         # shortcut: its image stays until housekeeping removes the invoice's folder (no data dir here).
         await captchas.delete(conn, invoice_id)
         await start_fetch_round(conn, invoice_id)
+    # The Perunio choice belonged to the round this edit ends: the new round runs the flow as set (R-S5).
+    if (await load_flow_data(conn, invoice_id)).get(PERUNIO_CHOSEN):
+        await merge_flow_data(conn, invoice_id, {PERUNIO_CHOSEN: False})
     await set_state(conn, invoice_id, ROUTING, expected=state)
     await enqueue(conn, invoice_id, ROUTE_STEP)
     return invoice_id

@@ -10,8 +10,7 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from invoicebot.config.models import PERUNIO_FETCHER, Flow
-from invoicebot.fetchers.base import FetchReason
-from invoicebot.store.fetch_attempts import last_perunio_attempt
+from invoicebot.store.fetch_attempts import perunio_tries
 from invoicebot.store.flow_b import (
     PERUNIO_CHOSEN,
     PERUNIO_TRIED,
@@ -57,6 +56,12 @@ async def with_chosen_perunio(conn: AsyncConnection[Any], invoice_id: int, flow:
     return flow.model_copy(update={"fetchers": [PERUNIO_FETCHER]})
 
 
+async def _sunat_accepted(conn: AsyncConnection[Any], invoice_id: int) -> bool:
+    """Return whether SUNAT answered code 1 for the invoice, the one case Perunio may be called (D250)."""
+    answer = await sunat_answer(conn, invoice_id)
+    return accepted(None if answer is None else answer[0])
+
+
 async def perunio_offerable(conn: AsyncConnection[Any], invoice_id: int) -> bool:
     """Return whether the sender may still choose Perunio for the XML (BR-F32, D261).
 
@@ -67,17 +72,18 @@ async def perunio_offerable(conn: AsyncConnection[Any], invoice_id: int) -> bool
     data = await load_flow_data(conn, invoice_id)
     if data.get(PERUNIO_CHOSEN) or data.get(PERUNIO_TRIED):
         return False
-    answer = await sunat_answer(conn, invoice_id)
-    return accepted(None if answer is None else answer[0])
+    return await _sunat_accepted(conn, invoice_id)
 
 
 async def perunio_unconfirmed(conn: AsyncConnection[Any], invoice_id: int) -> bool:
-    """Return whether Perunio's latest try for the invoice ended ``missing_docs``, maybe charged (R-S5).
+    """Return whether a Perunio try ended ``missing_docs`` (maybe charged) and may be pressed again (R-S5).
 
-    The one source for the retry line, the [Probar con Perunio] button and the press, in any round.
+    The one source for the retry line, the [Probar con Perunio] button and the press, in any round:
+    the invoice's attempts, where a later ``not_found`` or ``timeout`` does not hide it. A press needs
+    SUNAT's code 1 here as everywhere else (D250).
     """
-    last = await last_perunio_attempt(conn, invoice_id)
-    return last is not None and last[0] == FetchReason.MISSING_DOCS.value
+    unconfirmed, _ = await perunio_tries(conn, invoice_id)
+    return unconfirmed and await _sunat_accepted(conn, invoice_id)
 
 
 async def perunio_retryable(conn: AsyncConnection[Any], invoice_id: int) -> bool:
@@ -92,10 +98,11 @@ async def perunio_retryable(conn: AsyncConnection[Any], invoice_id: int) -> bool
 async def without_unconfirmed_perunio(conn: AsyncConnection[Any], invoice_id: int, flow: Flow) -> Flow:
     """Return ``flow`` without Perunio in a round that follows an unconfirmed try (R-S5).
 
-    A retry or an edit never pays again unsaid: the [Probar con Perunio] press is the only way.
-    A Perunio attempt of this round (it ran before this job) keeps the flow as it is.
+    A retry, ``/reprocesar`` or an edit never pays again unsaid: the [Probar con Perunio] press is the
+    only way (``with_chosen_perunio`` puts Perunio back for it). A Perunio attempt of this round (it ran
+    before this job) keeps the flow as it is.
     """
-    last = await last_perunio_attempt(conn, invoice_id)
-    if last is None or last[1] or not await perunio_retryable(conn, invoice_id):
+    unconfirmed, ran_this_round = await perunio_tries(conn, invoice_id)
+    if not unconfirmed or ran_this_round:
         return flow
     return flow.model_copy(update={"fetchers": [name for name in flow.fetchers if name != PERUNIO_FETCHER]})

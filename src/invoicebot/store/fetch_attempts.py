@@ -61,33 +61,35 @@ async def technical_streak(conn: AsyncConnection[Any], portal_key: str, n: int) 
     return len(rows) == n and all(row[0] in _TECHNICAL_REASONS for row in rows)
 
 
-async def last_perunio_attempt(conn: AsyncConnection[Any], invoice_id: int) -> tuple[str, bool] | None:
-    """Return the reason of the invoice's latest Perunio attempt, any round, and whether it is in this round.
+async def perunio_tries(conn: AsyncConnection[Any], invoice_id: int) -> tuple[bool, bool]:
+    """Return whether the invoice has an unconfirmed Perunio try, and whether Perunio ran this round (R-S5).
 
-    None when Perunio never ran for it (R-S5).
+    Unconfirmed: some attempt ended ``missing_docs`` (failed, maybe charged) and no ``ok`` came after it, in
+    any round. A later ``not_found`` or ``timeout`` does not clear it. Never ran: both False.
     """
     cur = await conn.execute(
         """
-        SELECT a.reason, (i.fetch_round_at IS NULL OR a.at >= i.fetch_round_at)
+        SELECT
+            coalesce(max(a.id) FILTER (WHERE a.reason = 'missing_docs'), 0)
+                > coalesce(max(a.id) FILTER (WHERE a.reason = 'ok'), 0),
+            coalesce(bool_or(i.fetch_round_at IS NULL OR a.at >= i.fetch_round_at), false)
         FROM fetch_attempts AS a
         JOIN invoices AS i ON i.id = a.invoice_id
         WHERE a.invoice_id = %s AND a.fetcher = 'perunio'
-        ORDER BY a.id DESC
-        LIMIT 1
         """,
         (invoice_id,),
     )
     row = await cur.fetchone()
-    return None if row is None else (str(row[0]), bool(row[1]))
+    return (False, False) if row is None else (bool(row[0]), bool(row[1]))
 
 
-async def latest_perunio_attempt(conn: AsyncConnection[Any]) -> tuple[str, datetime] | None:
-    """Return the reason and time of the latest Perunio attempt of any invoice, or None (R-S5, R-S7)."""
+async def latest_perunio_missing_docs(conn: AsyncConnection[Any]) -> datetime | None:
+    """Return when the latest Perunio attempt of any invoice ended ``missing_docs``, or None (R-S5, R-S7)."""
     cur = await conn.execute(
-        "SELECT reason, at FROM fetch_attempts WHERE fetcher = 'perunio' ORDER BY id DESC LIMIT 1"
+        "SELECT max(at) FROM fetch_attempts WHERE fetcher = 'perunio' AND reason = 'missing_docs'"
     )
     row = await cur.fetchone()
-    return None if row is None else (str(row[0]), row[1])
+    return None if row is None else row[0]
 
 
 async def list_attempts(conn: AsyncConnection[Any], invoice_id: int) -> list[tuple[str, str]]:

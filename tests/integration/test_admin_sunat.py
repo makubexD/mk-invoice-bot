@@ -201,7 +201,7 @@ async def test_the_card_marks_the_credits_when_the_last_try_is_unconfirmed(
 
 @_ASYNC
 async def test_the_app_control_flags_an_unconfirmed_try_newer_than_the_credits(db_pool: Pool) -> None:
-    """R-S5, R-S7: only a `missing_docs` try after the stored credits makes the figure unconfirmed."""
+    """R-S5, R-S7: a `missing_docs` try after the stored credits makes the figure unconfirmed, always."""
     control = app._AppModuleControl(
         FastAPI(),
         load_config(EXAMPLE_CONFIG),
@@ -226,6 +226,11 @@ async def test_the_app_control_flags_an_unconfirmed_try_newer_than_the_credits(d
         assert await control.perunio_unconfirmed(conn) is False
     async with db_pool.connection() as conn, conn.transaction():
         await record_attempt(conn, invoice_id, "perunio", None, "missing_docs", 1)
+        assert await control.perunio_unconfirmed(conn) is True
+    async with db_pool.connection() as conn, conn.transaction():
+        # A later attempt of any invoice that ended otherwise does not hide the unconfirmed try (R-S5).
+        other_id = await create_invoice(conn, f"admin-{datetime.now(UTC).timestamp()}", "whatsapp")
+        await record_attempt(conn, other_id, "perunio", None, "not_found", 1)
         assert await control.perunio_unconfirmed(conn) is True
     async with db_pool.connection() as conn, conn.transaction():
         await record_credits(conn, 41, datetime.now(UTC))
