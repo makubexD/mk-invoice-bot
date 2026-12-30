@@ -8,7 +8,7 @@ text or raises for an expected outcome.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 from enum import StrEnum
@@ -97,7 +97,7 @@ class FetchResult:
     link: FollowedLink | None = None
     #: The bytes of an XML the pipeline dropped because the flow does not keep one (D242); it only
     #: confirms the reading (BR-F16) and is never stored, delivered or asked for.
-    confirming_xml: bytes | None = None
+    confirming_xml: bytes | None = field(default=None, repr=False)
 
     @property
     def ok(self) -> bool:

@@ -1118,7 +1118,8 @@ async def _found_lines(
 
     Only an XML from the issuer's portal or the printed QR link confirms the reading: a
     mailbox XML is unsigned until BR-F10, so it is filed but changes nothing (D202). The
-    XML was matched to the invoice by R-5.6, so a parse failure here is a bug and raises.
+    XML was matched to the invoice by R-5.6, so a parse failure here is a bug and raises, except for
+    one the flow dropped (D242), which then confirms nothing.
     The second line names the fields the summary's ⚠️ Revisa named that are no longer doubtful.
     """
     invoice_id = inputs.job.invoice_id
@@ -1128,13 +1129,16 @@ async def _found_lines(
     if xml_file is not None and fetcher in CONFIRMING_FETCHERS:
         data = await asyncio.to_thread(xml_file.path.read_bytes)
     # An XML naming another buyer confirms nothing: delivery asks about it (BR-F30, D246).
-    if data is not None and other_xml_buyer(inputs.cfg, reading, data) is None:
+    if data is not None:
         try:
+            buyer = other_xml_buyer(inputs.cfg, reading, data)
             xml_reading = parse_invoice_xml(data)
         except XmlRejected:
             if result.confirming_xml is None:
                 raise
             return text  # a dropped XML that cannot be read must not fail the PDF
+        if buyer is not None:
+            return text
         confirmed = confirmed_by_xml(reading, xml_reading)
         await save_reading(conn, invoice_id, confirmed)
         today = await owner_today(conn, inputs.cfg.owner.timezone)

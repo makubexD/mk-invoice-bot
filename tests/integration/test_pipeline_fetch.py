@@ -2751,6 +2751,35 @@ async def test_pdf_only_flow_confirms_with_a_portal_xml_it_does_not_keep(
     assert not await asyncio.to_thread(lambda: list(tmp_path.rglob("*.xml")))
 
 
+class _BadXmlFetcher(FakeFetcher):
+    """An ok fetcher whose XML cannot be parsed."""
+
+    async def fetch(self, invoice: FetchInvoice, out_dir: Path) -> FetchResult:
+        pdf = _written(out_dir, "pdf", PDF_BYTES)
+        xml = _written(out_dir, "xml", b"<not-xml")
+        return FetchResult(FetchReason.OK, (pdf, xml), self.portal_key)
+
+
+async def test_pdf_only_flow_unreadable_xml_does_not_fail_the_pdf(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D242, BR-F16: a dropped XML that cannot be read confirms nothing and the PDF is still filed."""
+    profile = f"u-{uuid4().hex[:8]}"
+    reading = _with_serie_at(0.43)
+    invoice_id = await _fetching_invoice(db_pool, profile, reading=reading)
+
+    await _run(
+        db_pool, _BadXmlFetcher(FetchReason.OK), invoice_id, tmp_path, cfg=_config(required_docs=("pdf",))
+    )
+
+    async with db_pool.connection() as conn:
+        stored, outbox = await load_reading(conn, invoice_id), await _outbox(conn, profile)
+        files = await _files(conn, invoice_id)
+    assert stored == reading
+    assert [row[0] for row in files] == ["pdf"]
+    assert outbox == [(MESSAGES["BR-F16"].split("\n")[0].format(docs_desc="el PDF"), "BR-F16")]
+
+
 async def test_pdf_only_flow_mailbox_xml_confirms_nothing(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
