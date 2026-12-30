@@ -3347,11 +3347,18 @@ async def _link_alerts(conn: AsyncConnection[Any], invoice_id: int) -> list[str]
 
 
 async def _run_qr_url(
-    pool: AsyncConnectionPool[AsyncConnection[Any]], data_dir: Path, reason: FetchReason, link: str
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    data_dir: Path,
+    reason: FetchReason,
+    link: str,
+    *,
+    portal_reason: str | None = None,
 ) -> int:
     """Run one ``qr_url`` turn ending in ``reason`` for a reading that holds ``link``."""
     reading = dataclasses.replace(_reading(), document_url=link)
     invoice_id = await _fetching_invoice(pool, f"fetch-{uuid4().hex}", reading=reading)
+    if portal_reason is not None:
+        await _seed_attempts(pool, invoice_id, portal_reason, 1)
     cfg = _config(("qr_url", "manual"), required_docs=("pdf",))
     registry = {"qr_url": FakeFetcher(reason)}
     handler = make_fetch_handler(pool, cfg, _directory(), {FLOW: registry}, data_dir)
@@ -3388,14 +3395,25 @@ async def test_qr_link_that_was_not_blocked_sends_no_notice(
         assert await _link_alerts(conn, invoice_id) == []
 
 
-async def test_blocked_qr_link_that_is_a_provider_page_sends_no_notice(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+@pytest.mark.parametrize(
+    ("portal_reason", "alerts"),
+    [("not_found", 0), ("no_url", 1), (None, 1)],
+)
+async def test_blocked_qr_link_that_is_a_provider_page_alerts_only_when_the_provider_form_never_ran(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    portal_reason: str | None,
+    alerts: int,
 ) -> None:
-    """BR-F31, D267: a provider's page is followed by the provider fetcher, so no "nothing followed" alert."""
-    invoice_id = await _run_qr_url(db_pool, tmp_path, FetchReason.GUARD_BLOCKED, BIZLINKS_URL)
+    """BR-F31, D267: no alert when the provider's form ran on the link; a credit note still alerts."""
+    invoice_id = await _run_qr_url(
+        db_pool, tmp_path, FetchReason.GUARD_BLOCKED, BIZLINKS_URL, portal_reason=portal_reason
+    )
 
     async with db_pool.connection() as conn:
-        assert await _link_alerts(conn, invoice_id) == []
+        sent = await _link_alerts(conn, invoice_id)
+    admins = [profile for profile in _config().profiles.values() if profile.admin]
+    assert len(sent) == alerts * len(admins)
 
 
 async def test_long_blocked_qr_link_is_cut(

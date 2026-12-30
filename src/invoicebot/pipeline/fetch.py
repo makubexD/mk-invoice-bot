@@ -232,6 +232,8 @@ class _Inputs:
     perunio_offer: bool = False
     #: The sender chose Perunio and this round runs it alone; when it ends the choice is spent (BR-F33).
     perunio_chosen: bool = False
+    #: The chosen Perunio is the on-choice fetcher no flow lists: it asks for the XML only (D261).
+    perunio_xml_only: bool = False
     #: When this job's fetch round started; a different value at commit means a newer round began (R-S5).
     round_at: datetime | None = None
 
@@ -395,6 +397,9 @@ def make_fetch_handler(
             and not any(attempt.fetcher == PERUNIO_FETCHER for attempt in attempts),
             perunio_offer=offer_perunio,
             perunio_chosen=perunio_chosen,
+            perunio_xml_only=perunio_chosen
+            and resolved is not None
+            and PERUNIO_FETCHER not in resolved.fetchers,
             round_at=round_at,
         )
         outcome = await _step(inputs, reading, registry, pending)
@@ -703,8 +708,9 @@ async def _files_are_kept(inputs: _Inputs, ran: _Ran) -> bool:
     """Return whether every kind of an ``ok`` result waits in ``perunio-paid/``; any error means no (R-S5)."""
     # The kinds the fetcher may have asked for, not only those it returned: a held PDF hides "pdf" from the
     # chain's flow but not from Perunio, and a missing kept kind would be paid for again on the retry.
+    # Only the on-choice fetcher no flow lists is known to ask for the XML alone.
     kinds = frozenset(file.kind for file in ran.result.files)
-    if not inputs.perunio_chosen:
+    if not inputs.perunio_xml_only:
         kinds |= {"pdf"}
         if inputs.invoice.xml_required:
             kinds |= {"xml"}
@@ -761,7 +767,7 @@ async def _record_run(
         conn, invoice_id, call.fetcher, result.portal_key, result.reason.value, ran.duration_ms
     )
     await _raise_early_gap(conn, inputs, reading, result)
-    if _link_not_followed(inputs, call.fetcher, ran):
+    if _link_not_followed(inputs, reading, call.fetcher, ran):
         await _report_blocked_link(conn, inputs, reading)
     if call.answered is not None:
         # Before a new ask's put, so a resume that asks again keeps the new row.
@@ -776,7 +782,11 @@ async def _record_run(
     await _record_result(conn, inputs, reading, call.fetcher, result, delay)
 
 
-def _link_not_followed(inputs: _Inputs, fetcher: str, ran: _Ran) -> bool:
+#: The portal reasons that mean the provider's form was never run (D267).
+_PROVIDER_NOT_RUN = frozenset({FetchReason.NO_URL, FetchReason.NO_PORTAL})
+
+
+def _link_not_followed(inputs: _Inputs, reading: Reading, fetcher: str, ran: _Ran) -> bool:
     """Whether this run leaves the receipt's QR link followed by nothing (BR-F31, D254).
 
     Either ``qr_url`` was just blocked and no ``qr_link`` will take the link, or ``qr_link``
@@ -785,8 +795,11 @@ def _link_not_followed(inputs: _Inputs, fetcher: str, ran: _Ran) -> bool:
     flow lists it before ``qr_url``, which runs only once every earlier fetcher is used up.
     """
     result = ran.result
-    if inputs.invoice.provider_page is not None:
-        # A provider's page is followed by the provider fetcher, so nothing is left unfollowed (D267).
+    if is_provider_page(reading.document_url) and any(
+        attempt.fetcher == PORTAL_FETCHER and attempt.reason not in _PROVIDER_NOT_RUN
+        for attempt in inputs.attempts
+    ):
+        # The QR link is a provider's page and the provider fetcher ran on it (D267).
         return False
     if fetcher == QR_URL_FETCHER:
         qr_link_is_over = any(attempt.fetcher == QR_LINK_FETCHER for attempt in inputs.attempts)

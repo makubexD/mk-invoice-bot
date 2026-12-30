@@ -175,8 +175,9 @@ class PortalFetcher:
     async def _learned_or_provider_entry(self, invoice: FetchInvoice) -> Portal | None:
         """Return the learned entry of the issuer, or a provider's entry the code builds (D219, D267).
 
-        A directory portal never reaches here, so a store's own entry that points at a provider's page
-        is run as it is. An admin's rejection of the issuer's row also stops the provider fallback.
+        A directory portal never reaches here; a store's own entry on a provider's page is still run as it is
+        unless the document type has no label for it (``_portal_for``). An admin's rejection of the
+        issuer's row also stops the provider fallback.
         """
         ruc = invoice.ruc_emisor
         learned = await self._learned.portal_for(ruc)
