@@ -4,7 +4,8 @@ The front door stores the message and one ``held_files`` row in one transaction,
 module's check after the commit. A row leaves in the same transaction that hands the file to
 capture or to the module, so a held file ends in exactly one of those outcomes, once.
 
-``release_due`` is the loop the wiring runs; the other functions are called by the front door (and `quotes_capture`, by an offer).
+``release_due`` is the loop the wiring runs; the other functions are called by the front door
+(and `quotes_capture`, by an offer).
 They take their dependencies (pool, services, texts, windows) as arguments, never from module state.
 """
 
