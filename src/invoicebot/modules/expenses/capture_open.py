@@ -15,7 +15,7 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from psycopg import AsyncConnection
 
@@ -344,13 +344,18 @@ def _tip_of(env: ExpensesEnv, row: Captured, line: bank_api.OpenLine) -> Decimal
 
 
 def _paid_in_cash(env: ExpensesEnv, row: Captured) -> _Paid | None:
-    """Return the receipt's total paid in cash on its date, or None when its currency is not known (R-G62).
+    """Return the receipt's total paid on its date on a person's word, or None when it cannot (R-G62, R-G76).
 
-    No bank line can show a cash tip, so none is written.
+    Cash, or the bank account the person named: no line is linked and no tip is written, since no line
+    shows one yet. None when the currency is not known or the account is no longer active.
     """
     if row.currency not in ("PEN", "USD"):
         return None
-    account = account_of(env.settings, CASH_CODE, "PEN" if row.currency == "PEN" else "USD")
+    currency: Literal["PEN", "USD"] = "PEN" if row.currency == "PEN" else "USD"
+    try:
+        account = account_of(env.settings, row.bank_account or CASH_CODE, currency)
+    except ValueError:  # the account was switched off since the tap (R-G76)
+        return None
     return _Paid(row.total, row.issued_on, account)
 
 

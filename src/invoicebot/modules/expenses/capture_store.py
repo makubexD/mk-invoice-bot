@@ -45,7 +45,7 @@ TAKEN: Final = "GA-625"
 _COLUMNS = (
     "capture_id, state, sender, ruc, issuer_name, kind, doc, total, currency, issued_on, person, "
     "account_code, year, month, nn, refused, category_id, expense_id, tapped, told, "
-    "cash, refused_expenses, asked_expense, offered, by_hand"
+    "cash, refused_expenses, asked_expense, offered, by_hand, bank_account"
 )
 #: The states in which a receipt has its payment, so "cash" and "by hand" stand (R-G62, R-G65).
 _PAID_STATES = frozenset({"ready", "opened", "done"})
@@ -58,9 +58,9 @@ _SAVE = """
     INSERT INTO expenses_captured (
         capture_id, state, sender, ruc, issuer_name, kind, doc, total, currency, issued_on, person,
         account_code, year, month, nn, refused, category_id, expense_id, tapped, told,
-        cash, refused_expenses, asked_expense, offered, by_hand, pending_move)
+        cash, refused_expenses, asked_expense, offered, by_hand, bank_account, pending_move)
     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-        %s, %s, %s)
+        %s, %s, %s, %s)
     ON CONFLICT (capture_id) DO UPDATE SET
         state = EXCLUDED.state, sender = EXCLUDED.sender, ruc = EXCLUDED.ruc,
         issuer_name = EXCLUDED.issuer_name, kind = EXCLUDED.kind, doc = EXCLUDED.doc,
@@ -70,6 +70,7 @@ _SAVE = """
         category_id = EXCLUDED.category_id, expense_id = EXCLUDED.expense_id, tapped = EXCLUDED.tapped,
         told = EXCLUDED.told, cash = EXCLUDED.cash, refused_expenses = EXCLUDED.refused_expenses,
         asked_expense = EXCLUDED.asked_expense, offered = EXCLUDED.offered, by_hand = EXCLUDED.by_hand,
+        bank_account = EXCLUDED.bank_account,
         -- The new value says whether the new state leaves files; the parameter is those states. Set
         -- when the row becomes one of them and cleared when it stops being one; else left as it is: a
         -- row saved again keeps a move that is still owed, or already made (E-D882).
@@ -182,7 +183,8 @@ class Captured:
     ``offered`` holds the ``reconcile.line_key`` of the lines GA-636 or GA-637 showed, read only while
     ``told`` is one of them (R-G64). ``by_hand`` is a person's word that the line paid it although it
     does not fit, or is of another currency's account (R-G65, R-G67). On a ``dropped`` row, one a person
-    said is no expense, ``person`` is who said so (R-G68).
+    said is no expense, ``person`` is who said so (R-G68). ``bank_account`` is the code of the bank account a
+    person said paid it, with ``cash`` true: None is cash (R-G76).
     """
 
     invoice_id: int
@@ -207,6 +209,7 @@ class Captured:
     asked_expense: int | None = None
     offered: tuple[str, ...] = ()
     by_hand: bool = False
+    bank_account: str | None = None
 
 
 @dataclass(frozen=True)
@@ -244,10 +247,10 @@ async def get(conn: Conn, invoice_id: int, *, lock: bool = False) -> Captured | 
 async def save(conn: Conn, row: Captured) -> None:
     """Insert the receipt, or replace every column of the one with its invoice id.
 
-    ``cash`` and ``by_hand`` are kept only on a row that is ``ready``, ``opened`` or ``done``: a receipt
-    that waits or is asked again has no payment yet, and a bank line may still be found for it (R-G62,
-    R-G65). A row that becomes ``dropped`` or ``known`` is marked for the move of its files, whichever
-    path closes it, and one that stops being either loses the mark (E-D882).
+    ``cash``, ``by_hand`` and ``bank_account`` are kept only on a row that is ``ready``, ``opened`` or
+    ``done``: a receipt that waits or is asked again has no payment yet, and a bank line may still be found
+    for it (R-G62, R-G65, R-G76). A row that becomes ``dropped`` or ``known`` is marked for the move of its
+    files, whichever path closes it, and one that stops being either loses the mark (E-D882).
     """
     account_code, year, month, nn = row.line or (None, None, None, None)
     await conn.execute(
@@ -278,6 +281,7 @@ async def save(conn: Conn, row: Captured) -> None:
             row.asked_expense,
             list(row.offered),
             row.by_hand and row.state in _PAID_STATES,
+            row.bank_account if row.state in _PAID_STATES else None,
             row.state in _LEAVES_FILES,
             sorted(_LEAVES_FILES),
         ),
@@ -375,6 +379,46 @@ async def open_rows(conn: Conn) -> list[Captured]:
         _SELECT + " WHERE state IN ('waiting', 'asked', 'ready', 'opened') ORDER BY capture_id"
     )
     return [_captured(row) for row in await cur.fetchall()]
+
+
+#: The text that says a receipt the bank was said to have paid shows in no statement (R-G76).
+NOT_IN_STATEMENT: Final = "GA-723"
+_UNLINED = """
+    SELECT c.capture_id, e.number, (
+        SELECT min(p.paid_on) FROM expenses_payments p JOIN expenses_book_rows b ON b.payment_id = p.id
+        WHERE p.expense_id = e.id AND p.account_code = c.bank_account AND b.state <> 'gone'
+          AND NOT EXISTS (SELECT 1 FROM bank_lines l WHERE l.book_row_id = b.id OR l.asked_row_id = b.id)
+    ) AS paid_on FROM expenses_captured c
+    JOIN expenses_expenses e ON e.id = c.expense_id
+    WHERE c.state = 'done' AND c.bank_account IS NOT NULL AND c.told IS DISTINCT FROM %s
+      AND (%s::bigint IS NULL OR c.capture_id = %s)
+      AND e.state <> 'cancelled'
+      AND EXISTS (
+          SELECT 1 FROM expenses_payments p JOIN expenses_book_rows b ON b.payment_id = p.id
+          WHERE p.expense_id = e.id AND p.account_code = c.bank_account AND b.state <> 'gone'
+            AND NOT EXISTS (SELECT 1 FROM bank_lines l
+                            WHERE l.book_row_id = b.id OR l.asked_row_id = b.id))
+    ORDER BY c.capture_id
+"""
+
+
+async def bank_paid_unlined(conn: Conn, invoice_id: int | None = None) -> list[tuple[Captured, str, date]]:
+    """Return the opened receipts a person said the bank paid, whose payment no bank line holds yet (R-G76).
+
+    Each comes with its expense's number and the day of its oldest unlinked payment. A receipt already
+    told ``NOT_IN_STATEMENT`` is left out. The caller says whether the statements of that day's months
+    are in. With ``invoice_id`` only that receipt is read, and its row is held first, so the unlinked test
+    is read under the hold.
+    """
+    if invoice_id is not None:
+        await get(conn, invoice_id, lock=True)
+    cur = await conn.execute(_UNLINED, (NOT_IN_STATEMENT, invoice_id, invoice_id))
+    found = []
+    for found_id, number, paid_on in await cur.fetchall():
+        row = await get(conn, int(found_id))
+        if row is not None:
+            found.append((row, str(number), paid_on))
+    return found
 
 
 async def photo_backed(conn: Conn) -> list[int]:
@@ -597,7 +641,7 @@ def _citation(doc: str) -> re.Pattern[str]:
 def _captured(values: tuple[Any, ...]) -> Captured:
     (invoice_id, state, sender, ruc, issuer_name, kind, doc, total, currency, issued_on, person) = values[:11]
     (account_code, year, month, nn, refused, category_id, expense_id, tapped, told) = values[11:20]
-    (cash, refused_expenses, asked_expense, offered, by_hand) = values[20:]
+    (cash, refused_expenses, asked_expense, offered, by_hand, bank_account) = values[20:]
     return Captured(
         invoice_id=invoice_id,
         state=state,
@@ -622,4 +666,5 @@ def _captured(values: tuple[Any, ...]) -> Captured:
         offered=tuple(offered),
         # The previous image does not write the column: a row it set waiting again still has it true.
         by_hand=by_hand and state in _PAID_STATES,
+        bank_account=bank_account if state in _PAID_STATES else None,
     )

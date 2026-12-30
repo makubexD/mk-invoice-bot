@@ -453,6 +453,16 @@ EXPENSES = Catalog(
         "GA-718": "Abrir {number}",
         "GA-719": '"{description}"\nEs {answer} ({amount}). ¿Lo anoto?',
         "GA-720": "No es eso",
+        # R-G76: a receipt the bank already paid.
+        "GA-721": "Pagada por el banco",
+        "GA-722": "¿Con qué cuenta se pagó la {kind} {doc} de {issuer}?",
+        "GA-723": (
+            "El gasto {number} (la {kind} {doc} de {issuer}) está registrado como pagado por el banco, "
+            "pero el estado de cuenta ya llegó y no muestra ese pago. "
+            "Si fue en efectivo o por otro monto, cambia el pago desde el gasto."
+        ),
+        "GA-724": "Banco en soles",
+        "GA-725": "Banco en dólares",
     },
     title=AREA_TITLES["gastos"],
     kinds={
@@ -538,6 +548,7 @@ EXPENSES = Catalog(
         "GA-717": SUMMARY_LINE,
         "GA-718": LABEL,
         "GA-720": LABEL,
+        **dict.fromkeys(("GA-721", "GA-724", "GA-725"), LABEL),
     },
     samples={
         "length": ("cuántos dígitos tiene", "10"),
@@ -757,6 +768,10 @@ PIECES = {
     "capture_cash": "GA-628",
     "capture_cash_pen": "GA-629",
     "capture_cash_usd": "GA-630",
+    # R-G76: paid by the bank, and the account question.
+    "capture_bank": "GA-721",
+    "capture_bank_pen": "GA-724",
+    "capture_bank_usd": "GA-725",
     "capture_attach": "GA-632",
     "capture_other": "GA-633",
     # R-G64 to R-G66: none of the listed payments, a payment picked by hand, the tip afterwards.

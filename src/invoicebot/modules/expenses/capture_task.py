@@ -169,11 +169,48 @@ async def run(env: ExpensesEnv, task: TaskContext) -> None:
             await capture_late.attach(env, task, invoice_id)
         except Exception as err:  # as above: one failure leaves the PDF for the next run
             left.append(f"{invoice_id} ({type(err).__name__} at {error_where(err)})")
+    left += await _tell_unseen_payments(task)
     left += await _move_no_expense(env, task)
     left += await _move_foreign(env, task)
     if left:
         logger.warning("captured receipts left for the next run: %s", ", ".join(left))
         raise TaskDegraded(f"{len(left)} captured receipt(s) left for the next run")
+
+
+async def _tell_unseen_payments(task: TaskContext) -> list[str]:
+    """Tell who said the bank paid a receipt, once, when its statements show no such payment (R-G76).
+
+    The statements of the payment's months must all be in (R-G60) and no bank line hold its book row.
+    Each receipt is its own transaction with its row held, and the unlinked test is read again under
+    that hold. Returns the receipts left for the next run, each with why.
+    """
+    async with task.transaction() as conn:
+        invoice_ids = [row.invoice_id for row, _, _ in await capture_store.bank_paid_unlined(conn)]
+    left: list[str] = []
+    for invoice_id in invoice_ids:
+        try:
+            async with task.transaction() as conn:
+                await _tell_unseen(task, conn, invoice_id)
+        except Exception as err:  # as in ``run``: one receipt that fails must not starve the next
+            left.append(f"{invoice_id} ({type(err).__name__} at {error_where(err)})")
+    return left
+
+
+async def _tell_unseen(task: TaskContext, conn: Conn, invoice_id: int) -> None:
+    """Send GA-723 for one receipt still unlinked with its months in; the owner if the sender lost Gastos."""
+    months_in = await _months_in(conn)
+    for row, number, paid_on in await capture_store.bank_paid_unlined(conn, invoice_id):
+        if row.bank_account is None:
+            continue
+        if not capture_pick.covered(paid_on, (row.bank_account,), months_in):
+            return
+        person = row.person or task.owner
+        if person != task.owner and person not in await task.holders(conn, rights.AREA):
+            person = task.owner
+        about = receipt_values(task.settings, row)
+        await task.notify(conn, person, capture_store.NOT_IN_STATEMENT, number=number, **about)
+        await capture_store.save(conn, replace(row, told=capture_store.NOT_IN_STATEMENT))
+        return
 
 
 async def _move_no_expense(env: ExpensesEnv, task: TaskContext) -> list[str]:
@@ -491,7 +528,7 @@ async def _tell_no_payment(
     GA-615 "Elegir el pago" before them (R-G65). That button lists the bank's open lines, which only an
     admin sees (R-G44): anyone else is told GA-647, the same without it.
     """
-    buttons = cash_buttons(task.texts, row)
+    buttons = paid_buttons(task.texts, row, env.settings.accounts)
     if not capture_pick.covered(
         row.issued_on, capture_open.wanted_of(env, row).codes, await _months_in(conn)
     ):
@@ -518,6 +555,30 @@ async def _tell_no_payment(
 async def _sees_bank(task: TaskContext, conn: Conn, person: str) -> bool:
     """Say whether ``person`` sees the bank's lines: the owner, or a holder of the bank's area (R-G44)."""
     return person == task.owner or person in await task.holders(conn, bank_api.AREA)
+
+
+def paid_buttons(texts: Mapping[str, str], row: Captured, accounts: Sequence[Account]) -> tuple[Button, ...]:
+    """The "paid by the bank" buttons, when an account takes them, then the cash ones (R-G76, R-G62)."""
+    return (*bank_buttons(texts, row, accounts), *cash_buttons(texts, row))
+
+
+def bank_buttons(texts: Mapping[str, str], row: Captured, accounts: Sequence[Account]) -> tuple[Button, ...]:
+    """The "Pagada por el banco" button of a receipt whose currency an active bank account holds (R-G76).
+
+    One when the receipt's currency is known, else one for each currency that has an account.
+    """
+    held = {account.currency for account in accounts if account.active}
+    if row.currency is not None:
+        found = [("capture_bank", row.currency)] if row.currency in held else []
+    else:
+        found = [
+            (piece, cur)
+            for piece, cur in (("capture_bank_pen", "PEN"), ("capture_bank_usd", "USD"))
+            if cur in held
+        ]
+    return tuple(
+        screens.button("capbank", texts[PIECES[piece]], f"{row.invoice_id}_{cur}") for piece, cur in found
+    )
 
 
 def cash_buttons(texts: Mapping[str, str], row: Captured) -> tuple[Button, ...]:

@@ -47,8 +47,9 @@ from invoicebot.modules.expenses import (
 )
 from invoicebot.modules.expenses.after import Job
 from invoicebot.modules.expenses.capture_store import Awaited, Captured
+from invoicebot.modules.expenses.format import cut
 from invoicebot.modules.expenses.records import ExpensesEnv
-from invoicebot.modules.expenses.screens import SCREENS, Seams, ask_at, choice, screen, step
+from invoicebot.modules.expenses.screens import SCREENS, Seams, ask_at, button, choice, screen, step
 from invoicebot.modules.expenses.screens_new import categories, category_page
 from invoicebot.modules.expenses.screens_proof import (
     REASK,
@@ -77,6 +78,8 @@ _NOT_ATTACHED: Final = "GA-635"
 ARG: Final = re.compile(r"([0-9]{1,18})_(.+)")
 #: ``<invoice id>_<currency>`` of a cash button, bounded as ``ARG`` is.
 _CASH_ARG: Final = re.compile(r"([0-9]{1,18})_(PEN|USD)")
+#: ``<invoice id>_<currency>`` of a bank button, and ``_<account code>`` once the person chose the account.
+_BANK_ARG: Final = re.compile(r"([0-9]{1,18})_(PEN|USD)(?:_([A-Za-z0-9-]{1,16}))?")
 #: ``<invoice id>_<expense id>`` of GA-631's buttons, both bounded as in ``ARG``.
 _EXPENSE_ARG: Final = re.compile(r"([0-9]{1,18})_([0-9]{1,18})")
 #: A receipt in one of these states has no expense yet and may still get another payment.
@@ -138,19 +141,64 @@ async def _paid_in_cash(ctx: ModuleContext, seams: Seams, msg: InboundMessage, a
     could be the payment.
     """
     found = _CASH_ARG.fullmatch(arg)
-    row = await capture_store.get(ctx.conn, int(found[1]), lock=True) if found else None
+    if found is None:
+        await stale(ctx, seams, msg)
+        return
+    row = await _word_row(ctx, seams, msg, int(found[1]), found[2])
+    if row is not None:
+        await go_on(ctx, seams, {**new_draft(FLOW), "invoice_id": row.invoice_id, "cash": found[2]}, row)
+
+
+@screen("capbank")
+async def _paid_by_bank(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "Pagada por el banco": the cash word with an account; asks which when several hold it (R-G76).
+
+    Read as the cash tap is. With more than one active bank account of the currency, GA-722 asks which, one
+    button for each, carrying the code; the receipt is not changed until one is tapped.
+    """
+    found = _BANK_ARG.fullmatch(arg)
+    if found is None:
+        await stale(ctx, seams, msg)
+        return
+    row = await _word_row(ctx, seams, msg, int(found[1]), found[2])
+    if row is None:
+        return
+    options = [a for a in seams.env(ctx.timezone).settings.accounts if a.active and a.currency == found[2]]
+    chosen = [a for a in options if found[3] in (None, a.code)]
+    if not chosen:
+        await stale(ctx, seams, msg)
+    elif found[3] is None and len(chosen) > 1:
+        buttons = tuple(
+            button("capbank", cut(account.name), f"{row.invoice_id}_{found[2]}_{account.code}")
+            for account in chosen
+        )
+        await ctx.reply("GA-722", buttons=buttons, **capture_task.receipt_values(ctx.settings, row))
+    else:
+        draft = {**new_draft(FLOW), "invoice_id": row.invoice_id, "cash": found[2], "account": chosen[0].code}
+        await go_on(ctx, seams, draft, row)
+
+
+async def _word_row(
+    ctx: ModuleContext, seams: Seams, msg: InboundMessage, invoice_id: int, currency: str
+) -> Captured | None:
+    """Return the locked receipt a person's word "paid in ``currency``" may open, else answer and None.
+
+    It stands while the receipt waits and was last told a text that carries the button, for this person,
+    with no bank line that could pay it; GA-627 answers first while the book has a row that could be
+    the payment (R-G62, R-G76).
+    """
+    row = await capture_store.get(ctx.conn, invoice_id, lock=True)
     if (
-        found is None
-        or row is None
+        row is None
         or row.told not in capture_task.CASH_TEXTS
-        or not _cash_stands(ctx, row, found[2])
+        or not _cash_stands(ctx, row, currency)
         or await capture_open.line_could_pay(seams.env(ctx.timezone), ctx.conn, row)
     ):
         await stale(ctx, seams, msg)
-        return
+        return None
     if row.told != capture_store.IN_BOOK and await book_row_first(ctx, seams, msg, row):
-        return
-    await go_on(ctx, seams, {**new_draft(FLOW), "invoice_id": row.invoice_id, "cash": found[2]}, row)
+        return None
+    return row
 
 
 def _cash_stands(ctx: ModuleContext, row: Captured, currency: str) -> bool:
@@ -223,7 +271,10 @@ async def book_row_first(ctx: ModuleContext, seams: Seams, msg: InboundMessage, 
     await capture_store.save(ctx.conn, replace(row, told=capture_store.IN_BOOK))
     await ctx.reply(
         capture_store.IN_BOOK,
-        buttons=(*capture_task.cash_buttons(ctx.texts, row), capture_task.drop_button(ctx.texts, row)),
+        buttons=(
+            *capture_task.paid_buttons(ctx.texts, row, seams.env(ctx.timezone).settings.accounts),
+            capture_task.drop_button(ctx.texts, row),
+        ),
         **capture_task.receipt_values(ctx.settings, row),
         **values,
     )
@@ -620,7 +671,7 @@ async def _finish(ctx: ModuleContext, seams: Seams, row: Captured, category_id: 
     ready = replace(row, state="ready", person=ctx.person, category_id=category_id, tapped=True)
     cash, pick = draft.get("cash"), draft.get("pick")
     if cash is not None:
-        ready = replace(ready, cash=True, currency=cash)
+        ready = replace(ready, cash=True, currency=cash, bank_account=draft.get("account"))
     if pick is not None:
         ready = replace(ready, line=reconcile.parse_difference(pick), by_hand=bool(draft.get("hand")))
     await capture_store.save(ctx.conn, ready)
