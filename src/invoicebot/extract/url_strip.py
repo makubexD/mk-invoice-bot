@@ -56,6 +56,8 @@ NARROW_MIN_ASPECT = 2.0
 _ENLARGED_TOP = 0.4
 #: The width the lower part is enlarged to (receipt #121: 3x of 598 px found the sentence, 2x did not).
 ENLARGED_WIDTH = 1800
+#: The most the lower part is enlarged, so a thin photo from a channel cannot ask for a huge array.
+ENLARGED_MAX_SCALE = 4
 #: Page segmentation of that read: a block of lines, not a sparse page.
 ENLARGED_PSM = 6
 #: Seconds the anchor-only read may take.
@@ -107,7 +109,7 @@ def find_enlarged_anchor(
     height, width = straight.shape[:2]
     if width > NARROW_MAX_WIDTH or height < NARROW_MIN_ASPECT * width:
         return None
-    scale = max(1, round(ENLARGED_WIDTH / width))
+    scale = min(ENLARGED_MAX_SCALE, max(1, round(ENLARGED_WIDTH / width)))
     top = round(height * _ENLARGED_TOP)
     crop = straight[top:, :]
     if crop.size == 0:

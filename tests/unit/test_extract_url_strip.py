@@ -272,7 +272,7 @@ def test_find_enlarged_anchor_narrow_photo_maps_the_anchor_back_to_the_photo(rul
 def test_find_enlarged_anchor_wide_photo_runs_no_read(
     rules: ParsingRules, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """R-2.10: a photo wider than the narrow limit gives no anchor and runs no OCR."""
+    """R-2.10: a photo wider than the narrow limit, or not tall enough, gives no anchor and runs no OCR."""
 
     def fail(*args: object, **kwargs: object) -> None:
         raise AssertionError("read_text must not run for a wide photo")
@@ -312,3 +312,18 @@ def test_read_url_strip_narrow_photo_without_an_anchor_in_the_text_uses_the_enla
     )
 
     assert result == "hitps.//portal.example"
+
+
+def test_find_enlarged_anchor_thin_photo_is_enlarged_at_most_four_times(
+    rules: ParsingRules, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-9.2: a 20 px wide, tall photo from a channel is enlarged by the cap, not by 90 times."""
+    shapes: list[tuple[int, ...]] = []
+
+    def record(image: np.ndarray, *args: object, **kwargs: object) -> None:
+        shapes.append(image.shape)
+
+    monkeypatch.setattr(url_strip_module, "read_text", record)
+
+    assert find_enlarged_anchor(np.full((4000, 20), WHITE, dtype=np.uint8), rules, OCR_CONFIG) is None
+    assert shapes == [(2400 * url_strip_module.ENLARGED_MAX_SCALE, 20 * url_strip_module.ENLARGED_MAX_SCALE)]
