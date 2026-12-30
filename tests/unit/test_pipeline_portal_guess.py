@@ -240,11 +240,16 @@ def test_candidate_urls_snaps_a_bizlinks_host_to_its_query_page(strip: str) -> N
         ("https://tienda.pe/x", EMPTY_HOSTS),
         ("https://fe.bizlinks.com.pe/x", EMPTY_HOSTS),
         ("https://sfe.zinks.com.pe/x", EMPTY_HOSTS),
-        ("https://sfe.bizlinks.com.pe/x", frozenset({"sfe.bizlinks.com.pe"})),
     ],
 )
 def test_candidate_urls_does_not_snap_other_hosts_to_the_bizlinks_page(
     strip: str, known_hosts: frozenset[str]
 ) -> None:
-    """Only the exact Bizlinks host, and not an approved one, gives the provider page first."""
+    """Only the exact Bizlinks host gives the provider page first."""
     assert candidate_urls(strip, None, known_hosts)[:1] != (BIZLINKS_PAGE,)
+
+
+def test_candidate_urls_keeps_the_bizlinks_page_first_when_its_host_is_approved() -> None:
+    """An approved taught link on the Bizlinks host does not switch the provider page off."""
+    strip = "httos://sfe bizlinks. com. pe/sfeperu/public/loginAnonirng ic"
+    assert candidate_urls(strip, None, frozenset({"sfe.bizlinks.com.pe"}))[0] == BIZLINKS_PAGE
