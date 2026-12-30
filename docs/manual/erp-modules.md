@@ -368,6 +368,11 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
 - **Where a book row goes (R-G15).** By its date: the bot inserts the row under the last row dated on or before it
   (and under any undated rows right below that one), and the rows under it move one down. A row that no dated row
   comes after is written at the end, with no insert; so is a row with no date or dated before the whole book.
+- **A captured receipt paid by the bank, registered at once (R-G76).** While a receipt waits for a statement, its
+  texts carry "Pagada por el banco" before "Fue en efectivo": the person says the debit or credit card or a transfer
+  paid it, names the account when several of its currency exist, and the expense opens now with one payment from that
+  account and no bank line. The statement links its line later, by itself; if the statements of the payment's months
+  are all in and none shows it, the person is told once (GA-723) and changes the payment from the expense's card.
 - **The payment proof of a captured receipt (R-G69).** Every expense folder is made with `Comprobantes/`. An expense
   the bot opens from a captured receipt that was paid from a bank account expects its payment proof (the voucher or
   the screenshot of the transfer); one paid in cash expects none. After the closing message the person gets "Si
