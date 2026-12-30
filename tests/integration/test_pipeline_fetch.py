@@ -4689,3 +4689,112 @@ async def test_a_chosen_round_during_another_jobs_perunio_call_does_not_call(
     await _drain(db_pool, handler, invoice_id)
 
     assert perunio.calls == 0
+
+
+class _RaisingPerunio(FakeFetcher):
+    """A Perunio fake whose call raises."""
+
+    async def fetch(self, invoice: FetchInvoice, out_dir: Path) -> FetchResult:
+        raise ConnectionError("boom")
+
+
+class _MarkerStealer(FakeFetcher):
+    """A Perunio fake that, mid-call, lets another job's marker replace its own."""
+
+    def __init__(self, pool: AsyncConnectionPool[AsyncConnection[Any]], invoice_id: int) -> None:
+        super().__init__(FetchReason.OK, kinds=("pdf",))
+        self.pool = pool
+        self.invoice_id = invoice_id
+
+    async def fetch(self, invoice: FetchInvoice, out_dir: Path) -> FetchResult:
+        async with self.pool.connection() as conn, conn.transaction():
+            await merge_flow_data(
+                conn, self.invoice_id, {PERUNIO_INFLIGHT: {"job": 999999999, "until": time.time() + 600}}
+            )
+        return await super().fetch(invoice, out_dir)
+
+
+async def _perunio_handler(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, perunio: Fetcher
+) -> Handler:
+    registry: dict[str, Fetcher] = {"portal_registry": FakeFetcher(FetchReason.NO_PORTAL), "perunio": perunio}
+    return make_fetch_handler(
+        db_pool,
+        _config(("portal_registry", "perunio"), required_docs=("pdf",)),
+        _directory(),
+        {FLOW: registry},
+        tmp_path,
+    )
+
+
+async def test_the_inflight_marker_clears_when_the_perunio_call_raises(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5, D268: a fetcher that raises leaves no marker, so the retry may call."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}", reading=_reading_for(UNKNOWN_RUC))
+    await _sunat_says(db_pool, invoice_id, 1)
+    handler = await _perunio_handler(db_pool, tmp_path, _RaisingPerunio(FetchReason.OK))
+    await handler(_job(invoice_id))  # the portal's NO_PORTAL step
+    async with db_pool.connection() as conn:
+        perunio_job = await _latest_fetch_job_id(conn, invoice_id)
+    with pytest.raises(ConnectionError):
+        await handler(_job(invoice_id, perunio_job))
+
+    assert await _inflight_marker(db_pool, invoice_id) is None
+
+
+async def test_the_inflight_marker_clears_when_the_commit_fails(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-S5, D268: a refused commit rolls its own clear back, so the failure path clears it again."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}", reading=_reading_for(UNKNOWN_RUC))
+    await _sunat_says(db_pool, invoice_id, 1)
+    perunio = FakeFetcher(FetchReason.OK, kinds=("pdf",))
+    handler = await _perunio_handler(db_pool, tmp_path, perunio)
+    await handler(_job(invoice_id))
+    async with db_pool.connection() as conn:
+        perunio_job = await _latest_fetch_job_id(conn, invoice_id)
+
+    async def refuse(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("commit refused")
+
+    monkeypatch.setattr("invoicebot.pipeline.fetch.record_attempt", refuse)
+    with pytest.raises(RuntimeError, match="commit refused"):
+        await handler(_job(invoice_id, perunio_job))
+
+    assert perunio.calls == 1
+    assert await _inflight_marker(db_pool, invoice_id) is None
+
+
+async def test_a_job_clears_only_its_own_inflight_marker(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5, D268: another job's marker survives this job's commit."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}", reading=_reading_for(UNKNOWN_RUC))
+    await _sunat_says(db_pool, invoice_id, 1)
+    handler = await _perunio_handler(db_pool, tmp_path, _MarkerStealer(db_pool, invoice_id))
+    await _drain(db_pool, handler, invoice_id)
+
+    marker = await _inflight_marker(db_pool, invoice_id)
+    assert isinstance(marker, dict)
+    assert marker["job"] == 999999999
+
+
+async def test_a_jobs_own_inflight_marker_does_not_leave_perunio_out(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5, D268: a retried job whose earlier call crashed is not blocked by its own marker."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}", reading=_reading_for(UNKNOWN_RUC))
+    await _sunat_says(db_pool, invoice_id, 1)
+    perunio = FakeFetcher(FetchReason.OK, kinds=("pdf",))
+    handler = await _perunio_handler(db_pool, tmp_path, perunio)
+    await handler(_job(invoice_id))
+    async with db_pool.connection() as conn:
+        perunio_job = await _latest_fetch_job_id(conn, invoice_id)
+    async with db_pool.connection() as conn, conn.transaction():
+        await merge_flow_data(
+            conn, invoice_id, {PERUNIO_INFLIGHT: {"job": perunio_job, "until": time.time() + 600}}
+        )
+    await handler(_job(invoice_id, perunio_job))
+
+    assert perunio.calls == 1

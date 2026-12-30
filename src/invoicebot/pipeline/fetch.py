@@ -582,7 +582,7 @@ async def _mark_perunio_inflight(inputs: _Inputs) -> bool:
             return False
         live = await perunio_inflight_of_another_job(conn, inputs.job.invoice_id, inputs.job.id)
         if live:
-            # The chain was read before another job's call began: the queue retries this job (D268).
+            # A guard that should be unreachable (a newer job saw the marker in its own chain): retry (D268).
             raise RuntimeError(f"invoice {inputs.job.invoice_id} has a Perunio call in flight")
         marker = {"job": inputs.job.id, "until": time.time() + PERUNIO_INFLIGHT_SECONDS}
         await merge_flow_data(conn, inputs.job.invoice_id, {PERUNIO_INFLIGHT: marker})
@@ -596,9 +596,18 @@ async def _drop_perunio_inflight(inputs: _Inputs, call: _Call, error: BaseExcept
     """
     if call.fetcher != PERUNIO_FETCHER or not isinstance(error, Exception):
         return
-    with contextlib.suppress(Exception):
+    try:
         async with inputs.pool.connection() as conn, conn.transaction():
             await _clear_perunio_inflight(conn, inputs)
+    except Exception as clearing:
+        logger.warning(
+            "perunio in-flight marker not cleared",
+            extra={
+                "invoice_id": inputs.job.invoice_id,
+                "job_id": inputs.job.id,
+                "error": type(clearing).__name__,
+            },
+        )
 
 
 async def _clear_perunio_inflight(conn: AsyncConnection[Any], inputs: _Inputs) -> None:
