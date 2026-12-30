@@ -353,6 +353,13 @@ MESSAGES: dict[str, str] = {
     ),
     "BR-S06_probe_filed": "✅ Abrí el portal de RUC {ruc_emisor} y archivé el comprobante #{id}.",
     "BR-S06_probe_form": ("🔎 Abrí el portal de RUC {ruc_emisor}: {outcome_desc}. {draft_note}"),
+    "BR-S06_probe_person_only": "{verdict} {next_step}",
+    "BR-S06_probe_person_only_approved": (
+        "Al próximo comprobante de este comercio le pediré el PDF directamente."
+    ),
+    "BR-S06_probe_person_only_pending": (
+        "Con [Aprobar], al próximo comprobante de este comercio le pediré el PDF directamente."
+    ),
     "BR-S06_probe_failed": "⚠️ No pude revisar el portal de RUC {ruc_emisor}: {outcome_desc}.",
     "BR-S06_known": "Ya tengo un enlace aprobado para este comercio.",
     "BR-S06_rejected": "Descarté el portal propuesto para RUC {ruc_emisor}.",

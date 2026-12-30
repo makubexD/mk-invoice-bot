@@ -103,6 +103,7 @@ from invoicebot.states import (
     MANUAL_REQUIRED,
     PENDING_USER,
 )
+from invoicebot.store import padron
 from invoicebot.store.flow_b import (
     FAILED_BATCH_STATE,
     PERUNIO_CHOSEN,
@@ -579,6 +580,7 @@ async def _portal(
         await _reply(conn, msg, None, HELP_PORTAL)
         return
     ruc, url = parts
+    name = (await padron.names(conn, [ruc])).get(ruc)
     try:
         await teach(
             conn,
@@ -589,7 +591,7 @@ async def _portal(
                 resolver=context.teach.resolver,
             ),
             int(ruc),
-            None,
+            name,
             url,
         )
     except TaughtUrlError:
