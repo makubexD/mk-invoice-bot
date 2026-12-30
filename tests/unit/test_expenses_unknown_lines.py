@@ -161,3 +161,35 @@ def test_parse_pick_and_undo_reject_a_malformed_arg(
 def test_parse_choice_does_not_parse_a_pick_id() -> None:
     """E-D824: a pick id is not read as a plain choice button."""
     assert unknown.parse_choice("pick:BA-PEN:2026-11:1:42") is None
+
+
+@pytest.mark.parametrize(
+    ("description", "code"),
+    [
+        ("TELE000123456789 BPI 111-023 654321 10:15 BMO123 4701", "tele000123456789"),
+        ("tele000123456789", "tele000123456789"),
+        ("TRAN.CTAS.TERC.BM BPI 111-023 654321", None),
+        ("BCO.NACI00000000000000 BPI 111-023", None),
+        ("SUNA000000000000 PAGO", None),
+        ("TELE12345 BPI", None),
+        ("123456789 BPI", None),
+        ("", None),
+    ],
+)
+def test_payee_code_is_letters_then_six_digits_not_all_zeros(description: str, code: str | None) -> None:
+    """E-D883: only a leading letters-then-digits token that is not all zeros names a payee."""
+    assert unknown.payee_code(description) == code
+
+
+def test_a_proposed_question_names_the_amount_and_asks_yes_or_no() -> None:
+    """E-D883: the proposal says the typed name and the amount, with Sí, No es eso and Después."""
+    open_line = _line(1, 12)
+
+    _, lines, buttons = unknown.question(TEXTS, ACCOUNT, open_line, ("other", "Pago celular"), proposed=True)
+
+    assert lines == '"Pago"\nEs Pago celular (S/ 10.00). ¿Lo anoto?'
+    assert [(button.id, button.title) for button in buttons] == [
+        ("gas_lin_again:BA-PEN:2026-12:1", "Sí"),
+        ("gas_lin_ask:BA-PEN:2026-12:1", "No es eso"),
+        ("gas_lin_later:BA-PEN:2026-12:1", "Después"),
+    ]

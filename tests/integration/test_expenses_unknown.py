@@ -464,6 +464,74 @@ async def test_a_remembered_description_offers_ga_581_and_other_direction_does_n
     ]
 
 
+PHONE_OLD = "TELE000123456789 BPI 111-023 654321 10:15 BMO123 4701"
+PHONE_NEW = "TELE000123456789 BPI 111-023 987654 09:40 BMOB45 4701"
+
+
+async def _answered_other(db_pool: Any, description: str, name: str, direction: str = "out") -> None:
+    await _matched(
+        db_pool, "BA-PEN", 2026, 10, (Line(date(2026, 10, 14), description, direction, Decimal("45.00")),)
+    )
+    async with db_pool.connection() as conn:
+        assert await bank_api.answer_line(
+            conn, ("BA-PEN", 2026, 10, 1), "other", counterpart=name, row_id=901
+        )
+        await conn.commit()
+
+
+async def test_a_line_with_a_known_payee_code_is_proposed_with_its_name(
+    db_pool: Any, env: ExpensesEnv, task: TaskContext
+) -> None:
+    """E-D883: the same payee code with other terminal codes is proposed as the typed name."""
+    await _answered_other(db_pool, PHONE_OLD, "Pago celular")
+    await _matched(
+        db_pool, "BA-PEN", 2026, 12, (Line(date(2026, 12, 3), PHONE_NEW, "out", Decimal("47.50")),)
+    )
+    before = await _max_outbox(db_pool)
+
+    await unknown.ask_next(env, task)
+
+    [question] = await _sent(db_pool, before)
+    assert question.text.endswith(f'"{PHONE_NEW}"\nEs Pago celular (S/ 47.50). ¿Lo anoto?')
+    assert [(button.id, button.title) for button in question.buttons] == [
+        ("gas_lin_again:BA-PEN:2026-12:1", "Sí"),
+        ("gas_lin_ask:BA-PEN:2026-12:1", "No es eso"),
+        ("gas_lin_later:BA-PEN:2026-12:1", "Después"),
+    ]
+
+
+async def test_a_newer_answer_with_the_same_payee_code_stops_the_proposal(db_pool: Any) -> None:
+    """E-D883: the latest answer with the code decides; a newer loan beats an older name."""
+    await _answered_other(db_pool, PHONE_OLD, "Pago celular")
+    await _matched(
+        db_pool, "BA-PEN", 2026, 11, (Line(date(2026, 11, 5), PHONE_OLD, "out", Decimal("45.00")),)
+    )
+    async with db_pool.connection() as conn:
+        assert await bank_api.answer_line(
+            conn, ("BA-PEN", 2026, 11, 1), "loan", counterpart="Ana", row_id=902
+        )
+        await conn.commit()
+        assert await unknown.payee_name(conn, "out", PHONE_NEW) is None
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "direction"),
+    [
+        ("TRAN.CTAS.TERC.BM BPI 111", "TRAN.CTAS.TERC.BM BPI 222", "out"),
+        ("BCO.NACI00000000000000 BPI 111", "BCO.NACI00000000000000 BPI 222", "out"),
+        ("SUNA123456789012 PAGO", "SUNA210987654321 PAGO", "out"),
+        (PHONE_OLD, PHONE_NEW, "in"),
+    ],
+)
+async def test_payee_name_is_none_without_an_exact_code_of_the_same_direction(
+    db_pool: Any, old: str, new: str, direction: str
+) -> None:
+    """E-D883: a generic transfer text, an all-zero code, other digits or the other direction never match."""
+    await _answered_other(db_pool, old, "Cliente")
+    async with db_pool.connection() as conn:
+        assert await unknown.payee_name(conn, direction, new) is None
+
+
 @pytest.mark.parametrize(
     ("answer", "expected"),
     [
