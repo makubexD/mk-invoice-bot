@@ -42,13 +42,16 @@ BR_D14_MAX_ITEMS: Final = 10
 _FLAG_SQL: Final = "SELECT coalesce((flow_data_json->>%s)::boolean, false) FROM invoices WHERE id = %s"
 
 
-def ambiguous_upload_text(open_invoices: list[tuple[int, str | None, str | None]]) -> str | None:
+def ambiguous_upload_text(
+    open_invoices: list[tuple[int, str | None, str | None]], *, ask_alone: bool = False
+) -> str | None:
     """Return BR-D14's text for more than one open invoice, or ``None`` for one or none (D102).
 
     The list is newest first (highest id) and shows at most ``BR_D14_MAX_ITEMS``
-    invoices, then ``, …`` when there are more (BR-D14, D140).
+    invoices, then ``, …`` when there are more (BR-D14, D140). With ``ask_alone`` one invoice is
+    asked about too: a receipt that fetches is never given a file unasked (D270).
     """
-    if len(open_invoices) <= 1:
+    if len(open_invoices) <= (0 if ask_alone else 1):
         return None
     newest_first = sorted(open_invoices, key=lambda invoice: invoice[0], reverse=True)
     invoices = ", ".join(invoice_label(*invoice) for invoice in newest_first[:BR_D14_MAX_ITEMS])
@@ -179,12 +182,20 @@ async def hand_pdf_to_fetching(conn: AsyncConnection[Any], msg: InboundMessage, 
     The message's first PDF becomes the holder's folded ref, so ``attach_upload`` stores it, marks the
     receipt as holding the sender's PDF and delivers it when nothing else is missing, as after the
     button "📎 Te envío el PDF" (a scan the sender calls the receipt's file ends the search too).
-    Returns False, changing nothing, when the message has no PDF. The caller owns the transaction.
+    Returns False, changing nothing, when the message has no PDF, or when the receipt moved on while the
+    caller chose it or already holds the sender's digital PDF (a second one would replace it).
+    The caller owns the transaction.
     """
     ref = next((item.media_ref for item in msg.attachments if item.kind == "pdf"), None)
     if ref is None:
         return False
     await lock_invoice(conn, holder_id)
+    cur = await conn.execute("SELECT state FROM invoices WHERE id = %s", (holder_id,))
+    row = await cur.fetchone()
+    if row is None or row[0] not in FETCHING_STATES or await holds_digital_pdf(conn, holder_id):
+        return False
+    # shortcut: the flow's ``manual_uploads`` is not checked here (intake has no config);
+    # attach_upload skips a PDF the flow forbids.
     await merge_flow_data(conn, holder_id, {FOLDED_PDF_KEY: ref})
     await link_message_to_invoice(conn, msg.channel, msg.external_id, holder_id)
     await enqueue(conn, holder_id, ATTACH_STEP)
@@ -209,16 +220,6 @@ async def fold_into_holder(
     await enqueue(conn, holder_id, ATTACH_STEP)
 
 
-async def _take_unreadable_pdf(
-    conn: AsyncConnection[Any], invoice_id: int, holder_id: int, expected: str
-) -> bool:
-    """Give the only fetching receipt an unreadable PDF; False when the PDF has no known ref (D270)."""
-    if await _stored_pdf_ref(conn, invoice_id) is None:
-        return False
-    await take_digital_pdf(conn, invoice_id, holder_id, expected=expected)
-    return True
-
-
 async def settle_unreadable(
     conn: AsyncConnection[Any],
     invoice_id: int,
@@ -228,10 +229,11 @@ async def settle_unreadable(
     *,
     expected: str,
 ) -> bool:
-    """Keep D102's matching for a bare PDF whose key cannot be read (D262).
+    """Keep D102's matching for a bare PDF whose key cannot be read (D262, D270).
 
-    The profile's only other open invoice takes the PDF; with several, BR-D14 asks the
-    sender and the PDF's own invoice is cancelled. Returns whether it was settled; with
+    The profile's only other open invoice takes the PDF. A receipt that still fetches asked the sender for
+    nothing, so it is never given the file unasked: with one, or with several candidates, BR-D14 asks the
+    sender (buttons of D263) and the PDF's own invoice is cancelled. Returns whether it was settled; with
     no other open invoice, or one that cannot take a PDF, the normal failure answer stands.
     The caller owns the transaction.
     """
@@ -242,16 +244,14 @@ async def settle_unreadable(
         for item in await list_fetching_invoices(conn, profile_id)
         if await holder_fetches_for_pdf(conn, item[0], profile_id, pdf_flows)
     ]
-    others = [*others, *fetching]
-    if len(others) == 1:
+    others = [*others, *(item for item in fetching if item[0] not in {other[0] for other in others})]
+    if len(others) == 1 and not fetching:
         holder_id = others[0][0]
-        if fetching:
-            return await _take_unreadable_pdf(conn, invoice_id, holder_id, expected)
         if not await holder_can_take_pdf(conn, holder_id, profile_id, pdf_flows):
             return False
         await fold_into_holder(conn, invoice_id, holder_id, expected=expected)
         return True
-    text = ambiguous_upload_text(others)
+    text = ambiguous_upload_text(others, ask_alone=bool(fetching))
     if text is None:
         return False
     await set_state(conn, invoice_id, CANCELLED, rule_id=RULE_AMBIGUOUS_UPLOAD, expected=expected)

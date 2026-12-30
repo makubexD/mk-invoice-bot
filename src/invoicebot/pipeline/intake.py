@@ -315,8 +315,7 @@ async def _handle_non_press(
     if any(attachment.kind == PHOTO_KIND for attachment in msg.attachments):
         return await _queue_or_back_pressure(conn, msg, max_queued_per_sender)
     quoted = await _quoted_fetching_receipt(conn, msg)
-    if quoted is not None:
-        await hand_pdf_to_fetching(conn, msg, quoted)
+    if quoted is not None and await hand_pdf_to_fetching(conn, msg, quoted):
         return IntakeResult(status="stored", invoice_id=quoted)
     if await _upload_without_open_invoice(conn, msg):
         return await _start_receipt_or_refuse(conn, msg, max_queued_per_sender, media_max_bytes)
@@ -340,6 +339,11 @@ async def _start_receipt_or_refuse(
     if PDF_KIND not in kinds:
         return await _refuse_lone_xml(conn, msg, media_max_bytes)
     fetching = XML_KIND not in kinds and bool(await list_fetching_invoices(conn, msg.profile_id))
+    if fetching and msg.reply_to_external_id is not None:
+        # The quote wins (R-1.5): a PDF that names another receipt is no one's unplaced file.
+        fetching = (
+            await find_quoted_invoice(conn, msg.profile_id, (msg.channel, msg.reply_to_external_id)) is None
+        )
     return await _queue_or_back_pressure(conn, msg, max_queued_per_sender, bare_pdf=fetching)
 
 

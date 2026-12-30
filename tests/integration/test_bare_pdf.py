@@ -10,7 +10,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.channels.base import Attachment, InboundMessage
 from invoicebot.config.models import MediaMaxBytes
-from invoicebot.pipeline.bare_pdf import holder_can_take_pdf, settle_unreadable
+from invoicebot.pipeline.bare_pdf import hand_pdf_to_fetching, holder_can_take_pdf, settle_unreadable
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import handle_inbound
 from invoicebot.pipeline.outgoing import Addressee, queue_message
@@ -248,24 +248,24 @@ async def _settle(
 
 
 @pytest.mark.parametrize("state", ["FETCHING_DOCS", "WAITING_CAPTCHA"])
-async def test_unreadable_pdf_goes_to_the_only_fetching_receipt(
+async def test_unreadable_pdf_with_only_a_fetching_receipt_asks_instead_of_taking_it(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], state: str
 ) -> None:
-    """D270, D102: an unreadable PDF is the file of the only receipt that fetches, with none waiting."""
+    """D270, BR-D14: a receipt that fetches asked for nothing, so even alone it is offered the PDF."""
     profile_id = _profile()
     fetching = await _fetching(db_pool, profile_id, state=state)
 
-    settled, copy, ref = await _settle(db_pool, profile_id)
+    settled, copy, _ref = await _settle(db_pool, profile_id)
 
     async with db_pool.connection() as conn:
         jobs = await _jobs(conn, fetching)
         row = await get_state(conn, copy)
-        flow_data = await load_flow_data(conn, fetching)
+        replies = await _replies(conn, profile_id)
     assert settled is True
-    assert jobs == [ATTACH_STEP]
+    assert jobs == []
     assert row is not None
     assert row[0] == "CANCELLED"
-    assert flow_data["folded_pdf_ref"] == ref
+    assert [rule for _, rule in replies] == ["BR-D14"]
 
 
 async def test_unreadable_pdf_with_a_fetching_and_a_waiting_receipt_asks_which(
@@ -369,11 +369,18 @@ async def test_a_pdf_quoting_a_finished_receipt_is_not_taken_by_a_fetching_one(
     msg = _pdf_message(profile_id).model_copy(update={"reply_to_external_id": notice})
 
     async with db_pool.connection() as conn:
-        await handle_inbound(
+        result = await handle_inbound(
             conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
         )
         jobs = await _jobs(conn, fetching)
+        assert result.invoice_id is not None
+        flag = await (
+            await conn.execute(
+                "SELECT flow_data_json->>'bare_pdf' FROM invoices WHERE id = %s", (result.invoice_id,)
+            )
+        ).fetchone()
     assert jobs == []
+    assert flag == (None,)  # not bare: the quote names another receipt, so no fetching one may take it
 
 
 async def test_a_pdf_with_only_a_fetching_receipt_is_flagged_bare(
@@ -398,3 +405,39 @@ async def test_a_pdf_with_only_a_fetching_receipt_is_flagged_bare(
         ).fetchone()
     assert result.status == "queued"
     assert flag == ("true",)
+
+
+async def test_a_stale_button_of_a_receipt_that_moved_on_says_gone_and_changes_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D270, BR-D32: the receipt left the fetching states before the tap, so the PDF is not handed to it."""
+    profile_id = _profile()
+    fetching = await _fetching(db_pool, profile_id)
+    msg = _pdf_message(profile_id)
+    async with db_pool.connection() as conn, conn.transaction():
+        assert await store_inbound(conn, msg)
+        await set_state(conn, fetching, "DONE")
+        await handle_upload_choice_press(conn, msg, upload_choice_button_id(fetching), _no_receipt)
+        replies = await _replies(conn, profile_id)
+        jobs = await _jobs(conn, fetching)
+    assert [rule for _, rule in replies] == ["BR-D32"]
+    assert jobs == []
+
+
+async def test_hand_pdf_to_a_receipt_that_already_holds_a_digital_pdf_changes_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D270, D269: a second PDF would replace the held one, so the hand-over is refused."""
+    profile_id = _profile()
+    fetching = await _fetching(db_pool, profile_id)
+    async with db_pool.connection() as conn, conn.transaction():
+        await merge_flow_data(conn, fetching, {"sent_pdf_digital": True})
+        await add_file(
+            conn,
+            fetching,
+            FileRecord(kind="pdf", local_path="h.pdf", remote_ref="h", sha256="3" * 64, size=1),
+        )
+        handed = await hand_pdf_to_fetching(conn, _pdf_message(profile_id), fetching)
+        jobs = await _jobs(conn, fetching)
+    assert handed is False
+    assert jobs == []
