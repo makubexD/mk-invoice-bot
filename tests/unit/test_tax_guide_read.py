@@ -89,6 +89,14 @@ def test_the_numeric_file_name() -> None:
         ("Total S/ 557 S/ 1,24", None),
         ("Total S/ 557.00 S/ 558,00", None),
         ("Total S/ 0 S/ 557", Decimal("557.00")),
+        ("Total S/ 1\u2018723", None),
+        ("Total S/ 1-723", None),
+        ("Total S/ 1 ,723", None),
+        ("Total S/ 557 ,50", None),
+        ("Total S/ 557 - S/ 558", None),
+        ("Total S/ 557\n15 días", None),
+        ("Total a pagar S/ 1'723.00 Total S/ 100", None),
+        ("Total a pagar S/ 1'723.00\nTotal 100.00", None),
     ],
 )
 def test_the_amount(text: str, expected: Decimal | None) -> None:
@@ -118,6 +126,9 @@ def test_a_number_split_by_the_text_cut_is_not_an_amount() -> None:
     lead = "x" * (200_000 - len(" Total S/ 17")) + " "
     assert amount_of_text(lead + "Total S/ 1723") is None
     assert amount_of_text(lead + "Total S/ 17") == Decimal("17.00")
+    assert amount_of_text(lead[:-4] + "Total S/ 12 500") is None
+    assert amount_of_text(lead[:-5] + "Total S/ 557 S/ 558") is None
+    assert amount_of_text(lead[:-9] + "Total 557.00 558.00") is None
 
 
 def test_many_distinct_amounts_are_refused_quickly() -> None:
