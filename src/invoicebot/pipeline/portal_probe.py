@@ -101,6 +101,8 @@ PROBE_RETRY_DELAYS: tuple[timedelta, ...] = (timedelta(minutes=15), timedelta(ho
 RULE_PROBE_FILED = "BR-S06_probe_filed"
 RULE_PROBE_FORM = "BR-S06_probe_form"
 RULE_PROBE_FAILED = "BR-S06_probe_failed"
+#: BR-S06's answer to the admins when the report is a person-only verdict, not a failure (D270).
+RULE_PROBE_PERSON_ONLY = "BR-S06_probe_person_only"
 #: The rule of the message that sends the sender to the portal (BR-F22).
 RULE_PROBE_SENDER = "BR-F22"
 
@@ -293,7 +295,16 @@ async def _conclude(
         await _file(conn, invoice_id, probe.files, waiting_state)
     # A look at a filed receipt files nothing but still teaches the fetch what worked (D273).
     learned = await _learn(conn, target, current, report) if covered else None
-    rule_id, text = _answer(ruc, invoice_id, report, filed=filed, posted=posted, learned=learned)
+    reading = await load_reading(conn, invoice_id)
+    rule_id, text = _answer(
+        ruc,
+        invoice_id,
+        report,
+        filed=filed,
+        posted=posted,
+        learned=learned,
+        razon_social=reading.value("razon_social") if reading is not None else None,
+    )
     if covered and waiting_state is None:
         rule_id, text = RULE_PROBE_FORM, _looked_text(ruc, invoice_id, learned)
     await queue_admin_alert(conn, deps.cfg.profiles, rule_id, text)
@@ -437,7 +448,7 @@ async def _file(
     await enqueue(conn, invoice_id, DELIVER_STEP)
 
 
-def _answer(
+def _answer(  # noqa: PLR0913 - the ids, the report, what was done and the two optional lines travel together
     ruc_emisor: int,
     invoice_id: int,
     report: ProbeReport,
@@ -445,12 +456,22 @@ def _answer(
     filed: bool,
     posted: bool,
     learned: str | None = None,
+    razon_social: str | None = None,
 ) -> tuple[str, str]:
     """Return BR-S06's rule and answer to the admins: filed, a form was read, or not checked (D193).
+
+    A report that is a person-only verdict says so, in D270's words, instead of warning of a failure.
 
     ``posted`` says whether the report went to an existing issue; ``learned`` is the line that
     says an entry was saved (D219).
     """
+    only = None if filed or report.fields else person_only(report)
+    if only is not None:
+        verdict = PERSON_ONLY_SENDER.format(
+            razon_social=razon_social or f"RUC {ruc_emisor}", motivo=PERSON_ONLY_MOTIVO[only.value]
+        )
+        rule_id, text = RULE_PROBE_PERSON_ONLY, MESSAGES[RULE_PROBE_PERSON_ONLY].format(verdict=verdict)
+        return rule_id, text if learned is None else f"{text}\n{learned}"
     rule_id = RULE_PROBE_FILED if filed else RULE_PROBE_FORM if report.fields else RULE_PROBE_FAILED
     text = MESSAGES[rule_id].format(
         ruc_emisor=ruc_emisor,
