@@ -347,6 +347,7 @@ async def test_no_inflow_of_the_amount_says_the_credit_is_not_in_the_book_yet(
 
     [text] = not_yet.texts_with("IM-156")
     assert "S/ 8,500.00" in text
+    assert "10/10/2026" in text
     assert "Antes de presentar" not in text
     assert "Cambio de moneda" not in text
     assert _titles(not_yet) == ["Ver otros ingresos", "Volver"]
@@ -361,6 +362,45 @@ async def test_no_inflow_of_the_amount_says_the_credit_is_not_in_the_book_yet(
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT count(*) FROM tax_links")
         assert await cur.fetchone() == (0,)
+
+
+async def test_a_book_with_no_inflow_says_not_yet_and_then_that_there_is_none(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-TX21: no inflow at all: the same first answer; "Ver otros ingresos" then says the book has none."""
+    await _seed_refund(db_pool, month=10, amount="8500.00")
+    chat = _chat(db_pool, tmp_path)
+
+    card = await _open_card(chat)
+    not_yet = await _press(chat, _button(card, "Marcar abono"))
+    assert not_yet.texts_with("IM-156")
+    assert _titles(not_yet) == ["Ver otros ingresos", "Volver"]
+
+    none = await _press(chat, _button(not_yet, "Ver otros ingresos"))
+    assert none.texts_with("IM-025")
+    assert _titles(none) == ["Volver"]
+
+
+async def test_the_list_behind_the_button_pages_with_mas(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX8, R-TX21: with no match, "Ver otros ingresos" lists eight rows and "Más" shows the rest."""
+    await _seed_refund(db_pool, month=10, amount="8500.00")
+    for day in range(11, 20):
+        await _book_row(db_pool, day=date(2026, 10, day), in_pen="320.00", concept=f"Ingreso {day}")
+    chat = _chat(db_pool, tmp_path)
+
+    card = await _open_card(chat)
+    not_yet = await _press(chat, _button(card, "Marcar abono"))
+    first = await _press(chat, _button(not_yet, "Ver otros ingresos"))
+    [lines] = first.texts_with("IM-029")
+    assert "Ingreso 19" in lines
+    assert "Ingreso 11" not in lines
+    assert "Más" in _titles(first)
+
+    second = await _press(chat, _button(first, "Más"))
+    [rest] = second.texts_with("IM-029")
+    assert "Ingreso 11" in rest
+    assert not second.texts_with("IM-156")
+    assert _titles(second) == ["1", "No está", "Volver"]
 
 
 async def test_an_inflow_of_the_amount_on_the_filing_day_is_offered_alone(

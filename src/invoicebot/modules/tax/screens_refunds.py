@@ -322,7 +322,12 @@ def _credit_buttons(
 
 @screen("refundcredit")
 async def _credit(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    """The inflows that may be the refund's credit, eight to a page (R-TX8)."""
+    """The inflows that may be the refund's credit (R-TX8, R-TX21).
+
+    The first press answers one of three ways: no inflow of the request's amount since the filing
+    (IM-156), exactly one (that row alone), or several (the list). "Ver otros ingresos", "Otro" and
+    "Más" show the list, eight to a page.
+    """
     await ctx.close_focus()
     found = _CREDIT_ARG.fullmatch(arg)
     if found is None:
@@ -334,15 +339,14 @@ async def _credit(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: 
         await ctx.reply("IM-030")
         return
     moves = await _credit_offered(ctx, refund)
-    if not moves:
-        await ctx.reply("IM-025", buttons=(button("refund", ctx.texts[texts_es.BACK], refund_id),))
-        return
     same = [move for move in moves if move.amount == refund.amount and move.day >= refund.filed_on]
     if found[2] is None and not same:
-        # No inflow can be the credit yet: say so and keep the full list behind a button (R-TX21).
+        # No inflow has the request's amount since the filing: say so; the list stays behind a button
+        # (R-TX21).
         await ctx.reply(
             texts_es.REFUND_NOT_YET,
             amount=amount_text(refund.amount),
+            filed=f"{refund.filed_on:%d/%m/%Y}",
             buttons=(
                 button("refundcredit", ctx.texts[texts_es.REFUND_OTHER_INFLOWS], f"{refund_id}_all"),
                 button("refund", ctx.texts[texts_es.BACK], refund_id),
@@ -360,6 +364,9 @@ async def _credit(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: 
                 button("refund", ctx.texts[texts_es.BACK], refund_id),
             ),
         )
+        return
+    if not moves:
+        await ctx.reply("IM-025", buttons=(button("refund", ctx.texts[texts_es.BACK], refund_id),))
         return
     offset = int(found[2]) if found[2] and found[2].isdigit() else 0
     if offset >= len(moves):

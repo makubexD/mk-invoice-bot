@@ -156,8 +156,10 @@ TAX = Catalog(
             "Si enviaste otro archivo, no lo guardé; envíalo de nuevo después."
         ),
         "IM-156": (
-            "Todavía no hay en el libro un ingreso de S/ {amount} desde que se presentó la solicitud. "
-            "Cuando cargues el estado de cuenta con el abono, te lo propongo yo."
+            "No veo en el libro un ingreso de S/ {amount} desde el {filed}, "
+            "el día en que se presentó la solicitud. "
+            "Si el abono todavía no está, te lo propongo cuando cargues su estado de cuenta. "
+            "Si ya está con otro importe o fecha, búscalo en Ver otros ingresos."
         ),
         "IM-157": "Ver otros ingresos",
         "IM-154": (
