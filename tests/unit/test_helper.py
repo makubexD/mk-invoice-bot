@@ -199,6 +199,8 @@ class _Spy:
         monkeypatch.setattr(helper, "binarize", lambda image: np.zeros_like(image))
         monkeypatch.setattr(helper, "crop_receipt", fake_crop)
         monkeypatch.setattr(helper, "read_text", fake_read)
+        # These tests count the reads of the retry loop: the extra gray anchor read has its own tests.
+        monkeypatch.setattr(helper, "find_anchor", lambda _text, _pattern: object())
         monkeypatch.setattr(helper, "parse_ocr", lambda text, _rules: OcrReading(reading=by_text[text]))
 
 

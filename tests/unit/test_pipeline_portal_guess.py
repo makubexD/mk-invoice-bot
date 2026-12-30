@@ -216,3 +216,19 @@ def test_candidate_urls_offers_no_label_that_folds_to_sunat_for_an_ordinary_host
     urls = candidate_urls("tienda.pe/x", None, EMPTY_HOSTS)
     assert urls != ()
     assert all("sunat" not in url and "5unat" not in url for url in urls)
+
+
+BIZLINKS_PAGE = "https://sfe.bizlinks.com.pe/sfeperu/public/loginAnonimo.jsf"
+
+
+@pytest.mark.parametrize(
+    "strip",
+    [
+        "httos://sfe bizlinks. com. pe/sfeperu/public/loginAnonirng ic",
+        "hitns: //sfe bizlinks com. pe/sfeperu/publicHaginAnonimea ice :",
+        "https://sfe.bizlinks.com.pe/",
+    ],
+)
+def test_candidate_urls_snaps_a_bizlinks_host_to_its_query_page(strip: str) -> None:
+    """A host that repairs to Bizlinks gives its one query page, whatever path was read."""
+    assert candidate_urls(strip, "ELSOL", EMPTY_HOSTS)[0] == BIZLINKS_PAGE
