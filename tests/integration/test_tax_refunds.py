@@ -508,6 +508,8 @@ async def test_an_unreadable_resolution_falls_back_to_the_typed_request(
 
     assert replies.texts_with("IM-153")
     assert _titles(replies), "the unread answer carries the month buttons"
+    picked = await _press(chat, _button(replies, _titles(replies)[0]))
+    assert picked.texts_with("IM-024")
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT count(*) FROM tax_refunds")
         assert await cur.fetchone() == (0,)
