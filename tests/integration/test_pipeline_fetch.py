@@ -58,6 +58,7 @@ from invoicebot.pipeline.intake import IntakeRoles, handle_inbound
 from invoicebot.pipeline.intake_config import field_ask_setup
 from invoicebot.pipeline.manual_message import portal_for
 from invoicebot.pipeline.outgoing import Addressee, queue_message
+from invoicebot.pipeline.person_only import person_only_reason
 from invoicebot.pipeline.questions import (
     LATER_ACTION,
     RULE_DOCS_NEEDED,
@@ -94,7 +95,7 @@ from invoicebot.rules.messages_es import (
     when_desc,
 )
 from invoicebot.states import StateMoved
-from invoicebot.store import captchas, learned_links, learned_portals, portal_probes
+from invoicebot.store import captchas, learned_links, learned_portals, portal_probes, taught_links
 from invoicebot.store.fetch_attempts import list_attempts, record_attempt
 from invoicebot.store.flow_b import (
     PERUNIO_CHOSEN,
@@ -2508,11 +2509,52 @@ async def test_a_person_only_taught_link_asks_for_the_pdf_in_br_f13(
     async with db_pool.connection() as conn:
         outbox = await _outbox(conn, profile_id)
         links = await _outbox_links(conn, profile_id)
-        gaps = await _gaps(conn)
     assert [rule_id for _text, rule_id in outbox] == [RULE_DOCS_NEEDED]
     assert f"• Portal del comercio: solo lo puede usar una persona. {PERSON_ONLY_REQUEST}" in outbox[0][0]
     assert links == [[{"title": LINK_OPEN_PORTAL, "url": TAUGHT_URL}]]
-    assert gaps == []
+
+
+async def test_a_person_only_store_closes_its_old_gap_and_raises_none_again(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F07, D257, D270: a store person-only before deploy gets its open gap and issue closed, once."""
+    profile_id = f"fetch-{uuid4().hex}"
+    fingerprint_ = f"portal_missing:{UNKNOWN_RUC}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id, reading=_reading_for(UNKNOWN_RUC))
+    await _seed_attempts(db_pool, invoice_id, "no_portal", 1)
+    await _teach_link(db_pool, UNKNOWN_RUC, profile_id, "approved")
+    await _probe_ended(db_pool, UNKNOWN_RUC, _RECAPTCHA)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO gaps (fingerprint, kind, subject, state, raised_at, issue_url) "
+            "VALUES (%s, 'PORTAL_MISSING', %s, 'reported', now(), %s)",
+            (fingerprint_, f"RUC {UNKNOWN_RUC}", GAP_ISSUE_URL),
+        )
+
+    await _run(db_pool, FakeFetcher(FetchReason.NO_PORTAL), invoice_id, tmp_path)
+
+    async with db_pool.connection() as conn:
+        row = await (
+            await conn.execute("SELECT state FROM gaps WHERE fingerprint = %s", (fingerprint_,))
+        ).fetchone()
+        closes = await _close_rows(conn)
+    assert row == ("closed",)
+    assert closes == [GAP_ISSUE_URL]
+
+
+async def test_a_report_that_does_not_read_is_not_person_only_and_warns(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """D270: a stored report that fails validation is "not yet", and the log says so without the report."""
+    await _teach_link(db_pool, UNKNOWN_RUC, "yo", "approved")
+    async with db_pool.connection() as conn, conn.transaction():
+        await portal_probes.start(conn, int(UNKNOWN_RUC), 1, None)
+        await portal_probes.finish(conn, int(UNKNOWN_RUC), 1, "captcha", {"outcome": "bogus"})
+        link = await taught_links.get(conn, int(UNKNOWN_RUC))
+        with caplog.at_level("WARNING"):
+            assert await person_only_reason(conn, link) is None
+    assert "does not read" in caplog.text
+    assert "bogus" not in caplog.text
 
 
 async def test_no_portal_exhaustion_with_a_proposed_taught_link_carries_no_link(

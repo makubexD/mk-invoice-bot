@@ -94,7 +94,14 @@ from invoicebot.pipeline.flow_docs import (
     without_inflight_perunio,
     without_unconfirmed_perunio,
 )
-from invoicebot.pipeline.gaps import GapContext, GapSighting, close_if_fixed, close_served, raise_gap
+from invoicebot.pipeline.gaps import (
+    GapContext,
+    GapSighting,
+    close_if_fixed,
+    close_open,
+    close_served,
+    raise_gap,
+)
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
 from invoicebot.pipeline.link_learning import FoundByLink, mirror_repo, record_found
 from invoicebot.pipeline.manual_message import PORTAL_FETCHER as PORTAL_FETCHER
@@ -1351,6 +1358,8 @@ async def _exhausted(inputs: _Inputs, reading: Reading) -> _Outcome:
         taught = await _approved_link(conn, reading)
         taught_url = None if taught is None else taught.url
         person_only = await person_only_reason(conn, taught) is not None
+        if person_only:
+            await _close_person_only_gap(conn, inputs, reading)
         gap = None if person_only else await _raise_portal_gap(conn, inputs, reading)
         own_company = reading.value("num_doc_adq") == inputs.cfg.owner.ruc
         text = manual_message(
@@ -1469,18 +1478,30 @@ async def _ask_to_teach(conn: AsyncConnection[Any], inputs: _Inputs, reading: Re
     await _notify(conn, inputs, RULE_ASK_PORTAL, text, ask_portal_buttons(inputs.job.invoice_id))
 
 
+async def _close_person_only_gap(conn: AsyncConnection[Any], inputs: _Inputs, reading: Reading) -> None:
+    """Close the person-only issuer's gap, if one is still open, and its issue (D270).
+
+    Covers a store that was person-only before D270 was deployed. A no-op when the gap is closed
+    or was never raised. Does not commit.
+    """
+    ruc_emisor = reading.value("ruc_emisor")
+    if ruc_emisor is None:
+        return
+    github = inputs.cfg.gaps.github
+    await close_open(conn, fingerprint(PORTAL_MISSING, ruc_emisor), github.repo if github.enabled else None)
+
+
 async def _raise_early_gap(
     conn: AsyncConnection[Any], inputs: _Inputs, reading: Reading, result: FetchResult
 ) -> None:
     """Open the issuer's PORTAL_MISSING gap as soon as the portal lookup finds none (BR-F02, D259).
 
-    Only where Perunio runs at once; elsewhere BR-F07 raises it. One gap per issuer.
+    Only where Perunio runs at once, which needs no taught link, so a person-only store (an approved
+    link) never reaches this and BR-F07 is where its gap is closed (D270). One gap per issuer.
     """
     ruc_emisor = reading.value("ruc_emisor")
     if not inputs.perunio_may_go_early or result.reason is not FetchReason.NO_PORTAL or ruc_emisor is None:
         return
-    if await person_only_reason(conn, await _approved_link(conn, reading)) is not None:
-        return  # D270: nobody can add this portal, so no gap is raised for it
     ctx = GapContext(profiles=inputs.cfg.profiles, gaps_cfg=inputs.cfg.gaps)
     await raise_gap(conn, ctx, _portal_sighting(inputs, reading, ruc_emisor))
 

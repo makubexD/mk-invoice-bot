@@ -300,7 +300,7 @@ async def _apply_decision(
     await _record_hint(conn, setup, ruc_emisor, link.url)
     await _approve_learned_entry(conn, link)
     await _post_probe_report(conn, setup, link)
-    await close_gap_if_person_only(conn, link, setup.github_repo or "")
+    await close_gap_if_person_only(conn, link, setup.github_repo)
     invoice_id = await newest_waiting_invoice(conn, ruc_emisor)
     if invoice_id is None:
         await outbox.release_issue(conn, portal_gap_fingerprint(ruc_emisor))

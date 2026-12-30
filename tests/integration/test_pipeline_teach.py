@@ -815,6 +815,23 @@ async def test_press_approve_of_a_person_only_link_closes_the_gap_and_its_issue(
     assert [row["op"] for row in rows][-1] == "close_issue"
 
 
+async def test_press_approve_of_a_person_only_link_with_github_off_closes_the_gap_only(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-S06, D270: with GitHub off the gap closes and no close_issue row is queued."""
+    async with db_pool.connection() as conn:
+        assert await taught_links.propose(conn, ISSUER_RUC, GOOD_URL, SENDER) is not None
+        await _insert_gap(conn, issue_url=ISSUE_URL)
+        await _finish_probe(conn, ProbeReport(outcome=ProbeOutcome.CAPTCHA, captcha="recaptcha"))
+        await handle_press(conn, _press(ADMIN, approved=True), _setup())
+        gap = await get_gap(conn, GAP_FINGERPRINT)
+        rows = await _github_rows(conn)
+
+    assert gap is not None
+    assert gap.state == "closed"
+    assert rows == []
+
+
 @pytest.mark.parametrize("report", [None, ProbeReport(outcome=ProbeOutcome.LOGIN_ONLY)])
 async def test_press_approve_of_a_not_yet_link_keeps_the_gap_open(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], report: ProbeReport | None
@@ -842,9 +859,10 @@ async def test_the_proposer_hears_one_approval_text_with_the_probe_done_or_not(
         await handle_press(conn, _press(ADMIN, approved=True), _setup_with_sender_channel())
         sender_rows = await _outbox(conn, SENDER)
 
-    text = MESSAGES["BR-S06_sender_approved"].format(ruc_emisor=ISSUER_RUC)
-    assert "configurado" not in text
-    assert [row[1] for row in sender_rows if row[0] == text] == ["BR-S06_sender_approved"]
+    approved = [row for row in sender_rows if row[1] == "BR-S06_sender_approved"]
+    assert len(approved) == 1
+    assert "configurado" not in approved[0][0]
+    assert approved[0][0] == MESSAGES["BR-S06_sender_approved"].format(ruc_emisor=ISSUER_RUC)
 
 
 async def test_press_approve_queues_one_comment_on_the_issue(

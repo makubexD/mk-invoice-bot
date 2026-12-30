@@ -293,7 +293,8 @@ async def _conclude(
     await queue_admin_alert(conn, deps.cfg.profiles, rule_id, text)
     link = await taught_links.get(conn, ruc)
     if link is not None:
-        await close_gap_if_person_only(conn, link, deps.cfg.gaps.github.repo)
+        github = deps.cfg.gaps.github
+        await close_gap_if_person_only(conn, link, github.repo if github.enabled else None)
     if head is not None and waiting_state is not None and not filed:
         await _offer_to_sender(conn, invoice_id, target, head, report)
     return filed
