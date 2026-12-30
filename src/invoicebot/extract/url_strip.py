@@ -60,6 +60,9 @@ ENLARGED_WIDTH = 1800
 ENLARGED_MAX_SCALE = 4
 #: Page segmentation of that read: a block of lines, not a sparse page.
 ENLARGED_PSM = 6
+#: The most pixels the enlarged copy may have: a thin, very tall photo within the megapixel cap cannot ask
+#: for a huge array (R-9.2).
+ENLARGED_MAX_PIXELS = 40_000_000
 #: Seconds the anchor-only read may take.
 ENLARGED_TIMEOUT_S = 5
 
@@ -109,12 +112,17 @@ def find_enlarged_anchor(
     height, width = straight.shape[:2]
     if width > NARROW_MAX_WIDTH or height < NARROW_MIN_ASPECT * width:
         return None
-    scale = min(ENLARGED_MAX_SCALE, max(1, round(ENLARGED_WIDTH / width)))
     top = round(height * _ENLARGED_TOP)
     crop = straight[top:, :]
     if crop.size == 0:
         return None
-    upscaled = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    scale = min(ENLARGED_MAX_SCALE, max(1, round(ENLARGED_WIDTH / width)))
+    if crop.size * scale * scale > ENLARGED_MAX_PIXELS:
+        return None  # the enlarged copy would pass the size cap; the full-page read stands
+    try:
+        upscaled = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    except (cv2.error, MemoryError):
+        return None
     timeout_s = min(ocr_cfg.timeout_s, ENLARGED_TIMEOUT_S)
     read_cfg = ocr_cfg.model_copy(update={"psm": ENLARGED_PSM, "timeout_s": timeout_s})
     read = read_text(upscaled, read_cfg, command)

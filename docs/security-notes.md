@@ -128,3 +128,17 @@ finding; no formula injection (every written cell goes RAW through `escape_formu
 | Note     | `pipeline/correct_row.py`: the handler trusts `correct_row.receipt` in the copy's flow data and does not compare profiles. Only `_resend_fix` writes it, so channel input cannot reach it today. Fix: compare `profile_id` before writing.                                                                                                                                                                         |
 | Note     | `amend_row` reads the row number from `keys()`, then writes only the corrected cells of it; an owner sorting or inserting rows in that window makes the update land on another receipt's row. `upsert_row` has the same gap; `amend_row` writes only the corrected cells, so the damage stays small.                                                                                                               |
 | Low      | `store/fetch_attempts.py` `perunio_tries`: "this round" compares an attempt's `at` with `fetch_round_at`, both transaction-start `now()` values, so a write that straddles a round start counts for one side or the other. Effect: one round more or less keeps Perunio, never a missed attempt. Accepted, see D268 (R-S5). Found in the review of #858.                                                           |
+
+## Weekly audit 2026-12-30 (afternoon)
+
+Scope: main since a8a01732: the payment-proof question (#885, #887), the typed-link `https` upgrade (#888), the person-only
+portal (#891) and the PDF folds into a receipt that still fetches (D269, D271; #889, #890, both audited by an Opus
+auditor in their reviews). No Critical or High finding. #888 only turns `http://` into `https://` before the same request
+guard (`check_taught_url`), so no link reaches the network that the guard did not check; #891 adds no input path.
+
+| Severity | Item                                                                                                                                                                       |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Fixed    | `extract/url_strip.py` `find_enlarged_anchor`: a thin, very tall photo within the megapixel cap (e.g. 100 px × 400 000 px) could ask for a 16× enlarged copy (hundreds of MP) in the helper. It is now skipped above `ENLARGED_MAX_PIXELS` and a failed resize returns `None`. Test added. |
+| Low      | `pipeline/upload_choice.py`: a BR-D14 button acts on the profile's newest waiting upload, not the one its question was about (D263); with fetching receipts (D271) a stale tap can hand a newer PDF to the receipt it names. Needs the pending upload's id in the button id. |
+| Note     | `pipeline/intake.py` quote path (D271): the flow's `manual_uploads` is not checked (intake has no config), so a quoted PDF for a flow with no PDF upload stays linked and is skipped by `attach_upload`, with no reply. |
+| Note     | `pipeline/bare_pdf.py` BR-D14 still lists a `MANUAL_REQUIRED` receipt whose flow takes no PDF; a tap links the PDF and `attach_upload` skips it. |
