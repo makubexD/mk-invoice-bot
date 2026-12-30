@@ -433,7 +433,7 @@ async def test_a_tap_for_a_receipt_that_now_holds_a_digital_pdf_says_gone_and_ch
 async def test_a_pdf_quoting_a_fetching_receipt_that_holds_a_digital_pdf_starts_no_hand_over(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D270, D269: the hand-over is refused, so the PDF starts its own receipt (not bare); the holder is untouched."""
+    """D270, D269: the hand-over is refused: the PDF starts its own receipt, not bare."""
     profile_id = _profile()
     fetching = await _fetching(db_pool, profile_id)
     notice = f"wamid-{uuid4().hex}"
