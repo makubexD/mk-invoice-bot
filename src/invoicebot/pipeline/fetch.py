@@ -143,11 +143,17 @@ from invoicebot.store import captchas, learned_portals, taught_links
 from invoicebot.store.captchas import PendingCaptcha
 from invoicebot.store.clock import owner_today
 from invoicebot.store.db import Pool
-from invoicebot.store.fetch_attempts import list_attempts, record_attempt, technical_streak
+from invoicebot.store.fetch_attempts import (
+    list_attempts,
+    record_attempt,
+    record_attempt_before_round,
+    technical_streak,
+)
 from invoicebot.store.flow_b import (
     PERUNIO_CHOSEN,
     PERUNIO_INFLIGHT,
     PERUNIO_TRIED,
+    end_perunio_choice,
     load_flow_data,
     merge_flow_data,
 )
@@ -156,6 +162,7 @@ from invoicebot.store.invoices import (
     FileRecord,
     InvoiceHead,
     add_file,
+    fetch_round_start,
     load_flow,
     load_invoice_head,
     load_reading,
@@ -185,6 +192,8 @@ _LINK_SHOWN_MAX = 300
 _URL_SAFE = ":/?#[]!$&'()+,;=%"
 #: The fetchers that run only once SUNAT accepted the receipt (D250, D254).
 _SUNAT_GATED = (PERUNIO_FETCHER, QR_LINK_FETCHER)
+#: The results of a Perunio call that was surely or maybe charged (R-S5).
+_PAID_REASONS = frozenset({FetchReason.MISSING_DOCS, FetchReason.OK})
 #: How long a Perunio call may run before its in-flight marker is ignored (R-S5, D268).
 PERUNIO_INFLIGHT_SECONDS = 600
 #: How one fetcher's retry delays are chosen from its flow and invoice (D65, D98).
@@ -221,6 +230,8 @@ class _Inputs:
     perunio_offer: bool = False
     #: The sender chose Perunio and this round runs it alone; when it ends the choice is spent (BR-F33).
     perunio_chosen: bool = False
+    #: When this job's fetch round started; a different value at commit means a newer round began (R-S5).
+    round_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -322,6 +333,7 @@ def make_fetch_handler(
             ruc_emisor = None if reading is None else reading.value("ruc_emisor")
             has_taught_link = ruc_emisor is not None and await taught_links.exists(conn, int(ruc_emisor))
             perunio_chosen = bool((await load_flow_data(conn, job.invoice_id)).get(PERUNIO_CHOSEN))
+            round_at = await fetch_round_start(conn, job.invoice_id)
             offer_perunio = (
                 PERUNIO_FETCHER in registries.get(flow_name or "", {})
                 and resolved is not None
@@ -381,6 +393,7 @@ def make_fetch_handler(
             and not any(attempt.fetcher == PERUNIO_FETCHER for attempt in attempts),
             perunio_offer=offer_perunio,
             perunio_chosen=perunio_chosen,
+            round_at=round_at,
         )
         outcome = await _step(inputs, reading, registry, pending)
         logger.info(
@@ -428,10 +441,13 @@ def _pdf_is_all_it_needs(flow: Flow, original: Flow) -> bool:
 async def _nothing_to_fetch(pool: Pool, cfg: Config, job: Job) -> None:
     """Move an invoice whose flow has nothing to fetch to ``DELIVERING`` with its deliver job (D144).
 
-    The summary goes out in the same transaction (D206).
+    A Perunio choice made for it ends here. The summary goes out in the same transaction (D206).
     """
     async with pool.connection() as conn, conn.transaction():
         await set_state(conn, job.invoice_id, DELIVERING, expected=FETCHING_DOCS)
+        await end_perunio_choice(
+            conn, job.invoice_id
+        )  # a chosen round that needs no call ends its press (R-S5)
         await post_summary(conn, cfg, job.invoice_id)
         await enqueue(conn, job.invoice_id, DELIVER_STEP)
 
@@ -557,17 +573,21 @@ async def _commit_run(inputs: _Inputs, reading: Reading, call: _Call, ran: _Ran,
                 if call.fetcher == PERUNIO_FETCHER:
                     await _clear_perunio_inflight(conn, inputs)
                 if not current:
-                    # R-9.2: this run stored nothing, so its files must not stay.
-                    shutil.rmtree(out_dir, ignore_errors=True)
-                    await _record_lost_perunio_try(conn, inputs, call, ran)
-                    return
+                    if not await _found_file_overtaken_by_press(conn, inputs, ran):
+                        # R-9.2: this run stored nothing, so its files must not stay.
+                        shutil.rmtree(out_dir, ignore_errors=True)
+                        await _record_lost_perunio_try(conn, inputs, call, ran)
+                        return
+                    # A press that landed after the file was found asks for a call nobody needs (R-S5).
+                    await end_perunio_choice(conn, inputs.job.invoice_id)
                 await _record_run(conn, inputs, reading, call, ran)
             # D228: set once the COMMIT went through, before the connection goes back to the pool.
             committed = True
     except BaseException as error:
         # R-9.2: a run that did not commit leaves no files behind; a committed run keeps them.
         # shortcut: a connection that drops during COMMIT after the server committed leaves `committed`
-        # False and removes out_dir; rare against local Postgres, accepted (D228).
+        # False and removes out_dir; rare against local Postgres, accepted (D228). Then a paid Perunio try
+        # may be written twice (the commit's and the fresh one); a duplicate `missing_docs` row is harmless.
         if not committed:
             shutil.rmtree(out_dir, ignore_errors=True)
             await _keep_perunio_try_after_failed_commit(inputs, call, ran)
@@ -577,6 +597,26 @@ async def _commit_run(inputs: _Inputs, reading: Reading, call: _Call, ran: _Ran,
         shutil.rmtree(out_dir, ignore_errors=True)
     if call.answered is not None:
         await drop_image(inputs.data_dir, call.answered.image_path)
+
+
+async def _found_file_overtaken_by_press(conn: AsyncConnection[Any], inputs: _Inputs, ran: _Ran) -> bool:
+    """Return whether this run found its files and a Perunio press landed meanwhile (R-S5).
+
+    The press set the choice and queued a newer job, which exits on the state the filing then sets, so
+    the paid call never runs for a file the bot already has. The reading must be the one the run used:
+    an edit meanwhile means the files may belong to other values.
+    """
+    if not ran.result.ok or inputs.perunio_chosen:
+        return False
+    head = await load_invoice_head(conn, inputs.job.invoice_id)
+    if head is None or head.state != FETCHING_DOCS:
+        return False
+    current = await load_reading(conn, inputs.job.invoice_id)
+    if current is None or fetch_invoice(
+        current, inputs.job.invoice_id, xml_required=inputs.invoice.xml_required
+    ) != (inputs.invoice):
+        return False
+    return bool((await load_flow_data(conn, inputs.job.invoice_id)).get(PERUNIO_CHOSEN))
 
 
 async def _mark_perunio_inflight(inputs: _Inputs) -> bool:
@@ -630,13 +670,14 @@ _KEEP_TRY_TIMEOUT_S = 10
 
 
 async def _keep_perunio_try_after_failed_commit(inputs: _Inputs, call: _Call, ran: _Ran) -> None:
-    """Best effort: keep a failed-commit Perunio `missing_docs` try on its own connection (R-S5).
+    """Best effort: keep a failed-commit Perunio try (`missing_docs` or `ok`) on its own connection (R-S5).
 
-    Never raises over the original error. It cannot cover a database that is down right now; a commit that did
-    go through before the error leaves a second attempt row, which is harmless.
+    The call was made and maybe charged (an `ok` surely), but its transaction rolled back, so the retried job
+    would find no attempt and call Perunio again; it is written as an unconfirmed `missing_docs` try.
+    Never raises over the original error. It cannot cover a database that is down right now; a commit that
+    did go through before the error leaves a second attempt row, which is harmless.
     """
-    # shortcut: an `ok` Perunio call whose commit fails is not kept here; only `missing_docs` is (R-S5).
-    if call.fetcher != PERUNIO_FETCHER or ran.result.reason is not FetchReason.MISSING_DOCS:
+    if call.fetcher != PERUNIO_FETCHER or ran.result.reason not in _PAID_REASONS:
         return
     try:
         async with asyncio.timeout(_KEEP_TRY_TIMEOUT_S), inputs.pool.connection() as conn, conn.transaction():
@@ -655,25 +696,33 @@ async def _keep_perunio_try_after_failed_commit(inputs: _Inputs, call: _Call, ra
 async def _record_lost_perunio_try(
     conn: AsyncConnection[Any], inputs: _Inputs, call: _Call, ran: _Ran
 ) -> None:
-    """Keep the attempt of a Perunio call that ended ``missing_docs`` after its job was superseded (R-S5).
+    """Keep the attempt of a paid Perunio call whose result is not stored, as ``missing_docs`` (R-S5).
 
-    The call may have been charged, so the next round must know and ask for no second one; a chosen
-    round's choice is spent with it, so no later round runs Perunio alone again. Nothing else of a
-    superseded run is written, and nothing at all when the invoice is gone (``forget`` during the call).
+    That is a call ended by ``missing_docs`` or ``ok`` whose job was superseded, whose invoice moved on, or
+    whose commit failed. It may have been charged (an ``ok`` surely, its files are dropped), so it is
+    recorded as an unconfirmed try: the next round asks no second call and only a press can pay again. A
+    chosen round's choice is spent with it. If a newer round began meanwhile its press asked its own call:
+    that choice stays and the old try is dated before the round, so the round does not count it. Nothing
+    else of the run is written, and nothing at all when the invoice is gone (``forget`` during the call).
     """
-    if call.fetcher != PERUNIO_FETCHER or ran.result.reason is not FetchReason.MISSING_DOCS:
+    if call.fetcher != PERUNIO_FETCHER or ran.result.reason not in _PAID_REASONS:
         return
     if await load_invoice_head(conn, inputs.job.invoice_id) is None:
         return
-    await record_attempt(
+    newer_round = (
+        inputs.perunio_chosen and await fetch_round_start(conn, inputs.job.invoice_id) != inputs.round_at
+    )
+    write = record_attempt_before_round if newer_round else record_attempt
+    await write(
         conn,
         inputs.job.invoice_id,
         call.fetcher,
         ran.result.portal_key,
-        ran.result.reason.value,
+        FetchReason.MISSING_DOCS.value,
         ran.duration_ms,
     )
-    await _spend_perunio_choice(conn, inputs)
+    if not newer_round:
+        await _spend_perunio_choice(conn, inputs)
 
 
 async def _record_run(

@@ -21,6 +21,7 @@ from invoicebot.pipeline.teach import RULE_ASK_PORTAL, RULE_PORTAL_CHECKING
 from invoicebot.queue.outbox import last_text
 from invoicebot.rules.messages_es import MESSAGES
 from invoicebot.states import FETCHING_DOCS, MANUAL_REQUIRED
+from invoicebot.store.flow_b import end_perunio_choice
 from invoicebot.store.invoices import clear_editing, editing_field, load_reading, set_state
 
 
@@ -40,6 +41,7 @@ async def send_pdf(
         return ()
     await clear_editing(conn, invoice_id)
     await set_state(conn, invoice_id, MANUAL_REQUIRED, rule_id=RULE_DOCS_NEEDED, expected=FETCHING_DOCS)
+    await end_perunio_choice(conn, invoice_id)  # an unfinished chosen call keeps no press (R-S5)
     await queue_message(
         conn,
         Addressee(msg.channel, msg.profile_id),

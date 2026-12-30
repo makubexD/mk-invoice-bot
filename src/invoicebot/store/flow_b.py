@@ -59,6 +59,16 @@ async def merge_flow_data(conn: AsyncConnection[Any], invoice_id: int, patch: Ma
     )
 
 
+async def end_perunio_choice(conn: AsyncConnection[Any], invoice_id: int) -> None:
+    """Drop the sender's Perunio choice if it is still set; does not commit (BR-F33, R-S5).
+
+    A choice belongs to the round its press started: a later round (a retry, an edit, [📎 Te envío el PDF])
+    runs the flow as configured, and only a new press asks Perunio again. A spent choice stays spent.
+    """
+    if (await load_flow_data(conn, invoice_id)).get(PERUNIO_CHOSEN):
+        await merge_flow_data(conn, invoice_id, {PERUNIO_CHOSEN: False})
+
+
 def stored_overrides(flow_data: Mapping[str, Any]) -> dict[str, str]:
     """Return the sender's stored overrides as text, or nothing when absent (R-7.4)."""
     raw = flow_data.get("overrides")

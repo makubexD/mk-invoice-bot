@@ -89,7 +89,7 @@ async def perunio_unconfirmed(conn: AsyncConnection[Any], invoice_id: int) -> bo
 
 
 async def perunio_retryable(conn: AsyncConnection[Any], invoice_id: int) -> bool:
-    """Return whether the last Perunio try ended unconfirmed, so the sender may press once more (R-S5).
+    """Return whether a Perunio try ended ``missing_docs`` with no later ``ok``: one more press (R-S5).
 
     The first try may have been charged, so the press is never silent: the message says so.
     """
