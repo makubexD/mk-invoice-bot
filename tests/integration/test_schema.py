@@ -124,6 +124,7 @@ EXPECTED_TABLES = {
     "padron",
     "pending_actions",
     "portal_candidates",
+    "portal_proposals",
     "portal_captchas",
     "portal_probes",
     "taught_links",

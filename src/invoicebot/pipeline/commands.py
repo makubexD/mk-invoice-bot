@@ -589,6 +589,7 @@ async def _portal(
                 owner_profile=context.teach.owner_profile,
                 sender=Addressee(msg.channel, msg.profile_id),
                 resolver=context.teach.resolver,
+                proposals_per_hour=context.teach.proposals_per_hour,
             ),
             int(ruc),
             name,

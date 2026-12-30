@@ -20,7 +20,7 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, InboundMessage
-from invoicebot.config.models import Profile
+from invoicebot.config.models import DEFAULT_TEACH_PROPOSALS_PER_HOUR, Profile
 from invoicebot.gaps.kinds import portal_gap_fingerprint
 from invoicebot.net.guard import Resolver
 from invoicebot.net.taught_url import check_taught_url
@@ -49,12 +49,15 @@ from invoicebot.store.invoices import (
     newest_waiting_invoice,
     probe_invoice,
 )
+from invoicebot.store.portal_proposals import take_slot
 from invoicebot.store.taught_links import TaughtLink
 
 logger = logging.getLogger(__name__)
 
 #: The sender's message and the rule that owns the proposal (BR-S06).
 RULE_TEACH = "BR-S06"
+#: BR-S06's answer to a profile that made too many proposals this hour (D275).
+RULE_LIMIT = "BR-S06_limit"
 #: BR-S06's answer to a link taught for an issuer whose link is already approved (D270).
 RULE_KNOWN = "BR-S06_known"
 #: The question an invalid link repeats (BR-F02, R-11.4).
@@ -131,6 +134,7 @@ class TeachSetup:
     owner_profile: str
     resolver: Resolver
     github_repo: str | None = None
+    proposals_per_hour: int = DEFAULT_TEACH_PROPOSALS_PER_HOUR
 
 
 @dataclass(frozen=True)
@@ -141,6 +145,7 @@ class TeachContext:
     owner_profile: str
     sender: Addressee
     resolver: Resolver
+    proposals_per_hour: int = DEFAULT_TEACH_PROPOSALS_PER_HOUR
 
 
 #: The states an owner's decision can still move a learned entry out of (D219).
@@ -153,11 +158,13 @@ async def teach(
     ruc_emisor: int,
     razon_social: str | None,
     raw_url: str,
-) -> None:
+) -> bool:
     """Propose a taught portal link and ask the owner to approve it (BR-S06).
 
     An approved link answers that one is already approved and changes nothing (D270); an invalid
-    one raises ``TaughtUrlError``.
+    one raises ``TaughtUrlError``. A profile that is neither admin nor the owner may propose
+    ``ctx.proposals_per_hour`` times an hour; the next answers BR-S06_limit, does nothing and returns False
+    (every other outcome returns True).
     A newer, different link replaces the one waiting for the owner and asks the owner
     again, while the same link again only thanks the sender. The caller owns the
     transaction, so the link and both messages commit together.
@@ -165,7 +172,14 @@ async def teach(
     existing = await taught_links.get(conn, ruc_emisor)
     if existing is not None and existing.state == STATE_APPROVED:
         await queue_message(conn, ctx.sender, MESSAGES[RULE_KNOWN], rule_id=RULE_TEACH)
-        return
+        return True
+    sender_profile = ctx.profiles.get(ctx.sender.profile_id)
+    exempt = ctx.sender.profile_id == ctx.owner_profile or (
+        sender_profile is not None and sender_profile.admin
+    )
+    if not exempt and not await take_slot(conn, ctx.sender.profile_id, ctx.proposals_per_hour):
+        await queue_message(conn, ctx.sender, MESSAGES[RULE_LIMIT], rule_id=RULE_TEACH)
+        return False
     url = await check_taught_url(raw_url, ctx.resolver)
     proposed = await taught_links.propose(conn, ruc_emisor, url, ctx.sender.profile_id)
     await queue_message(conn, ctx.sender, MESSAGES[RULE_TEACH], rule_id=RULE_TEACH)
@@ -177,6 +191,7 @@ async def teach(
             _owner_text(ctx, razon_social, ruc_emisor, url),
             _decision_buttons(ruc_emisor, proposed),
         )
+    return True
 
 
 async def _ask_owner(

@@ -118,6 +118,7 @@ taught_links(ruc_emisor bigint PK, url, profile_id, state /*proposed|approved|re
              approved_at NULL, at, version)                           -- R-11.4, R-10.2
 learned_portals(ruc_emisor PK, link_version, entry, state /*trial|worked|approved|rejected*/,
                 created_at, updated_at)                               -- D219
+portal_proposals(id PK, profile_id, at)                        -- D275: /portal attempts per profile, pruned after a day
 portal_probes(ruc_emisor, link_version, invoice_id, state, tries, outcome, report_json, updated_at) -- D193
 portal_captchas(invoice_id, portal_key, form_json, image_path, answer, asked_at, expires_at) -- D209
 google_signin(state_hash, account, scopes, verifier, channel, recipient, expires_at, used_at, created_at)
