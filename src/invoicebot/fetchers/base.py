@@ -126,6 +126,8 @@ class FetchInvoice:
     provider_page: str | None = None
     #: False only when the flow does not require an XML (D242).
     xml_required: bool = True
+    #: False when the flow needs no PDF, as when the sender's own PDF is held and only the XML is left.
+    pdf_required: bool = True
 
 
 class Fetcher(Protocol):

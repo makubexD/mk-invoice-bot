@@ -81,12 +81,16 @@ def provider_portal_for(url: str | None, ruc_emisor: str) -> Portal | None:
     return _bizlinks(f"{LEARNED_KEY_PREFIX}{ruc_emisor}")
 
 
-def resolve_provider_entry(*links: str | None, ruc_emisor: str) -> Portal | None:
-    """Return the code's provider entry for the first of ``links`` that is a provider page (D267).
+def resolve_provider_entry(
+    receipt_link: str | None, stored_link: str | None, *, ruc_emisor: str
+) -> Portal | None:
+    """Return the code's provider entry for the receipt's own page, else the stored one (D267).
 
-    The one place that rebuilds the entry a fetch, a broken-portal gap and a gap re-check run.
+    The receipt's link comes first: it is what this receipt points at. The stored link is the
+    one a learned row remembers. The one place that rebuilds the entry a fetch, a broken-portal
+    gap and a gap re-check run, so all three pick in the same order.
     """
-    for link in links:
+    for link in (receipt_link, stored_link):
         entry = provider_portal_for(link, ruc_emisor)
         if entry is not None:
             return entry

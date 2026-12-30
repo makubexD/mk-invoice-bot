@@ -103,10 +103,21 @@ def test_a_link_urlsplit_cannot_parse_is_no_provider_page(url: str) -> None:
     assert is_provider_page(url) is False
 
 
-def test_resolver_takes_the_first_provider_link_and_none_otherwise() -> None:
+def test_resolver_takes_the_provider_link_and_none_otherwise() -> None:
     """D267: one resolver rebuilds the entry for the fetch, the broken gap and the gap re-check."""
-    entry = resolve_provider_entry("https://shop.example/", None, BIZLINKS_URL, ruc_emisor=SYNTHETIC_RUC)
+    entry = resolve_provider_entry("https://shop.example/", BIZLINKS_URL, ruc_emisor=SYNTHETIC_RUC)
 
     assert entry is not None
     assert entry.key == f"learned-{SYNTHETIC_RUC}"
     assert resolve_provider_entry("https://shop.example/", None, ruc_emisor=SYNTHETIC_RUC) is None
+    assert resolve_provider_entry(None, None, ruc_emisor=SYNTHETIC_RUC) is None
+
+
+def test_resolver_finds_a_provider_link_in_either_position() -> None:
+    """D267: the receipt's link is tried first and the stored link after it, inside the resolver."""
+    from_receipt = resolve_provider_entry(BIZLINKS_URL, None, ruc_emisor=SYNTHETIC_RUC)
+    from_stored = resolve_provider_entry("https://shop.example/", BIZLINKS_URL, ruc_emisor=SYNTHETIC_RUC)
+
+    assert from_receipt is not None
+    assert from_stored is not None
+    assert from_receipt.url == from_stored.url == BIZLINKS_URL

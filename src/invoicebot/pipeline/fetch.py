@@ -31,6 +31,7 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import Button, Link
 from invoicebot.channels.buttons import command_button_id
 from invoicebot.channels.media_limits import DIRECTORY_MODE
+from invoicebot.config.checks import MANUAL_PORTAL
 from invoicebot.config.digest import config_digest
 from invoicebot.config.models import (
     DEFAULT_RETRY_SCHEDULE,
@@ -383,7 +384,12 @@ def make_fetch_handler(
             job=job,
             head=head,
             flow=flow,
-            invoice=fetch_invoice(reading, job.invoice_id, xml_required="xml" in flow.required_docs),
+            invoice=fetch_invoice(
+                reading,
+                job.invoice_id,
+                xml_required="xml" in flow.required_docs,
+                pdf_required="pdf" in flow.required_docs,
+            ),
             attempts=attempts,
             directory=directory,
             no_retry=no_retry,
@@ -621,7 +627,10 @@ async def _found_file_overtaken_by_press(conn: AsyncConnection[Any], inputs: _In
         return False
     current = await load_reading(conn, inputs.job.invoice_id)
     if current is None or fetch_invoice(
-        current, inputs.job.invoice_id, xml_required=inputs.invoice.xml_required
+        current,
+        inputs.job.invoice_id,
+        xml_required=inputs.invoice.xml_required,
+        pdf_required=inputs.invoice.pdf_required,
     ) != (inputs.invoice):
         return False
     return bool((await load_flow_data(conn, inputs.job.invoice_id)).get(PERUNIO_CHOSEN))
@@ -768,7 +777,7 @@ async def _record_run(
         conn, invoice_id, call.fetcher, result.portal_key, result.reason.value, ran.duration_ms
     )
     await _raise_early_gap(conn, inputs, reading, result)
-    if _link_not_followed(inputs, reading, call.fetcher, ran):
+    if await _link_not_followed(conn, inputs, reading, call.fetcher, ran):
         await _report_blocked_link(conn, inputs, reading)
     if call.answered is not None:
         # Before a new ask's put, so a resume that asks again keeps the new row.
@@ -783,37 +792,88 @@ async def _record_run(
     await _record_result(conn, inputs, reading, call.fetcher, result, delay)
 
 
-#: The portal reasons that mean the provider's form was never run (D267).
-_PROVIDER_NOT_RUN = frozenset({FetchReason.NO_URL, FetchReason.NO_PORTAL})
+#: The portal reasons that mean no form was run on the receipt's link (D267): there was no entry, no
+#: label for the document type, a manual or inactive portal, or a captcha nobody can answer.
+_FORM_NOT_RUN = frozenset(
+    {
+        FetchReason.NO_URL,
+        FetchReason.NO_PORTAL,
+        FetchReason.NO_WEBSITE,
+        FetchReason.PORTAL_INACTIVE,
+        FetchReason.CAPTCHA_UNSOLVABLE,
+    }
+)
 
 
-def _link_not_followed(inputs: _Inputs, reading: Reading, fetcher: str, ran: _Ran) -> bool:
+async def _provider_entry_in_play(conn: AsyncConnection[Any], inputs: _Inputs, reading: Reading) -> bool:
+    """Whether the portal fetcher runs the provider's entry for a receipt whose link is its page (D267).
+
+    It does not when the store has its own portal elsewhere, or the issuer has a learned entry that
+    is not the provider's, or was rejected: that run followed nothing on the QR link.
+    Mirrors ``PortalFetcher._portal_for``.
+    """
+    if not is_provider_page(reading.document_url):
+        return False
+    ruc = inputs.invoice.ruc_emisor
+    store = inputs.directory.stores.get(ruc)
+    own = None if store is None or store.portal is None else inputs.directory.portals.get(store.portal)
+    if store is not None and store.portal == MANUAL_PORTAL:
+        return False
+    if own is not None:
+        return is_provider_page(own.url)
+    row = await learned_portals.get(conn, int(ruc))
+    if row is not None and row.state == learned_portals.REJECTED:
+        return False
+    return row is None or is_provider_page(row.entry.url)
+
+
+async def _link_not_followed(
+    conn: AsyncConnection[Any], inputs: _Inputs, reading: Reading, fetcher: str, ran: _Ran
+) -> bool:
     """Whether this run leaves the receipt's QR link followed by nothing (BR-F31, D254).
 
     Either ``qr_url`` was just blocked and no ``qr_link`` will take the link, or ``qr_link``
     ended for good without files in a round where ``qr_url`` was blocked. No ``qr_link`` will
     take it when none follows links here, or when the round already holds its attempt: the
     flow lists it before ``qr_url``, which runs only once every earlier fetcher is used up.
+    A provider's page is also followed by the portal fetcher's form (D267): while that run is
+    still to come the link is not given up, and a run that did fill the form followed it. A
+    form that ended without running (``_FORM_NOT_RUN``) leaves the link as unfollowed as before.
     """
     result = ran.result
-    if is_provider_page(reading.document_url) and any(
-        attempt.fetcher == PORTAL_FETCHER and attempt.reason not in _PROVIDER_NOT_RUN
-        for attempt in inputs.attempts
-    ):
-        # The QR link is a provider's page and the provider fetcher ran on it (D267).
+    if fetcher not in (QR_URL_FETCHER, QR_LINK_FETCHER, PORTAL_FETCHER):
+        return False
+    attempts = [*inputs.attempts, Attempt(fetcher, result.reason)]
+    if await _provider_form_holds_the_link(conn, inputs, reading, fetcher, attempts):
         return False
     if fetcher == QR_URL_FETCHER:
-        qr_link_is_over = any(attempt.fetcher == QR_LINK_FETCHER for attempt in inputs.attempts)
-        return result.reason is FetchReason.GUARD_BLOCKED and (not inputs.link_follows or qr_link_is_over)
-    if fetcher != QR_LINK_FETCHER or result.ok:
+        if result.reason is not FetchReason.GUARD_BLOCKED:
+            return False
+    elif result.ok or (result.reason in TECHNICAL_REASONS and ran.delay is not None):
+        # It found the files, or its one retry is still to come (D167).
         return False
-    if result.reason in TECHNICAL_REASONS and ran.delay is not None:
-        # Its one retry is still to come (D167).
-        return False
-    return any(
+    blocked = any(
         attempt.fetcher == QR_URL_FETCHER and attempt.reason is FetchReason.GUARD_BLOCKED
-        for attempt in inputs.attempts
+        for attempt in attempts
     )
+    qr_link_is_over = any(attempt.fetcher == QR_LINK_FETCHER for attempt in attempts)
+    return blocked and (not inputs.link_follows or qr_link_is_over)
+
+
+async def _provider_form_holds_the_link(
+    conn: AsyncConnection[Any], inputs: _Inputs, reading: Reading, fetcher: str, attempts: Sequence[Attempt]
+) -> bool:
+    """Whether the provider's form decides the link's fate, so this run reports nothing yet (D267).
+
+    True when the form ran on the link, or is still to run in this round. A portal run that is
+    not the provider's form is no step of the link, so it reports nothing either.
+    """
+    if not await _provider_entry_in_play(conn, inputs, reading):
+        return fetcher == PORTAL_FETCHER
+    portal_reasons = [attempt.reason for attempt in attempts if attempt.fetcher == PORTAL_FETCHER]
+    if any(reason not in _FORM_NOT_RUN for reason in portal_reasons):
+        return True
+    return not portal_reasons and PORTAL_FETCHER in inputs.flow.fetchers
 
 
 async def _report_blocked_link(conn: AsyncConnection[Any], inputs: _Inputs, reading: Reading) -> None:
@@ -1465,7 +1525,9 @@ async def run_after_delay(conn: AsyncConnection[Any], delay: timedelta) -> datet
     return cast(datetime, row[0])
 
 
-def fetch_invoice(reading: Reading, invoice_id: int, *, xml_required: bool = True) -> FetchInvoice:
+def fetch_invoice(
+    reading: Reading, invoice_id: int, *, xml_required: bool = True, pdf_required: bool = True
+) -> FetchInvoice:
     """Return the fields a fetcher needs, or raise when the reading lacks one (R-5.1)."""
     ruc_emisor = reading.value("ruc_emisor")
     tipo = reading.value("tipo")
@@ -1494,6 +1556,7 @@ def fetch_invoice(reading: Reading, invoice_id: int, *, xml_required: bool = Tru
         document_url=reading.document_url,
         provider_page=_provider_page(reading),
         xml_required=xml_required,
+        pdf_required=pdf_required,
     )
 
 
