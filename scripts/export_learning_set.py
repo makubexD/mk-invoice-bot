@@ -2,10 +2,10 @@
 """Export the kept receipt cases as a private golden set with their telemetry (R-2.16, D127).
 
 Usage: ``export_learning_set.py --out DIR``. ``DIR`` holds real photos and values, so it must be
-outside every git checkout and out of
-any synced folder (Drive, OneDrive, Dropbox), which would upload them. Every case gets ``telemetry/<id>.json``; a case whose six required
-fields are proven also gets the golden pair ``<id>.jpg|png`` and ``<id>.json``, which is never
-rewritten. Questions already in ``DIR``'s telemetry are kept, because the outbox drops old rows.
+outside every git checkout and out of any synced folder (Drive, OneDrive, Dropbox), which would
+upload them. Every case gets ``telemetry/<id>.json``; a case whose six required fields are proven
+also gets the golden pair ``<id>.jpg|png`` and ``<id>.json``, which is never rewritten. Questions
+already in ``DIR``'s telemetry are kept, because the outbox drops old rows.
 A purge does not reach ``DIR``. Prints one line of counts, never a value.
 """
 
