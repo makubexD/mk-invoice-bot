@@ -134,6 +134,25 @@ async def test_send_into_the_customers_thread_names_it(desk: Desk) -> None:
     assert desk.mail.sent[0].thread_id == "t-customer"
 
 
+async def test_a_strangers_subject_in_ve_037_is_shown_with_its_links_broken(desk: Desk) -> None:
+    """R-I5, VE-037: the customer's subject reaches the sender cut and with no link a chat would open."""
+    subject = "Pedido https://evil.example.test/x www.evil.example.test " + "x" * 300
+    asked = desk.mail.add("t-customer", "INBOX", subject=subject)
+    await desk.sql("UPDATE sales_quotes SET thread_id = %s", asked.thread_id)
+    await desk.sql("UPDATE sales_versions SET draft_id = NULL")
+
+    replies = await desk.press()
+
+    assert _ids(replies) == ["VE-037"]
+    text = replies[0].text
+    assert "evil" not in text
+    assert 'su hilo "Pedido ' in text
+    assert "https" not in text
+    assert 'x…", desde' in text
+    assert "x" * 140 in text
+    assert "x" * 150 not in text
+
+
 async def test_the_sale_mail_is_signed_and_says_which_version(desk: Desk) -> None:
     """R-Q33: VE-202 the first time, VE-203 for a new version; VE-204 is the sender's name."""
     await desk.press()

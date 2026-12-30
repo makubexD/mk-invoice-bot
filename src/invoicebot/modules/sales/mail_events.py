@@ -15,6 +15,7 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.mail_send import sent_by_bot
 from invoicebot.kernel.registry import MailSend, TaskContext
+from invoicebot.kernel.shown import line
 from invoicebot.kernel.wiring import CallableSlot
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.purchases import api as purchases_api
@@ -25,7 +26,7 @@ from invoicebot.modules.sales.screens import button
 logger = logging.getLogger(__name__)
 
 _AREAS = frozenset({"admin"})
-#: A customer's own subject is shown cut to this.
+#: A customer's own subject is shown cut to this, with its links broken (R-I5).
 _SUBJECT_MAX = 150
 #: Who the audit names for what was done in Gmail itself.
 _GMAIL = "gmail"
@@ -88,7 +89,7 @@ class SalesMail:
             await task.notify(conn, send.sent_by, "VE-042", file=done.pdf_name or "", prev=done.previous)
         else:
             own = task.texts["VE-201"].format(number=quote.number, customer=name)
-            subject = own if done.reply_subject is None else done.reply_subject[:_SUBJECT_MAX]
+            subject = own if done.reply_subject is None else line(done.reply_subject, _SUBJECT_MAX)
             values: dict[str, Any] = {"from": self.account, "subject": subject, "sender": who}
             values["to"] = "" if customer is None else ", ".join(customer.emails)
             text_id = "VE-038" if done.reply_subject is None else "VE-037"
