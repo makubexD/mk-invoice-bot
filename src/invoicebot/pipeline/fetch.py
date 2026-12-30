@@ -81,6 +81,7 @@ from invoicebot.pipeline.flow_docs import (
     perunio_unconfirmed,
     with_chosen_perunio,
     without_held_pdf,
+    without_inflight_perunio,
     without_unconfirmed_perunio,
 )
 from invoicebot.pipeline.gaps import GapContext, GapSighting, close_if_fixed, close_served, raise_gap
@@ -137,6 +138,7 @@ from invoicebot.store.db import Pool
 from invoicebot.store.fetch_attempts import list_attempts, record_attempt, technical_streak
 from invoicebot.store.flow_b import (
     PERUNIO_CHOSEN,
+    PERUNIO_INFLIGHT,
     PERUNIO_TRIED,
     load_flow_data,
     merge_flow_data,
@@ -175,6 +177,8 @@ _LINK_SHOWN_MAX = 300
 _URL_SAFE = ":/?#[]!$&'()+,;=%"
 #: The fetchers that run only once SUNAT accepted the receipt (D250, D254).
 _SUNAT_GATED = (PERUNIO_FETCHER, QR_LINK_FETCHER)
+#: How long a Perunio call may run before its in-flight marker is ignored (R-S5, D268).
+PERUNIO_INFLIGHT_SECONDS = 600
 #: How one fetcher's retry delays are chosen from its flow and invoice (D65, D98).
 type Schedule = Callable[[Flow, FetchInvoice], tuple[timedelta, ...]]
 
@@ -296,8 +300,13 @@ def make_fetch_handler(
                 else await with_chosen_perunio(
                     conn,
                     job.invoice_id,
-                    await without_unconfirmed_perunio(
-                        conn, job.invoice_id, await without_held_pdf(conn, job.invoice_id, resolved)
+                    await without_inflight_perunio(
+                        conn,
+                        job.invoice_id,
+                        await without_unconfirmed_perunio(
+                            conn, job.invoice_id, await without_held_pdf(conn, job.invoice_id, resolved)
+                        ),
+                        job.id,
                     ),
                 )
             )
@@ -489,6 +498,9 @@ async def _run(
         inputs.data_dir / TMP_DIRECTORY / str(inputs.job.invoice_id) / f"{inputs.job.id}-{uuid.uuid4().hex}"
     )
     out_dir.mkdir(mode=DIRECTORY_MODE, parents=True, exist_ok=True)
+    if call.fetcher == PERUNIO_FETCHER and not await _mark_perunio_inflight(inputs):
+        shutil.rmtree(out_dir, ignore_errors=True)
+        return _Outcome(fetcher=None, portal_key=None, reason="superseded")
     started = time.perf_counter()
     try:
         result = await call.start(out_dir)
@@ -532,7 +544,10 @@ async def _commit_run(inputs: _Inputs, reading: Reading, call: _Call, ran: _Ran,
         async with inputs.pool.connection() as conn:
             async with conn.transaction():
                 # Two runs of one job serialize on the job's row lock; the loser writes nothing (R-5.1).
-                if not await _is_current(conn, inputs.job):
+                current = await _is_current(conn, inputs.job)
+                if call.fetcher == PERUNIO_FETCHER:
+                    await _clear_perunio_inflight(conn, inputs)
+                if not current:
                     # R-9.2: this run stored nothing, so its files must not stay.
                     shutil.rmtree(out_dir, ignore_errors=True)
                     await _record_lost_perunio_try(conn, inputs, call, ran)
@@ -551,6 +566,27 @@ async def _commit_run(inputs: _Inputs, reading: Reading, call: _Call, ran: _Ran,
         shutil.rmtree(out_dir, ignore_errors=True)
     if call.answered is not None:
         await drop_image(inputs.data_dir, call.answered.image_path)
+
+
+async def _mark_perunio_inflight(inputs: _Inputs) -> bool:
+    """Write the in-flight marker before a Perunio call; False when the job is superseded (R-S5, D268).
+
+    The invoice lock orders this write against a press that commits: either the press came first and
+    this job stops here, or the marker commits first and the new round leaves Perunio out.
+    """
+    async with inputs.pool.connection() as conn, conn.transaction():
+        if not await _is_current(conn, inputs.job):
+            return False
+        marker = {"job": inputs.job.id, "until": time.time() + PERUNIO_INFLIGHT_SECONDS}
+        await merge_flow_data(conn, inputs.job.invoice_id, {PERUNIO_INFLIGHT: marker})
+    return True
+
+
+async def _clear_perunio_inflight(conn: AsyncConnection[Any], inputs: _Inputs) -> None:
+    """Drop the in-flight marker when it is this job's own; another job's stays (R-S5, D268)."""
+    marker = (await load_flow_data(conn, inputs.job.invoice_id)).get(PERUNIO_INFLIGHT)
+    if isinstance(marker, dict) and marker.get("job") == inputs.job.id:
+        await merge_flow_data(conn, inputs.job.invoice_id, {PERUNIO_INFLIGHT: None})
 
 
 async def _record_lost_perunio_try(

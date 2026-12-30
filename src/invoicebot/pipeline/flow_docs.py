@@ -4,6 +4,7 @@ App wiring passes a :data:`FlowResolver` that overlays the saved choice; without
 what ``config.yaml`` says. ``pipeline/`` knows nothing of where the choice is kept.
 """
 
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -13,6 +14,7 @@ from invoicebot.config.models import PERUNIO_FETCHER, Flow
 from invoicebot.store.fetch_attempts import perunio_tries
 from invoicebot.store.flow_b import (
     PERUNIO_CHOSEN,
+    PERUNIO_INFLIGHT,
     PERUNIO_TRIED,
     SENT_PDF_DIGITAL,
     load_flow_data,
@@ -104,5 +106,23 @@ async def without_unconfirmed_perunio(conn: AsyncConnection[Any], invoice_id: in
     """
     unconfirmed, ran_this_round = await perunio_tries(conn, invoice_id)
     if not unconfirmed or ran_this_round:
+        return flow
+    return flow.model_copy(update={"fetchers": [name for name in flow.fetchers if name != PERUNIO_FETCHER]})
+
+
+async def without_inflight_perunio(
+    conn: AsyncConnection[Any], invoice_id: int, flow: Flow, job_id: int
+) -> Flow:
+    """Return ``flow`` without Perunio while another job's Perunio call is still running (R-S5, D268).
+
+    That call may end ``missing_docs`` (charged), so a round that starts meanwhile must not pay a second one.
+    The job's own marker (a retry after a crash) and a marker past its ``until`` are ignored.
+    """
+    marker = (await load_flow_data(conn, invoice_id)).get(PERUNIO_INFLIGHT)
+    if (
+        not isinstance(marker, dict)
+        or marker.get("job") == job_id
+        or float(marker.get("until", 0)) <= time.time()
+    ):
         return flow
     return flow.model_copy(update={"fetchers": [name for name in flow.fetchers if name != PERUNIO_FETCHER]})

@@ -9,10 +9,10 @@ The old job holds no transaction during the call. The press commits a new round 
 chain drops Perunio only when an attempt of Perunio already ended `missing_docs` (`without_unconfirmed_perunio`); the
 old call has not recorded one yet, so Perunio stays in the new chain and a second paid call can start.
 
-| Option                                                | Cost                                                                                                               |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| (a) in-flight marker in `flow_data_json`              | one tiny write before the call and one clear after; no connection held across the outbound call                    |
-| (b) advisory lock held across the call                | a pooled connection held for the whole Perunio call, on a 2 GB host with a small pool; store functions never own the transaction (the project's rule), so the lock would live in `pipeline/` against that rule |
+| Option                                   | Cost                                                                                                                                                                                                           |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| (a) in-flight marker in `flow_data_json` | one tiny write before the call and one clear after; no connection held across the outbound call                                                                                                                |
+| (b) advisory lock held across the call   | a pooled connection held for the whole Perunio call, on a 2 GB host with a small pool; store functions never own the transaction (the project's rule), so the lock would live in `pipeline/` against that rule |
 
 **Pick (a).** No reason found against it. Shape:
 
@@ -25,7 +25,7 @@ old call has not recorded one yet, so Perunio stays in the new chain and a secon
   not blocked by its own crashed call.
 - Cleared in the commit transaction of the call (by the same job only), in the superseded branch too. A call that
   raises leaves it to `until`.
-- Effect on the new round: it runs without Perunio, so the sender sees the result without it; when the old call ends
+- Effect on the new round: it runs without Perunio, so the sender sees the result without it (and its BR-F07 has no press; the next one has); when the old call ends
   `missing_docs`, the lost-try path records it and the unconfirmed press is offered (R-S5). A chosen press made in the
   window runs an empty chain and ends as "not found"; accepted, the window is the length of one call.
 

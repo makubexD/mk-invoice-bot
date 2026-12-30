@@ -6,6 +6,7 @@ import asyncio
 import dataclasses
 import hashlib
 import logging
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -43,7 +44,7 @@ from invoicebot.gaps.kinds import fingerprint
 from invoicebot.pipeline.captcha_timeout import make_captcha_timeout_handler
 from invoicebot.pipeline.edits import apply_fields, parse_field
 from invoicebot.pipeline.fetch import FETCH_STEP, PORTAL_FETCHER, FetchOptions, Schedule, make_fetch_handler
-from invoicebot.pipeline.flow_docs import perunio_offerable, with_chosen_perunio
+from invoicebot.pipeline.flow_docs import perunio_offerable, perunio_unconfirmed, with_chosen_perunio
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import handle_inbound
 from invoicebot.pipeline.manual_message import portal_for
@@ -87,6 +88,7 @@ from invoicebot.store import captchas, learned_links, learned_portals
 from invoicebot.store.fetch_attempts import list_attempts, record_attempt
 from invoicebot.store.flow_b import (
     PERUNIO_CHOSEN,
+    PERUNIO_INFLIGHT,
     SENT_PDF_DIGITAL,
     load_flow_data,
     merge_flow_data,
@@ -4281,6 +4283,162 @@ async def test_a_perunio_call_whose_job_was_superseded_still_records_its_missing
     await _drain(db_pool, handler, invoice_id, press_job)
 
     assert perunio.calls == 1
+
+
+class _ParkedPerunio(FakeFetcher):
+    """A Perunio fake whose call is parked while ``during`` runs: a press commits and its round runs."""
+
+    def __init__(self, reason: FetchReason, during: Callable[[], Awaitable[None]]) -> None:
+        super().__init__(reason, kinds=("pdf",))
+        self.during = during
+
+    async def fetch(self, invoice: FetchInvoice, out_dir: Path) -> FetchResult:
+        await self.during()
+        return await super().fetch(invoice, out_dir)
+
+
+async def _inflight_marker(pool: AsyncConnectionPool[AsyncConnection[Any]], invoice_id: int) -> object:
+    async with pool.connection() as conn:
+        return (await load_flow_data(conn, invoice_id)).get(PERUNIO_INFLIGHT)
+
+
+async def test_a_round_started_during_a_perunio_call_leaves_perunio_out(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5, D268: the new round runs while the old Perunio call is parked: Perunio is called once, in all."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id, reading=_reading_for(UNKNOWN_RUC))
+    await _sunat_says(db_pool, invoice_id, 1)
+    seen: dict[str, object] = {}
+
+    async def press_and_run_new_round() -> None:
+        if "marker" in seen:
+            return
+        seen["marker"] = await _inflight_marker(db_pool, invoice_id)
+        async with db_pool.connection() as conn, conn.transaction():
+            await start_fetch_round(conn, invoice_id)
+            new_job = await enqueue(conn, invoice_id, FETCH_STEP)
+        await _drain(db_pool, handler, invoice_id, new_job)
+
+    perunio = _ParkedPerunio(FetchReason.MISSING_DOCS, press_and_run_new_round)
+    registry: dict[str, Fetcher] = {"portal_registry": FakeFetcher(FetchReason.NO_PORTAL), "perunio": perunio}
+    handler = make_fetch_handler(
+        db_pool,
+        _config(("portal_registry", "perunio"), required_docs=("pdf",)),
+        _directory(),
+        {FLOW: registry},
+        tmp_path,
+    )
+    await handler(_job(invoice_id))
+    async with db_pool.connection() as conn:
+        perunio_job = await _latest_fetch_job_id(conn, invoice_id)
+    await handler(_job(invoice_id, perunio_job))
+    async with db_pool.connection() as conn:
+        press_job = await _latest_fetch_job_id(conn, invoice_id)
+    await _drain(db_pool, handler, invoice_id, press_job)
+
+    assert isinstance(seen["marker"], dict)
+    assert perunio.calls == 1
+    async with db_pool.connection() as conn:
+        recorded = [attempt[0::3] for attempt in await _attempts(conn, invoice_id)]
+        state, rule, _text = await _invoice(conn, invoice_id)
+        unconfirmed = await perunio_unconfirmed(conn, invoice_id)
+    assert ("perunio", "missing_docs") in recorded
+    assert (state, rule) == ("MANUAL_REQUIRED", "BR-F07")
+    assert unconfirmed, "the next BR-F07 offers the press"
+    assert await _inflight_marker(db_pool, invoice_id) is None
+
+
+@pytest.mark.parametrize("reason", [FetchReason.OK, FetchReason.NOT_FOUND, FetchReason.MISSING_DOCS])
+async def test_the_inflight_marker_clears_when_the_perunio_call_ends(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, reason: FetchReason
+) -> None:
+    """R-S5, D268: the marker is gone after `ok`, after a non-`missing_docs` end and after `missing_docs`."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}", reading=_reading_for(UNKNOWN_RUC))
+    await _sunat_says(db_pool, invoice_id, 1)
+    perunio = FakeFetcher(reason, kinds=("pdf",))
+    registry: dict[str, Fetcher] = {"portal_registry": FakeFetcher(FetchReason.NO_PORTAL), "perunio": perunio}
+    handler = make_fetch_handler(
+        db_pool,
+        _config(("portal_registry", "perunio"), required_docs=("pdf",)),
+        _directory(),
+        {FLOW: registry},
+        tmp_path,
+    )
+    await _drain(db_pool, handler, invoice_id)
+
+    assert perunio.calls == 1
+    assert await _inflight_marker(db_pool, invoice_id) is None
+
+
+async def test_the_inflight_marker_clears_when_the_job_was_superseded(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5, D268: a Perunio call whose job a press superseded still clears its own marker."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}", reading=_reading_for(UNKNOWN_RUC))
+    await _sunat_says(db_pool, invoice_id, 1)
+    perunio = _PressCommittedDuringCall(db_pool, invoice_id)
+    registry: dict[str, Fetcher] = {"portal_registry": FakeFetcher(FetchReason.NO_PORTAL), "perunio": perunio}
+    handler = make_fetch_handler(
+        db_pool,
+        _config(("portal_registry", "perunio"), required_docs=("pdf",)),
+        _directory(),
+        {FLOW: registry},
+        tmp_path,
+    )
+    await handler(_job(invoice_id))
+    async with db_pool.connection() as conn:
+        perunio_job = await _latest_fetch_job_id(conn, invoice_id)
+    await handler(_job(invoice_id, perunio_job))
+
+    assert await _inflight_marker(db_pool, invoice_id) is None
+
+
+async def test_an_expired_marker_does_not_leave_perunio_out(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5, D268: a marker past its `until` (a call that raised) blocks nobody."""
+    marker = {"job": 999999999, "until": 1.0}
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}", reading=_reading_for(UNKNOWN_RUC))
+    await _sunat_says(db_pool, invoice_id, 1)
+    async with db_pool.connection() as conn, conn.transaction():
+        await merge_flow_data(conn, invoice_id, {PERUNIO_INFLIGHT: marker})
+    perunio = FakeFetcher(FetchReason.OK, kinds=("pdf",))
+    registry: dict[str, Fetcher] = {"portal_registry": FakeFetcher(FetchReason.NO_PORTAL), "perunio": perunio}
+    handler = make_fetch_handler(
+        db_pool,
+        _config(("portal_registry", "perunio"), required_docs=("pdf",)),
+        _directory(),
+        {FLOW: registry},
+        tmp_path,
+    )
+    await _drain(db_pool, handler, invoice_id)
+
+    assert perunio.calls == 1
+
+
+async def test_a_live_marker_of_another_job_leaves_perunio_out(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5, D268: another job's unexpired marker drops Perunio from the chain."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}", reading=_reading_for(UNKNOWN_RUC))
+    await _sunat_says(db_pool, invoice_id, 1)
+    async with db_pool.connection() as conn, conn.transaction():
+        await merge_flow_data(
+            conn, invoice_id, {PERUNIO_INFLIGHT: {"job": 999999999, "until": time.time() + 600}}
+        )
+    perunio = FakeFetcher(FetchReason.OK, kinds=("pdf",))
+    registry: dict[str, Fetcher] = {"portal_registry": FakeFetcher(FetchReason.NO_PORTAL), "perunio": perunio}
+    handler = make_fetch_handler(
+        db_pool,
+        _config(("portal_registry", "perunio"), required_docs=("pdf",)),
+        _directory(),
+        {FLOW: registry},
+        tmp_path,
+    )
+    await _drain(db_pool, handler, invoice_id)
+
+    assert perunio.calls == 0
 
 
 async def test_a_chosen_round_that_found_the_file_spends_the_choice(
