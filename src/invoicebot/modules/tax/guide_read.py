@@ -31,14 +31,18 @@ _LABELS = r"(?:total\s+a\s+pagar|importe\s+a\s+pagar|monto\s+a\s+pagar|total\s+d
 #: A total label and what may separate it from its amount.
 _LABEL = re.compile(rf"(?<![a-z]){_LABELS}\s{{0,10}}(?:[:.\-]\s{{0,10}})?", re.IGNORECASE)
 #: One amount: 1,723.00 or 1723.00 with or without S/ before it, or whole soles (557 or 1,240) only after S/,
-#: so a bare number after a label (a count, a year, a day) is never an amount.
+#: so a bare number after a label (a count, a year, a day) is never an amount. Whole soles must end there:
+#: "1'723", "12 500", "557 .50", "18%" and "18/12" are longer numbers or no amount, never their first digits.
 _AMOUNT = re.compile(
     r"\s{0,10}(?:"
     r"(?:s/\.?\s{0,10})?(\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2})"
-    r"|s/\.?\s{0,10}(\d{1,3}(?:,\d{3})+|\d+)"
+    r"|s/\.?\s{0,10}(\d{1,3}(?:,\d{3})+|\d+)(?!\s?(?:['\u2019\u00b4`%/]|\.?\s?\d))"
     r")(?![\d,]|\.\d)",
     re.IGNORECASE,
 )
+#: Another currency sign right after a run: a column the pattern could not read.
+_MORE = re.compile(r"\s{0,10}s/", re.IGNORECASE)
+_AMOUNT_CHARS = "0123456789.,"
 _CENTS = Decimal("0.01")
 _YEAR = re.compile(r"(?<!\d)(20\d\d)(?!\d)")
 _MAX_TEXT_CHARS = 200_000
@@ -99,30 +103,57 @@ def month_in_numbers(name: str) -> tuple[int, int] | None:
     return next(iter(found)) if len(found) == 1 else None
 
 
+class _Unclear(Exception):
+    """The text after a total label cannot be one amount."""
+
+
 def _amounts_after(text: str, start: int) -> list[str]:
-    """Return the run of amounts that starts at ``start``: one, or one per column (a guide's pay days)."""
+    """Return the run of amounts that starts at ``start``: one, or one per column (a guide's pay days).
+
+    Raises:
+        _Unclear: a column follows the run that is not an amount the pattern reads.
+    """
     found: list[str] = []
     while (match := _AMOUNT.match(text, start)) is not None:
         found.append(match.group(1) or match.group(2))
         start = match.end()
+    if found and _MORE.match(text, start) is not None:
+        raise _Unclear
     return found
+
+
+def _one_value(amounts: list[str], known: Decimal | None) -> Decimal | None:
+    """Return the one non-zero value of ``known`` and ``amounts``, or ``known`` when they add none.
+
+    Raises:
+        _Unclear: two distinct values, or one that is not a number or too large to store.
+    """
+    for amount in amounts:
+        try:
+            value = Decimal(amount.replace(",", ""))
+        except InvalidOperation as err:
+            raise _Unclear from err
+        if value > _MAX_AMOUNT or (value and known is not None and value != known):
+            raise _Unclear
+        known = value or known
+    return known
 
 
 def amount_of_text(text: str) -> Decimal | None:
     """Return the guide's amount when exactly one distinct value follows a total label, else None.
 
     A label followed by several amounts in a row (SUNAT's payment slip has one column per pay day) names
-    one amount only when they are all the same.
+    one amount only when every column is read and they agree; a zero is no amount and does not count.
     """
-    flat = re.sub(r"\s+", " ", text[:_MAX_TEXT_CHARS])
-    values: set[Decimal] = set()
-    for label in _LABEL.finditer(flat):
-        for amount in _amounts_after(flat, label.end()):
-            try:
-                values.add(Decimal(amount.replace(",", "")))
-            except InvalidOperation:
-                return None
-    values.discard(Decimal(0))
-    if any(value > _MAX_AMOUNT for value in values):
+    flat = text[:_MAX_TEXT_CHARS]
+    if len(text) > _MAX_TEXT_CHARS:
+        # The cut may have split a number: its first digits are not an amount.
+        flat = flat.rstrip(_AMOUNT_CHARS)
+    flat = re.sub(r"\s+", " ", flat)
+    known: Decimal | None = None
+    try:
+        for label in _LABEL.finditer(flat):
+            known = _one_value(_amounts_after(flat, label.end()), known)
+    except _Unclear:
         return None
-    return next(iter(values)).quantize(_CENTS) if len(values) == 1 else None
+    return None if known is None else known.quantize(_CENTS)

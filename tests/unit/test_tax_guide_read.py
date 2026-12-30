@@ -76,6 +76,19 @@ def test_the_numeric_file_name() -> None:
         ("Total a pagar S/ 1.723,00", None),
         ("Total a pagar S/ 0", None),
         ("Monto Proyectado S/ 557 S/ 557", None),
+        ("Total S/557", Decimal("557.00")),
+        ("Total S/ 557. El NPS vence", Decimal("557.00")),
+        ("Total S/ 1'723.00", None),
+        ("Total S/ 1\u2019723.00", None),
+        ("Total S/ 1 723", None),
+        ("Total S/ 12 500", None),
+        ("Total S/ 557 .50", None),
+        ("Total S/ 18%", None),
+        ("Total S/ 18/12/2026", None),
+        ("Total S/ 557 S/ 558,00", None),
+        ("Total S/ 557 S/ 1,24", None),
+        ("Total S/ 557.00 S/ 558,00", None),
+        ("Total S/ 0 S/ 557", Decimal("557.00")),
     ],
 )
 def test_the_amount(text: str, expected: Decimal | None) -> None:
@@ -98,6 +111,21 @@ def test_the_payment_slip_with_one_column_per_pay_day() -> None:
         "El NPS tendrá vigencia durante 15 días calendario."
     )
     assert amount_of_text(slip) == Decimal("557.00")
+
+
+def test_a_number_split_by_the_text_cut_is_not_an_amount() -> None:
+    """R-TX14 (R-I5): the first digits of a number cut at 200,000 characters are never read as the amount."""
+    lead = "x" * (200_000 - len(" Total S/ 17")) + " "
+    assert amount_of_text(lead + "Total S/ 1723") is None
+    assert amount_of_text(lead + "Total S/ 17") == Decimal("17.00")
+
+
+def test_many_distinct_amounts_are_refused_quickly() -> None:
+    """R-TX14 (R-I5): values chosen to collide in a set end at the second distinct one, fast."""
+    hostile = "total" + "".join(f" s/ {k * (2**61 - 1)}" for k in range(1, 9000))
+    start = time.monotonic()
+    assert amount_of_text(hostile[:200_000]) is None
+    assert time.monotonic() - start < 1
 
 
 def test_long_runs_of_digits_and_amounts_are_read_quickly() -> None:
