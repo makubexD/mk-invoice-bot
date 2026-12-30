@@ -222,6 +222,28 @@ async def test_other_months_carry_their_year_once_a_month_name_repeats(db_pool: 
     chat.at(later)
     picked = await chat.press(_button(second, "Enero 2026"))
     assert not picked.texts_with("IM-030")
+    assert any("enero 2026" in sent.text for sent in picked)
+
+
+@pytest.mark.parametrize(
+    ("today", "first_title"),
+    [
+        (datetime(2027, 1, 5, 15, tzinfo=UTC), "Diciembre"),
+        (datetime(2027, 2, 5, 15, tzinfo=UTC), "Enero 2027"),
+    ],
+)
+async def test_the_year_shows_only_past_twelve_closed_months(
+    db_pool: Pool, tmp_path: Path, today: datetime, first_title: str
+) -> None:
+    """R-TX3: twelve closed months keep plain names; the thirteenth makes a name repeat, so years show."""
+    chat = _chat(db_pool, tmp_path)
+    chat.at(today)
+    home = await chat.send("/impuestos")
+    chat.at(today)
+
+    other = await chat.press(_button(home, "Otro mes"))
+
+    assert _titles(other)[0] == first_title
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
