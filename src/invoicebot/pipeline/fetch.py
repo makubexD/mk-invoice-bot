@@ -77,6 +77,7 @@ from invoicebot.pipeline.docs_help import asked_portal
 from invoicebot.pipeline.flow_docs import (
     FlowResolver,
     as_configured,
+    perunio_inflight_of_another_job,
     perunio_offerable,
     perunio_unconfirmed,
     with_chosen_perunio,
@@ -297,17 +298,17 @@ def make_fetch_handler(
             flow = (
                 None
                 if resolved is None
-                else await with_chosen_perunio(
+                else await without_inflight_perunio(
                     conn,
                     job.invoice_id,
-                    await without_inflight_perunio(
+                    await with_chosen_perunio(
                         conn,
                         job.invoice_id,
                         await without_unconfirmed_perunio(
                             conn, job.invoice_id, await without_held_pdf(conn, job.invoice_id, resolved)
                         ),
-                        job.id,
                     ),
+                    job.id,
                 )
             )
             gate = {} if flow is None else await _sunat_gate(conn, job.invoice_id, flow.fetchers)
@@ -579,6 +580,10 @@ async def _mark_perunio_inflight(inputs: _Inputs) -> bool:
     async with inputs.pool.connection() as conn, conn.transaction():
         if not await _is_current(conn, inputs.job):
             return False
+        live = await perunio_inflight_of_another_job(conn, inputs.job.invoice_id, inputs.job.id)
+        if live:
+            # The chain was read before another job's call began: the queue retries this job (D268).
+            raise RuntimeError(f"invoice {inputs.job.invoice_id} has a Perunio call in flight")
         marker = {"job": inputs.job.id, "until": time.time() + PERUNIO_INFLIGHT_SECONDS}
         await merge_flow_data(conn, inputs.job.invoice_id, {PERUNIO_INFLIGHT: marker})
     return True

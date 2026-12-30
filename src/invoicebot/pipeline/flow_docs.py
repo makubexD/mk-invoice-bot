@@ -110,19 +110,22 @@ async def without_unconfirmed_perunio(conn: AsyncConnection[Any], invoice_id: in
     return flow.model_copy(update={"fetchers": [name for name in flow.fetchers if name != PERUNIO_FETCHER]})
 
 
+async def perunio_inflight_of_another_job(conn: AsyncConnection[Any], invoice_id: int, job_id: int) -> bool:
+    """Return whether another job's Perunio call is still running: its marker is set and not past ``until``."""
+    marker = (await load_flow_data(conn, invoice_id)).get(PERUNIO_INFLIGHT)
+    if not isinstance(marker, dict) or marker.get("job") == job_id:
+        return False
+    return float(marker.get("until", 0)) > time.time()
+
+
 async def without_inflight_perunio(
     conn: AsyncConnection[Any], invoice_id: int, flow: Flow, job_id: int
 ) -> Flow:
     """Return ``flow`` without Perunio while another job's Perunio call is still running (R-S5, D268).
 
-    That call may end ``missing_docs`` (charged), so a round that starts meanwhile must not pay a second one.
-    The job's own marker (a retry after a crash) and a marker past its ``until`` are ignored.
+    That call may end ``missing_docs`` (charged), so a round that starts meanwhile, a chosen one included,
+    must not pay a second one. The job's own marker (a retry after a crash) and an expired one are ignored.
     """
-    marker = (await load_flow_data(conn, invoice_id)).get(PERUNIO_INFLIGHT)
-    if (
-        not isinstance(marker, dict)
-        or marker.get("job") == job_id
-        or float(marker.get("until", 0)) <= time.time()
-    ):
+    if not await perunio_inflight_of_another_job(conn, invoice_id, job_id):
         return flow
     return flow.model_copy(update={"fetchers": [name for name in flow.fetchers if name != PERUNIO_FETCHER]})

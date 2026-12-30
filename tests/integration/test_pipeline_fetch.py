@@ -4663,3 +4663,29 @@ async def test_a_perunio_call_for_an_invoice_forgotten_meanwhile_writes_nothing_
     assert perunio.calls == 1
     async with db_pool.connection() as conn:
         assert await _attempts(conn, invoice_id) == []
+
+
+async def test_a_chosen_round_during_another_jobs_perunio_call_does_not_call(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5, D268: a /perunio press made while another job's call runs gets no second paid call."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}", reading=_reading_for(UNKNOWN_RUC))
+    await _sunat_says(db_pool, invoice_id, 1)
+    async with db_pool.connection() as conn, conn.transaction():
+        await merge_flow_data(
+            conn,
+            invoice_id,
+            {PERUNIO_CHOSEN: True, PERUNIO_INFLIGHT: {"job": 999999999, "until": time.time() + 600}},
+        )
+    perunio = FakeFetcher(FetchReason.OK, kinds=("pdf",))
+    registry: dict[str, Fetcher] = {"portal_registry": FakeFetcher(FetchReason.NO_PORTAL), "perunio": perunio}
+    handler = make_fetch_handler(
+        db_pool,
+        _config(("portal_registry", "perunio"), required_docs=("pdf",)),
+        _directory(),
+        {FLOW: registry},
+        tmp_path,
+    )
+    await _drain(db_pool, handler, invoice_id)
+
+    assert perunio.calls == 0
