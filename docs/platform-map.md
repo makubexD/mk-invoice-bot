@@ -288,7 +288,7 @@ unchanged; its Drive files are not copied but moved (the first point below).
 - **The payment proof (R-G69, E-D863, `capture_proof.py`, `screens_attach.py`).** An expense opened from a capture
   and paid from a bank account expects its payment proof; one paid in cash expects none. Right after the closing
   message, and before the tip's offer, GA-664 says the proof can be sent, with the button "Enviar constancia". It
-  opens no question, so a photo sent next is still read as a receipt. A tap asks for the file (GA-011) and saves it
+  opens no question of its own. A photo sent next, while GA-664 is the last thing told and still within the front door's focus window, is held and asked once (GA-726: "Es la constancia" or "Es otro comprobante", `proof_offer.py`, R-G54); a PDF, a photo that quotes a capture message or any file sent after another message is read as a receipt. A tap on GA-727 whose filing fails keeps the question; one that finds the proof filed or dropped says so (GA-730) and reads the photo as a receipt. A tap on the button asks for the file (GA-011) and saves it
   as `Comprobantes/Pago_<pp>.<ext>`, and GA-057 names the saved file, in one message with a button back to the card and the GA-711 line when nothing is left (as for any document filed
   with "Adjuntar" that is not the invoice, R-G13); once the proof is filed or dropped, the button answers as an old one. The proof
   is never required: the expense, its book row and its bank link are complete without it.

@@ -42,6 +42,7 @@ from invoicebot.kernel.registry import (
     PRESS_IDLE_MORE,
     PRESS_PREFIX,
     RECEIPTS_AREA,
+    FileOffer,
     FileSteps,
     Focus,
     Handler,
@@ -537,7 +538,7 @@ class FrontDoor:
                     return True
                 ctx = await context_for(conn, msg, module, None, self.texts, self.services)
                 if not await _handle_safely(ctx, held_msg, handler=module.offer.take):
-                    await self._capture_copy(conn, held_msg)
+                    await self._after_failed_take(conn, module.offer, press, row, held_msg)
                 markers = await self._mark_after_commit(conn, ctx)
         except BaseException:
             if ctx is not None:
@@ -549,6 +550,20 @@ class FrontDoor:
             _forget_removed(ctx)
             self._start_after_commit(ctx, markers)
         return True
+
+    async def _after_failed_take(
+        self,
+        conn: AsyncConnection[Any],
+        offer: FileOffer,
+        press: held_files.OfferPress,
+        row: held_files.HeldRow,
+        held_msg: InboundMessage,
+    ) -> None:
+        """A failed ``take`` hands the file to capture, or puts the row back if the offer keeps it (R-G54)."""
+        if offer.keep_on_failure:
+            await held_files.restore(conn, press.row_id, row, self.held_file_minutes)
+        else:
+            await self._capture_copy(conn, held_msg)
 
     async def _capture_copy(self, conn: AsyncConnection[Any], held_msg: InboundMessage) -> None:
         """Hand the held file to capture as a copy with ``#k``, the D4 way (R-G54)."""

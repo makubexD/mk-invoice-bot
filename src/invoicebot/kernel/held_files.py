@@ -29,6 +29,7 @@ from invoicebot.logging import error_where
 from invoicebot.pipeline.intake import LOCK_PREFIX
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.store.db import Pool
+from invoicebot.store.messages import find_quoted_invoice
 
 logger = logging.getLogger(__name__)
 
@@ -150,6 +151,38 @@ async def take(conn: AsyncConnection[Any], row_id: int, profile_id: str) -> Held
         note_id=None if row[4] is None else str(row[4]),
         note=None if row[5] is None else str(row[5]),
     )
+
+
+RESTORE_SQL = """
+    INSERT INTO held_files (id, channel, external_id, profile_id, module, release_at, note_id, note)
+    OVERRIDING SYSTEM VALUE
+    VALUES (%s, %s, %s, %s, %s, now() + make_interval(mins => %s), %s, %s)
+"""
+
+
+async def restore(conn: AsyncConnection[Any], row_id: int, row: HeldRow, answer_minutes: int) -> None:
+    """Put a row ``take`` deleted back under its own id, so its question's buttons still answer (R-G54)."""
+    await conn.execute(
+        RESTORE_SQL,
+        (
+            row_id,
+            row.channel,
+            row.external_id,
+            row.profile_id,
+            row.module,
+            answer_minutes,
+            row.note_id,
+            row.note,
+        ),
+    )
+
+
+async def quotes_capture(conn: AsyncConnection[Any], msg: InboundMessage) -> bool:
+    """Whether ``msg`` quotes a message of one of the sender's captures, as a retake does (R-G54)."""
+    if msg.reply_to_external_id is None:
+        return False
+    reply_to = (msg.channel, msg.reply_to_external_id)
+    return await find_quoted_invoice(conn, msg.profile_id, reply_to) is not None
 
 
 async def load_stored(
