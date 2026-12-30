@@ -471,6 +471,7 @@ EXPENSES = Catalog(
             "No respondiste: traté el archivo como un comprobante nuevo. "
             'Si era la constancia de pago del gasto {number}, toca "Enviar constancia" y envíala otra vez.'
         ),
+        "GA-730": "La constancia del gasto {number} ya no falta: traté el archivo como un comprobante nuevo.",
     },
     title=AREA_TITLES["gastos"],
     kinds={

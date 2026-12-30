@@ -420,7 +420,8 @@ class FileOffer:
     ``kinds`` are the attachment kinds the offer covers. ``capture_button`` is the text id of the button
     that hands the file to capture (default "Es una factura"). ``eligible``, when given, is asked by the
     front door first, with the message and the idle window; only a true answer holds the file for this
-    module, and a failing check says no.
+    module, and a failing check says no. ``keep_on_failure``: a ``take`` that fails (``K-001``) leaves the
+    held row and its question, so the person can tap again; by default the file goes to capture.
     """
 
     recognise: Callable[[TaskContext, InboundMessage], Awaitable[Mapping[str, object] | None]]
@@ -432,6 +433,7 @@ class FileOffer:
     kinds: frozenset[str] = frozenset({"pdf"})
     capture_button: str | None = None
     eligible: Callable[[AsyncConnection[Any], InboundMessage, timedelta], Awaitable[bool]] | None = None
+    keep_on_failure: bool = False
 
 
 @dataclass(frozen=True)

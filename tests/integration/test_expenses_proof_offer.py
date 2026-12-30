@@ -27,9 +27,9 @@ from integration.test_expenses_attach_channels import (  # noqa: F401  _no_expen
     _proofs,
     _saved_proofs,
 )
-from invoicebot.channels.base import Button
-from invoicebot.modules.expenses import changes
-from invoicebot.modules.expenses.records import Expense
+from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.modules.expenses import changes, proof_offer
+from invoicebot.modules.expenses.records import Expense, NewDocument
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -136,10 +136,21 @@ async def _late(pool: Pool, chat: CatalogChat, expense: Expense) -> None:
         await conn.execute("UPDATE outbox SET created_at = now() - interval '1 day'")
 
 
-async def _proof_filed(pool: Pool, chat: CatalogChat, expense: Expense) -> None:
+async def _proof_dropped(pool: Pool, chat: CatalogChat, expense: Expense) -> None:
     (waiting,) = await _proofs(pool, expense)
     async with pool.connection() as conn:
         assert await changes.drop_expected(conn, expense.id, waiting.id, actor=OWNER, now=OPENED)
+
+
+async def _proof_filed(pool: Pool, chat: CatalogChat, expense: Expense) -> None:
+    async with pool.connection() as conn:
+        document = NewDocument(expense.id, "payment_proof", False, file_id="f1", file_name="proof.jpg")
+        await changes.file_document(conn, document, actor=OWNER, now=OPENED)
+
+
+async def _cancelled(pool: Pool, chat: CatalogChat, expense: Expense) -> None:
+    async with pool.connection() as conn:
+        await changes.cancel(conn, expense.id, actor=OWNER, now=OPENED)
 
 
 async def _another_message(pool: Pool, chat: CatalogChat, expense: Expense) -> None:
@@ -149,7 +160,7 @@ async def _another_message(pool: Pool, chat: CatalogChat, expense: Expense) -> N
 
 
 @pytest.mark.parametrize(
-    "arrange", [_late, _proof_filed, _another_message], ids=["late", "no-proof", "other"]
+    "arrange", [_late, _proof_dropped, _another_message], ids=["late", "no-proof", "other"]
 )
 async def test_outside_its_conditions_a_photo_goes_to_capture_as_before(
     db_pool: Pool, tmp_path: Path, arrange: Any
@@ -235,3 +246,134 @@ async def test_a_late_answer_files_the_expense_of_the_ga664_before_the_photo(
     assert expense.number in filed[0].text
     assert [d.file_id is not None for d in await _proofs(db_pool, expense)] == [True]
     assert [d.file_id for d in await _proofs(db_pool, other)] == [None]
+
+
+async def test_a_second_photo_after_the_question_goes_to_capture(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G69: GA-726 is now the last thing told, so a second photo is a receipt and the first stays asked."""
+    chat, _expense, _fakes = await _ready(db_pool, tmp_path)
+    await chat.send_file("one.jpg", "image/jpeg", PHOTO)
+    before = await _invoices(db_pool)
+
+    replies = await chat.send_file("two.jpg", "image/jpeg", PHOTO)
+
+    assert "GA-726" not in _rules(replies)
+    assert await _held(db_pool) == 1
+    assert await _invoices(db_pool) == before + 1
+
+
+@pytest.mark.parametrize(
+    "arrange", [_proof_dropped, _proof_filed, _cancelled], ids=["proof-dropped", "proof-filed", "cancelled"]
+)
+async def test_a_tap_after_the_proof_stopped_being_expected_says_so_and_captures(
+    db_pool: Pool, tmp_path: Path, arrange: Any
+) -> None:
+    """R-G69: proof dropped, filed or expense cancelled before the tap: GA-730, then a receipt."""
+    chat, expense, fakes = await _ready(db_pool, tmp_path)
+    asked = await chat.send_file("voucher.jpg", "image/jpeg", PHOTO)
+    await arrange(db_pool, chat, expense)
+    before = await _invoices(db_pool)
+
+    replies = await chat.press(asked[0].buttons[0].id)
+
+    assert "GA-730" in _rules(replies)
+    assert expense.number in next(r.text for r in replies if r.rule_id == "GA-730")
+    assert await _invoices(db_pool) == before + 1
+    assert await _held(db_pool) == 0
+    assert _saved_proofs(fakes) == {}
+
+
+async def test_a_failing_filing_keeps_the_question_so_the_tap_can_be_repeated(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G69: a failed saving (K-001) keeps the row and makes no receipt; the next tap files it."""
+    chat, expense, fakes = await _ready(db_pool, tmp_path)
+    asked = await chat.send_file("voucher.jpg", "image/jpeg", PHOTO)
+    before = await _invoices(db_pool)
+    fakes.folders.fail("put_file")
+
+    failed = await chat.press(asked[0].buttons[0].id)
+
+    assert _rules(failed) == ["K-001"]
+    assert await _held(db_pool) == 1
+    assert await _invoices(db_pool) == before
+    filed = await chat.press(asked[0].buttons[0].id)
+    assert _rules(filed) == ["GA-057"]
+    assert await _held(db_pool) == 0
+    assert [d.file_id is not None for d in await _proofs(db_pool, expense)] == [True]
+
+
+async def test_a_person_who_lost_the_right_gets_a_receipt_not_a_lost_photo(
+    db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G69: the right to change the expense went between the question and the tap: capture, no K-002."""
+    chat, _expense, fakes = await _ready(db_pool, tmp_path)
+    asked = await chat.send_file("voucher.jpg", "image/jpeg", PHOTO)
+    before = await _invoices(db_pool)
+
+    async def denied(*_args: object) -> bool:
+        return False
+
+    monkeypatch.setattr(proof_offer.door, "may_change", denied)
+
+    replies = await chat.press(asked[0].buttons[0].id)
+
+    assert "K-002" not in _rules(replies)
+    assert await _invoices(db_pool) == before + 1
+    assert await _held(db_pool) == 0
+    assert _saved_proofs(fakes) == {}
+
+
+async def _stored_message(pool: Pool) -> InboundMessage:
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT payload_json FROM messages ORDER BY received_at DESC LIMIT 1")
+        row = await cur.fetchone()
+    assert row is not None
+    return InboundMessage.model_validate(row[0])
+
+
+async def test_a_photo_that_quotes_a_capture_message_is_no_proof(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G69: a retake of a running capture quotes its message; GA-726 is not asked for it."""
+    chat, _expense, _fakes = await _ready(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM outbox WHERE payload_json->>'rule_id' = 'GA-664'")
+    await chat.send_file("receipt.jpg", "image/jpeg", PHOTO)  # no GA-664 now: a receipt, linked to an invoice
+    first = await _stored_message(db_pool)
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "UPDATE outbox SET channel_message_id = 'bot-ack-1', invoice_id = (SELECT max(id) FROM invoices) "
+            "WHERE payload_json->>'rule_id' LIKE 'BR-S%' RETURNING id"
+        )
+        assert await cur.fetchall(), "the capture's own reply, now linked to its invoice"
+    await _told(db_pool, chat, await _expecting_proof(db_pool))
+    door = await chat.front_door()
+    retake = first.model_copy(update={"external_id": "retake-1", "reply_to_external_id": "bot-ack-1"})
+    plain = first.model_copy(update={"external_id": "plain-1"})
+
+    async with db_pool.connection() as conn:
+        quoting = await proof_offer.eligible(conn, retake, door.focus_timeout)
+        sending = await proof_offer.eligible(conn, plain, door.focus_timeout)
+
+    assert (quoting, sending) == (False, True)
+
+
+async def test_a_ga664_later_than_the_photo_or_too_old_is_never_named(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G69: a GA-664 queued after the photo is no offer; one days old is not named later."""
+    chat, _expense, _fakes = await _ready(db_pool, tmp_path)
+    await chat.send_file("receipt.jpg", "image/jpeg", PHOTO)
+    photo = await _stored_message(db_pool)
+    door = await chat.front_door()
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE outbox SET created_at = %s::timestamptz + interval '1 hour' "
+            "WHERE payload_json->>'rule_id' = 'GA-664'",
+            (photo.received_at,),
+        )
+        later = await proof_offer.eligible(conn, photo, door.focus_timeout)
+        await conn.execute(
+            "UPDATE outbox SET created_at = %s::timestamptz - interval '3 days' "
+            "WHERE payload_json->>'rule_id' = 'GA-664'",
+            (photo.received_at,),
+        )
+        old = await proof_offer._asked_about(conn, photo.profile_id, photo)
+
+    assert (later, old) == (False, None)
