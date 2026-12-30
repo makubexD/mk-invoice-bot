@@ -345,7 +345,9 @@ class MailSender:
             if row.mail is None:
                 raise ValueError("a send without its mail")
             try:
-                saved = await self._mail.save_draft(_draft(row.mail), row.send_id, row.mail.get("replaces"))
+                saved = await self._mail.save_draft(
+                    self._outgoing(row.mail), row.send_id, row.mail.get("replaces")
+                )
             except DraftGone as err:
                 raise StorageRefused("the draft to replace is gone") from err
             async with task.transaction() as conn:
@@ -353,37 +355,37 @@ class MailSender:
             if cur.rowcount == 0:
                 return
             draft_id = saved.id
-        if (refusal := await self._refusal(task, row)) is not None:
+        if (refusal := self._refusal(row)) is not None:
             await self._give_up(task, row, refusal)
             return
         sent = await self._mail.send_draft(draft_id)
         await self._record(task, row, sent)
 
-    async def _refusal(self, task: TaskContext, row: _Row) -> str | None:
+    def _refusal(self, row: _Row) -> str | None:
         """The text that says why the policy holds this mail back, or None when it may leave."""
-        if self._policy.enabled and self._policy.only_to:
-            addresses = await self._recipients(task, row)
-        else:
-            addresses = None
-        return self._policy.refusal(addresses)
+        listed = self._policy.enabled and self._policy.only_to
+        return self._policy.refusal(self._recipients(row) if listed else None)
 
-    async def _recipients(self, task: TaskContext, row: _Row) -> list[str] | None:
+    def _outgoing(self, mail: Mapping[str, Any]) -> MailDraft:
+        """The mail to save and send: the stored one, less a copy the list (when on) does not name."""
+        draft = _draft(mail)
+        copy = mail.get("copy")
+        listed = not self._policy.only_to or (copy or "").lower() in self._policy.only_to
+        if copy is None or listed or not draft.cc or draft.cc[-1].lower() != copy.lower():
+            return draft
+        return replace(draft, cc=draft.cc[:-1])
+
+    @staticmethod
+    def _recipients(row: _Row) -> list[str] | None:
         """The addresses the person who pressed send wrote to, without the copy this send added (R-Q14).
 
         The copy is the one the stored mail names, never found by the person's Correo as it is now: a
         Correo set to a customer's address must not take that customer out of the fence check. A row
-        stored before ``copy`` existed has no such key; for it only a last CC entry equal to the
-        current Correo is taken for the copy.
+        stored before ``copy`` existed names none, so all its addresses are checked.
         """
         if row.mail is None:
             return None
-        to, cc = [*row.mail.get("to", ())], [*row.mail.get("cc", ())]
-        if "copy" in row.mail:
-            copy = row.mail["copy"]
-        else:
-            async with task.transaction() as conn:
-                current = await self._copy_address(conn, row.sent_by)
-            copy = cc[-1] if cc and current and cc[-1].lower() == current.lower() else None
+        to, cc, copy = row.mail.get("to", ()), [*row.mail.get("cc", ())], row.mail.get("copy")
         if copy is not None and cc and cc[-1].lower() == copy.lower():
             cc.pop()
         return [*to, *cc]
