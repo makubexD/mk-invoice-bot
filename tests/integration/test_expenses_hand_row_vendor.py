@@ -150,7 +150,7 @@ async def test_shape_3_a_row_that_cites_a_document_is_found_by_other_row(
 
 async def test_shape_4_no_brackets_no_folder_the_bot_makes_one(world: _HandWorld) -> None:
     """R-G71, GA-676, E-D869: a row with only words asks the vendor, then the bot names the folder."""
-    chat, row_id = await _book(world, "Mantenimiento Pendiente")
+    chat, row_id = await _book(world, "Mantenimiento __PENDING")
 
     await _pick_from_list(chat, row_id)
     await _type_the_vendor(chat, "Taller Uno")
@@ -162,7 +162,7 @@ async def test_shape_4_no_brackets_no_folder_the_bot_makes_one(world: _HandWorld
 
 async def test_backing_out_at_the_first_question_leaves_nothing(world: _HandWorld, db_pool: Pool) -> None:
     """R-G71, E-D869: "Volver" at GA-668 adopts nothing and adds no vendor."""
-    chat, row_id = await _book(world, "Mantenimiento Pendiente")
+    chat, row_id = await _book(world, "Mantenimiento __PENDING")
 
     await _pick_from_list(chat, row_id)
     await chat.press("gas_hand_0")
@@ -176,7 +176,7 @@ async def test_backing_out_at_the_first_question_leaves_nothing(world: _HandWorl
 
 async def test_backing_out_after_the_vendor_leaves_the_row_free(world: _HandWorld, db_pool: Pool) -> None:
     """R-G71, E-D869: "Volver" at the category adopts nothing; the vendor the steps added stays."""
-    chat, row_id = await _book(world, "Mantenimiento Pendiente")
+    chat, row_id = await _book(world, "Mantenimiento __PENDING")
 
     await _pick_from_list(chat, row_id)
     await chat.send("Taller Uno")
@@ -220,7 +220,7 @@ async def test_a_vendor_with_an_earlier_expense_goes_straight_on(world: _HandWor
 
 async def test_volver_from_the_ruc_question_asks_for_the_vendor_again(world: _HandWorld) -> None:
     """R-G71, E-D869: "Volver" at GA-006 comes back to GA-668 with the row still free."""
-    chat, row_id = await _book(world, "Mantenimiento Pendiente")
+    chat, row_id = await _book(world, "Mantenimiento __PENDING")
 
     await _pick_from_list(chat, row_id)
     asked = await chat.send("Taller Uno")
