@@ -60,6 +60,8 @@ async def clean_tables(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> As
             "learned_links",
         ):
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608 - fixed table names
+        # A waiting or filed invoice of this issuer would start a probe (D273) and spoil the count.
+        await conn.execute("UPDATE invoices SET ruc_emisor = NULL WHERE ruc_emisor = %s", (ISSUER_RUC,))
     yield
 
 
