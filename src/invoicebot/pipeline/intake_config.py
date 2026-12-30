@@ -100,5 +100,6 @@ def intake_settings(cfg: Config, flow_resolver: FlowResolver = as_configured) ->
             fetch_progress_after_s=cfg.limits.fetch_progress_after_s,
             owner_profile=cfg.owner.profile,
             mirror_repo=mirror_repo(cfg.gaps),
+            flows=cfg.flows,
         ),
     )

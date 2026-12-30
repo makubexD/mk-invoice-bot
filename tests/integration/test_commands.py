@@ -134,6 +134,8 @@ UNKNOWN_INVOICE_ID = 999_999_999
 QUESTION_TEXT = "¿En qué flujo lo registro?"
 #: The flow an invoice must have before ``/reprocesar`` restarts its fetch (D96).
 FLOW = "work_microsoft"
+#: The example flow that needs only the PDF: a flow A receipt (a photo, no sent PDF).
+FLOW_A = "personal_google"
 #: A synthetic subject for the gaps the gap command tests seed (S8.9).
 GAP_SUBJECT = "RUC 20000000001"
 #: A synthetic issue link a seeded gap is reported to (S8.9, D139).
@@ -196,12 +198,13 @@ async def _invoice_in(
     rule_id: str | None = None,
     *,
     flow: bool = False,
+    flow_name: str = FLOW,
 ) -> int:
-    """Create an invoice in state, waiting on rule_id and routed to FLOW when asked."""
+    """Create an invoice in state, waiting on rule_id and routed to ``flow_name`` when asked."""
     async with pool.connection() as conn, conn.transaction():
         invoice_id = await create_invoice(conn, profile_id, "whatsapp")
         if flow:
-            await set_flow(conn, invoice_id, FLOW)
+            await set_flow(conn, invoice_id, flow_name)
         await set_state(conn, invoice_id, state, rule_id=rule_id)
     return invoice_id
 
@@ -1138,6 +1141,7 @@ async def test_perunio_press_stores_the_choice_and_starts_a_round(
             max_queued_per_sender=MAX_QUEUED,
             media_max_bytes=MEDIA_MAX_BYTES,
             timezone=TIMEZONE,
+            roles=_perunio_roles(),
         )
         head = await load_invoice_head(conn, invoice_id)
         jobs = await _jobs(conn, invoice_id)
@@ -1151,8 +1155,16 @@ async def test_perunio_press_stores_the_choice_and_starts_a_round(
     assert replies == [(MESSAGES["BR-F32"].format(id=invoice_id, docs="el XML"), "BR-F32")]
 
 
+def _perunio_roles() -> IntakeRoles:
+    """Roles carrying the example flows, which /perunio needs to name the documents its round asks for."""
+    return IntakeRoles(reprocess_min_interval_s=0, flows=load_config(EXAMPLE).flows)
+
+
 async def _press_perunio(
-    pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str, invoice_id: int
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    profile_id: str,
+    invoice_id: int,
+    roles: IntakeRoles | None = None,
 ) -> tuple[list[str], dict[str, Any]]:
     """Press /perunio for ``invoice_id`` and return its queued jobs and flow data."""
     async with pool.connection() as conn:
@@ -1162,6 +1174,7 @@ async def _press_perunio(
             max_queued_per_sender=MAX_QUEUED,
             media_max_bytes=MEDIA_MAX_BYTES,
             timezone=TIMEZONE,
+            roles=_perunio_roles() if roles is None else roles,
         )
         return await _jobs(conn, invoice_id), await load_flow_data(conn, invoice_id)
 
@@ -1235,7 +1248,9 @@ async def _flow_a_invoice(
     pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str, perunio: str | None
 ) -> int:
     """Create a flow A receipt (a photo, no sent PDF) still fetching, with Perunio's last try as given."""
-    invoice_id = await _invoice_in(pool, profile_id, "FETCHING_DOCS", rule_id="BR-F13", flow=True)
+    invoice_id = await _invoice_in(
+        pool, profile_id, "FETCHING_DOCS", rule_id="BR-F13", flow=True, flow_name=FLOW_A
+    )
     async with pool.connection() as conn, conn.transaction():
         await set_sunat_status(conn, invoice_id, CpStatus(1, None, None), 0)
         if perunio is not None:
@@ -1284,7 +1299,7 @@ async def test_two_presses_at_once_from_the_owner_and_an_admin_start_one_round(
     """R-S5: the sender and an admin pressing together pay Perunio once; the second is refused (BR-F33)."""
     owner, admin = _profile(), _profile()
     invoice_id = await _flow_a_invoice(db_pool, owner, "missing_docs")
-    roles = IntakeRoles(reprocess_min_interval_s=0, admins=frozenset({admin}))
+    roles = dataclasses.replace(_perunio_roles(), admins=frozenset({admin}))
 
     async def press(profile_id: str) -> None:
         async with db_pool.connection() as conn:
@@ -1349,6 +1364,7 @@ async def test_perunio_press_changes_nothing_when_the_offer_does_not_hold(
             max_queued_per_sender=MAX_QUEUED,
             media_max_bytes=MEDIA_MAX_BYTES,
             timezone=TIMEZONE,
+            roles=_perunio_roles(),
         )
         after = await load_invoice_head(conn, invoice_id)
         jobs = await _jobs(conn, invoice_id)
@@ -1375,6 +1391,7 @@ async def test_perunio_press_is_refused_when_the_invoice_waits_for_another_reaso
             max_queued_per_sender=MAX_QUEUED,
             media_max_bytes=MEDIA_MAX_BYTES,
             timezone=TIMEZONE,
+            roles=_perunio_roles(),
         )
         replies = await _replies(conn, profile_id)
         data = await load_flow_data(conn, invoice_id)
@@ -2971,3 +2988,43 @@ async def test_pendientes_names_a_receipt_waiting_for_files_with_its_two_ways_ou
 
     assert f"#{invoice_id}" in text
     assert PENDING_FILES_HINT in text
+
+
+async def test_perunio_press_without_the_invoices_flow_in_the_roles_starts_no_round(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S5, BR-F33: without the configured flows the documents are unknown, so no paid round starts."""
+    profile_id = _profile()
+    invoice_id = await _perunio_invoice(db_pool, profile_id)
+
+    jobs, data = await _press_perunio(db_pool, profile_id, invoice_id, roles=NO_ROLES)
+
+    assert jobs == []
+    assert data[PERUNIO_CHOSEN] is False
+
+
+@pytest.mark.parametrize(
+    ("digital", "flow_name", "docs"),
+    [(True, FLOW, "el XML"), (False, FLOW_A, "el PDF")],
+    ids=["digital-pdf-held", "photo"],
+)
+async def test_perunio_press_names_the_documents_its_round_asks_for_from_the_flow(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], digital: bool, flow_name: str, docs: str
+) -> None:
+    """R-S5, D261: the reply names what the flow still requires once the sender's digital PDF is set aside."""
+    profile_id = _profile()
+    invoice_id = await _invoice_in(
+        db_pool, profile_id, "FETCHING_DOCS", "BR-F13", flow=True, flow_name=flow_name
+    )
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_sunat_status(conn, invoice_id, CpStatus(1, None, None), 0)
+        await record_attempt(conn, invoice_id, "perunio", None, "missing_docs", 1)
+        if digital:
+            await add_file(conn, invoice_id, FileRecord("pdf", "/sent.pdf", None, "0" * 64, 10))
+            await merge_flow_data(conn, invoice_id, {SENT_PDF_DIGITAL: True})
+
+    await _press_perunio(db_pool, profile_id, invoice_id)
+    async with db_pool.connection() as conn:
+        replies = await _replies(conn, profile_id)
+
+    assert replies[-1] == (MESSAGES["BR-F32"].format(id=invoice_id, docs=docs), "BR-F32")

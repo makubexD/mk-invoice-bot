@@ -214,29 +214,41 @@ async def test_the_app_control_flags_an_unconfirmed_try_newer_than_the_credits(d
         LateSeams(),
         None,
     )
-    async with db_pool.connection() as conn, conn.transaction():
-        invoice_id = await create_invoice(conn, f"admin-{datetime.now(UTC).timestamp()}", "whatsapp")
+    async with db_pool.connection() as conn, conn.transaction(force_rollback=True):
+        # A clean slate for the one case that needs it, undone at the end: no table-wide delete stays.
         await kv.delete(conn, CREDITS_KEY)
         await conn.execute("DELETE FROM fetch_attempts WHERE fetcher = 'perunio'")
         assert await control.perunio_unconfirmed(conn) is False
-    async with db_pool.connection() as conn, conn.transaction():
-        await record_credits(conn, 42, datetime.now(UTC))
-    async with db_pool.connection() as conn, conn.transaction():
-        await record_attempt(conn, invoice_id, "perunio", None, "not_found", 1)
-        assert await control.perunio_unconfirmed(conn) is False
-    async with db_pool.connection() as conn, conn.transaction():
-        await record_attempt(conn, invoice_id, "perunio", None, "missing_docs", 1)
-        assert await control.perunio_unconfirmed(conn) is True
-    async with db_pool.connection() as conn, conn.transaction():
-        # A later attempt of any invoice that ended otherwise does not hide the unconfirmed try (R-S5).
-        other_id = await create_invoice(conn, f"admin-{datetime.now(UTC).timestamp()}", "whatsapp")
-        await record_attempt(conn, other_id, "perunio", None, "not_found", 1)
-        assert await control.perunio_unconfirmed(conn) is True
-    async with db_pool.connection() as conn, conn.transaction():
-        await record_credits(conn, 41, datetime.now(UTC))
-    async with db_pool.connection() as conn:
-        assert await control.perunio_unconfirmed(conn) is False
-        await kv.delete(conn, CREDITS_KEY)
+    created: list[int] = []
+    try:
+        async with db_pool.connection() as conn, conn.transaction():
+            created.append(await create_invoice(conn, f"admin-{datetime.now(UTC).timestamp()}", "whatsapp"))
+            await record_credits(conn, 42, datetime.now(UTC))
+        invoice_id = created[0]
+        async with db_pool.connection() as conn, conn.transaction():
+            await record_attempt(conn, invoice_id, "perunio", None, "not_found", 1)
+            assert await control.perunio_unconfirmed(conn) is False
+        async with db_pool.connection() as conn, conn.transaction():
+            await record_attempt(conn, invoice_id, "perunio", None, "missing_docs", 1)
+            assert await control.perunio_unconfirmed(conn) is True
+        async with db_pool.connection() as conn, conn.transaction():
+            # A later attempt of any invoice that ended otherwise does not hide the unconfirmed try (R-S5).
+            created.append(await create_invoice(conn, f"admin-{datetime.now(UTC).timestamp()}", "whatsapp"))
+            await record_attempt(conn, created[1], "perunio", None, "not_found", 1)
+            assert await control.perunio_unconfirmed(conn) is True
+        async with db_pool.connection() as conn, conn.transaction():
+            await record_credits(conn, 41, datetime.now(UTC))
+        async with db_pool.connection() as conn:
+            assert await control.perunio_unconfirmed(conn) is False
+    finally:
+        async with db_pool.connection() as conn, conn.transaction():
+            await kv.delete(conn, CREDITS_KEY)
+            await conn.execute("DELETE FROM fetch_attempts WHERE invoice_id = ANY(%s)", (created,))
+            await conn.execute("DELETE FROM invoices WHERE id = ANY(%s)", (created,))
+            cur = await conn.execute(
+                "SELECT count(*) FROM fetch_attempts WHERE invoice_id = ANY(%s)", (created,)
+            )
+            assert await cur.fetchone() == (0,)
 
 
 @_ASYNC
