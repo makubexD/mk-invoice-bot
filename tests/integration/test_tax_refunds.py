@@ -552,7 +552,7 @@ async def test_no_to_the_proposal_bins_the_filed_page(db_pool: Pool, tmp_path: P
 
 
 async def test_no_keeps_the_page_when_drive_will_not_bin_it(db_pool: Pool, tmp_path: Path) -> None:
-    """R-TX22: a Drive failure while binning still answers the month question, and the page stays for reuse."""
+    """R-TX22: a Drive failure while binning still asks the month; the page stays for reuse."""
     folders = FakeFolders("root")
     chat = _chat(db_pool, tmp_path, folders, reader=FakeReader({_PHOTO: FileText(_RESOLUTION)}))
     proposed = await _send_resolution(chat)
