@@ -25,7 +25,9 @@ def test_no_https_is_told_as_the_person_only_verdict_without_a_warning() -> None
     assert rule == RULE_PROBE_PERSON_ONLY
     assert "solo lo puede usar una persona" in text
     assert _NAME in text
-    assert "PDF" in text
+    assert text.endswith(
+        "Con [Aprobar], al próximo comprobante de este comercio le pediré el PDF directamente."
+    )
     assert "⚠️" not in text
     assert "No pude" not in text
 
@@ -53,3 +55,10 @@ def test_a_real_failure_keeps_the_warning(report: ProbeReport) -> None:
     rule, text = _text(report)
     assert rule == RULE_PROBE_FAILED
     assert text.startswith("⚠️ No pude revisar el portal")
+
+
+def test_an_approved_link_drops_the_wait_for_the_tap() -> None:
+    report = ProbeReport(outcome=ProbeOutcome.GUARD_BLOCKED, guard_reason=GuardReason.HTTP_NOT_ALLOWED)
+    _, text = _answer(20502257987, 121, report, filed=False, posted=False, razon_social=_NAME, approved=True)
+    assert "Aprobar" not in text
+    assert text.endswith("le pediré el PDF directamente.")

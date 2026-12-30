@@ -296,6 +296,7 @@ async def _conclude(
     # A look at a filed receipt files nothing but still teaches the fetch what worked (D273).
     learned = await _learn(conn, target, current, report) if covered else None
     reading = await load_reading(conn, invoice_id)
+    link = await taught_links.get(conn, ruc)
     rule_id, text = _answer(
         ruc,
         invoice_id,
@@ -304,11 +305,11 @@ async def _conclude(
         posted=posted,
         learned=learned,
         razon_social=reading.value("razon_social") if reading is not None else None,
+        approved=link is not None and link.state == "approved",
     )
     if covered and waiting_state is None:
         rule_id, text = RULE_PROBE_FORM, _looked_text(ruc, invoice_id, learned)
     await queue_admin_alert(conn, deps.cfg.profiles, rule_id, text)
-    link = await taught_links.get(conn, ruc)
     if link is not None:
         github = deps.cfg.gaps.github
         await close_gap_if_person_only(conn, link, github.repo if github.enabled else None)
@@ -457,6 +458,7 @@ def _answer(  # noqa: PLR0913 - the ids, the report, what was done and the two o
     posted: bool,
     learned: str | None = None,
     razon_social: str | None = None,
+    approved: bool = False,
 ) -> tuple[str, str]:
     """Return BR-S06's rule and answer to the admins: filed, a form was read, or not checked (D193).
 
@@ -470,7 +472,11 @@ def _answer(  # noqa: PLR0913 - the ids, the report, what was done and the two o
         verdict = PERSON_ONLY_SENDER.format(
             razon_social=razon_social or f"RUC {ruc_emisor}", motivo=PERSON_ONLY_MOTIVO[only.value]
         )
-        rule_id, text = RULE_PROBE_PERSON_ONLY, MESSAGES[RULE_PROBE_PERSON_ONLY].format(verdict=verdict)
+        step = MESSAGES[f"{RULE_PROBE_PERSON_ONLY}_{'approved' if approved else 'pending'}"]
+        rule_id, text = (
+            RULE_PROBE_PERSON_ONLY,
+            MESSAGES[RULE_PROBE_PERSON_ONLY].format(verdict=verdict, next_step=step),
+        )
         return rule_id, text if learned is None else f"{text}\n{learned}"
     rule_id = RULE_PROBE_FILED if filed else RULE_PROBE_FORM if report.fields else RULE_PROBE_FAILED
     text = MESSAGES[rule_id].format(
