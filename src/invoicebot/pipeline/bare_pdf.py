@@ -14,6 +14,7 @@ from typing import Any, Final
 
 from psycopg import AsyncConnection
 
+from invoicebot.channels.base import InboundMessage
 from invoicebot.config.models import Config
 from invoicebot.pipeline.flow_docs import holds_digital_pdf
 from invoicebot.pipeline.key_data import awaiting_key
@@ -25,7 +26,7 @@ from invoicebot.rules.messages_es import MESSAGES
 from invoicebot.states import CANCELLED, FETCHING_DOCS, MANUAL_REQUIRED, WAITING_CAPTCHA
 from invoicebot.store.flow_b import FOLDED_PDF_KEY, merge_flow_data
 from invoicebot.store.invoices import get_file_path, load_flow, lock_invoice, set_state
-from invoicebot.store.messages import list_open_invoices
+from invoicebot.store.messages import link_message_to_invoice, list_fetching_invoices, list_open_invoices
 
 logger = logging.getLogger(__name__)
 
@@ -172,6 +173,24 @@ async def take_digital_pdf(
     await merge_flow_data(conn, holder_id, {FOLDED_PDF_KEY: ref})
 
 
+async def hand_pdf_to_fetching(conn: AsyncConnection[Any], msg: InboundMessage, holder_id: int) -> bool:
+    """Give a fetching receipt the PDF of ``msg``, which the sender named or chose as its file (D270).
+
+    The message's first PDF becomes the holder's folded ref, so ``attach_upload`` stores it, marks the
+    receipt as holding the sender's PDF and delivers it when nothing else is missing, as after the
+    button "📎 Te envío el PDF" (a scan the sender calls the receipt's file ends the search too).
+    Returns False, changing nothing, when the message has no PDF. The caller owns the transaction.
+    """
+    ref = next((item.media_ref for item in msg.attachments if item.kind == "pdf"), None)
+    if ref is None:
+        return False
+    await lock_invoice(conn, holder_id)
+    await merge_flow_data(conn, holder_id, {FOLDED_PDF_KEY: ref})
+    await link_message_to_invoice(conn, msg.channel, msg.external_id, holder_id)
+    await enqueue(conn, holder_id, ATTACH_STEP)
+    return True
+
+
 async def fold_into_holder(
     conn: AsyncConnection[Any], invoice_id: int, holder_id: int, *, expected: str
 ) -> None:
@@ -188,6 +207,16 @@ async def fold_into_holder(
     )
     await conn.execute("UPDATE messages SET invoice_id = %s WHERE invoice_id = %s", (holder_id, invoice_id))
     await enqueue(conn, holder_id, ATTACH_STEP)
+
+
+async def _take_unreadable_pdf(
+    conn: AsyncConnection[Any], invoice_id: int, holder_id: int, expected: str
+) -> bool:
+    """Give the only fetching receipt an unreadable PDF; False when the PDF has no known ref (D270)."""
+    if await _stored_pdf_ref(conn, invoice_id) is None:
+        return False
+    await take_digital_pdf(conn, invoice_id, holder_id, expected=expected)
+    return True
 
 
 async def settle_unreadable(
@@ -208,10 +237,19 @@ async def settle_unreadable(
     """
     await lock_invoice(conn, invoice_id)
     others = [item for item in await list_open_invoices(conn, profile_id) if item[0] != invoice_id]
+    fetching = [
+        item
+        for item in await list_fetching_invoices(conn, profile_id)
+        if await holder_fetches_for_pdf(conn, item[0], profile_id, pdf_flows)
+    ]
+    others = [*others, *fetching]
     if len(others) == 1:
-        if not await holder_can_take_pdf(conn, others[0][0], profile_id, pdf_flows):
+        holder_id = others[0][0]
+        if fetching:
+            return await _take_unreadable_pdf(conn, invoice_id, holder_id, expected)
+        if not await holder_can_take_pdf(conn, holder_id, profile_id, pdf_flows):
             return False
-        await fold_into_holder(conn, invoice_id, others[0][0], expected=expected)
+        await fold_into_holder(conn, invoice_id, holder_id, expected=expected)
         return True
     text = ambiguous_upload_text(others)
     if text is None:

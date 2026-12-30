@@ -12,14 +12,14 @@ from typing import Any, Final
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import InboundMessage
-from invoicebot.pipeline.bare_pdf import RULE_AMBIGUOUS_UPLOAD
+from invoicebot.pipeline.bare_pdf import RULE_AMBIGUOUS_UPLOAD, hand_pdf_to_fetching
 from invoicebot.pipeline.fetch_key import take_key_upload
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.steps import ATTACH_STEP
 from invoicebot.pipeline.upload_choice_buttons import OTHER_RECEIPT, PRESS, can_start_receipt
 from invoicebot.queue.jobs import enqueue
 from invoicebot.rules.messages_es import MESSAGES
-from invoicebot.store.messages import link_message_to_invoice, list_open_invoices
+from invoicebot.store.messages import link_message_to_invoice, list_fetching_invoices, list_open_invoices
 
 #: Rule that answers a tap whose upload is no longer waiting (D263).
 RULE_UPLOAD_GONE: Final = "BR-D32"
@@ -70,6 +70,10 @@ async def handle_upload_choice_press(
             await _say_gone(conn, msg)
             return
         await start_receipt(conn, pending)
+        return
+    if target in {invoice[0] for invoice in await list_fetching_invoices(conn, msg.profile_id)}:
+        if not await hand_pdf_to_fetching(conn, pending, target):
+            await _say_gone(conn, msg)
         return
     if target not in {invoice[0] for invoice in await list_open_invoices(conn, msg.profile_id)}:
         await _say_gone(conn, msg)

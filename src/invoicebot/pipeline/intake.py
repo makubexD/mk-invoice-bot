@@ -24,6 +24,7 @@ from invoicebot.pipeline.bare_pdf import (
     RULE_AMBIGUOUS_UPLOAD,
     all_wait_for_files,
     ambiguous_upload_text,
+    hand_pdf_to_fetching,
 )
 from invoicebot.pipeline.captcha_reply import answer as answer_captcha
 from invoicebot.pipeline.captcha_reply import answer_hidden_late
@@ -94,6 +95,7 @@ from invoicebot.store.messages import (
     find_open_invoice_for_attachment,
     find_quoted_invoice,
     link_message_to_invoice,
+    list_fetching_invoices,
     list_open_invoices,
     lock_retrying_keys,
     store_inbound,
@@ -312,13 +314,33 @@ async def _handle_non_press(
         return await _refuse_unsupported(conn, msg, media_max_bytes)
     if any(attachment.kind == PHOTO_KIND for attachment in msg.attachments):
         return await _queue_or_back_pressure(conn, msg, max_queued_per_sender)
+    quoted = await _quoted_fetching_receipt(conn, msg)
+    if quoted is not None:
+        await hand_pdf_to_fetching(conn, msg, quoted)
+        return IntakeResult(status="stored", invoice_id=quoted)
     if await _upload_without_open_invoice(conn, msg):
-        if any(attachment.kind == PDF_KIND for attachment in msg.attachments):
-            return await _queue_or_back_pressure(conn, msg, max_queued_per_sender)
-        return await _refuse_lone_xml(conn, msg, media_max_bytes)
+        return await _start_receipt_or_refuse(conn, msg, max_queued_per_sender, media_max_bytes)
     if await _is_bare_pdf(conn, msg):
         return await _queue_or_back_pressure(conn, msg, max_queued_per_sender, bare_pdf=True)
     return await _store_with_overrides(conn, msg, roles, timezone, max_queued_per_sender)
+
+
+async def _start_receipt_or_refuse(
+    conn: AsyncConnection[Any],
+    msg: InboundMessage,
+    max_queued_per_sender: int,
+    media_max_bytes: MediaMaxBytes,
+) -> IntakeResult:
+    """Start a receipt from a PDF with no open invoice, or refuse a lone XML (D121).
+
+    A PDF flagged bare while a receipt still fetches has a place to go even when its key cannot be
+    read (D270).
+    """
+    kinds = {attachment.kind for attachment in msg.attachments}
+    if PDF_KIND not in kinds:
+        return await _refuse_lone_xml(conn, msg, media_max_bytes)
+    fetching = XML_KIND not in kinds and bool(await list_fetching_invoices(conn, msg.profile_id))
+    return await _queue_or_back_pressure(conn, msg, max_queued_per_sender, bare_pdf=fetching)
 
 
 async def _lock_profile(conn: AsyncConnection[Any], profile_id: str) -> None:
@@ -327,6 +349,21 @@ async def _lock_profile(conn: AsyncConnection[Any], profile_id: str) -> None:
         "SELECT pg_advisory_xact_lock(hashtext(%s))",
         (LOCK_PREFIX + profile_id,),
     )
+
+
+async def _quoted_fetching_receipt(conn: AsyncConnection[Any], msg: InboundMessage) -> int | None:
+    """Return the receipt still fetching whose notice a lone PDF quotes, else None (R-1.5, D270).
+
+    The quote wins, as it does for a receipt in ``MANUAL_REQUIRED``: the sender said whose file it is.
+    """
+    kinds = {attachment.kind for attachment in msg.attachments}
+    if kinds != {PDF_KIND} or msg.reply_to_external_id is None:
+        return None
+    fetching = [invoice_id for invoice_id, _, _ in await list_fetching_invoices(conn, msg.profile_id)]
+    if not fetching:
+        return None
+    reply_to = (msg.channel, msg.reply_to_external_id)
+    return await find_quoted_invoice(conn, msg.profile_id, reply_to, among=fetching)
 
 
 async def _is_bare_pdf(conn: AsyncConnection[Any], msg: InboundMessage) -> bool:
