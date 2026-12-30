@@ -531,10 +531,8 @@ async def test_no_to_the_proposal_asks_for_the_month_and_a_stale_yes_is_refused(
         assert await cur.fetchone() == (0,)
 
 
-async def test_a_resolution_for_a_month_that_has_a_request_is_not_filed_twice(
-    db_pool: Pool, tmp_path: Path
-) -> None:
-    """R-TX22: Sí on a month that already has a live request answers IM-028 and adds no row."""
+async def test_a_resolution_of_a_different_amount_is_not_filed_twice(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX22: Sí on a month whose live request has another amount answers IM-028 and adds no row."""
     await _seed_refund(db_pool, month=9)
     chat = _chat(db_pool, tmp_path, reader=FakeReader({_PHOTO: FileText(_RESOLUTION)}))
     proposed = await _send_resolution(chat)
@@ -556,3 +554,37 @@ async def test_a_resolution_of_an_open_month_is_not_proposed(db_pool: Pool, tmp_
     replies = await _send_resolution(chat)
 
     assert replies.texts_with("IM-153")
+
+
+async def test_a_resolution_approves_the_filed_request_of_the_same_amount(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-TX22: the typed request is approved on the resolution day and gets the page."""
+    refund_id = await _seed_refund(db_pool, month=9, amount="78526.00", filed_on=date(2026, 10, 21))
+    chat = _chat(db_pool, tmp_path, reader=FakeReader({_PHOTO: FileText(_RESOLUTION)}))
+    proposed = await _send_resolution(chat)
+
+    done = await _press(chat, _button(proposed, "Sí, registrar"))
+
+    assert "Estado: aprobada 05/11" in done.texts_with("IM-021")[0]
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT id, state FROM tax_refunds")
+        assert await cur.fetchall() == [(refund_id, "approved")]
+        cur = await conn.execute("SELECT refund_id FROM tax_files")
+        assert await cur.fetchall() == [(refund_id,)]
+
+
+async def test_an_older_proposals_yes_is_refused(db_pool: Pool, tmp_path: Path) -> None:
+    """R-TX22: a Sí carrying another page's token files nothing."""
+    chat = _chat(db_pool, tmp_path, reader=FakeReader({_PHOTO: FileText(_RESOLUTION)}))
+    first = await _send_resolution(chat)
+    chat.at(NOW)
+    await chat.send_file("again.jpg", "image/jpeg", _PHOTO + b"2")  # focus still at the Sí: not a page step
+    stale = await _press(
+        chat, _button(first, "Sí, registrar").replace("resolutionyes", "resolutionyes") + "x"
+    )
+
+    assert stale.texts_with("IM-030")
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM tax_refunds")
+        assert await cur.fetchone() == (0,)

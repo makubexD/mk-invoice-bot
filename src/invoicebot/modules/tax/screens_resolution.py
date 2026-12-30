@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel import screens as kernel_screens
-from invoicebot.kernel.files import MediaRefused, kind_of
+from invoicebot.kernel.files import MediaRefused, MediaUnavailable, kind_of
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.bank import api as bank_api
@@ -52,12 +52,17 @@ async def _sent_resolution(ctx: ModuleContext, seams: Seams, msg: InboundMessage
     ctx.after_commit(partial(_read_job, msg, seams))
 
 
-async def _read_job(msg: InboundMessage, seams: Seams, task: TaskContext) -> None:
+async def _read_job(  # noqa: PLR0911 - one early answer for each way the page cannot be read
+    msg: InboundMessage, seams: Seams, task: TaskContext
+) -> None:
     """Read the page, put it in Drive and propose the record, or fall back to the typed request."""
     try:
         file = await seams.media.read(msg.channel, msg.attachments[0])
     except MediaRefused:
         await _answer(task, msg, "IM-019")
+        return
+    except MediaUnavailable:
+        await _answer(task, msg, "IM-018")
         return
     if kind_of(file.data) not in _EXTENSIONS:
         await _answer(task, msg, "IM-019")
@@ -104,17 +109,17 @@ async def _read_job(msg: InboundMessage, seams: Seams, task: TaskContext) -> Non
             filed=f"{read.filed_on:%d/%m/%Y}",
             resolved=f"{read.resolved_on:%d/%m/%Y}",
             buttons=(
-                button("resolutionyes", ctx.texts[texts_es.PROPOSAL_YES]),
-                button("resolutionno", ctx.texts[texts_es.PROPOSAL_NO]),
+                button("resolutionyes", ctx.texts[texts_es.PROPOSAL_YES], uploaded.drive_id),
+                button("resolutionno", ctx.texts[texts_es.PROPOSAL_NO], uploaded.drive_id),
             ),
         )
 
 
 @screen("resolutionyes")
-async def _yes(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _arg: str) -> None:
+async def _yes(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     """File the proposed request as approved on the resolution's day and record its page (R-TX22)."""
     held = ctx.focus.state if ctx.focus is not None and ctx.focus.step == CONFIRM_STEP else None
-    if held is None:
+    if held is None or held.get("drive_id") != arg:
         await ctx.reply("IM-030")
         return
     year, month = held.get("year"), held.get("month")
@@ -142,8 +147,12 @@ async def _yes(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _arg: str)
         return
     refund_id = await records.add_refund(ctx.conn, year, month, amount, filed_on)
     if refund_id is None:
-        await ctx.reply("IM-028")
-        return
+        # The request was typed when it was filed: this resolution approves it when it is the same one.
+        live = next((r for r in await records.refunds(ctx.conn) if (r.year, r.month) == (year, month)), None)
+        if live is None or live.state != "filed" or live.amount != amount:
+            await ctx.reply("IM-028")
+            return
+        refund_id = live.id
     if not await records.decide_refund(ctx.conn, refund_id, "approved", resolved_on):
         raise RuntimeError("a refund just added could not be approved")
     uploaded = files.Uploaded("refund", drive_id, name)
@@ -158,7 +167,11 @@ async def _yes(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _arg: str)
 
 
 @screen("resolutionno")
-async def _no(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, _arg: str) -> None:
+async def _no(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """Drop the proposal and ask for the month as before (R-TX22)."""
+    held = ctx.focus.state if ctx.focus is not None and ctx.focus.step == CONFIRM_STEP else None
+    if held is None or held.get("drive_id") != arg:
+        await ctx.reply("IM-030")
+        return
     await ctx.close_focus()
     await ask_month(ctx, seams, kernel_screens.today(ctx))
