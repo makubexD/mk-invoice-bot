@@ -16,7 +16,7 @@ from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
-_TABLES = "TRUNCATE inbox_mail, inbox_ignored, inbox_invoice_reads RESTART IDENTITY"
+_TABLES = "TRUNCATE inbox_mail, inbox_ignored, inbox_invoice_reads, inbox_scan_attempts RESTART IDENTITY"
 
 
 @pytest_asyncio.fixture(loop_scope="session", autouse=True)
@@ -396,8 +396,13 @@ async def test_the_daily_counters_count_the_last_24_hours_only(db_pool: Pool) ->
         await records.log_read(conn, records.ReadLog("a", 1, "not_invoice"))
         await records.log_read(conn, records.ReadLog("b", 0, "registered", "20000000001", "F001-2", 6))
         await records.log_read(conn, records.ReadLog("a", 1, "held"))  # the same file again: ignored
+        for message_id in ("a", "a", "b"):
+            await records.note_attempt(conn, message_id, "x@y.example")
         await conn.execute(
             "UPDATE inbox_invoice_reads SET at = now() - interval '25 hours' WHERE doc = 'F001-2'"
+        )
+        await conn.execute(
+            "UPDATE inbox_scan_attempts SET at = now() - interval '25 hours' WHERE message_id = 'b'"
         )
 
         assert (await records.reads_today(conn), await records.registered_today(conn)) == (2, 1)
@@ -441,5 +446,8 @@ async def test_a_file_too_big_to_read_does_not_use_the_daily_read_limit(db_pool:
         assert claimed is not None
         for position, outcome in enumerate(("too_big", "not_invoice")):
             await records.log_read(conn, records.ReadLog(claimed.message_id, position, outcome))
+        await records.note_attempt(
+            conn, claimed.message_id, claimed.sender
+        )  # only the one read is an attempt
 
         assert await records.reads_today(conn) == 1

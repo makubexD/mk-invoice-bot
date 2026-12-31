@@ -54,7 +54,12 @@ module ships off. Every name, number and address here and in the tests is invent
   other modules' claimers on old mail.
 - **R-I21** Limits, next to the module's other settings: PDFs read per mail, PDFs read per day, registrations per
   day, and the byte cap before reading. Counted on the database clock over the last 24 hours. Past a limit nothing
-  more is read or registered and the mail stays listed.
+  more is read or registered and the mail stays listed. Every read attempt counts, also one that got no answer or
+  rolled back (E-D656). A sender over its own daily share of reads (`max_reads_per_sender_per_day`, 8) is skipped
+  until tomorrow, so one sender's junk cannot use up the day's reads.
+- **R-I22** A mailed PDF registers by itself only when the sender's address belongs to a catalog party (not hidden)
+  whose RUC is the invoice's issuer. Any other mail, a stranger's real invoice included, stays on the list for a
+  person, in silence (E-D656).
 
 ## Texts
 
@@ -127,7 +132,10 @@ module ships off. Every name, number and address here and in the tests is invent
   store; dedupe and the SUNAT check then agree with capture.
 - **E-D653** SUNAT is asked by the scan first. Capture saves before it validates, so entering it first would save an
   unconfirmed invoice and message the sender.
-- **E-D654** Only mail the mailbox vouches for is scanned. An unvouched mail stays listed with its warning.
+- **E-D654** Only mail the mailbox vouches for is scanned, and only a vouched sender that is a catalog party whose
+  RUC matches the invoice's issuer registers (R-I22). An unvouched mail stays listed with its warning.
+- **E-D656** Owner decision (coordinator, 2026-12-30): register automatically only for the issuer's own catalog
+  address; the "ask the admin" option is not built. A read attempt is written before the read, in its own commit.
 - **E-D655** The look-back reads the mailbox for messages the watcher never saw; it does not replay other modules'
   claimers on old mail.
 

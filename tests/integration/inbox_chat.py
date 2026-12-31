@@ -16,7 +16,7 @@ from invoicebot.modules import AVAILABLE
 
 Pool = AsyncConnectionPool[AsyncConnection[Any]]
 
-_TABLES = "TRUNCATE inbox_mail, inbox_ignored, inbox_invoice_reads RESTART IDENTITY"
+_TABLES = "TRUNCATE inbox_mail, inbox_ignored, inbox_invoice_reads, inbox_scan_attempts RESTART IDENTITY"
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")

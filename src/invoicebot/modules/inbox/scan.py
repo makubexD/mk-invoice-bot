@@ -97,7 +97,7 @@ class Scanner:
             ):
                 tally.limit_hit = True
                 return None
-            return await records.claim_scan(conn)
+            return await records.claim_scan(conn, per_sender=self._settings.max_reads_per_sender_per_day)
 
     async def _guarded(self, task: TaskContext, row: records.ScanRow, tally: ScanTally) -> None:
         """Scan one mail; whatever goes wrong is logged by type and place, and the mail is tried later."""
@@ -135,9 +135,19 @@ class Scanner:
         self, task: TaskContext, row: records.ScanRow, candidate: Candidate, tally: ScanTally
     ) -> bool:
         """Judge one PDF; False when the mail's scan must stop here (it was retried or deferred)."""
+        async with (
+            task.transaction() as conn
+        ):  # committed before the read: a failed read still counts (R-I21)
+            await records.note_attempt(conn, row.message_id, row.sender)
         invoice = await self._checker.read(candidate.file.data)
         tally.read += 1
         if invoice is None:
+            await self._log(task, _read_log(row, candidate, "not_invoice"))
+            return True
+        async with task.transaction() as conn:
+            ours = await records.issuer_is_sender(conn, row.sender, invoice.issuer)
+        if not ours:
+            # SUNAT confirms an invoice exists, not whose it is: only the issuer's own mail registers (R-I22).
             await self._log(task, _read_log(row, candidate, "not_invoice"))
             return True
         if await self._close_if_held(task, row, candidate, invoice):

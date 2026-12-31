@@ -123,7 +123,7 @@ async def close(conn: Conn, key: LineKey, state: State) -> bool:
         "WHERE account_code = %s AND line_year = %s AND line_month = %s AND nn = %s AND state = 'open'",
         (state, *key),
     )
-    await line_holds.release(conn, key)
+    await line_holds.release(conn, key, HOLDER)
     return cur.rowcount == 1
 
 

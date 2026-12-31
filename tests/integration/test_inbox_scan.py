@@ -68,9 +68,30 @@ async def _clean_capture(db_pool: Pool) -> AsyncIterator[None]:
                 await conn.execute(sql, (OWNER,))
             await conn.execute("DELETE FROM outbox")
 
+    async def party() -> None:
+        async with db_pool.connection() as conn:
+            await conn.execute("DELETE FROM catalog_parties WHERE ruc = %s", (_SELLER,))
+            await conn.execute("DELETE FROM inbox_scan_attempts")
+
     await wipe()
+    await party()
     yield
     await wipe()
+    await party()
+
+
+_SENDER = "ventas@proveedor.example"
+
+
+async def _seller(pool: Pool, *, emails: tuple[str, ...] = (_SENDER,), ruc: str = _SELLER) -> None:
+    """A catalog supplier whose RUC is the invoices' issuer and whose addresses are ``emails``."""
+    async with pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO catalog_parties "
+            "(kind, short_name, currency, ruc, emails, verification, created_by, created_at) "
+            "VALUES ('supplier', 'Proveedor Ejemplo', 'PEN', %s, %s, 'verified', 'test', now())",
+            (ruc, list(emails)),
+        )
 
 
 class _Rig:
@@ -125,7 +146,11 @@ class _Rig:
         return int((await self.rows("SELECT count(*) FROM inbox_open"))[0][0])
 
 
-async def _rig(db_pool: Pool, tmp_path: Path, settings: dict[str, object] | None = None) -> _Rig:
+async def _rig(
+    db_pool: Pool, tmp_path: Path, settings: dict[str, object] | None = None, *, seller: bool = True
+) -> _Rig:
+    if seller:
+        await _seller(db_pool)
     rig = _Rig(db_pool, tmp_path, settings)
     await rig.start()
     return rig
@@ -240,6 +265,8 @@ async def test_no_sunat_answer_is_retried_then_given_up(db_pool: Pool, tmp_path:
             await conn.execute("UPDATE inbox_mail SET scan_at = now() - interval '11 minutes'")
 
     assert await rig.rows("SELECT scan, scan_note, scan_tries FROM inbox_mail") == [("done", "sunat_down", 3)]
+    async with db_pool.connection() as conn:
+        assert await records.reads_today(conn) == 3  # R-I21: an unanswered read counts each time
     assert (await rig.invoices(), await rig.notices(), await rig.listed()) == (0, [], 1)
 
 
@@ -333,6 +360,7 @@ async def test_records_keep_matches_the_ledger_after_a_registration(db_pool: Poo
 
 async def _look_back_rig(db_pool: Pool, tmp_path: Path, *, age_days: int, minutes: int = 0) -> _Rig:
     """A mail of ``age_days`` ago that the watcher never saw (it was there before the first look)."""
+    await _seller(db_pool)
     rig = _Rig(db_pool, tmp_path)
     mail = rig.mail.add(
         "old",
@@ -578,3 +606,78 @@ async def test_look_back_leaves_out_mail_of_the_last_hour(db_pool: Pool, tmp_pat
     await _press_look_back(rig)
 
     assert (rig.checker.reads, await rig.invoices()) == (0, 0)
+
+
+async def test_a_sender_that_is_not_in_the_catalog_registers_nothing_and_asks_nothing(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I22: a real invoice issued to someone else, mailed by a stranger, stays on the list in silence."""
+    rig = await _rig(db_pool, tmp_path, seller=False)
+    rig.add("t1", "F001-7")
+
+    await rig.scan()
+
+    assert (await rig.invoices(), await rig.notices(), await rig.listed(), rig.checker.asked) == (0, [], 1, 0)
+
+
+async def test_a_catalog_party_whose_ruc_is_not_the_issuer_registers_nothing(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I22: the sender is known, but the invoice is another company's."""
+    await _seller(db_pool, ruc="20000000002")
+    rig = await _rig(db_pool, tmp_path, seller=False)
+    rig.add("t1", "F001-7")
+
+    await rig.scan()
+
+    assert (await rig.invoices(), await rig.listed(), rig.checker.asked) == (0, 1, 0)
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM catalog_parties WHERE ruc = '20000000002'")
+
+
+async def test_the_issuers_other_address_in_the_catalog_does_not_vouch_for_this_sender(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I22: only an address the party lists counts; a look-alike sender does not."""
+    await _seller(db_pool, emails=("otra@proveedor.example",))
+    rig = await _rig(db_pool, tmp_path, seller=False)
+    rig.add("t1", "F001-7")
+
+    await rig.scan()
+
+    assert (await rig.invoices(), await rig.listed()) == (0, 1)
+
+
+async def test_every_read_attempt_counts_against_the_daily_limit_even_a_failed_one(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I21: a read that raises writes no ledger row, yet it uses one of the day's reads."""
+    rig = await _rig(db_pool, tmp_path, {"max_reads_per_day": 2})
+
+    async def boom(pdf: bytes) -> MailInvoice | None:
+        raise RuntimeError("hostile file")
+
+    rig.checker.read = boom  # type: ignore[method-assign]
+    rig.add("t1", "F001-7")
+
+    for _ in range(3):
+        await rig.scan()
+        async with db_pool.connection() as conn:
+            await conn.execute("UPDATE inbox_mail SET scan_at = now() - interval '11 minutes'")
+
+    async with db_pool.connection() as conn:
+        assert await records.reads_today(conn) == 2
+
+
+async def test_one_senders_junk_cannot_use_up_the_day_s_reads(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I21: each sender has its own share, so another sender's newer-or-older invoice is still read."""
+    rig = await _rig(db_pool, tmp_path, {"max_reads_per_sender_per_day": 2})
+    rig.add("good", "F001-7")
+    for n in range(4):
+        rig.add(f"junk{n}", f"estado-{n}", sender="spam@otro.example")
+
+    for _ in range(4):
+        await rig.scan()
+
+    assert rig.checker.reads == 3  # two junk reads, then the capped sender is skipped; the good one is read
+    assert await rig.invoices() == 1

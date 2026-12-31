@@ -11,6 +11,7 @@ from invoicebot.modules.expenses import (
     changes,
     expenses,
     names,
+    refunds,
     screens_difference,
     unknown,
 )
@@ -47,7 +48,7 @@ async def answer(ctx: ModuleContext, seams: Seams, yes: bool, key: bank_api.Line
     if (
         open_line is None
         or account is None
-        or key not in await line_holds.held(ctx.conn)
+        or key not in await line_holds.held_by(ctx.conn, refunds.HOLDER)
         or not unknown.is_open_unknown(open_line)
     ):
         await ctx.reply(_STALE)
@@ -57,7 +58,9 @@ async def answer(ctx: ModuleContext, seams: Seams, yes: bool, key: bank_api.Line
     expense = await allowed_expense(ctx, expense_id, "change") if yes else None
     if yes and expense is None:
         return False
-    await line_holds.release(ctx.conn, key)  # the plain question and the link both read the line as free
+    await line_holds.release(
+        ctx.conn, key, refunds.HOLDER
+    )  # the plain question and the link both read the line as free
     over = None
     if expense is not None:
         await expenses.lock_for_naming(ctx.conn, expense.id)

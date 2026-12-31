@@ -27,11 +27,23 @@ async def hold(conn: Conn, key: LineKey, holder: str) -> bool:
     return cur.rowcount == 1
 
 
-async def release(conn: Conn, key: LineKey) -> None:
-    """Let the line go; a line nobody holds is left as it is."""
+async def release(conn: Conn, key: LineKey, holder: str) -> None:
+    """Let the line go when ``holder`` holds it; a line nobody or another holder holds is left alone."""
     await conn.execute(
-        "DELETE FROM k_line_holds WHERE account_code = %s AND year = %s AND month = %s AND nn = %s", key
+        "DELETE FROM k_line_holds WHERE account_code = %s AND year = %s AND month = %s AND nn = %s "
+        "AND holder = %s",
+        (*key, holder),
     )
+
+
+async def held_by(conn: Conn, holder: str) -> frozenset[LineKey]:
+    """The lines ``holder`` holds now (a hold lapses after a day)."""
+    cur = await conn.execute(
+        "SELECT account_code, year, month, nn FROM k_line_holds "
+        "WHERE holder = %s AND held_at > now() - interval '1 day'",
+        (holder,),
+    )
+    return frozenset((str(row[0]), int(row[1]), int(row[2]), int(row[3])) for row in await cur.fetchall())
 
 
 async def held(conn: Conn) -> frozenset[LineKey]:
