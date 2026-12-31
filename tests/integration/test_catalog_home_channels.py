@@ -120,6 +120,7 @@ async def test_home_shows_counts_and_sections(chat: CatalogChat, seeded: None) -
         "Productos",
         "Categorías",
         "Revisar dudas (1)",
+        "Correos de facturas",
         "Historial",
         "Volver",
     ]

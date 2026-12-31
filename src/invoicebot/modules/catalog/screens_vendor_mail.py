@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any, Final
 
-from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.channels.base import BUTTONS_LABEL_MAX_CHARS, Button, InboundMessage
 from invoicebot.modules.catalog import ids, parties, texts_es
 from invoicebot.modules.catalog.back import REASK, ask_at, back_row
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
@@ -39,7 +39,10 @@ async def _list(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> None:
     await ctx.close_focus()
     page = page_number(arg.partition("_")[2])
     found = await parties.list_parties(ctx.conn, "vendor", offset=page * _ROWS, limit=_ROWS + 1)
-    rows = [button(ids.button_id("vmail", record=vendor.id), vendor.short_name) for vendor in found[:_ROWS]]
+    rows = [
+        button(ids.button_id("vmail", record=vendor.id), vendor.short_name[:BUTTONS_LABEL_MAX_CHARS])
+        for vendor in found[:_ROWS]
+    ]
     if len(found) > _ROWS:
         rows.append(button(ids.button_id("vmails", "page", page + 1), ctx.texts[texts_es.MORE]))
     rows.append(back(ctx, ids.HOME_BUTTON))
