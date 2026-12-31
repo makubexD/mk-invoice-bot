@@ -176,3 +176,11 @@ Main since 4e5b545d (#907-#911) audited: no Critical, High or Medium finding.
 
 - Low, fixed: `reading._after_label` copied the rest of the lines for every value-less "amount paid" / "date paid" label, so a crafted proof (about 19 000 such lines, inside the `filetext` 256 KB output cap) stalled the event loop for about a second (about 0.3 s after the fix, on the dev machine). It now scans by index and stops at the next non-empty line.
 - pip-audit: only the pillow advisory CI already ignores.
+
+## Weekly audit 2026-12-31 (second pass)
+
+Main at 1c676be1 (#913-#915, admin-only vendor invoice addresses, E-D888/E-D890, and R-I23) audited: no Critical, High or Medium finding.
+
+- Low, open (needs an owner pick): `modules/inbox/records.py` `issuer_is_sender` and the same predicate in `_CLAIM_SQL`, `_ASKABLE`, `_YES_SQL`, `_RECHECK_SQL`, `_UNLISTED_SQL` match a party of any kind, with no `kind = 'vendor'` filter. Staff without admin can write those columns: `mksupplier` (`add_supplier`) turns a Gastos vendor into a supplier and keeps its `emails`; `sup_email` (`edit_supplier`) sets `quote_email`; `cusaddemail` (`ventas`) sets a customer's emails. A `compras` user can so make their own mailbox an accepted sender for a RUC, bypassing the admin-only control. Also, once a listed vendor becomes a supplier its addresses keep registering but no screen lists or removes them. Why Low: the attacker is trusted staff, each registration notifies the admin, daily caps apply. Fix options: match only `kind = 'vendor'` addresses in one shared SQL fragment and drop `quote_email`, and make `mksupplier` refuse or clear a vendor with `emails`; or require `edit_vendor_email` on `sup_email` and `cusaddemail` for any party with a RUC. R-I22 says "its addresses or its quote email", so this changes a rule: owner question. Test to write: `compras` converts a vendor and sets `evil@attacker.example`, then `issuer_is_sender(conn, "evil@attacker.example", ruc)` must be False.
+- Checked, nothing new: vouch buttons (admin area, bounded ids, re-check in `_YES_SQL`), values shown in the vouch question, vendor-mail buttons (bounded ids, sha256 removal tag, `edit_vendor_email` checked in module and screens).
+- Tooling (pip-audit, bandit) not run in the audit worktree; CI runs pip-audit.
