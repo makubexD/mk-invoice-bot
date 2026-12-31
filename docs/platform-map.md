@@ -348,6 +348,9 @@ unchanged; its Drive files are not copied but moved (the first point below).
   imply, with no limit on that rate. The expense opens in the month of the line's day with the line's amount in the
   line's currency, its invoice is filed in the receipt's currency, and GA-652 closes it with both amounts. No tip is
   assumed or offered.
+- **A proof's amount (R-G4, E-D885, `screens_proof.py`).** In "Nuevo gasto" and "Registrar pago", an amount read
+  from a proof whose text shows another amount is shown first (GA-731): "Sí" keeps it, a typed amount replaces
+  it. A proof with one amount goes on with no extra question.
 - **Joining two expenses of one order (R-G74, R-G75, `screens_join.py`, `screens_other_payment.py`).** One order
   paid in two transfers and entered twice is joined from the card. "Unir con otro gasto" (`join`, rights of "Anular")
   lists the payee's other open expenses (`queries.joinable`, GA-690); a pick (`joinpick`) shows the confirmation

@@ -46,6 +46,7 @@ FACTORIES = {name: AVAILABLE[name] for name in ("admin", "catalog", "expenses")}
 PROOF = b"proof"
 PROOF_TEXT = "Monto: S/ 1,200.00\nFecha: 14/11/2026\nPara: GRIFO SUR"
 NO_DATE_TEXT = "Monto: S/ 1,200.00\nPara: GRIFO SUR"
+FEE_TEXT = "Monto: S/ 1,200.00\nComisión: S/ 3.50\nFecha: 14/11/2026\nPara: GRIFO SUR"
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -1138,3 +1139,121 @@ async def test_a_payee_with_no_expense_waiting_is_not_asked(
     asked = await _send_proof(chat)
 
     assert all(r.rule_id != "GA-705" for r in asked)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_amount_read_among_several_is_asked_for_a_yes(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G4, E-D885: GA-731 shows the amount read, with "Sí"; nothing is saved."""
+    chat = _chat(db_pool, tmp_path, channel, _Setup(text=FEE_TEXT))
+
+    asked = await _send_proof(chat)
+
+    assert asked.texts_with("GA-731") == [
+        "Gastos\nLa constancia muestra más de un monto. Leí S/ 1,200.00. "
+        'Si eso se pagó, toca "Sí". Si no, escribe el monto que se pagó.'
+    ]
+    assert [b.title for b in asked[-1].buttons] == ["Sí", "Volver"]
+    step, _ = await _focus(db_pool, chat)
+    assert step == "nuevo_monto"
+    assert await _expense_rows(db_pool) == 0
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_yes_keeps_the_amount_read_among_several(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G4, E-D885: "Sí" goes on to the payee with the amount read."""
+    chat = _chat(db_pool, tmp_path, channel, _Setup(text=FEE_TEXT))
+
+    asked = await _send_proof(chat)
+    await chat.press(_button(asked, "Sí"))
+
+    step, draft = await _focus(db_pool, chat)
+    assert step == "nuevo_ruc"
+    assert (draft["amount"], draft["currency"], draft["confirm"]) == ("1200.00", "PEN", False)
+
+
+@pytest.mark.parametrize(
+    ("typed", "amount", "currency"),
+    [("1,203.50", "1203.50", "PEN"), ("S/ 1,203.50", "1203.50", "PEN"), ("USD 21.20", "21.20", "USD")],
+)
+async def test_an_amount_typed_at_the_question_replaces_the_one_read(
+    db_pool: Pool, tmp_path: Path, typed: str, amount: str, currency: str
+) -> None:
+    """R-G4, E-D885: the typed amount goes on unasked; a bare one keeps the proof's currency."""
+    chat = _chat(db_pool, tmp_path, "telegram", _Setup(text=FEE_TEXT))
+
+    await _send_proof(chat)
+    await chat.send(typed)
+
+    step, draft = await _focus(db_pool, chat)
+    assert step == "nuevo_ruc"
+    assert (draft["amount"], draft["currency"], draft["confirm"]) == (amount, currency, False)
+
+
+async def test_a_dollar_proof_keeps_its_currency_for_an_amount_typed_bare(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """E-D885: the live case. US$ 20.00 read from a receipt of US$ 21.20; "21.20" typed stays in dollars."""
+    receipt = "Total excluding tax $20.00\nTax $1.20\nTotal $21.20\nFecha: 14/11/2026\nPara: DEEP"
+    chat = _chat(db_pool, tmp_path, "telegram", _Setup(text=receipt))
+
+    asked = await _send_proof(chat)
+    await chat.send("21.20")
+
+    assert "Leí USD 20.00." in asked[-1].text
+    _, draft = await _focus(db_pool, chat)
+    assert (draft["amount"], draft["currency"]) == ("21.20", "USD")
+
+
+async def test_the_amount_question_comes_after_an_unread_date(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G4, E-D885: the live order. The date is asked first (GA-004), then the amount is shown (GA-731)."""
+    text = "Monto: S/ 1,200.00\nComisión: S/ 3.50\nPara: GRIFO SUR"
+    chat = _chat(db_pool, tmp_path, "telegram", _Setup(text=text))
+
+    day = await _send_proof(chat)
+    amount = await chat.send("14/11/2026")
+
+    assert [r.rule_id for r in day] == ["GA-004"]
+    assert [r.rule_id for r in amount] == ["GA-731"]
+
+
+async def test_an_answered_amount_question_does_not_answer_twice(db_pool: Pool, tmp_path: Path) -> None:
+    """R-C22: a second press of "Sí" shows the open question and changes nothing."""
+    chat = _chat(db_pool, tmp_path, "telegram", _Setup(text=FEE_TEXT))
+
+    asked = await _send_proof(chat)
+    await chat.press(_button(asked, "Sí"))
+    before = await _focus(db_pool, chat)
+    await chat.press(_button(asked, "Sí"))
+
+    assert await _focus(db_pool, chat) == before
+    assert before[1]["amount"] == "1200.00"
+
+
+async def test_text_that_is_no_amount_asks_the_amount_question_again(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G4, E-D885: text that does not read as an amount gets GA-731 again and keeps the amount read."""
+    chat = _chat(db_pool, tmp_path, "telegram", _Setup(text=FEE_TEXT))
+
+    await _send_proof(chat)
+    again = await chat.send("no sé")
+
+    assert [r.rule_id for r in again] == ["GA-731"]
+    step, draft = await _focus(db_pool, chat)
+    assert (step, draft["amount"]) == ("nuevo_monto", "1200.00")
+
+
+async def test_volver_after_the_amount_question_asks_it_again(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: "Volver" after a typed amount reopens GA-731 with the amount read: the answer can be changed."""
+    chat = _chat(db_pool, tmp_path, "telegram", _Setup(text=FEE_TEXT))
+
+    await _send_proof(chat)
+    payee = await chat.send("1,203.50")
+    back = await chat.press(_button(payee, "Volver"))
+
+    assert [r.rule_id for r in back] == ["GA-731"]
+    assert "Leí S/ 1,200.00." in back[-1].text
+    step, _ = await _focus(db_pool, chat)
+    assert step == "nuevo_monto"

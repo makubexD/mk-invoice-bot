@@ -258,3 +258,45 @@ def test_full_width_typed_amount_and_date_are_read_as_plain_ones() -> None:
     """Edge review e3-2: a full-width amount and date are read as the plain ones."""
     assert reading.typed_amount("１５０") == reading.typed_amount("150")
     assert reading.typed_date("１５／１２", date(2026, 12, 20)) == date(2026, 12, 15)
+
+
+@pytest.mark.parametrize(
+    ("text", "other"),
+    [
+        ("Total excluding tax $20.00\nTax $1.20\nTotal $21.20", True),
+        ("Monto: S/ 300.00\nComisión: S/ 3.50", True),
+        ("Monto: S/ 300.00\nComisión: S/ 3,50", True),
+        ("Total 21.20 USD\nTax $1.20", True),
+        ("Subtotal $20.00\nTotal 21.20", True),
+        ("Monto S/ 300.00\nTotal cargado 303.50", True),
+        ("Total $20.00\nTotal S/ 20.00", True),
+        ("Total S/ 1.00\nSaldo S/ 1 234.50", True),
+        ("Monto: S/ 1,200.00\nSaldo 15,300.25", True),
+        ("Total $20.00\nTotal:21.20", True),
+        ("Monto: S/ 300.00\nTotal:303.50", True),
+        ("Monto: S/ 300.00\nHora 10:45.20", False),
+        ("Monto: S/ 300.00\nTotal: S/ 300.00", False),
+        ("Monto: S/ 300.00\nComisión: S/ 0.00", False),
+        ("Monto: S/ 300.00\nComisión 0.00", False),
+        ("Monto: S/ 1,200.00", False),
+        ("Monto: S/ 300.00\nFecha 14/11/2026 10:32\nOperación 01467901", False),
+        ("Monto: S/ 300.00\nTipo de cambio 3.4710\nIGV 18.00%", False),
+    ],
+)
+def test_read_proof_says_when_the_text_shows_another_amount(text: str, other: bool) -> None:
+    """R-G4, E-D885: another positive money than the one read is told; the same one or a zero is not."""
+    assert read_proof(text, TODAY).other_amounts is other
+
+
+def test_read_proof_with_several_amounts_still_reads_the_first_labelled_one() -> None:
+    """E-D885: which line is the final total is not guessed; the amount read is only flagged."""
+    found = read_proof("Total excluding tax $20.00\nTax $1.20\nTotal $21.20", TODAY)
+
+    assert (found.amount, found.currency, found.other_amounts) == (Decimal("20.00"), "USD", True)
+
+
+def test_read_proof_with_no_amount_read_flags_nothing() -> None:
+    """R-G4: several moneys and no label read no amount; there is nothing to confirm, the amount is asked."""
+    found = read_proof("S/ 300.00\nS/ 3.50", TODAY)
+
+    assert (found.amount, found.other_amounts) == (None, False)

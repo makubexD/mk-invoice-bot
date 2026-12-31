@@ -472,6 +472,11 @@ EXPENSES = Catalog(
             'Si era la constancia de pago del gasto {number}, toca "Enviar constancia" y envíala otra vez.'
         ),
         "GA-730": "La constancia del gasto {number} ya no falta: traté el archivo como un comprobante nuevo.",
+        # R-G4, E-D885: an amount read from a proof that shows several.
+        "GA-731": (
+            'La constancia muestra más de un monto. Leí {amount}. Si eso se pagó, toca "Sí". '
+            "Si no, escribe el monto que se pagó."
+        ),
         "GA-733": "Llegó devolución",
         "GA-734": (
             "Devolución del gasto {number}: se pagó {over} de más. ¿Cuánto llegó? "

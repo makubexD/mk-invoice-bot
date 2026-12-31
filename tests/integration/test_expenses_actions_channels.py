@@ -44,6 +44,8 @@ OPENED = datetime(2026, 11, 14, 15, 0, tzinfo=UTC)
 OTHER = "luis"
 PROOF = b"second proof"
 PROOF_TEXT = "Monto: S/ 300.00\nFecha: 20/11/2026\nPara: OTRO NOMBRE"
+FEE_PROOF = b"proof with a fee"
+FEE_TEXT = "Monto: S/ 300.00\nComisión: S/ 3.50\nFecha: 20/11/2026"
 PAID = NewPayment(
     Decimal("1200.00"),
     "PEN",
@@ -78,7 +80,7 @@ def _chat(
         company_ruc=COMPANY_RUC,
         folders=fakes.folders,
         sheets=fakes.sheet,
-        reader=FakeReader({PROOF: FileText(PROOF_TEXT)}),
+        reader=FakeReader({PROOF: FileText(PROOF_TEXT), FEE_PROOF: FileText(FEE_TEXT)}),
         media=FakeMedia(),
         data_dir=tmp_path,
     )
@@ -378,3 +380,39 @@ async def test_a_cover_pays_but_may_not_change_the_category(
 
     assert [r.rule_id for r in paid] == ["GA-015", "GA-009"]
     assert [r.rule_id for r in refused] == ["K-002"]
+
+
+async def test_a_payment_amount_read_among_several_is_saved_only_after_a_yes(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G4, E-D885: with one account nothing else is asked in "Registrar pago", so GA-731 comes first."""
+    expense = await _expense(db_pool)
+    chat = _chat(db_pool, tmp_path, "telegram")
+    await chat.press(f"gas_pay_{expense.id}")
+
+    asked = await chat.send_file("proof.jpg", "image/jpeg", FEE_PROOF)
+    async with db_pool.connection() as conn:
+        unsaved = await expenses.book_rows(conn, expense.id)
+    saved = await chat.press(next(b.id for b in asked[-1].buttons if b.title == "Sí"))
+
+    assert [r.rule_id for r in asked] == ["GA-731"]
+    assert unsaved == []
+    assert "Pago de S/ 300.00 registrado" in saved[0].text
+
+
+async def test_a_typed_payment_amount_is_the_one_saved(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G4, E-D885: an amount typed at GA-731 in "Registrar pago" is saved, not the one read."""
+    expense = await _expense(db_pool)
+    chat = _chat(db_pool, tmp_path, "telegram")
+    await chat.press(f"gas_pay_{expense.id}")
+
+    await chat.send_file("proof.jpg", "image/jpeg", FEE_PROOF)
+    saved = await chat.send("303.50")
+
+    assert "Pago de S/ 303.50 registrado" in saved[0].text
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT amount, currency FROM expenses_payments WHERE expense_id = %s", (expense.id,)
+        )
+        assert await cur.fetchall() == [(Decimal("303.50"), "PEN")]
+        assert len(await expenses.book_rows(conn, expense.id)) == 1
