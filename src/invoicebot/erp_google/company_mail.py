@@ -457,7 +457,15 @@ _BODY_TYPES = frozenset({"text/plain", "text/html", "text/calendar"})
 
 
 #: The first bytes of a file that holds others inside (zip and its kin, 7z, rar, gzip, an old Office file).
-_CONTAINERS = (b"PK\x03\x04", b"PK\x05\x06", b"7z\xbc\xaf", b"Rar!", b"\x1f\x8b", b"\xd0\xcf\x11\xe0")
+_CONTAINERS = (
+    b"PK\x03\x04",
+    b"PK\x05\x06",
+    b"7z\xbc\xaf",
+    b"Rar!",
+    b"\x1f\x8b",
+    b"\xd0\xcf\x11\xe0",
+    b"\x78\x9f\x3e\x22",
+)
 
 
 def _container(data: bytes) -> bool:

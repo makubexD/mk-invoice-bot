@@ -571,6 +571,8 @@ async def test_the_real_vouchers_text_is_filed_without_asking(world: _World) -> 
         f"TICKET\nTotal: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}\nAceptamos Yape y Plin",
         f"Total: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}\nIndicar numero de operacion al pagar",
         f"Total: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}\nEnviar constancia de pago a ventas",
+        f"Total: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}\nEnviar la constancia del pago realizado a ventas",
+        f"Total: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}\nConstancia de pago: enviar a ventas@x.pe",
         f"NOTA DE PEDIDO\nTotal: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}\nNumero de operacion",
     ],
     ids=[
@@ -582,6 +584,8 @@ async def test_the_real_vouchers_text_is_filed_without_asking(world: _World) -> 
         "takes-yape",
         "operation-number-asked",
         "constancia-sent-to-sales",
+        "paid-voucher-to-send",
+        "constancia-line-to-send",
         "order-note",
     ],
 )
@@ -862,3 +866,27 @@ async def test_a_later_exact_proof_is_filed_before_an_older_unclear_file_is_aske
 
     assert await rig.sweep() == ["GA-752"]
     assert await rig.proof_filed()
+
+
+async def test_the_question_survives_a_later_file_that_cannot_be_read(world: _World) -> None:
+    """R-G79: a later read failing does not lose the question about an earlier unclear file."""
+    await _ready(world)
+    rig = _Rig(world)
+    rig.reply(_image("older"), OTHER_AMOUNT, ago=timedelta(days=9))
+    broken = _image("broken")
+    rig.reply(broken, EXACT_TEXT, ago=timedelta(days=8))
+    read = rig.reader.read
+
+    async def flaky(file: MediaFile) -> FileText:
+        if file.data == broken:
+            raise MediaUnavailable("down")
+        return await read(file)
+
+    rig.reader.read = flaky
+    await rig.opened()
+    before = await world._max_outbox()
+    left = await mail_proof.sweep(world.env, world.task)
+
+    assert len(left) == 1
+    assert left[0].endswith("(unavailable)")
+    assert _rules(await world._sent(before)) == ["GA-753"]

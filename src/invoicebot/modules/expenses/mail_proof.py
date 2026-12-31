@@ -76,15 +76,17 @@ _NAME_MAX: Final = 40
 #: A file may be filed without asking only when its text tells the RESULT of a bank operation. The words
 #: alone are not enough: a supplier's paper also says "pago por transferencia" or "aceptamos Yape" ...
 _BANK_SIGN: Final = re.compile(
-    r"(numero|nro\.?|n[°º]) de operacion[\s:.#-]{0,30}\d{4,}|(transferencia|operacion|pago) (exitos[ao]|realizad[ao])"
+    r"(numero|nro\.?|n\.?[°o]\.?) de operacion[\s:.#-]{0,30}\d{4,}"
+    r"|(transferencia|operacion|pago) (exitos[ao]|realizad[ao])"
     r"|^\s*constancia de (pago|transferencia|operacion)",
     re.MULTILINE,
 )
-#: ... and nothing a commercial paper shows (an invoice, a pro forma and so on).
+#: ... and nothing a commercial paper shows (an invoice, a pro forma and so on), nor an instruction to pay.
 _PAPER_SIGN: Final = re.compile(
     r"factura|boleta|pro[\s-]?forma|cotizacion|presupuesto|liquidacion|estado de cuenta|quotation|invoice"
     r"|receipt|recibo por honorarios|nota de (venta|debito|credito|pedido)|orden de (servicio|compra)"
-    r"|ticket|bol\.? ?venta|reserva"
+    r"|\bticket\b|bol\.? ?venta|\breserva\b"
+    r"|\b(enviar|envie|adjuntar|adjunte|indicar|indique|remitir|remita)\b"
 )
 _REASON_EXACT: Final = "Coincide con el pago, pero no estoy seguro de que sea la constancia."
 _REASON_UNREAD: Final = "No pude leerlo bien."
@@ -254,14 +256,17 @@ async def _look(env: ExpensesEnv, task: TaskContext, target: Target) -> str:
         outcome="none",
         received={head.id: head.received for head in heads},
     )
-    for head in todo:
-        complete = await run.message(head.id)
-        if run.stop or run.outcome in {"filed", "asked"}:
-            return run.outcome
-        if complete:
-            await _done(task, target, head.id)
-    if run.pending is not None and run.outcome == "none" and not run.stop:
-        await run.ask_pending()
+    try:
+        for head in todo:
+            complete = await run.message(head.id)
+            if run.stop or run.outcome in {"filed", "asked"}:
+                return run.outcome
+            if complete:
+                await _done(task, target, head.id)
+    finally:
+        # also when a later file fails to read: the question about an earlier one is not lost
+        if run.pending is not None and run.outcome == "none" and not run.stop:
+            await run.ask_pending()
     return run.outcome
 
 
