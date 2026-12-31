@@ -46,6 +46,7 @@ FACTORIES = {name: AVAILABLE[name] for name in ("admin", "catalog", "expenses")}
 PROOF = b"proof"
 PROOF_TEXT = "Monto: S/ 1,200.00\nFecha: 14/11/2026\nPara: GRIFO SUR"
 NO_DATE_TEXT = "Monto: S/ 1,200.00\nPara: GRIFO SUR"
+FEE_TEXT = "Monto: S/ 1,200.00\nComisión: S/ 3.50\nFecha: 14/11/2026\nPara: GRIFO SUR"
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -1138,3 +1139,90 @@ async def test_a_payee_with_no_expense_waiting_is_not_asked(
     asked = await _send_proof(chat)
 
     assert all(r.rule_id != "GA-705" for r in asked)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_amount_read_among_several_is_asked_for_a_yes(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G4, E-D885: GA-731 shows the amount read, with "Sí" and "Corregir monto"; nothing is saved."""
+    chat = _chat(db_pool, tmp_path, channel, _Setup(text=FEE_TEXT))
+
+    asked = await _send_proof(chat)
+
+    assert asked.texts_with("GA-731") == [
+        "Gastos\nLa constancia muestra más de un monto. Leí S/ 1,200.00. ¿Es lo que se pagó?"
+    ]
+    assert [b.title for b in asked[-1].buttons] == ["Sí", "Corregir monto", "Volver"]
+    step, _ = await _focus(db_pool, chat)
+    assert step == "nuevo_monto"
+    assert await _expense_rows(db_pool) == 0
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_yes_keeps_the_amount_read_among_several(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G4, E-D885: "Sí" goes on to the payee with the amount read."""
+    chat = _chat(db_pool, tmp_path, channel, _Setup(text=FEE_TEXT))
+
+    asked = await _send_proof(chat)
+    await chat.press(_button(asked, "Sí"))
+
+    step, draft = await _focus(db_pool, chat)
+    assert step == "nuevo_ruc"
+    assert (draft["amount"], draft["currency"], draft["confirm"]) == ("1200.00", "PEN", False)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_corregir_monto_takes_the_typed_amount(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-G4, E-D885: "Corregir monto" asks the amount as GA-004 does; the typed one needs no second yes."""
+    chat = _chat(db_pool, tmp_path, channel, _Setup(text=FEE_TEXT))
+
+    asked = await _send_proof(chat)
+    fix = await chat.press(_button(asked, "Corregir monto"))
+    await chat.send("S/ 1,203.50")
+
+    assert [r.rule_id for r in fix] == ["GA-004"]
+    assert "el monto" in fix[-1].text
+    step, draft = await _focus(db_pool, chat)
+    assert step == "nuevo_ruc"
+    assert (draft["amount"], draft["currency"], draft["confirm"]) == ("1203.50", "PEN", False)
+
+
+async def test_an_answered_amount_question_does_not_answer_twice(db_pool: Pool, tmp_path: Path) -> None:
+    """R-C22: an old "Corregir monto" press shows the open question and keeps the amount said yes to."""
+    chat = _chat(db_pool, tmp_path, "telegram", _Setup(text=FEE_TEXT))
+
+    asked = await _send_proof(chat)
+    await chat.press(_button(asked, "Sí"))
+    before = await _focus(db_pool, chat)
+    await chat.press(_button(asked, "Corregir monto"))
+
+    assert await _focus(db_pool, chat) == before
+    assert before[1]["amount"] == "1200.00"
+
+
+async def test_text_at_the_amount_question_asks_it_again(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G4, E-D885: only a button answers GA-731; typed text gets the question again."""
+    chat = _chat(db_pool, tmp_path, "telegram", _Setup(text=FEE_TEXT))
+
+    await _send_proof(chat)
+    again = await chat.send("1203.50")
+
+    assert [r.rule_id for r in again] == ["GA-731"]
+    step, draft = await _focus(db_pool, chat)
+    assert (step, draft["amount"]) == ("nuevo_monto", "1200.00")
+
+
+async def test_volver_from_the_payee_asks_the_amount_question_again(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K46: "Volver" after "Sí" reopens GA-731, so the yes can be taken back."""
+    chat = _chat(db_pool, tmp_path, "telegram", _Setup(text=FEE_TEXT))
+
+    asked = await _send_proof(chat)
+    payee = await chat.press(_button(asked, "Sí"))
+    back = await chat.press(_button(payee, "Volver"))
+
+    assert [r.rule_id for r in back] == ["GA-731"]
+    step, _ = await _focus(db_pool, chat)
+    assert step == "nuevo_monto"

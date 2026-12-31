@@ -357,6 +357,9 @@ unchanged; its Drive files are not copied but moved (the first point below).
   commit `after.after_message(rewrite=True)` renames the moved rows to the survivor's folder by the usual rewrite
   (row id and bank link kept, E-D865; a failed write is retried by the sync). Drive files stay where they are
   (R-G10). The closed card is GA-706: "Anulado" and "Unido con {kept}" (GA-704), with no invoice line.
+  A proof's amount: in "Nuevo gasto" and "Registrar pago" (`screens_proof.py`), an amount read from a proof whose
+  text shows another positive amount is asked for a yes first (GA-731, "Sí" or "Corregir monto", E-D885); a proof
+  with one amount goes on with no extra question.
   Prevention: in "Nuevo gasto", once the proof is read and the payee taken, `queries.awaiting_payment` finds the
   payee's expenses waiting for an invoice or paid short (at most 3); GA-705 asks if it is another payment of one
   (`ownpay` continues as "Registrar pago" on it) or "No, es otro gasto" (`ownno`, as before), once per draft.

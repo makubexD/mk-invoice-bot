@@ -472,6 +472,9 @@ EXPENSES = Catalog(
             'Si era la constancia de pago del gasto {number}, toca "Enviar constancia" y envíala otra vez.'
         ),
         "GA-730": "La constancia del gasto {number} ya no falta: traté el archivo como un comprobante nuevo.",
+        # R-G4, E-D885: an amount read from a proof that shows several.
+        "GA-731": "La constancia muestra más de un monto. Leí {amount}. ¿Es lo que se pagó?",
+        "GA-732": "Corregir monto",
     },
     title=AREA_TITLES["gastos"],
     kinds={
@@ -557,7 +560,7 @@ EXPENSES = Catalog(
         "GA-717": SUMMARY_LINE,
         "GA-718": LABEL,
         "GA-720": LABEL,
-        **dict.fromkeys(("GA-721", "GA-724", "GA-725", "GA-727", "GA-728"), LABEL),
+        **dict.fromkeys(("GA-721", "GA-724", "GA-725", "GA-727", "GA-728", "GA-732"), LABEL),
     },
     samples={
         "length": ("cuántos dígitos tiene", "10"),
@@ -766,6 +769,7 @@ PIECES = {
     "offer_undo": "GA-608",
     "something_else": "GA-588",
     "own_yes": "GA-590",
+    "fix_amount": "GA-732",
     "not_that": "GA-720",
     "own_no": "GA-591",
     "own_exchange_said": "GA-600",

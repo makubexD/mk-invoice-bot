@@ -1,6 +1,7 @@
 """A payment from its proof: the fields read or asked, then the account (R-G4, R-G7, E-D045, D7).
 
-"Nuevo gasto" and "Registrar pago" share it; each registers in ``FLOWS`` where its draft goes next. The
+"Nuevo gasto" and "Registrar pago" share it; each registers in ``FLOWS`` where its draft goes next. An
+amount read from a proof that shows several is confirmed first (R-G4, E-D885). The
 draft lives in the focus state. A proof's bytes are not kept there: its channel and attachment are, and
 the bytes are read again when the payment is written.
 """
@@ -19,7 +20,7 @@ from invoicebot.channels.base import Attachment, InboundMessage
 from invoicebot.kernel.files import MediaFile, MediaRefused, agrees
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.screens import step_back, today
-from invoicebot.modules.expenses import drive, reading
+from invoicebot.modules.expenses import drive, names, reading
 from invoicebot.modules.expenses.format import account_title
 from invoicebot.modules.expenses.records import NewPayment
 from invoicebot.modules.expenses.screens import (
@@ -37,6 +38,9 @@ from invoicebot.modules.expenses.texts_es import PIECES
 
 FIELD_STEP: Final = "nuevo_dato"
 ACCOUNT_STEP: Final = "nuevo_cuenta"
+AMOUNT_OK_STEP: Final = "nuevo_monto"
+_AMOUNT_OK: Final = "ok"
+_AMOUNT_FIX: Final = "fix"
 PAYEE_MAX: Final = 60
 #: The files a proof may be: those an expense saves, but its XML.
 _PROOF_EXTENSIONS: Final = {mime: ext for ext, mime in drive.EXTENSIONS.items() if ext != "xml"}
@@ -79,6 +83,7 @@ def new_draft(flow: str) -> Draft:
         "currency": None,
         "paid_on": None,
         "payee": None,
+        "confirm": False,
     }
 
 
@@ -131,24 +136,61 @@ async def _read_fields(ctx: ModuleContext, seams: Seams, file: MediaFile) -> Dra
         "currency": found.currency,
         "paid_on": None if found.paid_on is None else found.paid_on.isoformat(),
         "payee": found.payee,
+        "confirm": found.other_amounts,
     }
 
 
 async def advance(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
-    """Ask for the first field the proof did not give (GA-004), else go on with the draft's flow."""
+    """Ask for the first field the proof did not give (GA-004), else go on with the draft's flow.
+
+    An amount read from a proof that shows several is asked for a yes before the flow goes on (GA-731).
+    """
     for field, word in _FIELDS:
         if draft[field] is None:
             await ask_at(ctx, FIELD_STEP, {**draft, "field": field})
             await ctx.reply("GA-004", buttons=(back_row(ctx),), field=ctx.texts[PIECES[word]])
             return
+    if draft.get("confirm"):  # .get: a draft opened before this key existed has none
+        await _ask_amount_ok(ctx, seams, draft)
+        return
     await FLOWS[draft["flow"]].fields_done(ctx, seams, draft)
+
+
+async def _ask_amount_ok(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
+    await ask_at(ctx, AMOUNT_OK_STEP, draft)
+    rows = (
+        choice("amt", _AMOUNT_OK, draft["ask"], ctx.texts[PIECES["own_yes"]]),
+        choice("amt", _AMOUNT_FIX, draft["ask"], ctx.texts[PIECES["fix_amount"]]),
+        back_row(ctx),
+    )
+    amount = names.money(Decimal(draft["amount"]), draft["currency"])
+    await ctx.reply("GA-731", buttons=rows, amount=amount)
+
+
+@screen("amt")
+async def _amount_answer(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "Sí" keeps the amount read among several; "Corregir monto" asks for it (R-G4, E-D885)."""
+    value = pressed(ctx, AMOUNT_OK_STEP, arg)
+    if value not in (_AMOUNT_OK, _AMOUNT_FIX):
+        await stale(ctx, seams, msg)
+        return
+    draft = {**draft_of(ctx), "confirm": False}
+    if value == _AMOUNT_FIX:
+        draft = {**draft, "amount": None, "currency": None}
+    await advance(ctx, seams, draft)
+
+
+@step(AMOUNT_OK_STEP)
+async def _typed_at_amount_ok(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, _text: str) -> None:
+    await _ask_amount_ok(ctx, seams, draft_of(ctx))
 
 
 def _typed_field(ctx: ModuleContext, field: str, text: str) -> Draft | None:
     """Return the draft's new values for what was typed, or None when it does not read as ``field``."""
     if field == "amount":
         money = reading.typed_amount(text)
-        return None if money is None else {"amount": str(money[0]), "currency": money[1]}
+        # A typed amount is the person's word: it needs no yes.
+        return None if money is None else {"amount": str(money[0]), "currency": money[1], "confirm": False}
     if field == "paid_on":
         day = reading.typed_date(text, today(ctx))
         return None if day is None else {"paid_on": day.isoformat()}
@@ -219,6 +261,7 @@ async def _back(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str)
 
 
 REASK[ACCOUNT_STEP] = _ask_account
+REASK[AMOUNT_OK_STEP] = _ask_amount_ok
 REASK[FIELD_STEP] = advance
 
 

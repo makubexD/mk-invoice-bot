@@ -83,6 +83,8 @@ class ProofReading:
     currency: Literal["PEN", "USD"] | None
     paid_on: date | None
     payee: str | None
+    #: The text shows another positive money than ``amount``: the one read may not be the one paid.
+    other_amounts: bool = False
 
 
 def fold(text: str) -> str:
@@ -138,6 +140,17 @@ def _labelled_or_only_money(text: str) -> tuple[Decimal, Literal["PEN", "USD"]] 
     return None
 
 
+def _other_amounts(text: str, amount: Decimal) -> bool:
+    """Whether the text shows a positive money that differs from ``amount``.
+
+    A money whose cents are not read (a decimal comma, spaced thousands) counts as another one.
+    """
+    for found in _MONEY.finditer(text):
+        if found.group(3) or Decimal(found.group(2).replace(",", "")) not in (0, amount):
+            return True
+    return False
+
+
 #: A year before this is a slip or a misread; "01/01/0001" would not read back from the book.
 _FIRST_YEAR = 2000
 #: How far back a typed ``dd/mm`` looks for a year that has that day: ``29/02`` needs up to four.
@@ -188,6 +201,7 @@ def read_proof(text: str, today: date) -> ProofReading:
         currency=money[1] if money else None,
         paid_on=_read_date(text, today),
         payee=_read_payee(text),
+        other_amounts=money is not None and _other_amounts(text, money[0]),
     )
 
 
