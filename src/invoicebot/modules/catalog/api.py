@@ -25,7 +25,7 @@ from invoicebot.kernel.registry import AREA_TITLES, MenuEntry, Module, ModuleOff
 from invoicebot.kernel.text_store import StoredText
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.catalog import adding, ids, parties, prices, products
+from invoicebot.modules.catalog import adding, ids, parties, prices, products, vendor_mail
 from invoicebot.modules.catalog import (
     screens_branch_edit as _screens_branch_edit,  # noqa: F401  registers its screens
 )
@@ -57,6 +57,9 @@ from invoicebot.modules.catalog import (
 )
 from invoicebot.modules.catalog import (
     screens_suppliers as _screens_suppliers,  # noqa: F401  registers its screens
+)
+from invoicebot.modules.catalog import (
+    screens_vendor_mail as _screens_vendor_mail,  # noqa: F401  registers its screens
 )
 from invoicebot.modules.catalog import search as catalog_search
 from invoicebot.modules.catalog.adding import NAME_MAX, NAME_MIN, Matching, ProductRequest
@@ -806,6 +809,24 @@ async def set_quote_email(
     _require_address(email)
     await _require_supplier(conn, party_id)
     await parties.update_party(conn, party_id, {"quote_email": email.lower()}, actor=actor, now=now)
+
+
+async def set_vendor_email(
+    conn: AsyncConnection[Any],
+    areas: AbstractSet[str],
+    party_id: int,
+    email: str | None,
+    *,
+    actor: str,
+    now: datetime,
+) -> None:
+    """Set the one address a vendor's mailed invoices come from, or clear it with ``None`` (E-D888).
+
+    Raises:
+        CatalogDenied: the areas are not the admin's.
+        ValueError: ``email`` is not one address, ``party_id`` is not a vendor, or it has no RUC.
+    """
+    await vendor_mail.set_email(conn, areas, party_id, email, actor=actor, now=now)
 
 
 async def add_customer_email(

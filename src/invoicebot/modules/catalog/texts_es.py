@@ -455,6 +455,21 @@ CATALOG = Catalog(
         "CA-235": "Quité el nombre «{name}».",
         "CA-236": "«{name}» ahora es un producto aparte.",
         "CA-242": "Ahora: {value}",
+        "CA-243": "Elige el proveedor de gastos cuyo correo de facturas quieres anotar:",
+        "CA-244": (
+            "{short_name} · RUC {ruc}\n"
+            "Correo de facturas: {email}\n"
+            "Las facturas que lleguen desde ese correo se registran solas."
+        ),
+        "CA-245": "{short_name} no tiene RUC, así que no puedo registrar sus facturas por correo.",
+        "CA-246": "Escribe el correo desde el que te llegan sus facturas:",
+        "CA-247": "Guardado. Las facturas de {short_name} que lleguen desde {email} se registran solas.",
+        "CA-248": "Quité el correo de {short_name}.",
+        "CA-249": "Todavía no hay proveedores de gastos.",
+        "CA-250": "Poner correo",
+        "CA-251": "Cambiar correo",
+        "CA-252": "Quitar correo",
+        "CA-253": "Correos de facturas",
         "CA-241": (
             "No encuentro el RUC {ruc} en el padrón de SUNAT de esta semana; puede ser nuevo. "
             '¿Cómo se llama? Lo guardo como "sin verificar" y lo reviso cuando llegue el padrón nuevo.'
@@ -742,6 +757,10 @@ CATALOG = Catalog(
         "CA-569": VALUE_WORD,
         "CA-570": VALUE_WORD,
         "CA-571": VALUE_WORD,
+        "CA-250": LABEL,
+        "CA-251": LABEL,
+        "CA-252": LABEL,
+        "CA-253": LABEL,
         "CA-579": SUMMARY_LINE,
         "CA-580": SUMMARY_LINE,
         "CA-581": SUMMARY_LINE,

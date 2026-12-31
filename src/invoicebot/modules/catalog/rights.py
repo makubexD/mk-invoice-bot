@@ -28,6 +28,7 @@ Action = Literal[
     "view_bank",
     "set_net_weight",
     "restore",
+    "edit_vendor_email",
 ]
 
 #: What only ``gastos`` and the admin do: the expenses module's way into the catalog (E-D046).
@@ -36,7 +37,8 @@ _EXPENSES_ONLY: frozenset[Action] = frozenset({"add_vendor", "view_payees", "pic
 _RIGHTS: dict[str, frozenset[Action]] = {
     "admin": frozenset(get_args(Action)),
     # Everything the cleanup needs; the bank account stays the admin's (R-C18).
-    "catalogo": frozenset(get_args(Action)) - {"edit_bank"} - _EXPENSES_ONLY,
+    # The invoice address of a payee decides what registers by itself: the admin's alone (E-D888).
+    "catalogo": frozenset(get_args(Action)) - {"edit_bank", "edit_vendor_email"} - _EXPENSES_ONLY,
     "gastos": _EXPENSES_ONLY,
     "compras": frozenset(
         {
