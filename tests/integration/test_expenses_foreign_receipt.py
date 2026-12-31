@@ -516,3 +516,25 @@ async def test_an_older_button_at_the_ruc_question_adds_no_seller(db_pool: Pool,
     assert _ids(refused) == ["GA-048"]
     assert _ids(stale)[-1] == "GA-006"
     assert await _vendors(db_pool) == []
+
+
+async def test_a_seller_of_one_letter_is_asked_for_a_longer_name(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G78: the catalog cannot find a one-letter name again, so it is not added."""
+    chat = _chat(db_pool, tmp_path, "telegram")
+
+    name = await chat.press(_button(await _ask(chat, "N"), "Sí"))
+
+    assert _ids(name) == ["GA-028"]
+    assert await _vendors(db_pool) == []
+
+
+async def test_a_seller_read_from_the_file_is_shown_clean(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G78: invisible characters of the file's text do not reach the question."""
+    text = RECEIPT_TEXT + "\nBeneficiario: Nube\u200b \u202eSur"
+    chat = _chat(db_pool, tmp_path, "telegram", text=text)
+    await chat.send("/gastos")
+    await chat.press("gas_new")
+
+    asked = await chat.send_file("receipt.pdf", "application/pdf", RECEIPT)
+
+    assert asked.texts_with("GA-744") == [ASKED]

@@ -27,10 +27,13 @@ def usable_total(total: Decimal | None) -> Decimal | None:
 
 
 # A comma that is not a thousands separator ("S/ 15,50", "S/ 12,3456", "S/ 1234,567") is matched as money
-# too, so it can be told apart: it is never read as 15, 12345 or 1234. A "$" glued to one or two letters is
-# another country's dollar ("CA$21.20"): it is not read as US dollars.
+# too, so it can be told apart: it is never read as 15, 12345 or 1234. A "$" glued to one or two letters, or
+# after a country's code, is another country's dollar ("CA$21.20", "CAD $21.20"): it is not read as US ones.
+# shortcut: a code after the amount ("$21.20 CAD") is not seen.
 _MONEY: Final = re.compile(
-    r"(S/\.?|US\$|USD|(?<!\b[A-Z])(?<!\b[A-Z]{2})\$)\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(,\d+)?(?!\d)",
+    r"(S/\.?|US?\$|USD|(?<!\b[A-Z])(?<!\b[A-Z]{2})"
+    r"(?<!\b(?:CAD|AUD|NZD|HKD|SGD|MXN))(?<!\b(?:CAD|AUD|NZD|HKD|SGD|MXN)\s)(?<!\b(?:CA|AU|NZ|HK|SG|MX)\s)\$)"
+    r"\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(,\d+)?(?!\d)",
     re.IGNORECASE,
 )
 # A whole word (a currency may follow glued): "subtotal", "sub total" and "sub-total" are not the total.
@@ -252,6 +255,22 @@ def _read_receipt_no(text: str) -> str | None:
     return None
 
 
+def _has_digit(text: str) -> bool:
+    return any(ch.isdigit() for ch in text)
+
+
+def _after_label(lines: list[str], index: int, end: int, value: re.Pattern[str]) -> str | None:
+    """Return the text after a label that ends at ``end``: the rest of its line, else the next line with text.
+
+    None when that next line holds several of ``value``: a row of columns does not say which is the label's.
+    """
+    rest = lines[index][end:]
+    if _has_digit(rest):
+        return rest
+    below = next((later for later in lines[index + 1 :] if later.strip()), "")
+    return below if len(value.findall(fold(below))) <= 1 else None
+
+
 def _receipt_date(text: str, today: date) -> date | None:
     """Return the "Date paid" of a receipt from abroad, else its first past date (R-G78).
 
@@ -259,9 +278,13 @@ def _receipt_date(text: str, today: date) -> date | None:
     """
     lines = text.splitlines()
     for index, line in enumerate(lines):
-        nearby = "\n".join(lines[index : index + 2])
-        if _DATE_PAID.search(line) and _DATE.search(fold(nearby)):
-            return _read_date(nearby, today, month_named=True)
+        if (label := _DATE_PAID.search(line)) is None:
+            continue
+        value = _after_label(lines, index, label.end(), _DATE)
+        if value is None:
+            return None
+        if _has_digit(value):
+            return _read_date(value, today, month_named=True)
     return _read_date(text, today, month_named=True)
 
 
@@ -276,10 +299,7 @@ def _amount_paid(text: str) -> tuple[Decimal, Literal["PEN", "USD"]] | None:
     lines = text.splitlines()
     for index, line in enumerate(lines):
         if (label := _AMOUNT_PAID.search(line)) is not None:
-            rest = line[label.end() :]
-            if not any(ch.isdigit() for ch in rest):
-                rest = lines[index + 1] if index + 1 < len(lines) else ""
-            money = _money_of(rest)
+            money = _money_of(_after_label(lines, index, label.end(), _MONEY) or "")
             if money is not None and money[0] > 0:
                 return money
     return None

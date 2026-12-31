@@ -396,6 +396,7 @@ def test_a_date_with_its_month_first(text: str, day: date | None) -> None:
         ("Total $21.20 Amount due $0.00 Amount paid $20.50", Decimal("20.50")),
         ("Amount paid\n$21.20", Decimal("21.20")),
         ("Amount paid: $21.20", Decimal("21.20")),
+        ("Amount paid\n\n$21.20", Decimal("21.20")),
     ],
 )
 def test_the_amount_paid_is_the_money_after_its_label(line: str, amount: Decimal) -> None:
@@ -414,6 +415,10 @@ def test_the_amount_paid_is_the_money_after_its_label(line: str, amount: Decimal
         ("Date of issue November 28, 2026\nDate paid\nDecember 5, 2026", date(2026, 12, 5)),
         ("Date of issue November 28, 2026", date(2026, 11, 28)),
         ("Date paid\nInvoice total\nDecember 5, 2026", date(2026, 12, 5)),
+        ("Date of issue November 28, 2026 Date paid December 5, 2026", date(2026, 12, 5)),
+        ("Date of issue November 28, 2026\nDate paid\n\nDecember 5, 2026", date(2026, 12, 5)),
+        ("Date of issue Date paid\nNovember 28, 2026 December 5, 2026", None),
+        ("Date of issue November 28, 2026\nDate paid 2026-12-05", None),
     ],
 )
 def test_a_receipt_from_abroad_gives_the_day_it_was_paid(text: str, day: date | None) -> None:
@@ -421,7 +426,7 @@ def test_a_receipt_from_abroad_gives_the_day_it_was_paid(text: str, day: date | 
     assert read_proof(f"Invoice number ABCDEFGH-0001\n{text}", DECEMBER).paid_on == day
 
 
-@pytest.mark.parametrize("sign", ["CA$", "A$", "HK$", "MX$"])
+@pytest.mark.parametrize("sign", ["CA$", "A$", "HK$", "MX$", "CAD$", "CAD $", "CA $"])
 def test_another_countrys_dollar_is_not_read_as_us_dollars(sign: str) -> None:
     """R-G78: only soles and US dollars are read; any other money is asked."""
     found = read_proof(f"Invoice number ABCDEFGH-0001\nTotal {sign}21.20\nAmount paid {sign}21.20", DECEMBER)
@@ -429,7 +434,16 @@ def test_another_countrys_dollar_is_not_read_as_us_dollars(sign: str) -> None:
     assert (found.amount, found.currency) == (None, None)
 
 
-@pytest.mark.parametrize("money", ["US$21.20", "Total$21.20", "USD 21.20", "$21.20"])
+@pytest.mark.parametrize(
+    "money", ["US$21.20", "U$ 21.20", "Total U$21.20", "Total$21.20", "USD 21.20", "USD $21.20", "$21.20"]
+)
 def test_us_dollars_are_read_however_they_are_written(money: str) -> None:
     """R-G4: a label glued to the "$" is no country."""
     assert read_proof(money, DECEMBER).currency == "USD"
+
+
+def test_a_row_of_columns_gives_no_amount_paid() -> None:
+    """R-G78, E-D885: which amount is the one paid is not known, so the reading is flagged and asked."""
+    found = read_proof("Invoice number ABCDEFGH-0001\nTotal Amount paid\n$20.00 $21.20", DECEMBER)
+
+    assert found.other_amounts

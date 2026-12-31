@@ -171,7 +171,8 @@ async def _add_abroad(ctx: ModuleContext, seams: Seams, draft: Draft, text: str)
 
     A second vendor of the same name would hide a receipt already filed: the number is looked up by vendor.
     """
-    # shortcut: two people who add the same new seller in the same instant still make two vendors.
+    # shortcut: a vendor is still added when two people add the same new seller in the same instant, when the
+    # catalog has two of that name already, or when the one it has is hidden.
     name = names.clean_short_name(text)
     if name is None or len(name) < _SEARCHABLE_MIN:
         await _ask_name(ctx, draft)
