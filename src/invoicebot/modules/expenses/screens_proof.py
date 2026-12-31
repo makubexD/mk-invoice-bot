@@ -280,7 +280,7 @@ async def _typed(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: s
 
 
 async def choose_account(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
-    """Take the currency's only account, else ask which one paid (GA-005)."""
+    """Take the currency's only account, else ask which one (the flow's ``account_text``)."""
     currency = draft["currency"]
     if currency and not _accounts(seams, currency):
         await ctx.reply("GA-036", currency=currency)
