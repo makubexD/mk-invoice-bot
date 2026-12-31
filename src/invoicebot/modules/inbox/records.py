@@ -241,6 +241,12 @@ async def unignore(conn: Conn, ignored_id: int) -> str | None:
 
 # --- the scan of R-I14 to R-I21: marks and counters, never any I/O ---
 
+#: The one rule of R-I22 for who may vouch for a mail: a visible Gastos vendor with a RUC that lists the
+#: sender among the invoice addresses the admin set. Never a quote email or another kind of party (E-D891).
+_LISTED_BY_VENDOR = (
+    "EXISTS (SELECT 1 FROM catalog_parties p WHERE p.kind = 'vendor' AND p.hidden_at IS NULL"
+    " AND p.ruc IS NOT NULL AND inbox_mail.sender = ANY(p.emails))"
+)
 #: A mail read this long ago and left ``busy`` was cut off by a restart: it is read again.
 SCAN_STALE_AFTER: timedelta = timedelta(minutes=30)
 #: A mail whose SUNAT question had no answer is asked again no sooner than this (R-I16).
@@ -251,20 +257,18 @@ SCAN_MAX_TRIES = 3
 DAY: timedelta = timedelta(days=1)
 
 _REOPEN_SQL = "UPDATE inbox_mail SET scan = 'todo' WHERE scan = 'busy' AND scan_at < now() - %s"
-_CLAIM_SQL = """
+_CLAIM_SQL = f"""
     UPDATE inbox_mail SET scan = 'busy', scan_at = now() WHERE id = (
         SELECT id FROM inbox_mail
         WHERE scan = 'todo' AND (verified OR vouch = 'yes') AND NOT oversized
           AND state NOT IN ('linking', 'linked', 'ignored')
           AND (scan_at IS NULL OR scan_at < now() - %(retry)s)
-          AND (NOT %(listed_only)s OR EXISTS (
-                SELECT 1 FROM catalog_parties p WHERE p.hidden_at IS NULL AND p.ruc IS NOT NULL
-                  AND (inbox_mail.sender = ANY(p.emails) OR lower(p.quote_email) = inbox_mail.sender)))
+          AND (NOT %(listed_only)s OR {_LISTED_BY_VENDOR})
           AND (SELECT count(*) FROM inbox_scan_attempts a
                WHERE a.sender = inbox_mail.sender AND a.at > now() - %(day)s) < %(per_sender)s
         ORDER BY received_at DESC, id DESC LIMIT 1 FOR UPDATE SKIP LOCKED)
     RETURNING id, message_id, sender, subject, scan_tries
-"""
+"""  # noqa: S608  # nosec B608  # constant fragments, every value is a parameter
 _RETRY_SQL = """
     UPDATE inbox_mail SET scan_tries = scan_tries + CASE WHEN %(note)s::text IS NULL THEN 0 ELSE 1 END,
         scan_at = now(),
@@ -290,7 +294,7 @@ class ScanRow:
 async def claim_scan(conn: Conn, *, per_sender: int = 1_000_000, listed_only: bool = False) -> ScanRow | None:
     """Take the newest mail waiting for the scan and mark it ``busy``; None when there is none.
 
-    With ``listed_only`` a sender no catalog party lists is never taken (R-I22).
+    With ``listed_only`` a sender no Gastos vendor lists is never taken (R-I22).
     A sender that already used ``per_sender`` read attempts in the last 24 hours is skipped, so one sender's
     junk cannot use up the day's reads (R-I21); the skipped mail waits for tomorrow.
     """
@@ -395,30 +399,28 @@ async def reads_today(conn: Conn) -> int:
     return 0 if row is None else int(row[0])
 
 
-_UNLISTED_SQL = """
+_UNLISTED_SQL = f"""
     SELECT count(*) FROM inbox_mail
     WHERE scan = 'todo' AND verified AND NOT oversized AND sender <> ''
       AND state NOT IN ('linking', 'linked', 'ignored') AND received_at > now() - %s
-      AND NOT EXISTS (
-            SELECT 1 FROM catalog_parties p WHERE p.hidden_at IS NULL AND p.ruc IS NOT NULL
-              AND (inbox_mail.sender = ANY(p.emails) OR lower(p.quote_email) = inbox_mail.sender))
-"""
+      AND NOT {_LISTED_BY_VENDOR}
+"""  # noqa: S608  # nosec B608  # constant fragments, every value is a parameter
 
 
 async def count_unlisted(conn: Conn, days: int) -> int:
-    """How many mails of the last ``days`` wait unread: their sender is listed by no party (R-I22)."""
+    """How many mails of the last ``days`` wait unread: their sender is listed by no Gastos vendor (R-I22)."""
     row = await (await conn.execute(_UNLISTED_SQL, (timedelta(days=days),))).fetchone()
     return 0 if row is None else int(row[0])
 
 
 async def issuer_is_sender(conn: Conn, sender: str, issuer: str) -> bool:
-    """Whether a catalog party with RUC ``issuer`` lists ``sender`` as one of its addresses (R-I22)."""
+    """Whether the Gastos vendor with RUC ``issuer`` lists ``sender`` among its addresses (R-I22)."""
     if not sender or not issuer:
         return False
     row = await (
         await conn.execute(
-            "SELECT 1 FROM catalog_parties WHERE ruc = %(ruc)s AND hidden_at IS NULL"
-            " AND (%(sender)s = ANY(emails) OR lower(quote_email) = %(sender)s) LIMIT 1",
+            "SELECT 1 FROM catalog_parties WHERE kind = 'vendor' AND ruc = %(ruc)s AND hidden_at IS NULL"
+            " AND %(sender)s = ANY(emails) LIMIT 1",
             {"ruc": issuer, "sender": sender.lower()},
         )
     ).fetchone()
@@ -484,13 +486,12 @@ MAX_OPEN_VOUCH = 3
 VOUCH_EXPIRES_AFTER: timedelta = timedelta(days=7)
 
 #: Mail the admin may be asked about: a listed sender, a PDF, not oversized, not ignored, not asked before.
-_ASKABLE = """
+_ASKABLE = f"""
     NOT verified AND unproven AND vouch IS NULL AND scan IS NULL AND NOT oversized AND sender <> ''
     AND state NOT IN ('linking', 'linked', 'ignored') AND lower(files) LIKE '%%pdf%%'
     AND NOT EXISTS (SELECT 1 FROM inbox_ignored i WHERE i.address = inbox_mail.sender)
-    AND EXISTS (SELECT 1 FROM catalog_parties p WHERE p.hidden_at IS NULL AND p.ruc IS NOT NULL
-                  AND (inbox_mail.sender = ANY(p.emails) OR lower(p.quote_email) = inbox_mail.sender))
-"""
+    AND {_LISTED_BY_VENDOR}
+"""  # noqa: S608  # nosec B608  # constant fragments, every value is a parameter
 _ASK_SQL = f"""
     UPDATE inbox_mail SET vouch = 'asked', vouch_at = now()
     WHERE message_id = %(message_id)s AND {_ASKABLE}
@@ -499,25 +500,23 @@ _ASK_SQL = f"""
              AND o.state NOT IN ('linked', 'ignored')) < %(cap)s
     RETURNING id, sender, subject, files, received_at
 """  # noqa: S608  # nosec B608  # constant fragments, every value is a parameter
-_RECHECK_SQL = """
+_RECHECK_SQL = f"""
     SELECT id, message_id FROM inbox_mail
     WHERE NOT verified AND unproven IS NULL AND vouch IS NULL AND scan IS NULL AND NOT oversized
       AND sender <> '' AND state NOT IN ('linking', 'linked', 'ignored') AND lower(files) LIKE '%%pdf%%'
       AND received_at > now() - %(since)s
-      AND EXISTS (SELECT 1 FROM catalog_parties p WHERE p.hidden_at IS NULL AND p.ruc IS NOT NULL
-                    AND (inbox_mail.sender = ANY(p.emails) OR lower(p.quote_email) = inbox_mail.sender))
+      AND {_LISTED_BY_VENDOR}
     ORDER BY received_at DESC, id DESC LIMIT %(limit)s
-"""
+"""  # noqa: S608  # nosec B608  # constant fragments, every value is a parameter
 #: The yes marks the mail for the scan, and only while the question is open, the sender still listed and
 #: not ignored: the answer vouches for this one mail (R-I23).
-_YES_SQL = """
+_YES_SQL = f"""
     UPDATE inbox_mail SET vouch = 'yes', vouch_at = now(), scan = 'todo', scan_at = NULL
     WHERE id = %(id)s AND vouch = 'asked' AND vouch_at > now() - %(expiry)s AND NOT verified AND scan IS NULL
       AND state NOT IN ('linking', 'linked', 'ignored')
       AND NOT EXISTS (SELECT 1 FROM inbox_ignored i WHERE i.address = inbox_mail.sender)
-      AND EXISTS (SELECT 1 FROM catalog_parties p WHERE p.hidden_at IS NULL AND p.ruc IS NOT NULL
-                    AND (inbox_mail.sender = ANY(p.emails) OR lower(p.quote_email) = inbox_mail.sender))
-"""
+      AND {_LISTED_BY_VENDOR}
+"""  # noqa: S608  # nosec B608  # constant fragments, every value is a parameter
 _NO_SQL = """
     UPDATE inbox_mail SET vouch = 'no', vouch_at = now()
     WHERE id = %(id)s AND vouch = 'asked' AND vouch_at > now() - %(expiry)s

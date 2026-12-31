@@ -57,9 +57,10 @@ module ships off. Every name, number and address here and in the tests is invent
   more is read or registered and the mail stays listed. Every read attempt counts, also one that got no answer or
   rolled back (E-D656). A sender over its own daily share of reads (`max_reads_per_sender_per_day`, 8) is skipped
   until tomorrow, so one sender's junk cannot use up the day's reads.
-- **R-I22** A mailed PDF registers by itself only when the sender's address belongs to a catalog party (not hidden)
-  whose RUC is the invoice's issuer (its addresses or its quote email). Any other mail, a stranger's real invoice included, stays on the list for a
-  person, in silence (E-D656). Mail from an address no catalog party lists is not read at all. The mailbox vouches for
+- **R-I22** A mailed PDF registers by itself only when the sender's address belongs to a Gastos vendor (kind vendor, not
+  hidden) whose RUC is the invoice's issuer, among the invoice addresses the admin set (E-D888, E-D890, E-D891). A
+  quote email (Compras' `sup_email`), a customer's address or an address on any other kind of party never counts. Any other mail, a stranger's real invoice included, stays on the list for a
+  person, in silence (E-D656). Mail from an address no Gastos vendor lists is not read at all. The mailbox vouches for
   the sender's domain (DMARC or DKIM), not for one mailbox, so the rule is as strong as that vouching. A Gastos vendor's
   address is listed by the admin from the catalog (E-D888). "Buscar facturas" says how many mails with a PDF it left
   unread because their sender is not listed (BZ-059), a count only: no sender, no subject (R-I5).
@@ -78,49 +79,49 @@ module ships off. Every name, number and address here and in the tests is invent
 
 ## Texts
 
-| Id     | Spanish                                                                                                                                                                            |
-| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BZ-001 | Correo sin atender: {count}                                                                                                                                                        |
-| BZ-010 | Correo sin atender ({count}), then one line per mail: sender · "subject" · day                                                                                                     |
-| BZ-011 | No hay correo sin atender.                                                                                                                                                         |
-| BZ-020 | The card                                                                                                                                                                           |
-| BZ-021 | The card of a mail too big to read here: El correo es muy grande y no lo pude leer. Ábrelo en Gmail.                                                                               |
-| BZ-022 | ⚠ No pude verificar que venga de esa dirección. Revísalo en Gmail antes de pagar o guardar.                                                                                        |
-| BZ-030 | ¿A qué gasto lo vinculo?                                                                                                                                                           |
-| BZ-031 | No hay gastos sin factura. Regístralo en /gastos y vuelve aquí.                                                                                                                    |
-| BZ-032 | ¿{file} es la factura de {number}? (BZ-022 if unsure)                                                                                                                              |
-| BZ-033 | Guardé {files} en {number} · factura archivada.                                                                                                                                    |
-| BZ-034 | Guardé {files} en {number}. La factura sigue pendiente: adjúntala desde el gasto.                                                                                                  |
-| BZ-035 | No pude guardarlo ahora. El correo sigue en la lista: inténtalo en un rato.                                                                                                        |
-| BZ-036 | Ese correo no tiene archivos que pueda guardar.                                                                                                                                    |
-| BZ-037 | Guardé {files} en {number}.                                                                                                                                                        |
-| BZ-038 | No pude guardarlo ahora. Ese remitente está ignorado: el correo ya no está en la lista.                                                                                            |
-| BZ-040 | ¿Dejo de mostrar los correos de {sender}?                                                                                                                                          |
-| BZ-041 | Remitentes ignorados                                                                                                                                                               |
-| BZ-042 | Ese correo ya no está en la lista.                                                                                                                                                 |
-| BZ-043 | No hay remitentes ignorados.                                                                                                                                                       |
-| BZ-044 | Volveré a mostrar los correos nuevos de {sender}.                                                                                                                                  |
-| BZ-045 | Guardando los archivos…                                                                                                                                                            |
-| BZ-046 | Ese gasto ya no admite archivos.                                                                                                                                                   |
-| BZ-048 | Todavía no hay ningún mes de impuestos cerrado. El correo sigue en la lista.                                                                                                       |
-| BZ-050 | 📥 Llegó una factura por correo de {sender}: "{subject}". La estoy leyendo (#{id}).                                                                                                |
-| BZ-051 | ✅ Registrada como #{id}.                                                                                                                                                          |
-| BZ-052 | ⚠ SUNAT no la confirma.                                                                                                                                                            |
-| BZ-053 | ℹ No pude consultar a SUNAT; no la registré.                                                                                                                                       |
-| BZ-054 | Buscando facturas en el correo de los últimos {days} días…                                                                                                                         |
-| BZ-055 | Revisé el correo de los últimos {days} días. Facturas registradas: {registered}. PDF revisados: {read}.                                                                            |
-| BZ-056 | La búsqueda de facturas en el correo está apagada.                                                                                                                                 |
-| BZ-057 | No pude leer el correo ahora. Inténtalo en un rato.                                                                                                                                |
-| BZ-058 | Llegué al límite de hoy; sigo cuando se libere.                                                                                                                                    |
-| BZ-059 | No leí {count} correos con PDF porque su remitente no está anotado en ningún proveedor. Si alguno es de un proveedor de gastos, anota su correo en Catálogo → Correos de facturas. |
+| Id     | Spanish                                                                                                                                                                                         |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| BZ-001 | Correo sin atender: {count}                                                                                                                                                                     |
+| BZ-010 | Correo sin atender ({count}), then one line per mail: sender · "subject" · day                                                                                                                  |
+| BZ-011 | No hay correo sin atender.                                                                                                                                                                      |
+| BZ-020 | The card                                                                                                                                                                                        |
+| BZ-021 | The card of a mail too big to read here: El correo es muy grande y no lo pude leer. Ábrelo en Gmail.                                                                                            |
+| BZ-022 | ⚠ No pude verificar que venga de esa dirección. Revísalo en Gmail antes de pagar o guardar.                                                                                                     |
+| BZ-030 | ¿A qué gasto lo vinculo?                                                                                                                                                                        |
+| BZ-031 | No hay gastos sin factura. Regístralo en /gastos y vuelve aquí.                                                                                                                                 |
+| BZ-032 | ¿{file} es la factura de {number}? (BZ-022 if unsure)                                                                                                                                           |
+| BZ-033 | Guardé {files} en {number} · factura archivada.                                                                                                                                                 |
+| BZ-034 | Guardé {files} en {number}. La factura sigue pendiente: adjúntala desde el gasto.                                                                                                               |
+| BZ-035 | No pude guardarlo ahora. El correo sigue en la lista: inténtalo en un rato.                                                                                                                     |
+| BZ-036 | Ese correo no tiene archivos que pueda guardar.                                                                                                                                                 |
+| BZ-037 | Guardé {files} en {number}.                                                                                                                                                                     |
+| BZ-038 | No pude guardarlo ahora. Ese remitente está ignorado: el correo ya no está en la lista.                                                                                                         |
+| BZ-040 | ¿Dejo de mostrar los correos de {sender}?                                                                                                                                                       |
+| BZ-041 | Remitentes ignorados                                                                                                                                                                            |
+| BZ-042 | Ese correo ya no está en la lista.                                                                                                                                                              |
+| BZ-043 | No hay remitentes ignorados.                                                                                                                                                                    |
+| BZ-044 | Volveré a mostrar los correos nuevos de {sender}.                                                                                                                                               |
+| BZ-045 | Guardando los archivos…                                                                                                                                                                         |
+| BZ-046 | Ese gasto ya no admite archivos.                                                                                                                                                                |
+| BZ-048 | Todavía no hay ningún mes de impuestos cerrado. El correo sigue en la lista.                                                                                                                    |
+| BZ-050 | 📥 Llegó una factura por correo de {sender}: "{subject}". La estoy leyendo (#{id}).                                                                                                             |
+| BZ-051 | ✅ Registrada como #{id}.                                                                                                                                                                       |
+| BZ-052 | ⚠ SUNAT no la confirma.                                                                                                                                                                         |
+| BZ-053 | ℹ No pude consultar a SUNAT; no la registré.                                                                                                                                                    |
+| BZ-054 | Buscando facturas en el correo de los últimos {days} días…                                                                                                                                      |
+| BZ-055 | Revisé el correo de los últimos {days} días. Facturas registradas: {registered}. PDF revisados: {read}.                                                                                         |
+| BZ-056 | La búsqueda de facturas en el correo está apagada.                                                                                                                                              |
+| BZ-057 | No pude leer el correo ahora. Inténtalo en un rato.                                                                                                                                             |
+| BZ-058 | Llegué al límite de hoy; sigo cuando se libere.                                                                                                                                                 |
+| BZ-059 | No leí {count} correos con PDF porque su remitente no está anotado en ningún proveedor. Si alguno es de un proveedor de gastos, anota su correo en Catálogo → Correos de facturas.              |
 | BZ-060 | No pude verificar de quién es un correo de {sender} del {date}: "{subject}" con {file}. Ábrelo en Gmail antes de responder. ¿Es suyo? Si dices que sí, leo ese PDF; solo vale para este correo. |
-| BZ-061 | Listo, voy a leer ese PDF. |
-| BZ-062 | Listo, no lo leo. |
-| BZ-063 | Esa pregunta ya no está abierta. |
-| BZ-115 | Buscar facturas (button label)                                                                                                                                                     |
-| BZ-116 | Sí, es suyo (button label) |
-| BZ-117 | No es suyo (button label) |
-| BZ-510 | Correo                                                                                                                                                                             |
+| BZ-061 | Listo, voy a leer ese PDF.                                                                                                                                                                      |
+| BZ-062 | Listo, no lo leo.                                                                                                                                                                               |
+| BZ-063 | Esa pregunta ya no está abierta.                                                                                                                                                                |
+| BZ-115 | Buscar facturas (button label)                                                                                                                                                                  |
+| BZ-116 | Sí, es suyo (button label)                                                                                                                                                                      |
+| BZ-117 | No es suyo (button label)                                                                                                                                                                       |
+| BZ-510 | Correo                                                                                                                                                                                          |
 
 ## Decisions
 
@@ -154,7 +155,7 @@ module ships off. Every name, number and address here and in the tests is invent
   store; dedupe and the SUNAT check then agree with capture.
 - **E-D653** SUNAT is asked by the scan first. Capture saves before it validates, so entering it first would save an
   unconfirmed invoice and message the sender.
-- **E-D654** Only mail the mailbox vouches for is scanned, and only a vouched sender that is a catalog party whose
+- **E-D654** Only mail the mailbox vouches for is scanned, and only a vouched sender that is a Gastos vendor whose
   RUC matches the invoice's issuer registers (R-I22). An unvouched mail stays listed with its warning.
 - **E-D656** Owner decision (coordinator, 2026-12-30): register automatically only for the issuer's own catalog
   address; the "ask the admin" option is not built. A read attempt is written before the read, in its own commit.

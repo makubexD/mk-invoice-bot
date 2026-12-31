@@ -83,14 +83,16 @@ async def _clean_capture(db_pool: Pool) -> AsyncIterator[None]:
 _SENDER = "ventas@proveedor.example"
 
 
-async def _seller(pool: Pool, *, emails: tuple[str, ...] = (_SENDER,), ruc: str = _SELLER) -> None:
-    """A catalog supplier whose RUC is the invoices' issuer and whose addresses are ``emails``."""
+async def _seller(
+    pool: Pool, *, emails: tuple[str, ...] = (_SENDER,), ruc: str = _SELLER, kind: str = "vendor"
+) -> None:
+    """A catalog party (a vendor unless ``kind`` says) with the issuer's RUC, addresses ``emails``."""
     async with pool.connection() as conn:
         await conn.execute(
             "INSERT INTO catalog_parties "
             "(kind, short_name, currency, ruc, emails, verification, created_by, created_at) "
-            "VALUES ('supplier', 'Proveedor Ejemplo', 'PEN', %s, %s, 'verified', 'test', now())",
-            (ruc, list(emails)),
+            "VALUES (%s, 'Proveedor Ejemplo', 'PEN', %s, %s, 'verified', 'test', now())",
+            (kind, ruc, list(emails)),
         )
 
 
@@ -716,11 +718,9 @@ async def test_mail_from_an_address_no_catalog_party_lists_is_never_read(
     assert rig.checker.reads == 0
 
 
-async def test_a_supplier_whose_only_address_is_its_quote_email_registers(
-    db_pool: Pool, tmp_path: Path
-) -> None:
-    """R-I22: Compras writes a supplier's address to ``quote_email``; it vouches like a listed one."""
-    await _seller(db_pool, emails=())
+async def test_a_quote_email_does_not_register_a_mail(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I22: a supplier's quote email is not an invoice address; the mail stays listed, unread."""
+    await _seller(db_pool, emails=(), kind="supplier")
     async with db_pool.connection() as conn:
         await conn.execute("UPDATE catalog_parties SET quote_email = %s WHERE ruc = %s", (_SENDER, _SELLER))
     rig = await _rig(db_pool, tmp_path, seller=False)
@@ -728,7 +728,53 @@ async def test_a_supplier_whose_only_address_is_its_quote_email_registers(
 
     await rig.scan()
 
-    assert await rig.invoices() == 1
+    assert (await rig.invoices(), await rig.listed()) == (0, 1)
+
+
+async def test_an_address_on_a_supplier_party_does_not_register_a_mail(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I22: a staff member who turned a vendor into a supplier, or set its address there, gains nothing."""
+    await _seller(db_pool, kind="supplier")
+    rig = await _rig(db_pool, tmp_path, seller=False)
+    rig.add("t1", "F001-7")
+
+    await rig.scan()
+
+    assert (await rig.invoices(), await rig.listed()) == (0, 1)
+
+
+async def test_an_address_on_a_customer_party_does_not_register_a_mail(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I22: a customer's address (Ventas can set it) never vouches for an invoice."""
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO catalog_parties (kind, short_name, currency, ruc, emails, created_by, created_at) "
+            "VALUES ('customer', 'Cliente Ejemplo', 'PEN', %s, %s, 'test', now())",
+            (_SELLER, [_SENDER]),
+        )
+    rig = await _rig(db_pool, tmp_path, seller=False)
+    rig.add("t1", "F001-7")
+
+    await rig.scan()
+
+    assert (await rig.invoices(), await rig.listed()) == (0, 1)
+
+
+async def test_the_issuer_check_takes_only_a_vendors_listed_address(db_pool: Pool) -> None:
+    """R-I22: only a vendor's listed address passes ``issuer_is_sender``, not a quote email."""
+    await _seller(db_pool, emails=(_SENDER,), ruc="20000000011")
+    await _seller(db_pool, emails=(_SENDER,), ruc="20000000012", kind="supplier")
+    await _seller(db_pool, emails=(), ruc="20000000013", kind="supplier")
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE catalog_parties SET quote_email = %s WHERE ruc = '20000000013'", (_SENDER,)
+        )
+        try:
+            assert await records.issuer_is_sender(conn, _SENDER, "20000000011")
+            assert not await records.issuer_is_sender(conn, _SENDER, "20000000012")
+            assert not await records.issuer_is_sender(conn, _SENDER, "20000000013")
+        finally:
+            await conn.execute(
+                "DELETE FROM catalog_parties WHERE ruc IN ('20000000011', '20000000012', '20000000013')"
+            )
 
 
 async def test_one_mail_with_three_pdfs_cannot_pass_the_daily_read_limit(
