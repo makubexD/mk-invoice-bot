@@ -140,7 +140,7 @@ async def test_an_invoice_pdf_is_registered_with_one_message_naming_the_mail(
 
     assert await rig.invoices() == 1
     [notice] = await rig.notices()
-    assert "ventas@proveedor.example" in notice
+    assert "ventas@proveedor․example" in notice  # dots made look-alike: no live link (R-I5)
     assert "Factura t1" in notice
     assert await rig.listed() == 0
     [(state, capture_id)] = await rig.rows("SELECT state, capture_id FROM inbox_mail")
@@ -360,7 +360,7 @@ async def test_look_back_registers_a_mail_the_watcher_never_saw_and_never_lists_
 
     assert await rig.invoices() == 1
     notices = await rig.notices()
-    assert any("ventas@proveedor.example" in n and "Factura vieja" in n for n in notices)
+    assert any("ventas@proveedor․example" in n and "Factura vieja" in n for n in notices)
     assert any("Facturas registradas: 1" in n and "PDF revisados: 1" in n for n in notices)
     assert await rig.listed() == 0
 
@@ -460,3 +460,36 @@ async def test_the_button_is_only_there_with_the_switch_on(db_pool: Pool, tmp_pa
     await arrive(rig.chat)
 
     assert "Buscar facturas" not in buttons(await rig.chat.send("/correo"))
+
+
+async def test_a_scan_that_keeps_failing_ends_after_three_tries_without_a_message(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I21: a mail whose reading raises is tried three times, ten minutes apart, then left alone."""
+    rig = await _rig(db_pool, tmp_path)
+
+    async def boom(pdf: bytes) -> None:
+        raise ValueError("hostile")
+
+    rig.checker.read = boom  # type: ignore[method-assign]  # a checker that breaks its contract
+    rig.add("t1", "F001-30")
+
+    for _ in range(4):
+        await rig.scan()
+        async with db_pool.connection() as conn:
+            await conn.execute("UPDATE inbox_mail SET scan_at = now() - interval '11 minutes'")
+
+    row = await rig.rows("SELECT scan, scan_note, scan_tries FROM inbox_mail")
+    assert row == [("done", "scan_failed", 3)]
+    assert (await rig.invoices(), await rig.notices(), await rig.listed()) == (0, [], 1)
+
+
+async def test_only_one_look_back_runs_at_a_time(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I20: a press during a running look-back starts no second one."""
+    rig = await _look_back_rig(db_pool, tmp_path, age_days=12)
+    listed = buttons(await rig.chat.send("/correo"))
+    button = listed["Buscar facturas"]
+    await rig.chat.press(button)
+    await rig.chat.press(button)
+
+    assert await rig.invoices() == 1

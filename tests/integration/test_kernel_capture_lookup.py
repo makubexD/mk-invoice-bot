@@ -460,3 +460,9 @@ async def test_held_finds_a_number_in_flight_of_any_profile_and_ignores_the_rest
         assert set(found) == {"F001-7", "F001-11"}
         assert (found["F001-7"].invoice_id, found["F001-7"].delivered) == (flying, False)
         assert (found["F001-11"].invoice_id, found["F001-11"].delivered) == (done, True)
+
+
+async def test_held_with_no_documents_asks_nothing_and_returns_nothing(db_pool: Db) -> None:
+    """Inbox R-I17: an empty list of numbers is an empty answer."""
+    async with db_pool.connection() as conn:
+        assert await held(conn, _RUC, []) == {}

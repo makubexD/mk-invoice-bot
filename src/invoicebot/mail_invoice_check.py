@@ -63,8 +63,10 @@ class CaptureMailInvoiceChecker:
         try:
             await asyncio.to_thread(_write, path, pdf)
             return await self._reader(path)
-        except OSError as err:
-            logger.warning("mail invoice: the PDF could not be staged (%s)", type(err).__name__)
+        except (OSError, RuntimeError, TimeoutError) as err:
+            # The helper timed out, was killed or failed: a file that cannot be read is no invoice. Only the
+            # error type is logged, never anything of the file.
+            logger.warning("mail invoice: the PDF could not be read (%s)", type(err).__name__)
             return None
         finally:
             await asyncio.to_thread(path.unlink, True)

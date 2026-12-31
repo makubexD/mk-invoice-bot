@@ -10,7 +10,7 @@ import asyncio
 import logging
 from dataclasses import dataclass
 
-from invoicebot.kernel import capture_lookup, store
+from invoicebot.kernel import capture_lookup, shown, store
 from invoicebot.kernel.context import DEFAULT_CHANNEL
 from invoicebot.kernel.log_where import error_where
 from invoicebot.kernel.mail import CompanyMail
@@ -28,6 +28,8 @@ logger = logging.getLogger(__name__)
 MAILS_PER_TICK = 3
 #: The note a mail keeps when SUNAT never answered (R-I16).
 SUNAT_DOWN = "sunat_down"
+#: The note of a mail whose scan failed three times for another reason, so it never loops (R-I21).
+SCAN_FAILED = "scan_failed"
 
 
 def _read_log(
@@ -99,7 +101,7 @@ class Scanner:
             # Nothing of the file, the subject or the text is logged (R-I5).
             logger.warning("inbox scan failed (%s at %s)", type(err).__name__, error_where(err))
             async with task.transaction() as conn:
-                await records.retry_scan(conn, row.id, give_up_note=None)
+                await records.retry_scan(conn, row.id, give_up_note=SCAN_FAILED)
 
     async def _scan_mail(self, task: TaskContext, row: records.ScanRow, tally: ScanTally) -> None:
         try:
@@ -205,7 +207,7 @@ class Scanner:
                 conn,
                 task.owner,
                 texts_es.MAIL_INVOICE,
-                sender=row.sender or task.texts[texts_es.NO_SENDER],
+                sender=shown.address(row.sender) or task.texts[texts_es.NO_SENDER],
                 subject=row.subject or task.texts[texts_es.NO_SUBJECT],
                 id=invoice_id,
             )

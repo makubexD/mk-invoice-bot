@@ -130,3 +130,18 @@ async def test_a_foreign_reading_is_no_answer_and_asks_nothing(tmp_path: Path) -
 
     assert await checker.confirm(MailInvoice(_SELLER, "F001-1", object())) is Confirmation.NO_ANSWER
     assert validator.asked == []
+
+
+@pytest.mark.parametrize("error", [RuntimeError("helper failed"), TimeoutError("too slow")])
+async def test_a_helper_that_fails_or_times_out_reads_as_none_and_leaves_no_file(
+    tmp_path: Path, error: Exception
+) -> None:
+    """R-I15: the port never raises for a file it cannot read; the staged file is removed."""
+
+    async def broken(path: Path) -> Reading | None:
+        raise error
+
+    checker = CaptureMailInvoiceChecker(_CFG, tmp_path, broken, _Validator(None))
+
+    assert await checker.read(b"%PDF-x") is None
+    assert list((tmp_path / "tmp").iterdir()) == []

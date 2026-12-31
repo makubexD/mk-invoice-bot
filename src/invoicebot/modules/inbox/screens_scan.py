@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import timedelta
 
@@ -35,6 +36,8 @@ class LookBack:
     def __init__(self, mail: CompanyMail, scanner: Scanner) -> None:
         self._mail = mail
         self._scanner = scanner
+        # One look-back at a time: each reads up to 300 whole messages on a small host.
+        self._running = asyncio.Lock()
 
     @property
     def screens(self) -> dict[str, screens.Screen]:
@@ -47,8 +50,12 @@ class LookBack:
         await ctx.audit("inbox_look_back", "0", {})
         await screens.reply(ctx, "BZ-054", [back], days=LOOK_BACK_DAYS)
 
+        if self._running.locked():
+            return
+
         async def job(task: TaskContext) -> None:
-            await self._run(task, ctx.person)
+            async with self._running:
+                await self._run(task, ctx.person)
 
         ctx.after_commit(job)
 

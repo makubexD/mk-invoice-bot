@@ -364,12 +364,15 @@ async def held(conn: AsyncConnection[Any], ruc: str, docs: Collection[str]) -> d
     Any profile's invoice counts, in any state but failed or cancelled: a number in flight is held too. A
     factura or boleta only. Does not commit.
     """
+    wanted = set(docs)
+    if not wanted:
+        return {}
+    series = sorted({doc.partition("-")[0] for doc in wanted})
     cur = await conn.execute(
         "SELECT id, serie, numero, state FROM invoices WHERE ruc_emisor = %s AND tipo = ANY(%s)"
-        " AND state <> ALL(%s) AND serie IS NOT NULL AND numero IS NOT NULL ORDER BY id",
-        (int(ruc), list(_KINDS), [FAILED, CANCELLED]),
+        " AND state <> ALL(%s) AND upper(serie) = ANY(%s) AND numero IS NOT NULL ORDER BY id",
+        (int(ruc), list(_KINDS), [FAILED, CANCELLED], series),
     )
-    wanted = set(docs)
     found: dict[str, HeldInvoice] = {}
     for invoice_id, serie, numero, state in await cur.fetchall():
         doc = _doc(serie, numero)
