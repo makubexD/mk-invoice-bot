@@ -1061,3 +1061,65 @@ async def test_search_from_asks_gmail_for_the_senders_and_skips_the_call_with_no
     count = len(gmail.requests)
     assert await mail.search_from(("not an address",), date(2026, 12, 8)) == ()
     assert len(gmail.requests) == count
+
+
+def _forward_with_inner_png(subtype_message: str = "rfc822") -> str:
+    """A reply that carries its own PDF and an attached message holding a PNG with no file name suffix."""
+    inner = EmailMessage()
+    inner["From"] = "v@example.com"
+    inner.set_content("hola")
+    inner.add_attachment(b"\x89PNG\r\n\x1a\nxx", maintype="image", subtype="png", filename="scan")
+    note = EmailMessage()
+    note["From"] = "a@example.com"
+    note.set_content("Hola")
+    note.add_attachment(b"%PDF-1.4 own", maintype="application", subtype="pdf", filename="own.pdf")
+    note.add_attachment(inner, subtype=subtype_message)
+    return note.as_string()
+
+
+async def test_every_file_reads_the_nested_message_and_names_with_no_suffix(
+    gmail: FakeGmail, mail: GmailCompanyMail
+) -> None:
+    """R-G79: the other side's files are all of them: a nested message's too, whatever their names."""
+    gmail.answers["GET messages/m1"] = raw(_forward_with_inner_png(), ["INBOX"])
+
+    found = await mail.every_file("m1")
+
+    assert [f.name for f in found.files] == ["own.pdf", "scan"]
+    assert found.complete
+
+
+async def test_every_file_says_incomplete_when_the_message_is_gone_or_too_large(
+    gmail: FakeGmail, mail: GmailCompanyMail
+) -> None:
+    """R-G79: a message that cannot be read to its end is never taken for one with no files."""
+
+    gone = await mail.every_file("m1")
+
+    assert (gone.files, gone.complete) == ((), False)
+
+
+async def test_every_file_says_incomplete_when_cut_at_the_limit(
+    gmail: FakeGmail, mail: GmailCompanyMail, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G79: more files than the cap: the ones kept are returned and the answer is not complete."""
+    monkeypatch.setattr("invoicebot.erp_google.company_mail._MAX_NAMES", 1)
+    note = EmailMessage()
+    note["From"] = "a@example.com"
+    note.set_content("Hola")
+    for name in ("a.pdf", "b.pdf"):
+        note.add_attachment(b"%PDF-1.4 x", maintype="application", subtype="pdf", filename=name)
+    gmail.answers["GET messages/m1"] = raw(note.as_string(), ["INBOX"])
+
+    found = await mail.every_file("m1")
+
+    assert [f.name for f in found.files] == ["a.pdf"]
+    assert not found.complete
+
+
+async def test_inline_leaves_out_any_attached_message_type(gmail: FakeGmail, mail: GmailCompanyMail) -> None:
+    """R-G79: ``message/global`` is an attached message as much as ``message/rfc822`` is."""
+    text = _forward_with_inner_png().replace("Content-Type: message/rfc822", "Content-Type: message/global")
+    gmail.answers["GET messages/m1"] = raw(text, ["INBOX"])
+
+    assert [f.name for f in await mail.attachments("m1", inline=True)] == ["own.pdf"]

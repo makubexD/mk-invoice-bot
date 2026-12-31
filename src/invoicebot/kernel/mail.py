@@ -125,6 +125,18 @@ class ReadMail:
 
 
 @dataclass(frozen=True)
+class EveryFile:
+    """All the files of one message, and whether that is really all of them (R-G79).
+
+    ``complete`` is False when the message is gone, too large or cut at the part limit, or a file's name
+    could not be parsed: what is in ``files`` may then miss some.
+    """
+
+    files: tuple[MediaFile, ...]
+    complete: bool
+
+
+@dataclass(frozen=True)
 class NewMail:
     """The messages that arrived or left since a cursor, oldest first, and the cursor after them."""
 
@@ -191,6 +203,13 @@ class CompanyMail(Protocol):
         logo), which ``attachment_names`` leaves out; the caller tells them apart.
 
         Names, types and bytes are untrusted. A message that is gone or over the size cap has none.
+        """
+        ...
+
+    async def every_file(self, message_id: str) -> EveryFile:
+        """Return every file part of a message, nested messages included, with no type or size filter.
+
+        Names, types and bytes are untrusted. Say ``complete=False`` rather than leave a file out in silence.
         """
         ...
 

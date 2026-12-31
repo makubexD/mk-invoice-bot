@@ -30,13 +30,14 @@ EXPENSES = Catalog(
             "y la guardé en {path}."
         ),
         "GA-753": (
-            "En tu respuesta por correo del {sent} hay un archivo ({file}) que podría ser la constancia de "
-            "pago del gasto {number}. Leí: {read}. No coincide del todo con el pago. ¿Es la constancia?"
+            "En tu respuesta por correo del {sent} hay un archivo («{file}») que podría ser la constancia de "
+            "pago del gasto {number}. Leí: {read}. {reason} ¿Es la constancia?"
         ),
         "GA-754": "Sí, es la constancia",
         "GA-755": "No es",
         "GA-756": "Listo, no la guardé.",
         "GA-757": 'No pude volver a abrir ese archivo del correo. Toca "Enviar constancia" y envíamelo.',
+        "GA-758": "El gasto {number} ya tiene su constancia de pago.",
         "GA-006": 'No tengo a "{text}". Envíame su RUC para registrarlo, o toca "Sin RUC".',
         "GA-007": "¿En qué categoría?",
         "GA-008": "Guardado en {path}. Falta su factura. Fila agregada al libro de bancos:\n{concept}",
@@ -676,6 +677,9 @@ EXPENSES = Catalog(
             "\n\nDel correo (revisa quién lo envió):\nF001-5: someone@example.com «Su factura»",
         ),
         "file": ("el nombre del archivo", "image.png"),
+        "sent": ("el día en que enviaste el correo", "05/12/2026"),
+        "read": ("lo que se leyó en el archivo", "S/ 115.80 el 05/12/2026"),
+        "GA-753.reason": ("por qué se pregunta", "No coincide con el pago (el monto)."),
         "path": ("la carpeta donde quedó", "Noviembre/12_Taller"),
         "pairs": ("las cuentas que difieren y por cuánto", "Banco A · PEN (S/ 12.50)"),
         "payee": ("a quién se pagó", "Taller Ejemplo"),

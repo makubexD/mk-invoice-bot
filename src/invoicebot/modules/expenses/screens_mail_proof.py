@@ -22,6 +22,7 @@ from invoicebot.modules.expenses.texts_es import PIECES
 
 _ARG: Final = re.compile(r"([0-9]{1,18})_([yn])")
 _GONE: Final = "GA-757"
+_HAVE: Final = "GA-758"
 
 
 @screen(mail_proof.BUTTON)
@@ -53,6 +54,7 @@ async def _answer(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
         await ctx.conn.execute(
             "UPDATE expenses_mail_proofs SET state = 'refused' WHERE id = %s", (int(found[1]),)
         )
+        await mail_proof.wake_thread(ctx.conn, expense_id)
         await _after_no(ctx, expense_id, expense.number, mail_proof.REFUSED, waiting=waiting)
         return
     taken = await ctx.conn.execute(
@@ -62,8 +64,13 @@ async def _answer(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
         await ctx.conn.execute(
             "UPDATE expenses_mail_proofs SET state = 'not_proof' WHERE id = %s", (int(found[1]),)
         )
-        await stale(ctx, seams, msg)
+        await mail_proof.wake_thread(ctx.conn, expense_id)
+        if waiting:
+            await stale(ctx, seams, msg)
+        else:
+            await ctx.reply(_HAVE, record=expense.number, number=expense.number)
         return
+    await mail_proof.wake_thread(ctx.conn, expense_id)
     await _file_it(ctx, seams, (int(found[1]), message_id, sha), expense.id, expense.number)
 
 
@@ -73,9 +80,13 @@ async def _after_no(ctx: ModuleContext, expense_id: int, number: str, code: str,
         "UPDATE expenses_mail_offers SET state = 'sent' WHERE expense_id = %s AND state = 'deferred'",
         (expense_id,),
     )
+    send = button("capproof", ctx.texts[PIECES["capture_send_proof"]], str(expense_id))
+    if code == _GONE and waiting:
+        # the file is gone, so the person needs the way to send it, offer held or not
+        await ctx.reply(code, record=number, buttons=(send,))
+        return
     await ctx.reply(code, record=number)
     if waiting and cur.rowcount:
-        send = button("capproof", ctx.texts[PIECES["capture_send_proof"]], str(expense_id))
         await ctx.reply(capture_proof.OFFER, buttons=(send,), number=number)
 
 
@@ -106,6 +117,12 @@ async def _file_it(
             await _after_no(ctx, expense_id, number, _GONE, waiting=True)
             return
         async with env.lock:
+            if not await _still_expected(ctx, expense_id, sha):
+                await ctx.conn.execute(
+                    "UPDATE expenses_mail_proofs SET state = 'not_proof' WHERE id = %s", (row_id,)
+                )
+                await ctx.reply(_HAVE, record=number, number=number)
+                return
             document = await api.file_document(
                 ctx.conn,
                 ctx.areas,
@@ -130,3 +147,15 @@ async def _file_it(
         number=number,
         path=drive.place_of(document.kind, document.file_name or ""),
     )
+
+
+async def _still_expected(ctx: ModuleContext, expense_id: int, sha: str) -> bool:
+    """Whether the proof is still expected and the file is not filed elsewhere, seen under the lock."""
+    waiting = any(
+        d.kind == capture_proof.PROOF_KIND
+        for d in changes.waiting(await expenses.documents(ctx.conn, expense_id))
+    )
+    cur = await ctx.conn.execute(
+        "SELECT 1 FROM expenses_mail_proofs WHERE sha256 = %s AND state = 'filed'", (sha,)
+    )
+    return waiting and await cur.fetchone() is None

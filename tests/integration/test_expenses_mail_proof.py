@@ -61,10 +61,16 @@ class _Rig:
         self.invoice = self.mail.add(THREAD, "INBOX", received=NOW - timedelta(days=9))
 
     def reply(
-        self, data: bytes, text: str, *, name: str = "image.png", labels: tuple[str, ...] = ("SENT",)
+        self,
+        data: bytes,
+        text: str,
+        *,
+        name: str = "image.png",
+        labels: tuple[str, ...] = ("SENT",),
+        ago: timedelta = timedelta(days=8),
     ) -> str:
         """The owner's message in the thread with one file the reader reads as ``text``."""
-        mail = self.mail.add(THREAD, *labels, received=NOW - timedelta(days=8), attachment_names=(name,))
+        mail = self.mail.add(THREAD, *labels, received=NOW - ago, attachment_names=(name,))
         self.mail.files[mail.id] = (MediaFile(data, "image/png", name),)
         self.reader._texts[data] = FileText(text)
         return mail.id
@@ -164,16 +170,18 @@ async def test_a_logo_is_never_asked_about(world: _World) -> None:
     """R-G79: a small picture is a signature, and so is one repeated in two messages of the thread."""
     await _ready(world)
     rig = _Rig(world)
-    small = rig.reply(PNG + b"tiny", EXACT_TEXT)
+    rig.reply(PNG + b"tiny", EXACT_TEXT)
     again = _image("logo")
-    first, second = rig.reply(again, OTHER_AMOUNT), rig.reply(again, OTHER_AMOUNT)
+    first = rig.reply(again, OTHER_AMOUNT)
+    rig.reply(again, OTHER_AMOUNT)
     await rig.opened()
 
     assert await rig.sweep() == ["GA-664"]  # nothing found: the chat offer goes out
 
     assert not await rig.proof_filed()
-    assert sorted(state for _, state in await rig.ledger()) == ["not_proof"] * 3
-    assert {message for message, _ in await rig.ledger()} == {small, first, second}
+    # the tiny picture is dropped before it is read; the logo of two messages is decided once
+    assert sorted(state for _, state in await rig.ledger()) == ["not_proof"]
+    assert {message for message, _ in await rig.ledger()} == {first}
 
 
 async def test_a_message_from_the_supplier_is_not_the_owners(world: _World) -> None:
@@ -319,8 +327,8 @@ async def test_a_file_the_other_side_sent_is_never_filed(world: _World) -> None:
     await _ready(world)
     rig = _Rig(world)
     data = _image("l")
+    rig.reply(data, EXACT_TEXT, labels=("INBOX",), ago=timedelta(days=8, hours=2))
     rig.reply(data, EXACT_TEXT)
-    rig.reply(data, EXACT_TEXT, labels=("INBOX",))
     await rig.opened()
 
     assert await rig.sweep() == ["GA-664"]
@@ -400,8 +408,10 @@ async def test_the_proof_of_the_newer_expense_goes_to_it_and_the_older_is_not_as
     assert sorted(await rig.sweep()) == ["GA-664", "GA-752"]
 
     async with world.pool.connection() as conn:
-        cur = await conn.execute("SELECT expense_id, state FROM expenses_mail_proofs")
-        assert await cur.fetchall() == [(newer, "filed")]
+        cur = await conn.execute("SELECT expense_id, state FROM expenses_mail_proofs ORDER BY expense_id")
+        rows = await cur.fetchall()
+    assert [state for _, state in rows] == ["not_proof", "filed"]  # the older one's file is the newer's
+    assert rows[1][0] == newer
 
 
 async def test_the_live_case_an_expense_opened_before_this_code(world: _World) -> None:
@@ -452,7 +462,7 @@ async def test_a_wrong_declared_type_is_read_by_its_bytes(world: _World) -> None
 
 
 async def test_a_failure_midway_through_a_message_loses_nothing(world: _World) -> None:
-    """R-G79: the reader fails on the second file; the first stays decided, the next look files the proof."""
+    """R-G79: the reader fails on a file; nothing is lost and the next look files the proof."""
     await _ready(world)
     rig = _Rig(world)
     logo, proof = PNG + b"tiny", _image("p")
@@ -474,7 +484,7 @@ async def test_a_failure_midway_through_a_message_loses_nothing(world: _World) -
 
     assert len(left) == 1
     assert not await rig.proof_filed()
-    assert await rig.ledger() == [(mail.id, "not_proof")]
+    assert await rig.ledger() == []
     assert await rig.sweep() == ["GA-752"]
     assert await rig.proof_filed()
 
@@ -509,3 +519,254 @@ async def test_a_person_who_lost_gastos_is_not_told_the_owner_is(world: _World) 
 
     [message] = [m for m in await world._sent(before) if m.rule_id == "GA-752"]
     assert message.recipient != "someone-else"
+
+
+_MONTHS: Final = (
+    "Enero",
+    "Febrero",
+    "Marzo",
+    "Abril",
+    "Mayo",
+    "Junio",
+    "Julio",
+    "Agosto",
+    "Septiembre",
+    "Octubre",
+    "Noviembre",
+    "Diciembre",
+)
+#: The text of the owner's real voucher: the amount alone on its line, the day written out.
+LIVE_TEXT: Final = (
+    "¡Transferencia exitosa!\nS/ 115.80\n"
+    f"Martes, {PAID_ON.day} {_MONTHS[PAID_ON.month - 1]} {PAID_ON.year} - 12:06 p.m.\n"
+    "Enviado a\nPersona Ejemplo\nMoneda Soles\nDesde\nCorriente Soles\n"
+    "Número de operación\n00123456\nMensaje\n"
+)
+
+
+async def _states(world: _World) -> list[str]:
+    async with world.pool.connection() as conn:
+        cur = await conn.execute("SELECT state FROM expenses_mail_proofs ORDER BY id")
+        return [row[0] for row in await cur.fetchall()]
+
+
+async def test_the_real_vouchers_text_is_filed_without_asking(world: _World) -> None:
+    """R-G79: the shape of the owner's own voucher passes the strict rule."""
+    await _ready(world)
+    rig = _Rig(world)
+    rig.reply(_image("live"), LIVE_TEXT)
+    await rig.opened()
+
+    assert await rig.sweep() == ["GA-752"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"Monto: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}",
+        f"Proforma\nTransferencia\nTotal: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}",
+        f"Transferencia exitosa\nMonto: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}\nFactura F001-5",
+    ],
+    ids=["no-sign-of-a-bank", "proforma", "invoice-word"],
+)
+async def test_a_file_that_fits_but_does_not_read_as_a_voucher_is_asked(world: _World, text: str) -> None:
+    """R-G79: the amount and day alone never file a file: a bank voucher's own words are needed."""
+    await _ready(world)
+    rig = _Rig(world)
+    rig.reply(_image("p"), text)
+    await rig.opened()
+
+    assert await rig.sweep() == ["GA-753"]
+    assert not await rig.proof_filed()
+
+
+async def test_four_small_pictures_then_the_proof_still_find_it(world: _World) -> None:
+    """R-G79: logos are dropped before the cap, so they never push the proof out."""
+    await _ready(world)
+    rig = _Rig(world)
+    mail = rig.mail.add(THREAD, "SENT", received=NOW - timedelta(days=8), attachment_names=("a",))
+    proof = _image("after-logos")
+    logos = [MediaFile(PNG + bytes([n]), "image/png", f"l{n}.png") for n in range(4)]
+    rig.mail.files[mail.id] = (*logos, MediaFile(proof, "image/png", "proof.png"))
+    rig.reader._texts[proof] = FileText(EXACT_TEXT)
+    await rig.opened()
+
+    assert await rig.sweep() == ["GA-752"]
+
+
+async def test_more_files_than_a_look_takes_are_not_dropped_in_silence(world: _World) -> None:
+    """R-G79: eleven candidates: none is filed or lost; the chat offer goes out."""
+    await _ready(world)
+    rig = _Rig(world)
+    mail = rig.mail.add(THREAD, "SENT", received=NOW - timedelta(days=8), attachment_names=("a",))
+    many = [MediaFile(_image(f"m{n}"), "image/png", f"m{n}.png") for n in range(11)]
+    rig.mail.files[mail.id] = tuple(many)
+    for one in many:
+        rig.reader._texts[one.data] = FileText(EXACT_TEXT)
+    await rig.opened()
+
+    assert await rig.sweep() == ["GA-664"]
+    assert not await rig.proof_filed()
+    assert rig.reader.calls == 0
+
+
+def _theirs(rig: _Rig, files: tuple[MediaFile, ...], *, labels: tuple[str, ...] = ("INBOX",)) -> str:
+    """A message of the supplier, earlier than the owner's reply, with ``files``."""
+    mail = rig.mail.add(THREAD, *labels, received=NOW - timedelta(days=8, hours=3), attachment_names=("a",))
+    rig.mail.files[mail.id] = files
+    return mail.id
+
+
+async def test_their_fifth_file_forwarded_by_us_is_not_a_proof(world: _World) -> None:
+    """R-G79: the supplier's mail has five files; the owner forwarded the fifth: it is theirs."""
+    await _ready(world)
+    rig = _Rig(world)
+    five = [MediaFile(_image(f"t{n}"), "image/png", f"t{n}.png") for n in range(5)]
+    _theirs(rig, tuple(five))
+    rig.reply(five[4].data, EXACT_TEXT)
+    await rig.opened()
+
+    assert await rig.sweep() == ["GA-664"]
+    assert await _states(world) == ["not_proof"]
+
+
+@pytest.mark.parametrize("labels", [("INBOX",), ("TRASH",), ("SPAM",)])
+async def test_their_file_with_no_suffix_in_any_folder_is_not_a_proof(
+    world: _World, labels: tuple[str, ...]
+) -> None:
+    """R-G79: a file of theirs with no suffix, in the trash or spam, still keeps ours from being filed."""
+    await _ready(world)
+    rig = _Rig(world)
+    data = _image("nosuffix")
+    _theirs(rig, (MediaFile(data, "image/png", "scan"),), labels=labels)
+    rig.reply(data, EXACT_TEXT)
+    await rig.opened()
+
+    assert await rig.sweep() == ["GA-664"]
+    assert await _states(world) == ["not_proof"]
+
+
+async def test_their_message_that_could_not_be_read_makes_the_owners_file_asked(world: _World) -> None:
+    """R-G79: their message unreadable or cut: the file that fits is asked, never filed."""
+    await _ready(world)
+    rig = _Rig(world)
+    unread = _theirs(rig, ())
+    rig.mail.incomplete.add(unread)
+    rig.reply(_image("u"), EXACT_TEXT)
+    await rig.opened()
+
+    assert await rig.sweep() == ["GA-753"]
+    assert not await rig.proof_filed()
+
+
+async def test_more_than_six_earlier_messages_of_theirs_is_not_complete(world: _World) -> None:
+    """R-G79: the other side is not read past six earlier messages: ask instead."""
+    await _ready(world)
+    rig = _Rig(world)
+    for _ in range(7):
+        _theirs(rig, ())
+    rig.reply(_image("seven"), EXACT_TEXT)
+    await rig.opened()
+
+    assert await rig.sweep() == ["GA-753"]
+
+
+async def test_their_later_reply_quoting_our_proof_does_not_take_it_away(world: _World) -> None:
+    """R-G79: a message of theirs that came AFTER ours may quote our image: the proof is still filed."""
+    await _ready(world)
+    rig = _Rig(world)
+    data = _image("ours")
+    rig.reply(data, EXACT_TEXT)
+    later = rig.mail.add(THREAD, "INBOX", received=NOW - timedelta(days=7), attachment_names=("q",))
+    rig.mail.files[later.id] = (MediaFile(data, "image/png", "quoted.png"),)
+    await rig.opened()
+
+    assert await rig.sweep() == ["GA-752"]
+
+
+async def test_a_file_refused_once_is_not_asked_again_in_a_second_reply(world: _World) -> None:
+    """R-G79: the same refused logo sent again, in another message, is decided already."""
+    await _ready(world)
+    rig = _Rig(world)
+    logo = _image("refused")
+    rig.reply(logo, OTHER_AMOUNT)
+    await rig.opened()
+    assert await rig.sweep() == ["GA-753"]
+    async with world.pool.connection() as conn:
+        await conn.execute("UPDATE expenses_mail_proofs SET state = 'refused'")
+    rig.reply(logo, OTHER_AMOUNT)
+
+    assert await rig.sweep() == ["GA-664"]
+    assert await _states(world) == ["refused"]
+
+
+async def test_no_file_is_read_while_a_question_waits(world: _World) -> None:
+    """R-G79: one question open in the thread: the reader is not called for anything else."""
+    await _ready(world)
+    rig = _Rig(world)
+    rig.reply(_image("q1"), OTHER_AMOUNT)
+    await rig.opened()
+    assert await rig.sweep() == ["GA-753"]
+    calls = rig.reader.calls
+    rig.reply(_image("q2"), OTHER_DAY)
+
+    assert await rig.sweep() == []
+    assert rig.reader.calls == calls
+
+
+async def test_two_exact_siblings_the_older_says_no_and_the_newer_is_asked(world: _World) -> None:
+    """R-G79: a file that fits two expenses: the older is asked; after its "No" the newer is asked too."""
+    await _ready(world)
+    rig = _Rig(world)
+    await rig.opened()
+    newer = await _clone_expense(world, capture_id=INVOICE_ID + 1)
+    rig.reply(_image("two"), EXACT_TEXT)
+    assert await rig.sweep() == ["GA-753"]
+    async with world.pool.connection() as conn:
+        await conn.execute("UPDATE expenses_mail_proofs SET state = 'refused'")
+        await mail_proof.wake_thread(conn, newer)
+
+    # the older one's chat offer goes out, and the newer one is asked
+    assert sorted(await rig.sweep()) == ["GA-664", "GA-753"]
+    assert "filed" not in await _states(world)
+
+
+async def test_a_proof_that_came_by_chat_meanwhile_is_not_asked(world: _World) -> None:
+    """R-G79: the expense no longer waits for its proof: nothing is asked or filed."""
+    await _ready(world)
+    rig = _Rig(world)
+    rig.reply(_image("late"), EXACT_TEXT)
+    await rig.opened()
+    async with world.pool.connection() as conn:
+        await conn.execute("UPDATE expenses_documents SET expected = false WHERE kind = 'payment_proof'")
+
+    assert await rig.sweep() == []
+    assert await _states(world) == []
+
+
+async def test_a_held_offer_older_than_sixty_days_is_not_looked_at(world: _World) -> None:
+    """R-G79: the 60-day limit holds for an expense whose chat offer is held too."""
+    await _ready(world)
+    rig = _Rig(world)
+    rig.reply(_image("old"), EXACT_TEXT)
+    await rig.opened()
+    async with world.pool.connection() as conn:
+        await conn.execute("UPDATE expenses_expenses SET created_at = now() - interval '61 days'")
+
+    assert await rig.sweep() == []
+    assert rig.reader.calls == 0
+
+
+async def test_a_drive_failure_is_reported_and_the_next_run_files_the_proof(world: _World) -> None:
+    """R-G79: only the mailbox's outage is silent; a Drive failure is left over, then filed."""
+    await _ready(world)
+    rig = _Rig(world)
+    rig.reply(_image("drive"), EXACT_TEXT)
+    await rig.opened()
+    world.folders.fail("put_file")
+
+    left = await mail_proof.sweep(world.env, world.task)
+
+    assert len(left) == 1
+    assert not await rig.proof_filed()
+    assert await rig.sweep() == ["GA-752"]

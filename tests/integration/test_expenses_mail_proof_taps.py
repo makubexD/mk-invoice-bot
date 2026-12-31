@@ -141,3 +141,37 @@ async def test_yes_with_the_file_gone_from_the_mail_says_so(db_pool: Pool, tmp_p
     assert _rules(replies)[0] == "GA-757"
     assert await _state(db_pool, row_id) == "not_proof"
     assert _saved_proofs(fakes) == {}
+
+
+async def test_the_gone_file_always_gives_the_send_button_while_the_proof_is_expected(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G79: with no held offer, GA-757 still carries "Enviar constancia"."""
+    chat, _, _, row_id = await _asked(db_pool, tmp_path, in_mail=False)
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM expenses_mail_offers")
+
+    replies = await chat.press(f"gas_mproof_{row_id}_y")
+
+    assert _rules(replies) == ["GA-757"]
+    assert [b.id for b in replies[0].buttons or ()] == [
+        f"gas_capproof_{replies[0].buttons[0].id.split('_')[-1]}"
+    ]
+
+
+async def test_yes_after_the_proof_came_by_chat_says_it_is_already_there(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G79: the proof arrived another way meanwhile: "Sí" says the expense has it, files nothing."""
+    chat, expense, fakes, row_id = await _asked(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE expenses_documents SET expected = false WHERE expense_id = %s AND kind = 'payment_proof'",
+            (expense.id,),
+        )
+
+    replies = await chat.press(f"gas_mproof_{row_id}_y")
+
+    assert _rules(replies) == ["GA-758"]
+    assert _saved_proofs(fakes) == {}
+    assert await _state(db_pool, row_id) == "not_proof"

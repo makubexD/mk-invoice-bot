@@ -321,7 +321,9 @@ unchanged; its Drive files are not copied but moved (the first point below).
   opened from an invoice the mail scan registered (expense -> `expenses_captured` -> `inbox_invoice_reads` ->
   `inbox_mail.thread_id`) holds GA-664 back (`expenses_mail_offers`) and, in the capture task's run, looks in the thread for
   files of messages the company mailbox SENT. Each file is read with `reading.read_proof`; amount, currency and day equal to
-  a payment files it as the proof (GA-752), anything else is asked once (GA-753, `gas_mproof_<id>_y|n`). Every decided file
+  a payment files it as the proof (GA-752) only when it also reads as a bank voucher and the other side's earlier
+  messages were read whole (`CompanyMail.every_file`); anything else is asked once (GA-753, `gas_mproof_<id>_y|n`), one
+  question at a time per thread. Every decided file
   is a row of `expenses_mail_proofs` keyed by message and digest, which also keeps one file off two expenses. The chat
   offer goes out only when the thread holds nothing. The tax module's own mail proof (R-TX15) is separate.
 - **The expected proof in the reminder (R-G11, R-G21).** While it is expected, the proof is a missing document of the

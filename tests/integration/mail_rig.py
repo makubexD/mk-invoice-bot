@@ -20,6 +20,7 @@ from invoicebot.kernel.daily import KernelTaskContext
 from invoicebot.kernel.files import MediaFile
 from invoicebot.kernel.mail import (
     DraftGone,
+    EveryFile,
     HistoryGone,
     MailDraft,
     NewMail,
@@ -42,6 +43,8 @@ class FakeMail:
 
     messages: dict[str, ReadMail] = field(default_factory=dict)
     files: dict[str, tuple[MediaFile, ...]] = field(default_factory=dict)
+    #: The messages ``every_file`` cannot say it read to the end.
+    incomplete: set[str] = field(default_factory=set)
     drafts: dict[str, tuple[MailDraft, str, str]] = field(default_factory=dict)
     sent: list[MailDraft] = field(default_factory=list)
     history: list[str] = field(default_factory=list)
@@ -120,6 +123,10 @@ class FakeMail:
     async def read(self, message_id: str) -> ReadMail | None:
         self._raise("read")
         return self.messages.get(message_id)
+
+    async def every_file(self, message_id: str) -> EveryFile:
+        self._raise("every_file")
+        return EveryFile(self.files.get(message_id, ()), message_id not in self.incomplete)
 
     async def cursor_now(self) -> str:
         self._raise("cursor_now")

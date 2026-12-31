@@ -30,6 +30,7 @@ from invoicebot.erp_google.html_text import lines_of
 from invoicebot.kernel.files import MediaFile
 from invoicebot.kernel.mail import (
     DraftGone,
+    EveryFile,
     HistoryGone,
     MailDraft,
     NewMail,
@@ -217,7 +218,7 @@ def _filename(part: Message) -> str | None:
 def _own_parts(message: Message) -> Iterator[Message]:
     """The parts of a message itself: those of a message attached to it (a forward) are not its own."""
     yield message
-    if message.is_multipart() and message.get_content_type() != "message/rfc822":
+    if message.is_multipart() and message.get_content_maintype() != "message":
         for part in message.get_payload():
             if isinstance(part, Message):
                 yield from _own_parts(part)
@@ -451,6 +452,27 @@ def headers_verified(lines: Sequence[tuple[str, str]]) -> bool:
     return _verified(message, _sender(_raw_headers(message, "from")))
 
 
+def _everything(raw: bytes) -> EveryFile:
+    """Every file part of a message, those of attached messages too, and whether none was left out."""
+    message = _bounded_parse(raw)
+    files: list[MediaFile] = []
+    complete = True
+    for part in message.walk():
+        if part.is_multipart() or part.get_content_maintype() == "message":
+            continue
+        try:
+            name = part.get_filename()
+        except UnicodeError:
+            complete = False
+            continue
+        if not name and part.get_content_maintype() not in {"image", "application"}:
+            continue
+        if len(files) >= _MAX_NAMES:
+            return EveryFile(tuple(files), False)
+        files.append(_file(part))
+    return EveryFile(tuple(files), complete)
+
+
 def _attached(raw: bytes, *, inline: bool = False) -> tuple[MediaFile, ...]:
     return tuple(_file(part) for part in _files(_bounded_parse(raw), inline=inline))
 
@@ -666,6 +688,22 @@ class GmailCompanyMail:
             except GoogleError as err:
                 if err.status == httpx.codes.NOT_FOUND:
                     return ()
+                raise
+
+    async def every_file(self, message_id: str) -> EveryFile:
+        """Return every file of a message (R-G79); one unreadable, too large or cut is not complete."""
+        async with storage_errors():
+            try:
+                body = await self._request("GET", f"messages/{_path_id(message_id)}", {"format": "raw"})
+                raw = base64.urlsafe_b64decode(_text(body.get("raw")))
+                return await asyncio.to_thread(_everything, raw)
+            except (_TooLarge, RecursionError):
+                return EveryFile((), False)
+            except ValueError as err:
+                raise GoogleError() from err
+            except GoogleError as err:
+                if err.status == httpx.codes.NOT_FOUND:
+                    return EveryFile((), False)
                 raise
 
     async def cursor_now(self) -> str:
