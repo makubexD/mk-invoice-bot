@@ -258,8 +258,9 @@ _CLAIM_SQL = """
           AND state NOT IN ('linking', 'linked', 'ignored')
           AND (scan_at IS NULL OR scan_at < now() - %(retry)s)
           AND (NOT %(listed_only)s OR EXISTS (
-                SELECT 1 FROM catalog_parties p WHERE p.hidden_at IS NULL AND p.ruc IS NOT NULL
-                  AND (inbox_mail.sender = ANY(p.emails) OR lower(p.quote_email) = inbox_mail.sender)))
+                SELECT 1 FROM catalog_parties p WHERE p.kind = 'vendor' AND p.hidden_at IS NULL
+                    AND p.ruc IS NOT NULL
+                  AND inbox_mail.sender = ANY(p.emails)))
           AND (SELECT count(*) FROM inbox_scan_attempts a
                WHERE a.sender = inbox_mail.sender AND a.at > now() - %(day)s) < %(per_sender)s
         ORDER BY received_at DESC, id DESC LIMIT 1 FOR UPDATE SKIP LOCKED)
@@ -400,8 +401,9 @@ _UNLISTED_SQL = """
     WHERE scan = 'todo' AND verified AND NOT oversized AND sender <> ''
       AND state NOT IN ('linking', 'linked', 'ignored') AND received_at > now() - %s
       AND NOT EXISTS (
-            SELECT 1 FROM catalog_parties p WHERE p.hidden_at IS NULL AND p.ruc IS NOT NULL
-              AND (inbox_mail.sender = ANY(p.emails) OR lower(p.quote_email) = inbox_mail.sender))
+            SELECT 1 FROM catalog_parties p WHERE p.kind = 'vendor' AND p.hidden_at IS NULL
+                    AND p.ruc IS NOT NULL
+              AND inbox_mail.sender = ANY(p.emails))
 """
 
 
@@ -412,13 +414,13 @@ async def count_unlisted(conn: Conn, days: int) -> int:
 
 
 async def issuer_is_sender(conn: Conn, sender: str, issuer: str) -> bool:
-    """Whether a catalog party with RUC ``issuer`` lists ``sender`` as one of its addresses (R-I22)."""
+    """Whether the Gastos vendor with RUC ``issuer`` lists ``sender`` among its addresses (R-I22)."""
     if not sender or not issuer:
         return False
     row = await (
         await conn.execute(
-            "SELECT 1 FROM catalog_parties WHERE ruc = %(ruc)s AND hidden_at IS NULL"
-            " AND (%(sender)s = ANY(emails) OR lower(quote_email) = %(sender)s) LIMIT 1",
+            "SELECT 1 FROM catalog_parties WHERE kind = 'vendor' AND ruc = %(ruc)s AND hidden_at IS NULL"
+            " AND %(sender)s = ANY(emails) LIMIT 1",
             {"ruc": issuer, "sender": sender.lower()},
         )
     ).fetchone()
@@ -488,8 +490,9 @@ _ASKABLE = """
     NOT verified AND unproven AND vouch IS NULL AND scan IS NULL AND NOT oversized AND sender <> ''
     AND state NOT IN ('linking', 'linked', 'ignored') AND lower(files) LIKE '%%pdf%%'
     AND NOT EXISTS (SELECT 1 FROM inbox_ignored i WHERE i.address = inbox_mail.sender)
-    AND EXISTS (SELECT 1 FROM catalog_parties p WHERE p.hidden_at IS NULL AND p.ruc IS NOT NULL
-                  AND (inbox_mail.sender = ANY(p.emails) OR lower(p.quote_email) = inbox_mail.sender))
+    AND EXISTS (SELECT 1 FROM catalog_parties p WHERE p.kind = 'vendor' AND p.hidden_at IS NULL
+                    AND p.ruc IS NOT NULL
+                  AND inbox_mail.sender = ANY(p.emails))
 """
 _ASK_SQL = f"""
     UPDATE inbox_mail SET vouch = 'asked', vouch_at = now()
@@ -504,8 +507,9 @@ _RECHECK_SQL = """
     WHERE NOT verified AND unproven IS NULL AND vouch IS NULL AND scan IS NULL AND NOT oversized
       AND sender <> '' AND state NOT IN ('linking', 'linked', 'ignored') AND lower(files) LIKE '%%pdf%%'
       AND received_at > now() - %(since)s
-      AND EXISTS (SELECT 1 FROM catalog_parties p WHERE p.hidden_at IS NULL AND p.ruc IS NOT NULL
-                    AND (inbox_mail.sender = ANY(p.emails) OR lower(p.quote_email) = inbox_mail.sender))
+      AND EXISTS (SELECT 1 FROM catalog_parties p WHERE p.kind = 'vendor' AND p.hidden_at IS NULL
+                    AND p.ruc IS NOT NULL
+                    AND inbox_mail.sender = ANY(p.emails))
     ORDER BY received_at DESC, id DESC LIMIT %(limit)s
 """
 #: The yes marks the mail for the scan, and only while the question is open, the sender still listed and
@@ -515,8 +519,9 @@ _YES_SQL = """
     WHERE id = %(id)s AND vouch = 'asked' AND vouch_at > now() - %(expiry)s AND NOT verified AND scan IS NULL
       AND state NOT IN ('linking', 'linked', 'ignored')
       AND NOT EXISTS (SELECT 1 FROM inbox_ignored i WHERE i.address = inbox_mail.sender)
-      AND EXISTS (SELECT 1 FROM catalog_parties p WHERE p.hidden_at IS NULL AND p.ruc IS NOT NULL
-                    AND (inbox_mail.sender = ANY(p.emails) OR lower(p.quote_email) = inbox_mail.sender))
+      AND EXISTS (SELECT 1 FROM catalog_parties p WHERE p.kind = 'vendor' AND p.hidden_at IS NULL
+                    AND p.ruc IS NOT NULL
+                    AND inbox_mail.sender = ANY(p.emails))
 """
 _NO_SQL = """
     UPDATE inbox_mail SET vouch = 'no', vouch_at = now()
