@@ -456,11 +456,54 @@ def headers_verified(lines: Sequence[tuple[str, str]]) -> bool:
 _BODY_TYPES = frozenset({"text/plain", "text/html", "text/calendar"})
 
 
+#: The first bytes of a file that holds others inside (zip and its kin, 7z, rar, gzip, an old Office file).
+_CONTAINERS = (
+    b"PK\x03\x04",
+    b"PK\x05\x06",
+    b"7z\xbc\xaf",
+    b"Rar!",
+    b"\x1f\x8b",
+    b"\xd0\xcf\x11\xe0",
+    b"\x78\x9f\x3e\x22",
+)
+
+
+def _container(data: bytes) -> bool:
+    return data.startswith(_CONTAINERS)
+
+
+_PICTURES = (b"GIF87a", b"GIF89a", b"II*\x00", b"MM\x00*", b"BM", b"\xd7\xcd\xc6\x9a", b"\x00\x00\x01\x00")
+
+
+def _picture(data: bytes) -> bool:
+    """Whether the first bytes are those of a photo format (JPEG and PNG are told by ``kind_of`` already)."""
+    return (
+        data.startswith(
+            (b"GIF87a", b"GIF89a", b"II*\x00", b"MM\x00*", b"BM", b"\xd7\xcd\xc6\x9a", b"\x00\x00\x01\x00")
+        )
+        or data[40:44] == b" EMF"
+        or data.lstrip().startswith((b"<svg", b"<?xml"))
+        or (data[:4] == b"RIFF" and data[8:12] == b"WEBP")
+        or data[4:8] == b"ftyp"
+    )
+
+
 def _opaque(file: MediaFile) -> bool:
-    """Whether a file may hold others inside (a zip, a saved message): only PDFs, images and XML do not."""
-    if kind_of(file.data) is not None or file.mime.startswith("image/"):
+    """Whether a file may hold others inside (a zip, a saved message): only PDFs, images and XML do not.
+
+    The first bytes decide, not the declared type: a zip sent as image/png is still a zip."""
+    if kind_of(file.data) is not None:
         return False
+    if file.mime.startswith("image/"):
+        return not _picture(file.data)
     return not file.data.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"<?xml")
+
+
+def _disguised(part: Message) -> bool:
+    """Whether an unnamed text part is a file in disguise: its first bytes tell a PDF, a photo or a zip."""
+    payload = part.get_payload(decode=True)
+    data = payload if isinstance(payload, bytes) else b""
+    return kind_of(data) is not None or _container(data)
 
 
 def _encoded_message(part: Message) -> bool:
@@ -488,7 +531,7 @@ def _everything(raw: bytes) -> EveryFile:
         except UnicodeError:
             complete = False
             continue
-        if not name and part.get_content_type() in _BODY_TYPES:
+        if not name and part.get_content_type() in _BODY_TYPES and not _disguised(part):
             continue
         if len(files) >= _MAX_NAMES:
             return EveryFile(tuple(files), False)

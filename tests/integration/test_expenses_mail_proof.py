@@ -6,6 +6,7 @@ The receipt, the statement and the opening are ``test_expenses_capture_open``'s.
 
 from __future__ import annotations
 
+import time
 from dataclasses import replace
 from datetime import date, timedelta
 from typing import Final
@@ -569,6 +570,11 @@ async def test_the_real_vouchers_text_is_filed_without_asking(world: _World) -> 
         f"NOTA DE VENTA\nTotal: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}\nPago: transferencia bancaria",
         f"PRO FORMA\nTotal: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}\nConstancia de pago",
         f"TICKET\nTotal: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}\nAceptamos Yape y Plin",
+        f"Total: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}\nIndicar numero de operacion al pagar",
+        f"Total: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}\nEnviar constancia de pago a ventas",
+        f"Total: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}\nEnviar la constancia del pago realizado a ventas",
+        f"Total: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}\nConstancia de pago: enviar a ventas@x.pe",
+        f"NOTA DE PEDIDO\nTotal: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}\nNumero de operacion",
     ],
     ids=[
         "no-sign-of-a-bank",
@@ -577,6 +583,11 @@ async def test_the_real_vouchers_text_is_filed_without_asking(world: _World) -> 
         "paper-paid-by-transfer",
         "pro-forma",
         "takes-yape",
+        "operation-number-asked",
+        "constancia-sent-to-sales",
+        "paid-voucher-to-send",
+        "constancia-line-to-send",
+        "order-note",
     ],
 )
 async def test_a_file_that_fits_but_does_not_read_as_a_voucher_is_asked(world: _World, text: str) -> None:
@@ -844,3 +855,51 @@ async def test_more_expenses_than_one_run_takes_are_all_looked_at(
         looked = {row[0] for row in await cur.fetchall()}
     assert len(looked) == 2
     assert newer in looked
+
+
+async def test_a_later_exact_proof_is_filed_before_an_older_unclear_file_is_asked(world: _World) -> None:
+    """R-G79: the question about an older file waits until every file of the thread was read."""
+    await _ready(world)
+    rig = _Rig(world)
+    rig.reply(_image("older"), OTHER_AMOUNT, ago=timedelta(days=9))
+    rig.reply(_image("later"), EXACT_TEXT, ago=timedelta(days=8))
+    await rig.opened()
+
+    assert await rig.sweep() == ["GA-752"]
+    assert await rig.proof_filed()
+
+
+async def test_a_later_file_that_cannot_be_read_yet_is_not_passed_over(world: _World) -> None:
+    """R-G79: the unreadable later file may be the proof: no question is sent, the next look files it."""
+    await _ready(world)
+    rig = _Rig(world)
+    rig.reply(_image("older"), OTHER_AMOUNT, ago=timedelta(days=9))
+    later = _image("later")
+    rig.reply(later, EXACT_TEXT, ago=timedelta(days=8))
+    read = rig.reader.read
+    down = True
+
+    async def flaky(file: MediaFile) -> FileText:
+        if down and file.data == later:
+            raise MediaUnavailable("down")
+        return await read(file)
+
+    rig.reader.read = flaky
+    await rig.opened()
+    before = await world._max_outbox()
+    left = await mail_proof.sweep(world.env, world.task)
+
+    assert len(left) == 1
+    assert left[0].endswith("(unavailable)")
+    assert _rules(await world._sent(before)) == []
+    down = False
+    async with world.pool.connection() as conn:
+        await conn.execute("DELETE FROM expenses_mail_looks")
+    assert await rig.sweep() == ["GA-752"]
+
+
+async def test_the_voucher_rule_runs_in_linear_time_on_many_blank_lines() -> None:
+    """R-G79: a file with thousands of blank lines must not stall the event loop."""
+    started = time.perf_counter()
+    assert mail_proof._BANK_SIGN.search("\n" * 80_000) is None
+    assert time.perf_counter() - started < 1
