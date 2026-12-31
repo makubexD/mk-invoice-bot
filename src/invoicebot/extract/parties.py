@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 from invoicebot.extract.buyer_match import is_near_ruc
+from invoicebot.extract.confirm import CONFLICT
 from invoicebot.extract.fields import (
     BUYER_DNI_ANCHORED,
     FULL_CONFIDENCE,
@@ -30,7 +31,9 @@ def with_own_buyer(reading: Reading, own_rucs: frozenset[str]) -> Reading:
     confidence under the other name (D199). With no buyer read, the RUC becomes the buyer
     (document type "6", flagged inferred), and the issuer and its OCR name hint are dropped
     as unknown (D222). The same goes when the buyer read is not a RUC (a DNI or junk): it is
-    never swapped in as the issuer (D227). Any other reading is returned as it is.
+    never swapped in as the issuer (D227). When the QR itself names our RUC as the issuer, the
+    swap contradicts it, so the buyer is flagged ``conflict`` and asked about (D277). Any other
+    reading is returned as it is.
     """
     issuer = reading.value("ruc_emisor")
     buyer = reading.value("num_doc_adq")
@@ -38,11 +41,11 @@ def with_own_buyer(reading: Reading, own_rucs: frozenset[str]) -> Reading:
         return reading
     if not _is_ruc_buyer(reading):
         return _own_issuer_as_buyer(reading)
-    fields = {
-        **reading.fields,
-        "ruc_emisor": reading.fields["num_doc_adq"],
-        "num_doc_adq": reading.fields["ruc_emisor"],
-    }
+    own = reading.fields["ruc_emisor"]
+    qr_issuer = reading.fields.get(QR_ISSUER)
+    if qr_issuer is not None and qr_issuer.flag is None and qr_issuer.value == own.value:
+        own = replace(own, flag=CONFLICT)
+    fields = {**reading.fields, "ruc_emisor": reading.fields["num_doc_adq"], "num_doc_adq": own}
     return replace(reading, fields=fields)
 
 
@@ -66,6 +69,32 @@ def confirm_own_buyer(reading: Reading, own_rucs: frozenset[str]) -> Reading:
     if issuer is None or issuer in own_rucs or reading.value(QR_ISSUER) in own_rucs:
         return reading
     confirmed = replace(buyer, confidence=FULL_CONFIDENCE, flag=None)
+    return replace(reading, fields={**reading.fields, "num_doc_adq": confirmed})
+
+
+def confirm_printed_own_buyer(
+    reading: Reading, own_rucs: frozenset[str], read_rucs: frozenset[str]
+) -> Reading:
+    """Trust a buyer OCR read as exactly one of our RUCs, whatever its confidence (BR-R04, D277).
+
+    A low confidence only doubts the digits, and a RUC that passes its check digit and is ours was not
+    misread. The QR proves the roles: it names the reading's issuer, which is not ours, and the printed
+    text does not dispute it. A repaired or disputed buyer keeps its flag and is asked about, and so is
+    one when ``read_rucs``, the RUCs every OCR pass read, holds a third RUC, which may be the real
+    buyer's, or when the QR types the buyer as anything but a RUC. Only the buyer's confidence
+    changes; any other reading is returned as it is.
+    """
+    buyer = reading.fields.get("num_doc_adq")
+    if buyer is None or buyer.source != "ocr" or buyer.flag is not None or buyer.value not in own_rucs:
+        return reading
+    if QR_DISPUTED in reading.fields or reading.value("tipo_doc_adq") not in (None, RUC_DOCUMENT_TYPE):
+        return reading
+    qr_issuer = reading.fields.get(QR_ISSUER)
+    if qr_issuer is None or qr_issuer.flag is not None or qr_issuer.value in own_rucs:
+        return reading
+    if reading.value("ruc_emisor") != qr_issuer.value or read_rucs - {buyer.value, qr_issuer.value}:
+        return reading
+    confirmed = replace(buyer, confidence=FULL_CONFIDENCE)
     return replace(reading, fields={**reading.fields, "num_doc_adq": confirmed})
 
 

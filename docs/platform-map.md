@@ -46,7 +46,8 @@ store's `PORTAL_MISSING` gap and issue close at the approval or the probe's end,
 found nothing), the admins get the link as plain text, to tap or copy, with no preview asked for (D253). The sender's
 messages do not change.
 
-**Trusted buyers (D248).** A QR that names exactly our own RUC, and the owner's DNI on a boleta, route with no question.
+**Trusted buyers (D248, D277).** A QR that names exactly our own RUC, our own RUC read by OCR when the QR names the
+issuer, and the owner's DNI on a boleta, route with no question.
 
 ## 2. Flows
 

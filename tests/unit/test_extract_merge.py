@@ -283,18 +283,32 @@ def test_merge_only_one_crossed_ruc_takes_the_qr_values() -> None:
     assert merged.fields["num_doc_adq"] == _qr_field("20000000003")
 
 
-def test_merge_ruc_roles_without_a_qr_buyer_are_not_swapped() -> None:
-    """R-2.6, D227: OCR A/B against a QR issuer B with no buyer: no swap, the OCR buyer stays `B`."""
+@pytest.mark.parametrize("total", [None, "12.50"], ids=["ruc-only", "total-agrees"])
+def test_merge_crossed_roles_are_proved_by_the_qr_issuer_alone(total: str | None) -> None:
+    """R-2.6, D277: OCR A/B, QR issuer B, no QR buyer: `B` is confirmed and `A` is the buyer as read."""
     ocr = {
         "ruc_emisor": _ocr_field("20000000001"),
         "num_doc_adq": _ocr_field("20000000002"),
-        "total": _ocr_field("12.50"),
+        ISSUER_NAME: _ocr_field("COMPRADOR SAC"),
     }
-    qr = {"ruc_emisor": _qr_field("20000000002"), "total": _qr_field("12.5")}
+    qr = {"ruc_emisor": _qr_field("20000000002")}
+    if total is not None:
+        ocr["total"], qr["total"] = _ocr_field(total), _qr_field(total)
 
     merged = merge(_reading(ocr), _reading(qr))
 
-    assert merged.fields["ruc_emisor"] == _qr_field("20000000002")
+    assert merged.fields["ruc_emisor"] == Field("20000000002", "ocr", FULL_CONFIDENCE, flag=None)
+    assert merged.fields["num_doc_adq"] == _ocr_field("20000000001")
+    assert ISSUER_NAME not in merged.fields
+
+
+def test_merge_ruc_roles_with_neither_ruc_the_qr_issuer_are_not_swapped() -> None:
+    """R-2.6, D277: OCR A/B against a QR issuer C with no buyer proves no crossing: `A` stays, in conflict."""
+    ocr = {"ruc_emisor": _ocr_field("20000000001"), "num_doc_adq": _ocr_field("20000000002")}
+
+    merged = merge(_reading(ocr), _reading({"ruc_emisor": _qr_field("20000000003")}))
+
+    assert merged.fields["ruc_emisor"] == _ocr_field("20000000001", flag="conflict")
     assert merged.fields["num_doc_adq"] == _ocr_field("20000000002")
 
 

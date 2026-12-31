@@ -1,7 +1,7 @@
 """Combine readings of one document into the reading the pipeline carries.
 
 Two jobs. ``merge`` joins the OCR and QR readings (D81): OCR is the primary reading and the QR
-confirms it. An OCR issuer and buyer that are the QR's two RUCs crossed swap back first (D227).
+confirms it. An OCR issuer and buyer that the QR shows crossed swap back first (D227, D277).
 A field both readers give with the same value reaches full confidence, a field they
 disagree on takes the QR's field unless the QR is contradicted or the field is ``inferred``, and
 then keeps the OCR value flagged ``conflict`` (D210, D211, D217), and a field only one reader gives
@@ -37,7 +37,7 @@ def merge(ocr: Reading | None, qr: Reading | None) -> Reading:
     ``document_url`` is the QR's when it carries one, else the OCR's, and ``printed_url``
     and ``url_strip`` are always the OCR's, the only reader that reads the address printed
     on the ticket. Fields are ordered OCR first, then the ones only the QR has. An OCR issuer and
-    buyer that are the QR's two RUCs crossed are swapped before the merge (D227). The QR's
+    buyer that the QR shows crossed are swapped before the merge (D227, D277). The QR's
     issuer is also kept as the ``QR_ISSUER`` hint (BR-E12), and ``QR_DISPUTED`` marks a QR the
     printed total or date disputes (D248).
     """
@@ -73,18 +73,21 @@ def _combined(ocr: Reading, qr: Reading) -> Reading:
 
 
 def _with_qr_roles(ocr: Reading, qr: Reading) -> Reading:
-    """Return ``ocr`` with its issuer and buyer RUCs swapped when they are the QR's two crossed (D199, D227).
+    """Return ``ocr`` with its issuer and buyer RUCs swapped when the QR shows them crossed (D199, D227).
 
-    The swap needs both readers to give both RUCs, the OCR's two to differ, and each OCR RUC to equal
-    the other role's RUC in the QR; otherwise ``ocr`` itself comes back. Each field keeps its source,
-    confidence and flag; the issuer name hint, read beside what was really the buyer, is dropped.
+    The swap needs the OCR to give both RUCs, the two to differ, and its buyer to be the QR's issuer. A
+    QR that also gives a buyer must name the OCR's issuer there; one that gives none proves the
+    crossing by its issuer alone (D277). Otherwise ``ocr`` itself comes back. Each field keeps its
+    source, confidence and flag; the issuer name hint, read beside what was really the buyer, is dropped.
     """
     ocr_issuer, ocr_buyer = ocr.fields.get("ruc_emisor"), ocr.fields.get("num_doc_adq")
     qr_issuer, qr_buyer = qr.fields.get("ruc_emisor"), qr.fields.get("num_doc_adq")
-    if ocr_issuer is None or ocr_buyer is None or qr_issuer is None or qr_buyer is None:
+    if ocr_issuer is None or ocr_buyer is None or qr_issuer is None:
         return ocr
     issuer, buyer = ocr_issuer.value.strip(), ocr_buyer.value.strip()
-    if issuer == buyer or issuer != qr_buyer.value.strip() or buyer != qr_issuer.value.strip():
+    if issuer == buyer or buyer != qr_issuer.value.strip():
+        return ocr
+    if qr_buyer is not None and issuer != qr_buyer.value.strip():
         return ocr
     swapped = {name: field for name, field in ocr.fields.items() if name != ISSUER_NAME}
     swapped.update({"ruc_emisor": ocr_buyer, "num_doc_adq": ocr_issuer})

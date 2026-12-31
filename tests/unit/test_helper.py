@@ -915,8 +915,24 @@ def test_passes_hold_no_name_the_ocr_read(monkeypatch: pytest.MonkeyPatch, rules
     assert "synthetic nombre" not in json.dumps(payload["passes"])
 
 
-def test_passes_are_not_reported_for_a_pdf(monkeypatch: pytest.MonkeyPatch, rules: ParsingRules) -> None:
-    """R-2.16: a PDF result has no passes."""
+def test_a_scanned_pdf_reports_its_one_ocr_read(monkeypatch: pytest.MonkeyPatch, rules: ParsingRules) -> None:
+    """BR-R04, D277: a PDF page read by OCR reports that read, so its RUCs can be compared."""
+    _fake_ocr(monkeypatch, _reading_with(FULL_FIELDS))
+    monkeypatch.setattr(helper, "document_pages", lambda _document: [""])
+    monkeypatch.setattr(helper, "render_gray", lambda _document, _max_px: np.full(CANVAS, WHITE, np.uint8))
+    options = helper._parse_arguments([*_tuning_argv("0.8", "0.18"), "pdf", "5", "40"])
+    assert options is not None
+
+    payload = helper._pdf_payload(object(), options)
+
+    [only] = payload["passes"]
+    assert only["fields"] == payload["reading"]["fields"]
+
+
+def test_passes_are_not_reported_for_an_unreadable_pdf(
+    monkeypatch: pytest.MonkeyPatch, rules: ParsingRules
+) -> None:
+    """R-2.16: a PDF that cannot be opened has no passes."""
     _fake_qr(monkeypatch)
 
     def unreadable(_data: bytes, _max_pages: int) -> Any:
