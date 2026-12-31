@@ -472,6 +472,15 @@ def _container(data: bytes) -> bool:
     return data.startswith(_CONTAINERS)
 
 
+def _picture(data: bytes) -> bool:
+    """Whether the first bytes are those of a photo format (JPEG and PNG are told by ``kind_of`` already)."""
+    return (
+        data.startswith((b"GIF87a", b"GIF89a", b"II*\x00", b"MM\x00*", b"BM"))
+        or (data[:4] == b"RIFF" and data[8:12] == b"WEBP")
+        or data[4:8] == b"ftyp"
+    ) and not _container(data[:4])
+
+
 def _opaque(file: MediaFile) -> bool:
     """Whether a file may hold others inside (a zip, a saved message): only PDFs, images and XML do not.
 
@@ -479,7 +488,7 @@ def _opaque(file: MediaFile) -> bool:
     if kind_of(file.data) is not None:
         return False
     if file.mime.startswith("image/"):
-        return _container(file.data)
+        return not _picture(file.data)
     return not file.data.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"<?xml")
 
 

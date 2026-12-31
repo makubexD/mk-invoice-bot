@@ -6,6 +6,7 @@ The receipt, the statement and the opening are ``test_expenses_capture_open``'s.
 
 from __future__ import annotations
 
+import time
 from dataclasses import replace
 from datetime import date, timedelta
 from typing import Final
@@ -890,3 +891,10 @@ async def test_the_question_survives_a_later_file_that_cannot_be_read(world: _Wo
     assert len(left) == 1
     assert left[0].endswith("(unavailable)")
     assert _rules(await world._sent(before)) == ["GA-753"]
+
+
+async def test_the_voucher_rule_runs_in_linear_time_on_many_blank_lines() -> None:
+    """R-G79: a file with thousands of blank lines must not stall the event loop."""
+    started = time.perf_counter()
+    assert mail_proof._BANK_SIGN.search("\n" * 80_000) is None
+    assert time.perf_counter() - started < 1

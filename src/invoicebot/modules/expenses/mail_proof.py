@@ -13,6 +13,7 @@ while the mail is looked at, and goes out only when the mail holds nothing (``ex
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import logging
 import re
@@ -78,7 +79,7 @@ _NAME_MAX: Final = 40
 _BANK_SIGN: Final = re.compile(
     r"(numero|nro\.?|n\.?[°o]\.?) de operacion[\s:.#-]{0,30}\d{4,}"
     r"|(transferencia|operacion|pago) (exitos[ao]|realizad[ao])"
-    r"|^\s*constancia de (pago|transferencia|operacion)",
+    r"|^[^\S\n]*constancia de (pago|transferencia|operacion)",
     re.MULTILINE,
 )
 #: ... and nothing a commercial paper shows (an invoice, a pro forma and so on), nor an instruction to pay.
@@ -263,10 +264,14 @@ async def _look(env: ExpensesEnv, task: TaskContext, target: Target) -> str:
                 return run.outcome
             if complete:
                 await _done(task, target, head.id)
-    finally:
-        # also when a later file fails to read: the question about an earlier one is not lost
+    except Exception:
+        # a later file failed to read: the question about an earlier one is not lost
         if run.pending is not None and run.outcome == "none" and not run.stop:
-            await run.ask_pending()
+            with contextlib.suppress(Exception):
+                await run.ask_pending()
+        raise
+    if run.pending is not None and run.outcome == "none" and not run.stop:
+        await run.ask_pending()
     return run.outcome
 
 
