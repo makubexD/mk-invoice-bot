@@ -345,6 +345,42 @@ async def drive_pdf(conn: AsyncConnection[Any], invoice_id: int) -> CapturedDriv
     return next((file for file in await drive_files(conn, invoice_id) if file.kind == PDF_KIND), None)
 
 
+@dataclass(frozen=True)
+class HeldInvoice:
+    """The oldest invoice capture holds under a document number."""
+
+    invoice_id: int
+    state: str
+
+    @property
+    def delivered(self) -> bool:
+        """Whether capture finished it; a purged PDF does not change that."""
+        return self.state == DONE
+
+
+async def held(conn: AsyncConnection[Any], ruc: str, docs: Collection[str]) -> dict[str, HeldInvoice]:
+    """Return, for each of ``docs`` (``SERIE-NUMBER``) capture holds from issuer ``ruc``, its oldest invoice.
+
+    Any profile's invoice counts, in any state but failed or cancelled: a number in flight is held too. A
+    factura or boleta only. Does not commit.
+    """
+    wanted = set(docs)
+    if not wanted:
+        return {}
+    series = sorted({doc.partition("-")[0] for doc in wanted})
+    cur = await conn.execute(
+        "SELECT id, serie, numero, state FROM invoices WHERE ruc_emisor = %s AND tipo = ANY(%s)"
+        " AND state <> ALL(%s) AND upper(serie) = ANY(%s) AND numero IS NOT NULL ORDER BY id",
+        (int(ruc), list(_KINDS), [FAILED, CANCELLED], series),
+    )
+    found: dict[str, HeldInvoice] = {}
+    for invoice_id, serie, numero, state in await cur.fetchall():
+        doc = _doc(serie, numero)
+        if doc in wanted:
+            found.setdefault(doc, HeldInvoice(int(invoice_id), state))
+    return found
+
+
 async def existing(conn: AsyncConnection[Any], ids: Collection[int]) -> frozenset[int]:
     """Return the ``ids`` that are still invoices; a forgotten one is gone. Does not commit."""
     cur = await conn.execute("SELECT id FROM invoices WHERE id = ANY(%s)", (list(ids),))

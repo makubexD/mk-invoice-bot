@@ -77,6 +77,16 @@ def _msg(button: str | None = None) -> Any:
 # --- button ids -----------------------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _no_registered_mail(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R-I19: these tests have no database; no mail is a registered one."""
+
+    async def none(conn: object, entry_id: int) -> None:
+        return None
+
+    monkeypatch.setattr(records, "get_any", none)
+
+
 @pytest.mark.parametrize("button", [None, "", "bz_", "bz_nope_1", "bz_😀_1", "bz_LIST_0", "zz_list_0"])
 async def test_an_unknown_or_empty_button_opens_the_list(
     monkeypatch: pytest.MonkeyPatch, button: str | None
@@ -84,7 +94,7 @@ async def test_an_unknown_or_empty_button_opens_the_list(
     """R-I6: anything that is not a known screen opens the list."""
     opened: list[str] = []
 
-    async def listing(ctx: object, page: int = 0) -> None:
+    async def listing(ctx: object, page: int = 0, *, look_back: bool = False) -> None:
         opened.append("list")
 
     async def known(ctx: object, msg: object, arg: str) -> None:

@@ -117,3 +117,33 @@ async def test_a_person_without_a_capture_flow_cannot_register(db_pool: Pool, tm
     async with db_pool.connection() as conn, conn.transaction():
         with pytest.raises(ValueError, match="capture flow"):
             await registrar.register(conn, stranger, "telegram", _pdf())
+
+
+async def test_without_the_acknowledgement_the_invoice_enters_capture_and_no_reply_is_queued(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """Inbox R-I18: ack=False leaves capture's BR-S09 out; the invoice, file and extract job are the same."""
+    profile_id, pdf = f"reg-{uuid4().hex}", _pdf()
+    registrar = CaptureRegistrar(_config(profile_id), tmp_path)
+
+    async with db_pool.connection() as conn, conn.transaction():
+        invoice_id = await registrar.register(conn, profile_id, "telegram", pdf, ack=False)
+
+    async with db_pool.connection() as conn:
+        assert await _rows(conn, INVOICES, profile_id) == [(invoice_id, "telegram")]
+        assert await _rows(conn, JOBS, profile_id) == [("extract",)]
+        assert await _rows(conn, REPLIES, profile_id) == []
+
+
+async def test_a_refused_file_writes_nothing_with_or_without_the_acknowledgement(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """Inbox R-I18: a file that is no PDF raises either way and leaves no row."""
+    profile_id = f"reg-{uuid4().hex}"
+    registrar = CaptureRegistrar(_config(profile_id), tmp_path)
+    for ack in (True, False):
+        async with db_pool.connection() as conn:
+            with pytest.raises(InvoiceRefused):
+                await registrar.register(conn, profile_id, "telegram", b"nope", ack=ack)
+    async with db_pool.connection() as conn:
+        assert await _rows(conn, INVOICES, profile_id) == []

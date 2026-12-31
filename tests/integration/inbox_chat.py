@@ -16,7 +16,7 @@ from invoicebot.modules import AVAILABLE
 
 Pool = AsyncConnectionPool[AsyncConnection[Any]]
 
-_TABLES = "TRUNCATE inbox_mail, inbox_ignored RESTART IDENTITY"
+_TABLES = "TRUNCATE inbox_mail, inbox_ignored, inbox_invoice_reads RESTART IDENTITY"
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -33,11 +33,23 @@ async def _clear(pool: Pool) -> None:
 
 
 def chat_for(
-    pool: Pool, tmp_path: Path, channel: Channel, mail: FakeMail, *, sender: str = OWNER
+    pool: Pool,
+    tmp_path: Path,
+    channel: Channel,
+    mail: FakeMail,
+    *,
+    sender: str = OWNER,
+    deps: dict[str, object] | None = None,
 ) -> CatalogChat:
+    """The inbox bot; ``deps`` adds to its ``ModuleDeps``."""
     factories: dict[str, ModuleFactory] = {"admin": AVAILABLE["admin"], "inbox": AVAILABLE["inbox"]}
-    deps = ModuleDeps(sunat=catalog_fake_sunat(), company_ruc=COMPANY_RUC, company_mail=mail)
-    chat = CatalogChat(pool, tmp_path, channel, factories=factories, deps=deps, sender=sender)
+    module_deps = ModuleDeps(
+        sunat=catalog_fake_sunat(),
+        company_ruc=COMPANY_RUC,
+        company_mail=mail,
+        **(deps or {}),  # type: ignore[arg-type]  # test deps by name
+    )
+    chat = CatalogChat(pool, tmp_path, channel, factories=factories, deps=module_deps, sender=sender)
     chat.erp_keys = {"mail": {"account": "company"}}
     return chat
 

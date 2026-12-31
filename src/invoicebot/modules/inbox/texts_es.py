@@ -17,6 +17,11 @@ IS_INVOICE = "BZ-111"
 IS_OTHER = "BZ-112"
 LINK_TO = "BZ-113"
 TAX_MONTH = "BZ-114"
+LOOK_BACK = "BZ-115"
+MAIL_INVOICE = "BZ-050"
+REGISTERED = "BZ-051"
+UNCONFIRMED = "BZ-052"
+SUNAT_DOWN = "BZ-053"
 TAX_KIND = "BZ-047"
 NO_MONTHS = "BZ-048"
 UNVERIFIED = "BZ-022"
@@ -64,6 +69,18 @@ INBOX = Catalog(
         "BZ-046": "Ese gasto ya no admite archivos.",
         "BZ-047": "¿Qué son estos archivos?",
         "BZ-048": "Todavía no hay ningún mes de impuestos cerrado. El correo sigue en la lista.",
+        "BZ-050": '📥 Llegó una factura por correo de {sender}: "{subject}". La estoy leyendo (#{id}).',
+        "BZ-051": "✅ Registrada como #{id}.",
+        "BZ-052": "⚠ SUNAT no la confirma.",
+        "BZ-053": "ℹ No pude consultar a SUNAT; no la registré.",
+        "BZ-054": "Buscando facturas en el correo de los últimos {days} días…",
+        "BZ-055": (
+            "Revisé el correo de los últimos {days} días. "
+            "Facturas registradas: {registered}. PDF revisados: {read}."
+        ),
+        "BZ-056": "La búsqueda de facturas en el correo está apagada.",
+        "BZ-057": "No pude leer el correo ahora. Inténtalo en un rato.",
+        "BZ-058": "Llegué al límite de hoy; sigo cuando se libere.",
         "BZ-101": "Correo sin atender",
         "BZ-102": "Ver correo",
         "BZ-103": "Más",
@@ -78,6 +95,7 @@ INBOX = Catalog(
         "BZ-112": "Es otro documento",
         "BZ-113": "A {number}",
         "BZ-114": "Un mes de impuestos",
+        "BZ-115": "Buscar facturas",
         "BZ-501": "(sin asunto)",
         "BZ-502": "(sin texto)",
         "BZ-503": "ninguno",
@@ -93,8 +111,16 @@ INBOX = Catalog(
     kinds={
         "BZ-001": SUMMARY_LINE,
         "BZ-022": SUMMARY_LINE,
+        "BZ-054": SUMMARY_LINE,
+        "BZ-055": SUMMARY_LINE,
+        "BZ-056": SUMMARY_LINE,
+        "BZ-057": SUMMARY_LINE,
+        "BZ-058": SUMMARY_LINE,
+        "BZ-051": SUMMARY_LINE,
+        "BZ-052": SUMMARY_LINE,
+        "BZ-053": SUMMARY_LINE,
         "BZ-101": MENU_DESCRIPTION,
-        **{f"BZ-{n}": LABEL for n in range(102, 115)},
+        **{f"BZ-{n}": LABEL for n in range(102, 116)},
         "BZ-501": VALUE_WORD,
         "BZ-502": VALUE_WORD,
         "BZ-503": VALUE_WORD,
@@ -119,6 +145,10 @@ INBOX = Catalog(
         "number": ("el gasto", "G-2026-12-08"),
         "skipped": ("lo que no se guardó", "No guardé: nota.docx."),
         "n": ("el número en la lista", "1"),
+        "days": ("los días que se revisan", "30"),
+        "registered": ("las facturas registradas", "2"),
+        "read": ("los PDF revisados", "5"),
+        "id": ("el número de la factura en el registro", "112"),
         "name": ("el proveedor del gasto", "Servicios Ejemplo"),
     },
 )

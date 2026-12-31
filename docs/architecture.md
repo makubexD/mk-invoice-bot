@@ -302,10 +302,26 @@ flowchart LR
     warned --> abandoned
 ```
 
-## ERP inbox (specs/erp/inbox, R-I1 to R-I13)
+## ERP inbox (specs/erp/inbox, R-I1 to R-I21)
 
 The mail watcher offers a mail to the modules that claim it first, and only then to the inbox, which keeps what it
 shows of it. Nothing is downloaded until the admin links it; `expenses.api` files the attachments after the commit.
+
+With `modules.inbox.mail_invoices` on (off by default), a kept mail the mailbox vouches for that has a PDF is also marked
+for a one-minute scan. The scan downloads the PDF, reads it with capture's own reader, drops a number capture already
+holds, asks SUNAT, and only on a confirmation registers it through `CaptureRegistrar` as the admin's document, with one
+message naming the sender and subject (R-I14 to R-I21). A button "Buscar facturas" looks back 30 days.
+
+```mermaid
+flowchart LR
+    W["mail watcher"] -->|"no module claims it"| K["inbox keeps it, marks scan=todo"]
+    K --> S["scan_mail (1 min): download, capture's reader"]
+    S -->|"not an invoice to the company"| L["stays listed, silent"]
+    S -->|"number held by capture"| C["mail closed, no message"]
+    S -->|"SUNAT: not confirmed"| N["stays listed: SUNAT no la confirma"]
+    S -->|"SUNAT confirms"| R["CaptureRegistrar.register ack=False + BZ-050"]
+    R --> X["capture extract, its usual flow"]
+```
 
 ## Deploy topology (local MVP host)
 

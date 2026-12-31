@@ -641,26 +641,26 @@ Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `
   - `mail_sender`: the address the statements arrive from; empty (default) turns mail off; one bare address,
     stored lower-cased (BA-039, BA-042). While it is set, a missing last-month line says
     `label: pídelo en la app del banco` (BA-517) when the account is `by_mail` and
-    `label: descárgalo y envíamelo` (BA-518) otherwise; older-month lines get ` · ` and the same text, and BA-519
+    `label: descárgalo y envíamelo` (BA-518) otherwise; older-month lines get `·` and the same text, and BA-519
     follows the list when a missing account is `by_mail`.
   - `accounts`, one entry per account. Gastos reads `code`, `name`, `currency`, `sheet_code` and `active` from this
     same list (E-D047).
 
-  | Key               | Value                                                                                               |
-  | ----------------- | --------------------------------------------------------------------------------------------------- |
-  | `code`            | 1 to 12 of `A-Z`, `0-9` and `-`; used in the file name; never repeated                              |
-  | `name`            | The bank's name as the chat shows it, up to 40 characters                                           |
-  | `currency`        | `PEN` or `USD`                                                                                      |
-  | `last4`           | The account's last four digits, as the statement prints them                                        |
-  | `bank_folder`     | The bank's folder inside `EECC`; matched ignoring case                                              |
-  | `currency_folder` | The currency's folder inside the bank's; matched ignoring case                                      |
+  | Key               | Value                                                                                                                   |
+  | ----------------- | ----------------------------------------------------------------------------------------------------------------------- |
+  | `code`            | 1 to 12 of `A-Z`, `0-9` and `-`; used in the file name; never repeated                                                  |
+  | `name`            | The bank's name as the chat shows it, up to 40 characters                                                               |
+  | `currency`        | `PEN` or `USD`                                                                                                          |
+  | `last4`           | The account's last four digits, as the statement prints them                                                            |
+  | `bank_folder`     | The bank's folder inside `EECC`; matched ignoring case                                                                  |
+  | `currency_folder` | The currency's folder inside the bank's; matched ignoring case                                                          |
   | `format`          | `range` when the header gives two dates, `month` when it names the month; optional, read from the statement when absent |
-  | `first_month`     | `"YYYY-MM"`, the first month that must have a statement                                             |
-  | `legacy_pattern`  | A regular expression for the older file names, with the groups `year` and `month`                   |
-  | `sheet_code`      | The account's code in the book                                                                      |
-  | `password_secret` | The name of the secret that opens its PDFs, or `null`; it starts with `bank_`                       |
-  | `active`          | `false` stops asking for the account; two active ones cannot share `last4` or sheet in one currency |
-  | `by_mail`         | `true` when its statement is asked for by mail; default `false`                                     |
+  | `first_month`     | `"YYYY-MM"`, the first month that must have a statement                                                                 |
+  | `legacy_pattern`  | A regular expression for the older file names, with the groups `year` and `month`                                       |
+  | `sheet_code`      | The account's code in the book                                                                                          |
+  | `password_secret` | The name of the secret that opens its PDFs, or `null`; it starts with `bank_`                                           |
+  | `active`          | `false` stops asking for the account; two active ones cannot share `last4` or sheet in one currency                     |
+  | `by_mail`         | `true` when its statement is asked for by mail; default `false`                                                         |
 
   Folder names match ignoring case: an existing `BANCO A/SOLES` folder is used by an account whose folders say
   `Banco A` and `Soles`. Write each `legacy_pattern` from a listing of the existing `EECC` folders, or `null` when
@@ -719,13 +719,13 @@ Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `
   fixes plan.
 - **What the answers mean:**
 
-  | Id     | Meaning                                                | What to do                                             |
-  | ------ | ------------------------------------------------------ | ------------------------------------------------------ |
-  | BA-005 | No saved password opens the PDF                        | Send it without a password, or fix the secret          |
+  | Id     | Meaning                                                | What to do                                                      |
+  | ------ | ------------------------------------------------------ | --------------------------------------------------------------- |
+  | BA-005 | No saved password opens the PDF                        | Send it without a password, or fix the secret                   |
   | BA-006 | Not a readable PDF statement of a configured account   | Check `last4` (and `format` if set). An invoice: tap its button |
-  | BA-007 | The account's statement, but not for one whole month   | Send the month's statement                             |
-  | BA-008 | That month was already filed; the file is not replaced | Nothing                                                |
-  | BA-009 | The PDF's currency is not the account's                | Check `currency` for that account, or the file sent    |
+  | BA-007 | The account's statement, but not for one whole month   | Send the month's statement                                      |
+  | BA-008 | That month was already filed; the file is not replaced | Nothing                                                         |
+  | BA-009 | The PDF's currency is not the account's                | Check `currency` for that account, or the file sent             |
 
 - **Monthly check (R-G34).** It gets one line per active account: the book's money in and out equals the statement's,
   or it differs and by how much, or the statement is missing, or its totals could not be read.
@@ -827,6 +827,39 @@ asked for 30 minutes, the admin gets EM-096 once, with two buttons:
 "… ya existe en SUNAT y no puedo saber si es la que envié. No guardé nada: revisa en SOL." (EM-555) means SUNAT has that number but not the document
 sent from here: nothing was filed, check in SOL. After a restart that removed the `issuing` key, an unclear attempt
 cannot be asked about; the bot says so (EM-096) and the same two buttons apply.
+
+### Correo: facturas que llegan por correo (`inbox`, R-I14 to R-I21)
+
+Off by default. To turn it on, add to `erp.yaml` under `modules:` and restart the app (a change is applied at the next
+start):
+
+```yaml
+modules:
+  inbox:
+    mail_invoices: true # the switch
+    max_pdfs_per_mail: 3 # PDFs read per mail
+    max_reads_per_day: 40 # PDFs read in 24 hours
+    max_registered_per_day: 10 # invoices registered in 24 hours
+    max_pdf_bytes: 5242880 # never above capture's own PDF cap
+```
+
+It needs the company mailbox, an `apiperu` SUNAT check that is on, and capture. A bad section keeps `/correo` working with the
+scan off; the log names the bad key. What the admin sees:
+
+- A mail the mailbox vouches for, with a PDF that reads as a factura or boleta to the company, is checked with SUNAT and
+  registered in capture. The admin gets one message with the sender and subject; capture's usual flow follows.
+- A PDF with another buyer, or that is not an invoice, stays on the `/correo` list, with no message.
+- An invoice capture already holds is not registered again; the mail leaves the list, with no message.
+- SUNAT does not confirm: nothing is saved, the card says "SUNAT no la confirma", no message. If SUNAT cannot be asked
+  three times, the card says "No pude consultar a SUNAT".
+- A registered mail leaves the list; its old card says "Registrada como #NNN".
+- At a daily limit nothing more is read or registered and the mail stays listed until the next day.
+- "Buscar facturas" (on the list, admin only) looks back 30 days through the same code, once per press. It reads
+  mail the watcher never saw; it does not run other modules' claimers on old mail.
+
+The content of a PDF is checked only by SUNAT's existence check: SUNAT proves the invoice exists, not that the attached
+file is the real one. Mail the mailbox does not vouch for (no DMARC or DKIM) is never scanned. To turn it off, set
+`mail_invoices: false` and restart. Live proof: turn it on, restart, press "Buscar facturas" once.
 
 ### Switching a module from the server
 

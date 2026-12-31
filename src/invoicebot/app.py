@@ -126,6 +126,7 @@ from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.google_say import sign_in_say
 from invoicebot.kernel.google_state import account_state
 from invoicebot.kernel.held import CHECKED_ON_RELEASE
+from invoicebot.kernel.mail_invoice import MailInvoiceChecker
 from invoicebot.kernel.module_control import (
     CONNECT_LABEL,
     GoogleAccount,
@@ -143,6 +144,7 @@ from invoicebot.kernel.setting_store import StoredSetting, stored_settings
 from invoicebot.kernel.storage import FileFacts, SignInNeeded
 from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, erp_wiring
 from invoicebot.logging import configure_logging, error_where
+from invoicebot.mail_invoice_check import CaptureMailInvoiceChecker
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
 from invoicebot.modules.admin.api import paid_templates_on
 from invoicebot.modules.admin.module_alert import CONFIG_UNUSED_TEXT, config_unused_line, off_lines
@@ -558,6 +560,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
                     failing=app.state.failing,
                     receipt_release=release_receipt,
                     invoices=CaptureRegistrar(cfg, settings.data_dir),
+                    mail_invoices=_mail_invoice_checker(cfg, settings, store, pool, prefixes),
                     choices=choices,
                     control=_AppModuleControl(
                         app,
@@ -1315,6 +1318,23 @@ def _probe_deps(pool: Pool, cfg: Config, settings: Settings, prefixes: HelperPre
         data_dir=settings.data_dir,
         flow_resolver=effective_flow,
     )
+
+
+def _mail_invoice_checker(
+    cfg: Config, settings: Settings, store: SecretStore, pool: Pool, prefixes: HelperPrefixes
+) -> MailInvoiceChecker | None:
+    """Return the inbox's invoice checker, or None without an apiperu check or when SUNAT cannot start.
+
+    A SUNAT check switched on without its secrets is the fail-closed case (D124): no validator is built
+    here, so the 503 answer is the same as before.
+    """
+    if _sunat_secrets_problem(cfg, store) is not None:
+        return None
+    validator = _apiperu_validator(cfg, store, pool)
+    if validator is None:
+        return None
+    reader = _extract_pdf_reader(cfg, settings.parsing_rules_path, prefixes.image)
+    return CaptureMailInvoiceChecker(cfg, settings.data_dir, reader, validator)
 
 
 def _extract_pdf_reader(cfg: Config, rules_path: Path, helper_prefix: Sequence[str]) -> PdfReader:

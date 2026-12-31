@@ -18,6 +18,11 @@ _FILE_MAX = 40
 _FILES_SHOWN = 5
 
 
+def has_pdf(mail: ReadMail) -> bool:
+    """Whether a file of the mail is named like a PDF (R-I14)."""
+    return any(name.lower().endswith(".pdf") for name in mail.attachment_names)
+
+
 def entry_of(mail: ReadMail) -> records.NewEntry:
     """What is kept of ``mail``; a sender that is not one plain address is kept as none."""
     # PDFs first, so the invoice question (R-I12) still sees the mail's PDF when it has many attachments.
@@ -37,12 +42,20 @@ def entry_of(mail: ReadMail) -> records.NewEntry:
 
 
 class Intake:
-    """The inbox's mail handler: a keeper of leftovers, which sends nothing and has no thread."""
+    """The inbox's mail handler: a keeper of leftovers, which sends nothing and has no thread.
+
+    With ``scan`` on it also marks a vouched, not oversized mail that has a PDF for the scan (R-I14); the
+    keep itself does no I/O.
+    """
+
+    def __init__(self, *, scan: bool = False) -> None:
+        self._scan = scan
 
     async def keep(self, task: TaskContext, conn: AsyncConnection[Any], mail: ReadMail) -> bool:
         """Keep the message unless its sender is ignored (R-I3)."""
         del task  # the port's signature; the inbox notifies nobody (R-I4)
-        return await records.keep(conn, entry_of(mail))
+        scan = self._scan and mail.verified and not mail.oversized and has_pdf(mail)
+        return await records.keep(conn, entry_of(mail), scan=scan)
 
     async def sent(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
         """The inbox sends no mail."""

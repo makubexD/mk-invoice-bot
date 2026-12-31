@@ -32,31 +32,34 @@ class Entry(NewEntry):
     """A kept mail."""
 
     id: int
+    #: Capture's invoice this mail was registered as (R-I19).
+    capture_id: int | None = field(default=None, kw_only=True)
+    #: ``unconfirmed`` or ``sunat_down``: why the scan did not register it (R-I16).
+    scan_note: str | None = field(default=None, kw_only=True)
 
 
-_PAGE_SQL = """
-    SELECT id, message_id, thread_id, sender, subject, snippet, files, verified, received_at, oversized
-    FROM inbox_open ORDER BY received_at DESC, id DESC LIMIT %s OFFSET %s
-"""
-_ONE_SQL = """
-    SELECT id, message_id, thread_id, sender, subject, snippet, files, verified, received_at, oversized
-    FROM inbox_open WHERE id = %s
-"""
+_COLUMNS = (
+    "id, message_id, thread_id, sender, subject, snippet, files, verified, received_at, oversized,"
+    " capture_id, scan_note"
+)
+_PAGE_SQL = f"SELECT {_COLUMNS} FROM inbox_open ORDER BY received_at DESC, id DESC LIMIT %s OFFSET %s"  # noqa: S608  # nosec B608  # constant column list
+_ONE_SQL = f"SELECT {_COLUMNS} FROM inbox_open WHERE id = %s"  # noqa: S608  # nosec B608  # constant column list
+_ANY_SQL = f"SELECT {_COLUMNS} FROM inbox_mail WHERE id = %s"  # noqa: S608  # nosec B608  # constant column list
 _DECIDE_SQL = "UPDATE inbox_open SET state = %s, decided_by = %s, decided_at = now() WHERE id = %s"
 _KEEP_SQL = """
     INSERT INTO inbox_mail
-        (message_id, thread_id, sender, subject, snippet, files, verified, received_at, oversized)
+        (message_id, thread_id, sender, subject, snippet, files, verified, received_at, oversized, scan)
     SELECT %(message_id)s, %(thread_id)s, %(sender)s, %(subject)s, %(snippet)s, %(files)s,
-           %(verified)s, %(received_at)s, %(oversized)s
+           %(verified)s, %(received_at)s, %(oversized)s, CASE WHEN %(scan)s THEN 'todo' END
     WHERE NOT EXISTS (SELECT 1 FROM inbox_ignored
                       WHERE address = %(sender)s AND (hides_verified OR NOT %(verified)s))
     ON CONFLICT (message_id) DO NOTHING
 """
 
 
-async def keep(conn: Conn, new: NewEntry) -> bool:
-    """Keep the mail once; say False for one of an ignored address (R-I3)."""
-    return (await conn.execute(_KEEP_SQL, asdict(new))).rowcount == 1
+async def keep(conn: Conn, new: NewEntry, *, scan: bool = False) -> bool:
+    """Keep the mail once; say False for one of an ignored address (R-I3). ``scan`` marks it for R-I14."""
+    return (await conn.execute(_KEEP_SQL, {**asdict(new), "scan": scan})).rowcount == 1
 
 
 async def page(conn: Conn, offset: int, size: int) -> tuple[list[Entry], int]:
@@ -79,6 +82,13 @@ async def get_open(conn: Conn, entry_id: int) -> Entry | None:
     """The mail while it is on the list."""
     async with conn.cursor(row_factory=class_row(Entry)) as cur:
         await cur.execute(_ONE_SQL, (entry_id,))
+        return await cur.fetchone()
+
+
+async def get_any(conn: Conn, entry_id: int) -> Entry | None:
+    """The mail in any state, so a registered one can still show its card (R-I19)."""
+    async with conn.cursor(row_factory=class_row(Entry)) as cur:
+        await cur.execute(_ANY_SQL, (entry_id,))
         return await cur.fetchone()
 
 
@@ -224,3 +234,182 @@ async def unignore(conn: Conn, ignored_id: int) -> str | None:
         await conn.execute("DELETE FROM inbox_ignored WHERE id = %s RETURNING address", (ignored_id,))
     ).fetchone()
     return None if row is None else str(row[0])
+
+
+# --- the scan of R-I14 to R-I21: marks and counters, never any I/O ---
+
+#: A mail read this long ago and left ``busy`` was cut off by a restart: it is read again.
+SCAN_STALE_AFTER: timedelta = timedelta(minutes=30)
+#: A mail whose SUNAT question had no answer is asked again no sooner than this (R-I16).
+SCAN_RETRY_AFTER: timedelta = timedelta(minutes=10)
+#: The tries at which a mail with no SUNAT answer is given up.
+SCAN_MAX_TRIES = 3
+#: The window of the daily limits (R-I21).
+DAY: timedelta = timedelta(days=1)
+
+_REOPEN_SQL = "UPDATE inbox_mail SET scan = 'todo' WHERE scan = 'busy' AND scan_at < now() - %s"
+_CLAIM_SQL = """
+    UPDATE inbox_mail SET scan = 'busy', scan_at = now() WHERE id = (
+        SELECT id FROM inbox_mail
+        WHERE scan = 'todo' AND verified AND NOT oversized AND state NOT IN ('linking', 'linked', 'ignored')
+          AND (scan_at IS NULL OR scan_at < now() - %s)
+        ORDER BY received_at DESC, id DESC LIMIT 1 FOR UPDATE SKIP LOCKED)
+    RETURNING id, message_id, sender, subject, scan_tries
+"""
+_RETRY_SQL = """
+    UPDATE inbox_mail SET scan_tries = scan_tries + CASE WHEN %(note)s::text IS NULL THEN 0 ELSE 1 END,
+        scan_at = now(),
+        scan = CASE WHEN scan_tries + 1 >= %(max)s AND %(note)s::text IS NOT NULL
+                    THEN 'done' ELSE 'todo' END,
+        scan_note = CASE WHEN scan_tries + 1 >= %(max)s AND %(note)s::text IS NOT NULL
+                         THEN %(note)s::text ELSE scan_note END
+    WHERE id = %(id)s AND scan = 'busy'
+"""
+
+
+@dataclass(frozen=True)
+class ScanRow:
+    """A mail claimed for the scan: what the message to the admin names, never its text."""
+
+    id: int
+    message_id: str
+    sender: str
+    subject: str
+    tries: int
+
+
+async def claim_scan(conn: Conn) -> ScanRow | None:
+    """Take the newest mail waiting for the scan and mark it ``busy``; None when there is none."""
+    await conn.execute(_REOPEN_SQL, (SCAN_STALE_AFTER,))
+    row = await (await conn.execute(_CLAIM_SQL, (SCAN_RETRY_AFTER,))).fetchone()
+    return None if row is None else ScanRow(*row)
+
+
+async def finish_scan(conn: Conn, entry_id: int, *, note: str | None = None) -> None:
+    """End the scan of a mail, leaving ``note`` on its card when given."""
+    await conn.execute(
+        "UPDATE inbox_mail SET scan = 'done', scan_note = COALESCE(%s, scan_note) WHERE id = %s",
+        (note, entry_id),
+    )
+
+
+async def retry_scan(conn: Conn, entry_id: int, *, give_up_note: str | None) -> None:
+    """Try the mail again later; at the third try it ends with ``give_up_note`` (None: it never ends)."""
+    await conn.execute(_RETRY_SQL, {"max": SCAN_MAX_TRIES, "note": give_up_note, "id": entry_id})
+
+
+async def defer_scan(conn: Conn, entry_id: int) -> None:
+    """Put the mail back to wait without counting a try: a limit stopped the scan (R-I21)."""
+    await conn.execute(
+        "UPDATE inbox_mail SET scan = 'todo', scan_at = NULL WHERE id = %s AND scan = 'busy'", (entry_id,)
+    )
+
+
+async def note_unconfirmed(conn: Conn, entry_id: int) -> None:
+    """Say on the mail's card that SUNAT did not confirm it (R-I16)."""
+    await conn.execute("UPDATE inbox_mail SET scan_note = 'unconfirmed' WHERE id = %s", (entry_id,))
+
+
+async def close_registered(conn: Conn, entry_id: int, capture_id: int) -> None:
+    """Take the mail off the list as registered in capture (R-I19)."""
+    await conn.execute(
+        "UPDATE inbox_mail SET state = 'seen', decided_by = 'mail-invoice', decided_at = now(),"
+        " capture_id = %s WHERE id = %s AND state IN ('pending', 'seen')",
+        (capture_id, entry_id),
+    )
+
+
+@dataclass(frozen=True)
+class ReadLog:
+    """One PDF judged: where it was, what came of it, and the invoice it read as."""
+
+    message_id: str
+    position: int
+    outcome: str
+    issuer: str | None = None
+    doc: str | None = None
+    capture_id: int | None = None
+
+
+async def lock_open(conn: Conn, entry_id: int) -> str | None:
+    """Lock the mail's row and say its state, so the scan can tell an open mail from one the admin took."""
+    row = await (
+        await conn.execute("SELECT state FROM inbox_mail WHERE id = %s FOR UPDATE", (entry_id,))
+    ).fetchone()
+    return None if row is None else str(row[0])
+
+
+async def judged_positions(conn: Conn, message_id: str) -> frozenset[int]:
+    """The positions of the mail's PDFs that already have a ledger row, so a retry skips them."""
+    cur = await conn.execute("SELECT position FROM inbox_invoice_reads WHERE message_id = %s", (message_id,))
+    return frozenset(int(row[0]) for row in await cur.fetchall())
+
+
+async def log_read(conn: Conn, read: ReadLog) -> None:
+    """Record one PDF judged; a second record of the same file is ignored."""
+    await conn.execute(
+        "INSERT INTO inbox_invoice_reads (message_id, position, issuer, doc, outcome, capture_id)"
+        " VALUES (%(message_id)s, %(position)s, %(issuer)s, %(doc)s, %(outcome)s, %(capture_id)s)"
+        " ON CONFLICT (message_id, position) DO NOTHING",
+        asdict(read),
+    )
+
+
+async def reads_today(conn: Conn) -> int:
+    """How many PDFs were judged in the last 24 hours (R-I21)."""
+    row = await (
+        await conn.execute(
+            "SELECT count(*) FROM inbox_invoice_reads WHERE outcome <> 'too_big' AND at > now() - %s", (DAY,)
+        )
+    ).fetchone()
+    return 0 if row is None else int(row[0])
+
+
+async def registered_today(conn: Conn) -> int:
+    """How many invoices were registered in the last 24 hours (R-I21)."""
+    row = await (
+        await conn.execute(
+            "SELECT count(*) FROM inbox_invoice_reads WHERE outcome = 'registered' AND at > now() - %s",
+            (DAY,),
+        )
+    ).fetchone()
+    return 0 if row is None else int(row[0])
+
+
+async def registered_for(conn: Conn, issuer: str, doc: str) -> int | None:
+    """Capture's invoice an earlier mail registered for this number, or None (R-I17)."""
+    row = await (
+        await conn.execute(
+            "SELECT capture_id FROM inbox_invoice_reads"
+            " WHERE issuer = %s AND doc = %s AND outcome = 'registered'",
+            (issuer, doc),
+        )
+    ).fetchone()
+    return None if row is None else int(row[0])
+
+
+_LOOK_BACK_SQL = """
+    INSERT INTO inbox_mail
+        (message_id, thread_id, sender, subject, snippet, files, verified, received_at, oversized,
+         state, decided_by, decided_at, scan)
+    SELECT %(message_id)s, %(thread_id)s, %(sender)s, %(subject)s, %(snippet)s, %(files)s,
+           %(verified)s, %(received_at)s, %(oversized)s, 'seen', 'look-back', now(), 'todo'
+    WHERE NOT EXISTS (SELECT 1 FROM inbox_ignored
+                      WHERE address = %(sender)s AND (hides_verified OR NOT %(verified)s))
+    ON CONFLICT (message_id) DO NOTHING
+"""
+_REQUEUE_SQL = """
+    UPDATE inbox_mail SET scan = 'todo', scan_at = NULL
+    WHERE scan IS NULL AND verified AND NOT oversized AND state NOT IN ('linked', 'ignored')
+      AND lower(files) LIKE '%%pdf%%' AND received_at > now() - %s
+"""
+
+
+async def queue_look_back(conn: Conn, new: NewEntry) -> bool:
+    """Keep a mail the watcher never saw, closed and marked for the scan; it is never listed (R-I20)."""
+    return (await conn.execute(_LOOK_BACK_SQL, asdict(new))).rowcount == 1
+
+
+async def requeue_unscanned(conn: Conn, days: int) -> int:
+    """Mark kept mails of the last ``days`` that the scan never saw (kept while the switch was off)."""
+    return (await conn.execute(_REQUEUE_SQL, (timedelta(days=days),))).rowcount

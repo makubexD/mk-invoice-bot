@@ -170,7 +170,14 @@ async def _found(
         merged = candidates.merge(
             candidates.captured(delivered), [m.candidate for m in mail if m.received >= since]
         )
-        return [c for c in merged if not await changes.number_taken(conn, expense.party_id, c.doc)]
+        # A mailed number capture holds and has not delivered is on its way there (inbox R-I19): not offered.
+        in_flight = await capture_lookup.held(conn, expense.ruc, [c.doc for c in merged if c.mailed])
+        return [
+            c
+            for c in merged
+            if not (c.mailed and (h := in_flight.get(c.doc)) is not None and not h.delivered)
+            and not await changes.number_taken(conn, expense.party_id, c.doc)
+        ]
 
 
 async def _not_asked(task: TaskContext, expense: _Waiting, found: list[Candidate]) -> list[Candidate]:

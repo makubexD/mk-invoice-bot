@@ -8,7 +8,7 @@ The bot's own sends are recognised by their send id (R-Q11), and a delivery repo
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
@@ -50,6 +50,24 @@ _FAILED_SQL = """
 _STUCK_SEND_SQL = """
     SELECT 1 FROM k_mail_sends WHERE state = 'sending' AND attempts > %s AND module = ANY(%s) LIMIT 1
 """
+
+
+async def unseen_ids(conn: AsyncConnection[Any], message_ids: Sequence[str]) -> list[str]:
+    """Return the ``message_ids`` the watcher never saw, in order: mail from before it ran (inbox R-I20).
+
+    Read-only; does not commit. A message the watcher saw was routed or dropped by its rules, so it is not
+    looked at again.
+    """
+    cur = await conn.execute(
+        "SELECT message_id FROM k_mail_seen WHERE message_id = ANY(%s)", (list(message_ids),)
+    )
+    seen = {row[0] for row in await cur.fetchall()}
+    return [message_id for message_id in message_ids if message_id not in seen]
+
+
+async def thread_is_registered(conn: AsyncConnection[Any], thread_id: str) -> bool:
+    """Whether a module registered this thread, so the mail belongs to it. Read-only; does not commit."""
+    return await (await conn.execute(_THREAD_SQL, (thread_id,))).fetchone() is not None
 
 
 class MailWatch:

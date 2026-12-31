@@ -56,6 +56,13 @@ focus_timeout_minutes: 120
 # Per-module sections, keyed by module name.
 # To set one, delete the `{}` and uncomment its block.
 modules: {}
+  # inbox:
+  #   # R-I14: an invoice PDF in a kept mail goes into capture by itself. Off unless true; a restart applies a change.
+  #   mail_invoices: false
+  #   max_pdfs_per_mail: 3
+  #   max_reads_per_day: 40
+  #   max_registered_per_day: 10
+  #   max_pdf_bytes: 5242880  # never above capture's own PDF cap
   # tax:
   #   # /impuestos, admin only; needs expenses on. /admin changes both.
   #   folder_id: "example-folder-id"

@@ -42,6 +42,7 @@ from invoicebot.app import (
     _kinds,
     _laptop_secrets,
     _log_reload_failure,
+    _mail_invoice_checker,
     _no_cookies,
     _perunio_runs,
     _portal_handlers,
@@ -431,6 +432,22 @@ def test_apiperu_on_without_a_token_refuses_to_start_and_to_reload(tmp_path: Pat
     assert (
         _secret_problem(cfg, _sol_directory("todo"), store, _channel_builders(tmp_path)) == "secrets:apiperu"
     )
+
+
+def test_the_inbox_checker_is_built_only_with_a_working_apiperu_check(tmp_path: Path) -> None:
+    """Inbox R-I14, R-4.4: no check or a missing token gives no checker; the token gives one, and no crash."""
+    prefixes, settings = HelperPrefixes((), ()), Settings(data_dir=tmp_path)
+    off = _sunat_config(tmp_path, enabled=False)
+    on = _apiperu_config(tmp_path)
+
+    assert (
+        _mail_invoice_checker(off, settings, SecretStore(_base_secrets()), cast(Any, None), prefixes) is None
+    )
+    assert (
+        _mail_invoice_checker(on, settings, SecretStore(_base_secrets()), cast(Any, None), prefixes) is None
+    )
+    token = SecretStore({"apiperu_token": "synthetic-token"})
+    assert _mail_invoice_checker(on, settings, token, cast(Any, None), prefixes) is not None
 
 
 def test_receipt_users_jobs_never_ask_apiperu(tmp_path: Path) -> None:
