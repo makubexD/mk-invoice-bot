@@ -563,6 +563,23 @@ To avoid the mistake: when you send a payment proof in "Nuevo gasto" and that ve
 for its invoice (or paid short of it), the bot first asks "¿Es otro pago de un gasto que ya existe?". Tap that
 expense's number to add the payment to it, or "No, es otro gasto" to open a new one. Never a block, asked once.
 
+#### A receipt from abroad (R-G78)
+
+For a seller outside Peru (an API or a subscription paid by card) whose receipt has no RUC and no `F001-123` number.
+The receipt is the expense's document, so the expense does not wait for an invoice.
+
+1. In `/gastos` tap "Nuevo gasto" and send the receipt as the payment proof (photo or PDF).
+2. If the bot asks who was paid, type the seller's name. A new one is added to the catalog with no RUC question.
+3. The bot asks "¿Es un recibo del exterior?" with the seller, the number, the amount and the date. If the bank shows
+   another amount or date, type it and the bot asks again. The bank line is linked on its own only when its date is
+   within 3 days of this one.
+4. Tap "Sí", then choose the account and the category. The file is saved once in the expense's folder as
+   `Recibo_<number>`, and the book row reads `(NN_Name) -- <number>`.
+
+"No es del exterior" goes on as a normal expense, which waits for its invoice. If that seller's receipt number is
+already on another expense, the bot says so and saves nothing. It works only in "Nuevo gasto": a receipt cannot be
+filed this way on an expense that already exists or on a row typed by hand.
+
 #### Fila pendiente (R-G70 to R-G73)
 
 For a row you typed in the book that says "FACTURA PENDIENTE". In `/gastos` tap "Fila pendiente" and pick the row
