@@ -477,6 +477,29 @@ EXPENSES = Catalog(
             'La constancia muestra más de un monto. Leí {amount}. Si eso se pagó, toca "Sí". '
             "Si no, escribe el monto que se pagó."
         ),
+        "GA-733": "Llegó devolución",
+        "GA-734": (
+            "Devolución del gasto {number}: se pagó {over} de más. ¿Cuánto llegó? "
+            "Toca el monto o escribe otro."
+        ),
+        "GA-735": "Ese monto no puede pasar de lo pagado de más ({over}). Escribe otro.",
+        "GA-736": "¿Qué día llegó la devolución? Escribe la fecha, por ejemplo 26/12.",
+        "GA-737": (
+            "Envíame la constancia de la devolución (foto o PDF). Si no la tienes, toca Sin constancia."
+        ),
+        "GA-738": "Sin constancia",
+        "GA-739": (
+            "Devolución de {amount} registrada en el gasto {number} ({account}, {date}). "
+            "Fila agregada al libro de bancos."
+        ),
+        "GA-740": "El gasto {number} ya no está pagado de más.",
+        # R-G77: a statement inflow proposed as the refund of the one expense paid above its invoice.
+        "GA-741": '"{description}"\nEntraron {amount} el {date}. ¿Es la devolución de {vendor} por {number}?',
+        "GA-742": "Sí, es la devolución",
+        "GA-743": (
+            "Devolución de {amount} registrada en el gasto {number} ({account}). "
+            "La línea del banco quedó enlazada a su fila."
+        ),
     },
     title=AREA_TITLES["gastos"],
     kinds={
@@ -522,6 +545,9 @@ EXPENSES = Catalog(
         "GA-105": LABEL,
         "GA-106": LABEL,
         "GA-107": LABEL,
+        "GA-733": LABEL,
+        "GA-738": LABEL,
+        "GA-742": LABEL,
         "GA-108": LABEL,
         "GA-109": LABEL,
         "GA-110": LABEL,
@@ -668,6 +694,7 @@ TITLES = {
     "other_category": "GA-105",
     "no_ruc": "GA-106",
     "add_payment": "GA-107",
+    "add_refund": "GA-733",
     "attach": "GA-108",
     "change_category": "GA-109",
     "no_invoice": "GA-110",
@@ -767,6 +794,8 @@ PIECES = {
     "other_line": "GA-586",
     "later": "GA-587",
     "skip": "GA-604",
+    "no_proof": "GA-738",
+    "refund_yes": "GA-742",
     "offer_none": "GA-606",
     "offer_undo": "GA-608",
     "something_else": "GA-588",
