@@ -137,7 +137,10 @@ async def show_card(
     vendor, category = await queries.labels(ctx.conn, expense)
     documents = await expenses.documents(ctx.conn, expense.id)
     await ctx.set_focus(CARD_STEP, {"expense_id": expense.id, "number": expense.number})
-    buttons = _actions(ctx, expense, scope, paid, expected=bool(changes.waiting(documents)))
+    refundable = await changes.paid_over(ctx.conn, expense) is not None
+    buttons = _actions(
+        ctx, expense, scope, paid, expected=bool(changes.waiting(documents)), refundable=refundable
+    )
     if not every_action and await card_is_complete(ctx, expense, documents):
         buttons = _short(ctx, expense, buttons)
     payments = payments_text(paid, await _state(ctx, expense), ctx.texts, date_format(ctx.settings))
@@ -258,11 +261,13 @@ def _actions(
     paid: Sequence[Payment],
     *,
     expected: bool,
+    refundable: bool = False,
 ) -> tuple[Button, ...]:
     """Return the card's rows: what the person may still do with this expense (R-G12, R-G23)."""
 
     offered = (
         ("pay", "add_payment", may(ctx, "change", expense, scope)),
+        ("refund", "add_refund", may(ctx, "change", expense, scope) and refundable),
         ("attach", "attach", may(ctx, "change", expense, scope)),
         ("recat", "change_category", may(ctx, "change_category", expense, scope)),
         ("noinv", "no_invoice", may(ctx, "change", expense, scope) and expense.invoice_state == "missing"),
