@@ -109,6 +109,13 @@ async def _restore_party(
     if version.kind == "vendor":
         # A vendor's address decides what registers by itself (R-I22): only the admin sets it (E-D888).
         columns = [c for c in columns if c not in ("emails", "quote_email")]
+        held = await conn.execute(
+            "SELECT cardinality(emails) FROM catalog_parties WHERE id = %s", (party_id,)
+        )
+        held_row = await held.fetchone()
+        if held_row is not None and held_row[0]:
+            # A listed address registers by RUC while visible: a restore must not move either.
+            columns = [c for c in columns if c not in ("ruc", "hidden_at")]
     await _restore_row(conn, "catalog_parties", party_id, state, [*columns, _BANK] if with_bank else columns)
     await _restore_children(conn, "catalog_contacts", _CONTACT_COLUMNS, party_id, state["contacts"], now)
     await _restore_children(conn, "catalog_branches", _BRANCH_COLUMNS, party_id, state["branches"], now)

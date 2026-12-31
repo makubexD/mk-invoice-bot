@@ -246,3 +246,20 @@ async def test_restoring_a_vendor_version_never_brings_back_an_address(db_pool: 
         await restore.restore_version(conn, with_address, actor=OWNER, now=NOW, with_bank=True)
 
     assert await _emails(db_pool, vendor_id) == ()
+
+
+async def test_restoring_a_vendor_version_keeps_the_ruc_of_a_listed_address(db_pool: Pool) -> None:
+    """E-D888: a restore cannot move the RUC an admin-listed address registers for."""
+    vendor_id = await _vendor(db_pool)
+    async with db_pool.connection() as conn:
+        await api.set_vendor_email(
+            conn, {"admin"}, vendor_id, "facturas@urbina.example", actor=OWNER, now=NOW
+        )
+        [original, *_] = await history.latest(conn, "vendor", vendor_id)
+        await conn.execute("UPDATE catalog_parties SET ruc = '20100000025' WHERE id = %s", (vendor_id,))
+        await restore.restore_version(conn, original, actor=OWNER, now=NOW, with_bank=True)
+        party = await parties.get_party(conn, vendor_id)
+
+    assert party is not None
+    assert party.ruc == "20100000025"
+    assert party.emails == ("facturas@urbina.example",)
