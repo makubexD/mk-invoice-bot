@@ -184,3 +184,12 @@ Main at 1c676be1 (#913-#915, admin-only vendor invoice addresses, E-D888/E-D890,
 - Low, fixed (E-D891, owner pick: the safe option): `modules/inbox/records.py` `issuer_is_sender` and the same predicate in `_CLAIM_SQL`, `_ASKABLE`, `_YES_SQL`, `_RECHECK_SQL`, `_UNLISTED_SQL` matched a party of any kind and its `quote_email`, so staff without admin (`mksupplier`, `sup_email`, `cusaddemail`) could make their own mailbox an accepted sender for a RUC. They now match only `kind = 'vendor'` and its `emails` (the admin-only list, #913/#915); R-I22 no longer says "or its quote email". A vendor turned into a supplier stops matching, its stored addresses go dormant. Tests: a quote email, a supplier-kind address and a customer address do not register; the admin-set vendor address does.
 - Checked, nothing new: vouch buttons (admin area, bounded ids, re-check in `_YES_SQL`), values shown in the vouch question, vendor-mail buttons (bounded ids, sha256 removal tag, `edit_vendor_email` checked in module and screens).
 - Tooling (pip-audit, bandit) not run in the audit worktree; CI runs pip-audit.
+
+## Weekly audit 2026-12-31 (third pass)
+
+Main at 669f1b94 (#916, #918, #920, #921 R-G79 mail-reply proof) audited: no Critical, High or Medium finding. Size caps, digest dedupe, wrong-expense matching, the tap, file names, SQL and logs of #921 checked and sound. ruff S and bandit clean; pip-audit only the pillow advisory CI already ignores.
+
+- Note, open: `modules/expenses/mail_proof.py` `_mailbox` turns only `StorageUnavailable` into `_MailboxDown`; `SignInNeeded` / `StorageRefused` reach the generic `except` in `sweep`, so `capture_task.run` raises `TaskDegraded` every run while the sign-in is missing (repeating alert, no exposure). Fix when touched: catch `StorageRefused` there too.
+- Note, open: when the look at the other side's messages is incomplete (`other_complete` false), a file from a sent message is still asked about as "En tu respuesta por correo" (GA-753). Automatic filing is already blocked then; only the wording could mislead the owner. Fix when touched: say so in the question.
+- Note, open: `mail_proof.py` logs one WARNING per expense in a loop (up to 5 per run); noise only, ids only. Fix when touched: one line per run.
+- With #916 the existing `email_inbox` "no sender check" Low applies to every mailbox a flow lists in `also`: same finding, more mailboxes.
