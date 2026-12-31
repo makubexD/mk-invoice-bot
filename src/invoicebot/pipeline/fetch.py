@@ -203,7 +203,7 @@ _BROKEN_GAP_STATES = frozenset({"open", "reported"})
 RULE_ASK_PORTAL = "BR-F02"
 #: The rule id of the notice that the captcha tries are used up (BR-F23, D226).
 RULE_TRIES_RAN_OUT = "BR-F23"
-#: How often one mailbox that needs a sign-in alerts while the flow's other mailbox answers (BR-D01, D278).
+#: How often one mailbox that needs a sign-in alerts in a flow with several (BR-D01, D278).
 SIGN_IN_ALERT_EVERY = timedelta(days=1)
 #: The longest link an admin notice carries (BR-F31).
 _LINK_SHOWN_MAX = 300
@@ -1337,22 +1337,23 @@ async def _alert_sign_ins(
 ) -> None:
     """Alert the admins about each mailbox that needs a sign-in (BR-D01, D98, D100, D278).
 
-    When no mailbox answered, the invoice waits for the sign-in, so its first such attempt alerts.
-    When another one answered, the stored reason does not tell, so each account alerts once per
-    ``SIGN_IN_ALERT_EVERY`` whatever the invoice.
+    A flow with one mailbox alerts at the invoice's first such attempt. With several, the stored
+    reason does not tell which one failed, so each account alerts once per ``SIGN_IN_ALERT_EVERY``
+    whatever the invoice.
     """
-    waits = result.reason is FetchReason.AUTH_REQUIRED
-    if waits and not _is_first_attempt(inputs.attempts, fetcher, {FetchReason.AUTH_REQUIRED}):
+    inbox_cfg = inputs.flow.email_inbox
+    several = inbox_cfg is not None and len(inbox_cfg.mailboxes) > 1
+    if not several and not _is_first_attempt(inputs.attempts, fetcher, {FetchReason.AUTH_REQUIRED}):
         return
     profiles = inputs.cfg.profiles
     for inbox in result.sign_ins:
         slug = AUTH_PROVIDER_SLUGS[inbox.provider]
         text = MESSAGES[RULE_AUTH_ADMIN].format(provider=slug, account=inbox.account)
-        if waits:
-            await queue_admin_alert(conn, profiles, RULE_AUTH_ADMIN, text)
-        else:
+        if several:
             key = f"{RULE_AUTH_ADMIN}:{slug}:{inbox.account}"
             await queue_rate_limited_alert(conn, profiles, key, SIGN_IN_ALERT_EVERY, RULE_AUTH_ADMIN, text)
+        else:
+            await queue_admin_alert(conn, profiles, RULE_AUTH_ADMIN, text)
 
 
 async def _spend_perunio_choice(conn: AsyncConnection[Any], inputs: _Inputs) -> None:

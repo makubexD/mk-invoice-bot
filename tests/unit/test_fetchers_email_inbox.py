@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 from dataclasses import replace
@@ -810,3 +811,93 @@ async def test_fetch_matches_again_without_a_mailbox_that_fails_on_the_way(tmp_p
     result = await _pair(broken, _with_file("F001-123.xml", _xml())).fetch(_invoice(), tmp_path)
 
     assert result.reason is FetchReason.OK
+
+
+class SlowMailbox(FakeMailbox):
+    """A mailbox whose search never ends."""
+
+    async def search(self, term: str, top: int) -> list[MailMessage]:
+        await asyncio.Event().wait()
+        return []
+
+
+async def test_fetch_leaves_out_a_mailbox_that_searches_too_long(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """D278: a slow mailbox is a technical failure of its own, logged by name; the other's XML is found."""
+    monkeypatch.setattr("invoicebot.fetchers.email_inbox.SEARCH_TIMEOUT_S", 0.01)
+
+    result = await _pair(_with_file("F001-123.xml", _xml()), SlowMailbox([], {}, {})).fetch(
+        _invoice(), tmp_path
+    )
+
+    assert result.reason is FetchReason.OK
+    [record] = [record for record in caplog.records if record.getMessage() == "email inbox fetch failed"]
+    assert (record.__dict__["provider"], record.__dict__["account"]) == ("graph", "bot")
+
+
+class SignedOutMidSearch(FakeMailbox):
+    """A mailbox whose first search finds mail and whose next one needs a sign-in."""
+
+    async def search(self, term: str, top: int) -> list[MailMessage]:
+        if self.searches:
+            raise AuthRequired("bot")
+        return await super().search(term, top)
+
+
+async def test_fetch_remembers_mail_shown_before_the_search_failed(tmp_path: Path) -> None:
+    """D242, D278: mail seen before a sign-in failure is unread evidence, so a PDF alone waits."""
+    second = SignedOutMidSearch([_message("M9", RECEIVED)], {}, {})
+
+    result = await _pair(_with_file("F001-123.pdf", PDF), second, FakeReader(PDF_TEXT)).fetch(
+        PDF_ONLY, tmp_path
+    )
+
+    assert result.reason is FetchReason.NOT_FOUND_YET
+
+
+async def test_fetch_takes_no_pdf_when_junk_xmls_hide_a_contradicting_one(tmp_path: Path) -> None:
+    """D242, D278: an XML left unread at the cap may contradict, so newer junk cannot let a PDF through."""
+    contradicting = _xml().replace(b"118.50", b"999.00")
+    main = _with_file("F001-123.xml", contradicting)
+    names = [f"F001-123_{number}.xml" for number in range(5)]
+    hostile = FakeMailbox(
+        [_message("M9", datetime(2026, 11, 14, tzinfo=UTC))],
+        {
+            "M9": [
+                *(_attachment(name, name, 4) for name in names),
+                _attachment("P", "F001-123.pdf", len(PDF)),
+            ]
+        },
+        {**dict.fromkeys(names, b"junk"), "P": PDF},
+    )
+
+    result = await _pair(main, hostile, FakeReader(PDF_TEXT)).fetch(PDF_ONLY, tmp_path)
+
+    assert result.files == ()
+    assert ("P" in {attachment for _message_id, attachment in hostile.downloaded}) is False
+
+
+@pytest.mark.parametrize("copy_has_pdf", [True, False])
+async def test_fetch_prefers_the_mail_that_has_the_pdf_too(tmp_path: Path, copy_has_pdf: bool) -> None:
+    """R-5.6, D278: a newer copy with only the XML in one mailbox does not hide the PDF in the other."""
+    xml = _xml()
+    attachments = [_attachment("A1", "F001-123.xml", len(xml))]
+    if copy_has_pdf:
+        attachments.append(_attachment("A2", "F001-123.pdf", len(PDF)))
+    main = FakeMailbox([_message("M1", RECEIVED)], {"M1": attachments}, {"A1": xml, "A2": PDF})
+    second = _with_file("F001-123.xml", xml, datetime(2026, 11, 14, tzinfo=UTC))
+
+    result = await _pair(main, second).fetch(_invoice(), tmp_path)
+
+    assert result.reason is FetchReason.OK
+    assert [file.kind for file in result.files] == (["xml", "pdf"] if copy_has_pdf else ["xml"])
+
+
+async def test_fetch_takes_the_pdf_of_one_mailbox_with_the_xml_of_the_other(tmp_path: Path) -> None:
+    """D242, D278: an XML alone in one mailbox does not lose the PDF alone in the other."""
+    fetcher = _pair(_with_file("F001-123.pdf", PDF), _with_file("F001-123.xml", _xml()), FakeReader(PDF_TEXT))
+
+    result = await fetcher.fetch(PDF_ONLY, tmp_path)
+
+    assert [file.kind for file in result.files] == ["xml", "pdf"]

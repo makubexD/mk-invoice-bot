@@ -2453,26 +2453,30 @@ def _email_inbox_fetcher(
     cannot run is logged and left out, and the flow's others still run (D278).
     """
     if flow.email_inbox is None:
-        _log_mailbox_off(name, "the flow has no email_inbox settings")
+        _log_no_mailbox(name, "the flow has no email_inbox settings")
         return None
     builders: dict[str, _InboxBuilder] = {
         GRAPH_MODE: partial(_graph_mailbox, settings, cfg, deps.graph_http),
         GMAIL_PROVIDER: partial(_gmail_mailbox, cfg, deps.http, deps.google_tokens),
     }
     mailboxes: list[NamedMailbox] = []
+    left_out: list[str] = []
     for inbox in flow.email_inbox.mailboxes:
         mailbox, reason = builders[inbox.provider](inbox)
         if mailbox is None:
-            _log_mailbox_off(name, reason)
+            left_out.append(f"{inbox.provider} {inbox.account}: {reason}")
         else:
             mailboxes.append(NamedMailbox(inbox, mailbox))
     if not mailboxes:
+        _log_no_mailbox(name, "; ".join(left_out))
         return None
+    if left_out:
+        logger.warning("email_inbox mailbox left out", extra={"flow": name, "reason": "; ".join(left_out)})
     return EmailInboxFetcher(mailboxes, cfg.limits.media.max_bytes, reader)
 
 
-def _log_mailbox_off(flow_name: str, reason: str) -> None:
-    """Warn that a flow's mailbox, or its whole mailbox fetcher, will not run (D98, D278)."""
+def _log_no_mailbox(flow_name: str, reason: str) -> None:
+    """Warn that a flow's mailbox fetcher will not run (D98)."""
     logger.warning("email_inbox fetcher disabled", extra={"flow": flow_name, "reason": reason})
 
 

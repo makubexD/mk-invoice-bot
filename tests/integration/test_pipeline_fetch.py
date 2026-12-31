@@ -2133,19 +2133,55 @@ async def _sign_in_alerts(conn: AsyncConnection[Any], admin_id: str, account: st
     return sum(rule_id == "BR-D01_admin" and f"--account {account}" in text for text, rule_id in outbox)
 
 
+def _two_mailbox_config() -> Config:
+    """Return the mailbox-only config whose flow names a second mailbox (D278)."""
+    cfg = _config(("email_inbox",))
+    flow = cfg.flows[FLOW]
+    assert flow.email_inbox is not None
+    second = InboxAccount(provider="gmail", account="invoices_a")
+    inbox = flow.email_inbox.model_copy(update={"also": (second,)})
+    return cfg.model_copy(
+        update={"flows": {**cfg.flows, FLOW: flow.model_copy(update={"email_inbox": inbox})}}
+    )
+
+
+async def test_an_account_signed_out_later_still_alerts(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-D01, D278: an account that needs a sign-in only at the second attempt is still named."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")
+    first, later = (InboxAccount(provider="graph", account=f"box_{uuid4().hex}") for _ in range(2))
+    fetcher = FakeFetcher(FetchReason.AUTH_REQUIRED, sign_ins=(first,))
+    registry: dict[str, dict[str, Fetcher]] = {FLOW: {"email_inbox": fetcher}}
+    handler = make_fetch_handler(db_pool, _two_mailbox_config(), _directory(), registry, tmp_path)
+
+    await handler(_job(invoice_id))
+    fetcher.sign_ins = (first, later)
+    async with db_pool.connection() as conn:
+        retry_job_id = await _latest_fetch_job_id(conn, invoice_id)
+    await handler(_job(invoice_id, retry_job_id))
+
+    async with db_pool.connection() as conn:
+        assert [await _sign_in_alerts(conn, "yo", box.account) for box in (first, later)] == [1, 1]
+
+
 async def test_both_mailboxes_signed_out_alert_for_each_account(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
-    """BR-D01, D278: with no mailbox left, the first attempt names every account to sign in."""
+    """BR-D01, D278: with no mailbox left, every account to sign in is named, once over two attempts."""
     invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")
     accounts = [f"box_{uuid4().hex}" for _ in range(2)]
     sign_ins = tuple(InboxAccount(provider="graph", account=account) for account in accounts)
     fetcher = FakeFetcher(FetchReason.AUTH_REQUIRED, sign_ins=sign_ins)
     registry: dict[str, dict[str, Fetcher]] = {FLOW: {"email_inbox": fetcher}}
-    handler = make_fetch_handler(db_pool, _config(("email_inbox",)), _directory(), registry, tmp_path)
+    handler = make_fetch_handler(db_pool, _two_mailbox_config(), _directory(), registry, tmp_path)
 
     await handler(_job(invoice_id))
+    async with db_pool.connection() as conn:
+        retry_job_id = await _latest_fetch_job_id(conn, invoice_id)
+    await handler(_job(invoice_id, retry_job_id))
 
+    assert fetcher.calls == 2
     async with db_pool.connection() as conn:
         assert [await _sign_in_alerts(conn, "yo", account) for account in accounts] == [1, 1]
 
@@ -2158,7 +2194,7 @@ async def test_one_mailbox_signed_out_alerts_once_a_day_whatever_the_other_answe
     account = f"box_{uuid4().hex}"
     fetcher = FakeFetcher(reason, sign_ins=(InboxAccount(provider="graph", account=account),))
     registry: dict[str, dict[str, Fetcher]] = {FLOW: {"email_inbox": fetcher}}
-    handler = make_fetch_handler(db_pool, _config(("email_inbox",)), _directory(), registry, tmp_path)
+    handler = make_fetch_handler(db_pool, _two_mailbox_config(), _directory(), registry, tmp_path)
 
     for _ in range(2):
         await handler(_job(await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")))
@@ -2176,7 +2212,7 @@ async def test_missing_docs_still_alerts_about_the_signed_out_mailbox(
     sign_ins = (InboxAccount(provider="graph", account=account),)
     fetcher = FakeFetcher(FetchReason.OK, kinds=("xml",), sign_ins=sign_ins)
     registry: dict[str, dict[str, Fetcher]] = {FLOW: {"email_inbox": fetcher}}
-    handler = make_fetch_handler(db_pool, _config(("email_inbox",)), _directory(), registry, tmp_path)
+    handler = make_fetch_handler(db_pool, _two_mailbox_config(), _directory(), registry, tmp_path)
 
     await handler(_job(await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")))
 

@@ -329,7 +329,9 @@ def test_email_inbox_fetcher_gets_every_mailbox_that_can_run(
 
     main = InboxAccount(provider="graph", account="bot")
     assert [named.inbox for named in given[0]] == ([main, second] if second_runs else [main])
-    assert ("email_inbox fetcher disabled" in caplog.text) is not second_runs
+    left_out = [record for record in caplog.records if record.getMessage() == "email_inbox mailbox left out"]
+    assert len(left_out) == (0 if second_runs else 1)
+    assert all("gmail invoices_a" in record.__dict__["reason"] for record in left_out)
 
 
 class _FakeResetter:
