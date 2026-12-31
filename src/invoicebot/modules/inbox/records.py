@@ -48,22 +48,18 @@ _ANY_SQL = f"SELECT {_COLUMNS} FROM inbox_mail WHERE id = %s"  # noqa: S608  # c
 _DECIDE_SQL = "UPDATE inbox_open SET state = %s, decided_by = %s, decided_at = now() WHERE id = %s"
 _KEEP_SQL = """
     INSERT INTO inbox_mail
-        (message_id, thread_id, sender, subject, snippet, files, verified, received_at, oversized)
+        (message_id, thread_id, sender, subject, snippet, files, verified, received_at, oversized, scan)
     SELECT %(message_id)s, %(thread_id)s, %(sender)s, %(subject)s, %(snippet)s, %(files)s,
-           %(verified)s, %(received_at)s, %(oversized)s
+           %(verified)s, %(received_at)s, %(oversized)s, CASE WHEN %(scan)s THEN 'todo' END
     WHERE NOT EXISTS (SELECT 1 FROM inbox_ignored
                       WHERE address = %(sender)s AND (hides_verified OR NOT %(verified)s))
     ON CONFLICT (message_id) DO NOTHING
 """
-_KEEP_SCANNED_SQL = _KEEP_SQL.replace("received_at, oversized)", "received_at, oversized, scan)").replace(
-    "%(received_at)s, %(oversized)s", "%(received_at)s, %(oversized)s, 'todo'"
-)
 
 
 async def keep(conn: Conn, new: NewEntry, *, scan: bool = False) -> bool:
     """Keep the mail once; say False for one of an ignored address (R-I3). ``scan`` marks it for R-I14."""
-    sql = _KEEP_SCANNED_SQL if scan else _KEEP_SQL
-    return (await conn.execute(sql, asdict(new))).rowcount == 1
+    return (await conn.execute(_KEEP_SQL, {**asdict(new), "scan": scan})).rowcount == 1
 
 
 async def page(conn: Conn, offset: int, size: int) -> tuple[list[Entry], int]:
@@ -255,17 +251,18 @@ _REOPEN_SQL = "UPDATE inbox_mail SET scan = 'todo' WHERE scan = 'busy' AND scan_
 _CLAIM_SQL = """
     UPDATE inbox_mail SET scan = 'busy', scan_at = now() WHERE id = (
         SELECT id FROM inbox_mail
-        WHERE scan = 'todo' AND verified AND NOT oversized AND state NOT IN ('linked', 'ignored')
+        WHERE scan = 'todo' AND verified AND NOT oversized AND state NOT IN ('linking', 'linked', 'ignored')
           AND (scan_at IS NULL OR scan_at < now() - %s)
         ORDER BY received_at DESC, id DESC LIMIT 1 FOR UPDATE SKIP LOCKED)
     RETURNING id, message_id, sender, subject, scan_tries
 """
 _RETRY_SQL = """
-    UPDATE inbox_mail SET scan_tries = scan_tries + 1, scan_at = now(),
+    UPDATE inbox_mail SET scan_tries = scan_tries + CASE WHEN %(note)s::text IS NULL THEN 0 ELSE 1 END,
+        scan_at = now(),
         scan = CASE WHEN scan_tries + 1 >= %(max)s AND %(note)s::text IS NOT NULL
                     THEN 'done' ELSE 'todo' END,
-        scan_note = CASE WHEN scan_tries + 1 >= %(max)s
-                         THEN COALESCE(%(note)s::text, scan_note) ELSE scan_note END
+        scan_note = CASE WHEN scan_tries + 1 >= %(max)s AND %(note)s::text IS NOT NULL
+                         THEN %(note)s::text ELSE scan_note END
     WHERE id = %(id)s AND scan = 'busy'
 """
 
@@ -317,7 +314,7 @@ async def close_registered(conn: Conn, entry_id: int, capture_id: int) -> None:
     """Take the mail off the list as registered in capture (R-I19)."""
     await conn.execute(
         "UPDATE inbox_mail SET state = 'seen', decided_by = 'mail-invoice', decided_at = now(),"
-        " capture_id = %s, scan = 'done' WHERE id = %s",
+        " capture_id = %s WHERE id = %s AND state IN ('pending', 'seen')",
         (capture_id, entry_id),
     )
 
@@ -334,6 +331,22 @@ class ReadLog:
     capture_id: int | None = None
 
 
+async def lock_open(conn: Conn, entry_id: int) -> bool:
+    """Lock the mail's row; False when the admin took it meanwhile (linking, linked or ignored)."""
+    row = await (
+        await conn.execute(
+            "SELECT 1 FROM inbox_mail WHERE id = %s AND state IN ('pending', 'seen') FOR UPDATE", (entry_id,)
+        )
+    ).fetchone()
+    return row is not None
+
+
+async def judged_positions(conn: Conn, message_id: str) -> frozenset[int]:
+    """The positions of the mail's PDFs that already have a ledger row, so a retry skips them."""
+    cur = await conn.execute("SELECT position FROM inbox_invoice_reads WHERE message_id = %s", (message_id,))
+    return frozenset(int(row[0]) for row in await cur.fetchall())
+
+
 async def log_read(conn: Conn, read: ReadLog) -> None:
     """Record one PDF judged; a second record of the same file is ignored."""
     await conn.execute(
@@ -347,7 +360,9 @@ async def log_read(conn: Conn, read: ReadLog) -> None:
 async def reads_today(conn: Conn) -> int:
     """How many PDFs were judged in the last 24 hours (R-I21)."""
     row = await (
-        await conn.execute("SELECT count(*) FROM inbox_invoice_reads WHERE at > now() - %s", (DAY,))
+        await conn.execute(
+            "SELECT count(*) FROM inbox_invoice_reads WHERE outcome <> 'too_big' AND at > now() - %s", (DAY,)
+        )
     ).fetchone()
     return 0 if row is None else int(row[0])
 

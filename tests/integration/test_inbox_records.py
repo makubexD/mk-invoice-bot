@@ -369,8 +369,9 @@ async def test_a_registered_mail_leaves_the_list_but_can_still_be_read(db_pool: 
         found = await records.get_any(conn, claimed.id)
         assert found is not None
         assert (found.capture_id, found.scan_note) == (77, None)
-        assert (await _scan_of(conn, "m"))[0] == "done"
         assert (await records.page(conn, 0, 5))[1] == 0
+        await records.finish_scan(conn, claimed.id)
+        assert (await _scan_of(conn, "m"))[0] == "done"
 
 
 async def test_unconfirmed_is_noted_on_the_open_mail_and_the_scan_ends(db_pool: Pool) -> None:

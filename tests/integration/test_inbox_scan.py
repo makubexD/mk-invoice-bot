@@ -231,7 +231,6 @@ async def test_no_sunat_answer_is_retried_then_given_up(db_pool: Pool, tmp_path:
 
     for _ in range(3):
         await rig.scan()
-        await rig.rows("SELECT 1")
         async with db_pool.connection() as conn:
             await conn.execute("UPDATE inbox_mail SET scan_at = now() - interval '11 minutes'")
 
@@ -250,6 +249,8 @@ async def test_over_the_daily_registration_limit_the_mail_waits_and_registers_ne
     await rig.scan()
 
     assert (await rig.invoices(), await rig.listed()) == (1, 1)
+    # Past the limit nothing more is read nor asked of SUNAT, not even to defer (R-I21).
+    assert (rig.checker.reads, rig.checker.asked) == (1, 1)
     async with db_pool.connection() as conn:
         await conn.execute("UPDATE inbox_invoice_reads SET at = at - interval '25 hours'")
 
@@ -293,7 +294,8 @@ async def test_an_unreachable_mailbox_is_retried_without_a_message_and_the_task_
     await rig.scan()
 
     assert (await rig.invoices(), await rig.notices(), await rig.listed()) == (0, [], 1)
-    assert await rig.rows("SELECT scan, scan_tries FROM inbox_mail") == [("todo", 1)]
+    # A mailbox outage is not a SUNAT question: it does not use up the three tries (R-I16).
+    assert await rig.rows("SELECT scan, scan_tries FROM inbox_mail") == [("todo", 0)]
 
 
 async def test_a_subject_with_braces_and_marks_is_delivered_as_plain_text(
@@ -493,3 +495,47 @@ async def test_only_one_look_back_runs_at_a_time(db_pool: Pool, tmp_path: Path) 
     await rig.chat.press(button)
 
     assert await rig.invoices() == 1
+
+
+async def test_a_later_pdf_with_no_sunat_answer_is_retried_after_an_earlier_one_registered(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I16, R-I21: the second invoice of a mail is not lost when SUNAT is silent about it."""
+    rig = await _rig(db_pool, tmp_path)
+    real = rig.checker.confirm
+    silent = [True]
+
+    async def confirm(invoice: MailInvoice) -> Confirmation:
+        if invoice.doc == "F001-41" and silent:
+            silent.clear()
+            return Confirmation.NO_ANSWER
+        return await real(invoice)
+
+    rig.checker.confirm = confirm  # type: ignore[method-assign]  # a SUNAT that is silent once
+    rig.add("t1", "F001-40", "F001-41")
+
+    await rig.scan()
+
+    assert await rig.invoices() == 1
+    assert await rig.rows("SELECT scan FROM inbox_mail") == [("todo",)]
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE inbox_mail SET scan_at = now() - interval '11 minutes'")
+
+    await rig.scan()
+
+    assert (await rig.invoices(), await rig.listed()) == (2, 0)
+
+
+async def test_a_mail_the_admin_is_linking_is_not_registered_by_the_scan(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I10: a mail in the middle of a link is left to the admin."""
+    rig = await _rig(db_pool, tmp_path)
+    rig.add("t1", "F001-42")
+    await arrive(rig.chat)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE inbox_mail SET state = 'linking'")
+
+    await rig.scan()
+
+    assert (await rig.invoices(), rig.checker.reads) == (0, 0)

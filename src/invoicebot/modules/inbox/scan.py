@@ -84,11 +84,17 @@ class Scanner:
                 if row is None:
                     break
                 await self._guarded(task, row, tally)
+                if tally.limit_hit:
+                    break
         return tally
 
     async def _claim(self, task: TaskContext, tally: ScanTally) -> records.ScanRow | None:
         async with task.transaction() as conn:
-            if await records.reads_today(conn) >= self._settings.max_reads_per_day:
+            # Past either daily limit nothing more is read: a deferred mail must not be read again (R-I21).
+            if (
+                await records.reads_today(conn) >= self._settings.max_reads_per_day
+                or await records.registered_today(conn) >= self._settings.max_registered_per_day
+            ):
                 tally.limit_hit = True
                 return None
             return await records.claim_scan(conn)
@@ -116,7 +122,11 @@ class Scanner:
         async with task.transaction() as conn:
             for position in picked.too_big:
                 await records.log_read(conn, records.ReadLog(row.message_id, position, "too_big"))
+        async with task.transaction() as conn:
+            judged = await records.judged_positions(conn, row.message_id)
         for candidate in picked.to_read:
+            if candidate.position in judged:
+                continue
             if not await self._one_pdf(task, row, candidate, tally):
                 return
         await self._end(task, row)
@@ -181,6 +191,10 @@ class Scanner:
         """Register a confirmed invoice in the owner's name and tell them once (R-I18)."""
         async with task.transaction() as conn:
             await self._registrar.lock(conn, task.owner)
+            if not await records.lock_open(conn, row.id):
+                # The admin took the mail (linking, linked or ignored) while SUNAT answered: leave it to them.
+                await records.finish_scan(conn, row.id)
+                return False
             holder = await self._holder(conn, invoice)  # another scan may have won while SUNAT answered
             if holder is not None:
                 await records.log_read(

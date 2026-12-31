@@ -15,7 +15,7 @@ module ships off. Every name, number and address here and in the tests is invent
   one message of R-I18.
 - **R-I5** Sender, subject, text and file names are untrusted: one line each, cut, no links, no chat formatting.
 - **R-I6** The list shows pending mails of the last 30 days, newest first, five to a page. Mail older than the day
-  the watcher first ran is never listed, also when the look-back of R-I20 reads it.
+  the watcher first ran is never listed, also when the look-back of R-I20 reads it. The look-back leaves out mail of the last hour: the watcher routes it.
 - **R-I7** A mail's card shows sender, subject, time, the start of its text and its file names, and says when the
   mailbox does not vouch for the sender; a mail over the mailbox's size or part cap says so instead of its text and
   files.
@@ -41,7 +41,7 @@ module ships off. Every name, number and address here and in the tests is invent
   goes on. Anything else stays on the list, in silence. A PDF and its XML are one invoice; the XML is never asked for.
 - **R-I16** SUNAT is asked before capture is entered, because capture saves first and may message the sender. Only a
   confirmation goes on. Otherwise nothing is saved, no message is sent, and the mail's card shows "SUNAT no la
-  confirma" (BZ-052). No answer is retried three times, ten minutes apart, then the card says so (BZ-053).
+  confirma" (BZ-052). No answer is asked again ten minutes later, three questions in all, then the card says so (BZ-053).
 - **R-I17** An invoice whose number capture already holds (any state but failed or cancelled), or that an earlier mail
   already registered, is not registered again, with no message and no count against R-I21; its mail leaves the list.
 - **R-I18** A registered invoice enters capture through `CaptureRegistrar` (R-W19) as the admin's document. The admin

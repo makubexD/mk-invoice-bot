@@ -21,6 +21,8 @@ logger = logging.getLogger(__name__)
 
 #: The most messages one look-back reads; the mailbox's list has no cap of its own.
 MAX_LOOK_BACK_MESSAGES = 300
+#: A message newer than this is the watcher's, not the look-back's: it may be about to be routed (R-I20).
+LOOK_BACK_SETTLE = timedelta(hours=1)
 #: Labels of mail the inbox never takes (R-I2): the company's own, drafts, spam, trash.
 _SKIPPED_LABELS = frozenset({"SENT", "DRAFT", "SPAM", "TRASH"})
 
@@ -91,7 +93,7 @@ class LookBack:
             unseen = await unseen_ids(conn, found)
         for message_id in unseen:
             mail = await self._mail.read(message_id)
-            if mail is None or not _worth_scanning(mail):
+            if mail is None or not _worth_scanning(mail) or mail.received > task.now() - LOOK_BACK_SETTLE:
                 continue
             async with task.transaction() as conn:
                 if not await thread_is_registered(conn, mail.thread_id):
