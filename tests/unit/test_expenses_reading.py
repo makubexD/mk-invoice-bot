@@ -300,3 +300,90 @@ def test_read_proof_with_no_amount_read_flags_nothing() -> None:
     found = read_proof("S/ 300.00\nS/ 3.50", TODAY)
 
     assert (found.amount, found.other_amounts) == (None, False)
+
+
+# --- A receipt from a seller abroad (R-G78) ---
+
+DECEMBER = date(2026, 12, 20)
+RECEIPT_NO = "ab12cd34ab12cd34ab12cd34ab12cd34"
+ABROAD = (
+    "Receipt\nReceipt number {number}\nDate paid December 15, 2026\n$21.20 paid on December 15, 2026\n"
+    "Subtotal $20.00\nTotal excluding tax $20.00\nVAT 6% on $20.00 $1.20\nTotal $21.20\n{paid}"
+)
+
+
+def _abroad(number: str = RECEIPT_NO, paid: str = "Amount paid $21.20") -> ProofReading:
+    return read_proof(ABROAD.format(number=number, paid=paid), DECEMBER)
+
+
+def test_a_receipt_from_abroad_gives_what_was_paid_and_its_number() -> None:
+    """R-G78: the "Amount paid" and not the first total, with no other amount to ask about."""
+    assert _abroad() == ProofReading(
+        Decimal("21.20"), "USD", date(2026, 12, 15), None, other_amounts=False, receipt_no=RECEIPT_NO
+    )
+
+
+def test_an_invoice_number_goes_before_the_receipt_number() -> None:
+    """R-G78: with both printed, the invoice's is the document's number."""
+    text = "Receipt number 2345-6789-0123\nInvoice number ABCDEFGH-0001\nAmount paid $21.20"
+    assert read_proof(text, DECEMBER).receipt_no == "ABCDEFGH-0001"
+
+
+@pytest.mark.parametrize("paid", ["", "Amount paid $0.00"])
+def test_a_receipt_with_nothing_paid_keeps_the_first_total(paid: str) -> None:
+    """R-G78, E-D885: with no "Amount paid" above zero the first labelled line is read, and flagged."""
+    found = _abroad(paid=paid)
+
+    assert (found.amount, found.other_amounts, found.receipt_no) == (Decimal("20.00"), True, RECEIPT_NO)
+
+
+def test_an_amount_paid_with_a_decimal_comma_is_asked() -> None:
+    """R-G78, E-D045: its cents are not read, so no other line's amount is taken for it."""
+    assert _abroad(paid="Amount paid $21,20").amount is None
+
+
+def test_an_amount_paid_without_a_receipt_number_changes_nothing() -> None:
+    """R-G78: only a receipt from abroad is read by its "Amount paid" line."""
+    found = read_proof("Total $20.00\nAmount paid $21.20", DECEMBER)
+
+    assert (found.amount, found.other_amounts, found.receipt_no) == (Decimal("20.00"), True, None)
+
+
+@pytest.mark.parametrize(
+    ("number", "read"),
+    [
+        ("A" * 39 + "1", "A" * 39 + "1"),
+        ("A" * 40 + "1", None),
+        ("AB1", None),
+        ("ABCD/0001", None),
+        ("ABCDEFGH", None),
+        ("ABCD EFGH 0001", None),
+        ("ABCDEFGH‑0001", "ABCDEFGH-0001"),
+        ("\nABCDEFGH-0001", "ABCDEFGH-0001"),
+    ],
+)
+def test_what_a_receipt_number_may_be(number: str, read: str | None) -> None:
+    """R-G78: 4 to 40 letters, digits and dashes with a digit, on the label's line or the next one."""
+    assert _abroad(number=number).receipt_no == read
+
+
+def test_a_peruvian_document_is_no_receipt_from_abroad() -> None:
+    """R-G78: a text that holds a series and number is read as before."""
+    found = _abroad(paid="Amount paid $21.20\nRef F001-123")
+
+    assert (found.receipt_no, found.amount, found.other_amounts) == (None, Decimal("20.00"), True)
+
+
+@pytest.mark.parametrize(
+    ("text", "day"),
+    [
+        ("Dec 15, 2026", date(2026, 12, 15)),
+        ("Date paid: December 5, 2026", date(2026, 12, 5)),
+        ("Foo 15, 2026", None),
+        ("February 30, 2026", None),
+        ("Due December 31, 2026\nPaid December 15, 2026", date(2026, 12, 15)),
+    ],
+)
+def test_a_date_with_its_month_first(text: str, day: date | None) -> None:
+    """R-G78, R-G4: "December 15, 2026" is read; no real date, or a future one, is passed over."""
+    assert read_proof(text, DECEMBER).paid_on == day
