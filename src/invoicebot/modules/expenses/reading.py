@@ -37,8 +37,13 @@ _AMOUNT_LABEL: Final = re.compile(r"(?<!sub)(?<!sub )(?<!sub-)\b(?:monto|importe
 # Thousands set apart by a space ("S/ 1 234.50"): the first group alone is never the amount.
 _SPACED_THOUSANDS: Final = re.compile(r"[ \t\u00a0\u202f][0-9]{3}(?![0-9])")
 # A number with two decimals, whatever stands around it ("Total 21.20", "21.20 USD"): no part of a date, an
-# hour, a longer number, a rate of more decimals or a percentage.
-_TWO_DECIMALS: Final = re.compile(r"(?<![\d.,/:])((?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2})(?![\d/:]|\.\d|\s?%)")
+# hour, a longer number, a rate of more decimals or a percentage. A label's colon may touch it
+# ("Total:21.20").
+# shortcut: a bare number with a decimal comma, one decimal or none ("303,50", "303.5", "310") is not seen
+# (E-D885 states the two-decimal rule).
+_TWO_DECIMALS: Final = re.compile(
+    r"(?<![\d.,/])(?<!\d:)((?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2})(?![\d/:]|\.\d|\s?%)"
+)
 _DATE: Final = re.compile(
     r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b|\b(\d{1,2})\s+(?:de\s+)?([a-z]{3,10})\.?\s+(?:del?\s+)?(\d{4})\b"
 )

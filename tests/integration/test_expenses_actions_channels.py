@@ -415,3 +415,4 @@ async def test_a_typed_payment_amount_is_the_one_saved(db_pool: Pool, tmp_path: 
             "SELECT amount, currency FROM expenses_payments WHERE expense_id = %s", (expense.id,)
         )
         assert await cur.fetchall() == [(Decimal("303.50"), "PEN")]
+        assert len(await expenses.book_rows(conn, expense.id)) == 1
