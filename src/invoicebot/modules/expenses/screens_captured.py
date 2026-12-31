@@ -22,6 +22,7 @@ import logging
 import re
 from collections.abc import Collection, Sequence
 from dataclasses import replace
+from decimal import Decimal
 from typing import Any, Final, Literal
 
 from psycopg import AsyncConnection
@@ -47,9 +48,8 @@ from invoicebot.modules.expenses import (
 )
 from invoicebot.modules.expenses.after import Job
 from invoicebot.modules.expenses.capture_store import Awaited, Captured
-from invoicebot.modules.expenses.format import cut
 from invoicebot.modules.expenses.records import ExpensesEnv
-from invoicebot.modules.expenses.screens import SCREENS, Seams, ask_at, button, choice, screen, step
+from invoicebot.modules.expenses.screens import SCREENS, Seams, ask_at, choice, screen, step
 from invoicebot.modules.expenses.screens_new import categories, category_page
 from invoicebot.modules.expenses.screens_proof import (
     REASK,
@@ -78,8 +78,6 @@ _NOT_ATTACHED: Final = "GA-635"
 ARG: Final = re.compile(r"([0-9]{1,18})_(.+)")
 #: ``<invoice id>_<currency>`` of a cash button, bounded as ``ARG`` is.
 _CASH_ARG: Final = re.compile(r"([0-9]{1,18})_(PEN|USD)")
-#: ``<invoice id>_<currency>`` of a bank button, and ``_<account code>`` once the person chose the account.
-_BANK_ARG: Final = re.compile(r"([0-9]{1,18})_(PEN|USD)(?:_([A-Za-z0-9-]{1,16}))?")
 #: ``<invoice id>_<expense id>`` of GA-631's buttons, both bounded as in ``ARG``.
 _EXPENSE_ARG: Final = re.compile(r"([0-9]{1,18})_([0-9]{1,18})")
 #: A receipt in one of these states has no expense yet and may still get another payment.
@@ -144,41 +142,12 @@ async def _paid_in_cash(ctx: ModuleContext, seams: Seams, msg: InboundMessage, a
     if found is None:
         await stale(ctx, seams, msg)
         return
-    row = await _word_row(ctx, seams, msg, int(found[1]), found[2])
+    row = await word_row(ctx, seams, msg, int(found[1]), found[2])
     if row is not None:
         await go_on(ctx, seams, {**new_draft(FLOW), "invoice_id": row.invoice_id, "cash": found[2]}, row)
 
 
-@screen("capbank")
-async def _paid_by_bank(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
-    """ "Pagada por el banco": the cash word with an account; asks which when several hold it (R-G76).
-
-    Read as the cash tap is. With more than one active bank account of the currency, GA-722 asks which, one
-    button for each, carrying the code; the receipt is not changed until one is tapped.
-    """
-    found = _BANK_ARG.fullmatch(arg)
-    if found is None:
-        await stale(ctx, seams, msg)
-        return
-    row = await _word_row(ctx, seams, msg, int(found[1]), found[2])
-    if row is None:
-        return
-    options = [a for a in seams.env(ctx.timezone).settings.accounts if a.active and a.currency == found[2]]
-    chosen = [a for a in options if found[3] in (None, a.code)]
-    if not chosen:
-        await stale(ctx, seams, msg)
-    elif found[3] is None and len(chosen) > 1:
-        buttons = tuple(
-            button("capbank", cut(account.name), f"{row.invoice_id}_{found[2]}_{account.code}")
-            for account in chosen
-        )
-        await ctx.reply("GA-722", buttons=buttons, **capture_task.receipt_values(ctx.settings, row))
-    else:
-        draft = {**new_draft(FLOW), "invoice_id": row.invoice_id, "cash": found[2], "account": chosen[0].code}
-        await go_on(ctx, seams, draft, row)
-
-
-async def _word_row(
+async def word_row(
     ctx: ModuleContext, seams: Seams, msg: InboundMessage, invoice_id: int, currency: str
 ) -> Captured | None:
     """Return the locked receipt a person's word "paid in ``currency``" may open, else answer and None.
@@ -475,7 +444,7 @@ async def _picked_category(ctx: ModuleContext, seams: Seams, msg: InboundMessage
         await stale(ctx, seams, msg)
         return
     draft = {**draft_of(ctx), "category_id": int(value)}
-    row = await _still_asked(ctx, seams, msg, draft)
+    row = await still_asked(ctx, seams, msg, draft)
     if row is not None:
         await go_on(ctx, seams, draft, row)
 
@@ -545,7 +514,7 @@ async def _add_vendor(ctx: ModuleContext, seams: Seams, msg: InboundMessage, dra
     it holds the module's own, so a slow lookup would stop every other task of Gastos. A question that
     ends during the lookup leaves the vendor in the catalog, where the next question finds it.
     """
-    seen = await _still_asked(ctx, seams, msg, draft, lock=False)
+    seen = await still_asked(ctx, seams, msg, draft, lock=False)
     if seen is None:
         return
     async with seams.slots.hold():
@@ -557,7 +526,7 @@ async def _add_vendor(ctx: ModuleContext, seams: Seams, msg: InboundMessage, dra
             actor=ctx.person,
             now=ctx.now,
         )
-    row = await _still_asked(ctx, seams, msg, draft)
+    row = await still_asked(ctx, seams, msg, draft)
     if row is None:
         return
     if isinstance(result, catalog.VendorCreated | catalog.VendorExisting):
@@ -575,7 +544,7 @@ REASK[_CONFIRM_STEP] = _confirm_name
 # --- The end of the question ---
 
 
-async def _still_asked(
+async def still_asked(
     ctx: ModuleContext, seams: Seams, msg: InboundMessage, draft: Draft, *, lock: bool = True
 ) -> Captured | None:
     """Return the draft's receipt, its row locked, while the draft's question still stands for this person.
@@ -671,7 +640,14 @@ async def _finish(ctx: ModuleContext, seams: Seams, row: Captured, category_id: 
     ready = replace(row, state="ready", person=ctx.person, category_id=category_id, tapped=True)
     cash, pick = draft.get("cash"), draft.get("pick")
     if cash is not None:
-        ready = replace(ready, cash=True, currency=cash, bank_account=draft.get("account"))
+        charged = draft.get("charged")
+        ready = replace(
+            ready,
+            cash=True,
+            currency=cash,
+            bank_account=draft.get("account"),
+            charged=None if charged is None else Decimal(charged),
+        )
     if pick is not None:
         ready = replace(ready, line=reconcile.parse_difference(pick), by_hand=bool(draft.get("hand")))
     await capture_store.save(ctx.conn, ready)

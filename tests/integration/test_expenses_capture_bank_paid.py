@@ -50,8 +50,8 @@ async def _told(company: _Company) -> tuple[int, list]:
 
 
 async def _register(company: _Company, told: list) -> list:
-    """Tap the bank button, then the first category, then the proposed name; return the last answer."""
-    category = await company.chat.press(_button(told, BANK))
+    """Tap the bank button, the receipt's total, then the first category, then the proposed name."""
+    category = await company.chat.press(_button(await company.chat.press(_button(told, BANK)), "S/ 112.80"))
     name = await company.chat.press(_first_category(category))
     return await company.chat.press(_button(name, "Usar ese nombre"))
 
@@ -115,11 +115,13 @@ async def test_two_accounts_of_the_currency_ask_which_one_paid(db_pool: Pool, tm
     invoice_id, told = await _told(company)
 
     asked = await company.chat.press(_button(told, BANK))
-    category = await company.chat.press(_button(asked, "Banco B"))
+    charge = await company.chat.press(_button(asked, "Banco B"))
+    category = await company.chat.press(_button(charge, "S/ 112.80"))
     name = await company.chat.press(_first_category(category))
     opened = await company.chat.press(_button(name, "Usar ese nombre"))
 
     assert _rules(asked) == ["GA-722"]
+    assert _rules(charge) == ["GA-749"]
     assert [button.title for button in asked[0].buttons] == ["Banco A", "Banco B"]
     assert set(_rules(opened)) == {"GA-617", "GA-664"}
     [expense] = await company.expenses()
@@ -269,3 +271,88 @@ async def test_the_notice_goes_to_the_owner_when_the_person_does_not_hold_gastos
 
     assert _rules(sent) == ["GA-723"]
     assert sent[0].profile_id == OWNER
+
+
+async def _charged(company: _Company, told: list, typed: str) -> list:
+    """Tap the bank button and write what the bank charged; return GA-749's answer."""
+    asked = await company.chat.press(_button(told, BANK))
+    assert _rules(asked) == ["GA-749"]
+    return await company.chat.send(typed)
+
+
+async def _finish_after_charge(company: _Company, answer: list) -> list:
+    """Answer the category and the proposed name that follow the amount."""
+    name = await company.chat.press(_first_category(answer))
+    return await company.chat.press(_button(name, "Usar ese nombre"))
+
+
+async def test_an_amount_with_a_tip_within_the_limit_is_the_payment_and_the_difference_its_tip(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G76: the bank charged 117.80 for 112.80: one payment of 117.80, 5.00 of it tip; the line links."""
+    company = _with_bank(_Company(db_pool, tmp_path))
+    invoice_id, told = await _told(company)
+
+    category = await _charged(company, told, "117.80")
+    opened = await _finish_after_charge(company, category)
+
+    assert _rules(category) == ["GA-661"]
+    assert set(_rules(opened)) == {"GA-617", "GA-664"}
+    [expense] = await company.expenses()
+    [payment] = await company.payments(expense)
+    assert (payment.account_code, payment.amount, payment.paid_on) == ("BA-PEN", Decimal("117.80"), ISSUED)
+    assert expense.tip == Decimal("5.00")
+    assert (await company.captured(invoice_id)).charged == Decimal("117.80")
+    await _unmatched_statement(company, Line(ISSUED, "COMPRA POS RESTAURANTE", "out", Decimal("117.80")))
+    await company.task("sync")
+    [row] = await company.book_rows()
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM bank_lines WHERE book_row_id = %s", (row.id,))
+        assert await cur.fetchone() == (1,)
+
+
+async def test_the_total_written_is_the_total_tapped_with_no_tip(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G76: writing the receipt's own total opens the same expense as the tap: no tip, nothing kept."""
+    company = _Company(db_pool, tmp_path)
+    invoice_id, told = await _told(company)
+
+    category = await _charged(company, told, "S/ 112.80")
+    await _finish_after_charge(company, category)
+
+    [expense] = await company.expenses()
+    [payment] = await company.payments(expense)
+    assert (payment.amount, expense.tip) == (TOTAL, None)
+    assert (await company.captured(invoice_id)).charged is None
+
+
+async def test_an_amount_above_the_limit_or_below_the_total_is_refused_and_asked_again(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G76: 15% of 112.80 is 129.72: 140.00 and 100.00 are answered GA-750 and nothing opens."""
+    company = _Company(db_pool, tmp_path)
+    _, told = await _told(company)
+
+    above = await _charged(company, told, "140.00")
+    below = await company.chat.send("100.00")
+    edge = await company.chat.send("129.72")
+
+    assert _rules(above) == ["GA-750"]
+    assert _rules(below) == ["GA-750"]
+    assert _rules(edge) == ["GA-661"]
+    assert await company.expenses() == []
+    assert "S/ 129.72" in above[0].text
+
+
+async def test_text_that_is_no_amount_or_names_another_currency_asks_again(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G76: "gracias" and "USD 117.80" are no amount of the account's currency: GA-749 again."""
+    company = _Company(db_pool, tmp_path)
+    _, told = await _told(company)
+
+    thanks = await _charged(company, told, "gracias")
+    dollars = await company.chat.send("USD 117.80")
+
+    assert _rules(thanks) == ["GA-749"]
+    assert _rules(dollars) == ["GA-749"]
+    assert await company.expenses() == []
