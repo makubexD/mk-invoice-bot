@@ -1182,7 +1182,7 @@ async def test_yes_keeps_the_amount_read_among_several(
 async def test_an_amount_typed_at_the_question_replaces_the_one_read(
     db_pool: Pool, tmp_path: Path, typed: str, amount: str, currency: str
 ) -> None:
-    """R-G4, E-D885: the typed amount goes on with no second question; a bare one keeps the proof's currency."""
+    """R-G4, E-D885: the typed amount goes on unasked; a bare one keeps the proof's currency."""
     chat = _chat(db_pool, tmp_path, "telegram", _Setup(text=FEE_TEXT))
 
     await _send_proof(chat)
