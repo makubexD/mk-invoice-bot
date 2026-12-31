@@ -10,6 +10,7 @@ import pytest
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
+from integration import catalog_chat
 from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
     CHANNELS,
     OWNER,
@@ -18,9 +19,10 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
     clean_catalog_chat,
 )
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
+from invoicebot.kernel import store
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
-from invoicebot.modules.catalog import api, parties
+from invoicebot.modules.catalog import api, history, parties, restore
 from invoicebot.modules.catalog.rights import CatalogDenied, allowed
 from invoicebot.modules.inbox import records
 
@@ -184,3 +186,63 @@ async def test_a_listed_address_lets_the_scan_claim_its_mail_and_count_the_rest(
     assert listed
     assert not other
     assert unlisted_after == 1
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize("area", ["gastos", "catalogo", "compras"])
+async def test_a_person_without_the_admin_right_gets_no_button_and_a_refusal(
+    db_pool: Pool, tmp_path: Path, channel: Channel, area: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """E-D888: no home button, a pressed vendor-mail id is refused, nothing is written."""
+    vendor_id = await _vendor(db_pool)
+    async with db_pool.connection() as conn:
+        person = await store.add_db_person(
+            conn, "Eva Ejemplo", telegram_user_id=45, whatsapp="51900000045", now=NOW
+        )
+        await store.grant(conn, person.profile_id, area, OWNER, NOW)
+    monkeypatch.setitem(catalog_chat._CHANNEL_IDS, person.profile_id, ("51900000045", 45))
+    deps = ModuleDeps(sunat=catalog_fake_sunat(), company_ruc=COMPANY_RUC)
+    other = CatalogChat(db_pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=person.profile_id)
+
+    if area != "gastos":
+        home = await other.press("cat_home")
+        assert "Correos de facturas" not in [b.title for b in home[-1].buttons]
+    refused = [
+        await other.press("cat_vmails"),
+        await other.press(f"cat_vmail_{vendor_id}"),
+        await other.press(f"cat_vmailset_{vendor_id}"),
+    ]
+    await other.send("intruso@urbina.example")
+
+    # Only catalogo opens the catalog and meets CA-219; gastos and compras are turned away (K-002).
+    expected = "CA-219" if area == "catalogo" else "K-002"
+    assert [replies[0].rule_id for replies in refused] == [expected] * 3
+    assert await _emails(db_pool, vendor_id) == ()
+
+
+async def test_one_vendors_address_does_not_satisfy_another_vendors_ruc(db_pool: Pool) -> None:
+    """R-I22: the sender must be listed on the party with the invoice's own RUC."""
+    mine = await _vendor(db_pool)
+    await _vendor(db_pool, "Otro Proveedor", "20100000025")
+    async with db_pool.connection() as conn:
+        await api.set_vendor_email(conn, {"admin"}, mine, "facturas@urbina.example", actor=OWNER, now=NOW)
+        own = await records.issuer_is_sender(conn, "facturas@urbina.example", URBINA_RUC)
+        wrong = await records.issuer_is_sender(conn, "facturas@urbina.example", "20100000025")
+
+    assert own
+    assert not wrong
+
+
+async def test_restoring_a_vendor_version_never_brings_back_an_address(db_pool: Pool) -> None:
+    """E-D888: only the admin's screen sets a vendor's address, so a restore leaves ``emails`` alone."""
+    vendor_id = await _vendor(db_pool)
+    async with db_pool.connection() as conn:
+        await api.set_vendor_email(
+            conn, {"admin"}, vendor_id, "facturas@urbina.example", actor=OWNER, now=NOW
+        )
+        await api.set_vendor_email(conn, {"admin"}, vendor_id, None, actor=OWNER, now=NOW)
+        versions = await history.latest(conn, "vendor", vendor_id)
+        with_address = next(v for v in versions if v.after["emails"])
+        await restore.restore_version(conn, with_address, actor=OWNER, now=NOW, with_bank=True)
+
+    assert await _emails(db_pool, vendor_id) == ()

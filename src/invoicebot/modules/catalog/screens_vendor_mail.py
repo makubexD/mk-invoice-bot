@@ -36,6 +36,7 @@ async def _vendor(ctx: CatalogContext, raw: object) -> parties.Party | None:
 @screen("vmails", _NEEDS)
 async def _list(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> None:
     """List the vendors a page at a time; the address each holds is on its own screen."""
+    await ctx.close_focus()
     page = page_number(arg.partition("_")[2])
     found = await parties.list_parties(ctx.conn, "vendor", offset=page * _ROWS, limit=_ROWS + 1)
     rows = [button(ids.button_id("vmail", record=vendor.id), vendor.short_name) for vendor in found[:_ROWS]]
@@ -98,7 +99,11 @@ async def _typed(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     if address is None:
         await _ask(ctx, vendor, "CA-123", dict(focus.state.get("draft") or {}))
         return
-    await set_email(ctx.conn, ctx.areas, vendor.id, address, actor=ctx.person, now=ctx.now)
+    try:
+        await set_email(ctx.conn, ctx.areas, vendor.id, address, actor=ctx.person, now=ctx.now)
+    except ValueError:  # the vendor was hidden or lost its RUC since the question was asked
+        await _list(ctx, msg, "")
+        return
     await ctx.close_focus()
     await show(ctx, "CA-247", short_name=vendor.short_name, email=address.lower())
     await _card(ctx, msg, str(vendor.id))
@@ -112,7 +117,11 @@ async def _remove(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
         await _list(ctx, msg, "")
         return
     if vendor.emails:
-        await set_email(ctx.conn, ctx.areas, vendor.id, None, actor=ctx.person, now=ctx.now)
+        try:
+            await set_email(ctx.conn, ctx.areas, vendor.id, None, actor=ctx.person, now=ctx.now)
+        except ValueError:
+            await _list(ctx, msg, "")
+            return
         await show(ctx, "CA-248", short_name=vendor.short_name)
     await _card(ctx, msg, arg)
 
