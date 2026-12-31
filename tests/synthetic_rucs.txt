@@ -24,3 +24,6 @@
 10000000006
 # A RUC the fake SUNAT refuses in the Gastos tests (R-G5).
 20000000052
+# Vendor invoice address tests (E-D888): valid check digit, synthetic names.
+20100000017
+20100000025

@@ -1,0 +1,265 @@
+"""A Gastos vendor's invoice address, from the catalog to the inbox's claim (E-D888, R-I22)."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
+
+from integration import catalog_chat
+from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
+    CHANNELS,
+    OWNER,
+    CatalogChat,
+    Channel,
+    clean_catalog_chat,
+)
+from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
+from invoicebot.kernel import store
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules import AVAILABLE
+from invoicebot.modules.catalog import api, history, parties, restore
+from invoicebot.modules.catalog.rights import CatalogDenied, allowed
+from invoicebot.modules.inbox import records
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+type Pool = AsyncConnectionPool[AsyncConnection[Any]]
+
+FACTORIES = {**AVAILABLE, "catalog": api.build}
+NOW = datetime(2026, 12, 31, 15, 0, tzinfo=UTC)
+URBINA_RUC = "20100000017"
+
+
+@pytest.fixture
+def chat(db_pool: Pool, tmp_path: Path, channel: Channel) -> CatalogChat:
+    deps = ModuleDeps(sunat=catalog_fake_sunat(), company_ruc=COMPANY_RUC)
+    return CatalogChat(db_pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=OWNER)
+
+
+async def _vendor(pool: Pool, name: str = "Urbina Consultores", ruc: str | None = URBINA_RUC) -> int:
+    async with pool.connection() as conn:
+        return (await parties.add_vendor(conn, parties.NewVendor(name, ruc=ruc), actor=OWNER, now=NOW)).id
+
+
+async def _emails(pool: Pool, party_id: int) -> tuple[str, ...]:
+    async with pool.connection() as conn:
+        party = await parties.get_party(conn, party_id)
+    assert party is not None
+    return party.emails
+
+
+async def _quote_email(pool: Pool, party_id: int) -> str | None:
+    async with pool.connection() as conn:
+        party = await parties.get_party(conn, party_id)
+    assert party is not None
+    return party.quote_email
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_admin_lists_replaces_and_removes_a_vendors_address(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """E-D888: set, shown back in lower case, replaced (one at a time), removed; each a history row."""
+    vendor_id = await _vendor(db_pool)
+    home = await chat.press("cat_home")
+    assert "Correos de facturas" in [b.title for b in home[-1].buttons]
+
+    [listing] = await chat.press("cat_vmails")
+    [card] = await chat.press(f"cat_vmail_{vendor_id}")
+    asked = await chat.press(f"cat_vmailset_{vendor_id}")
+    refused = await chat.send("no-es-correo")
+    two = await chat.send("a@urbina.example b@urbina.example")
+    saved = await chat.send("Facturas@Urbina.Example")
+
+    assert [b.title for b in listing.buttons] == ["Urbina Consultores", "Volver"]
+    assert "Correo de facturas: —" in card.text
+    assert [b.title for b in card.buttons] == ["Poner correo", "Volver"]
+    assert [s.rule_id for s in asked] == ["CA-246"]
+    assert [s.rule_id for s in refused] == ["CA-123"]
+    assert [s.rule_id for s in two] == ["CA-123"]
+    assert [s.rule_id for s in saved] == ["CA-247", "CA-244"]
+    assert "facturas@urbina.example" in saved[0].text
+    assert [b.title for b in saved[1].buttons] == ["Cambiar correo", "Quitar correo", "Volver"]
+    assert await _emails(db_pool, vendor_id) == ("facturas@urbina.example",)
+    assert await _quote_email(db_pool, vendor_id) is None
+
+    await chat.press(f"cat_vmailset_{vendor_id}")
+    await chat.send("cuentas@urbina.example")
+    assert await _emails(db_pool, vendor_id) == ("cuentas@urbina.example",)
+
+    removed = await chat.press(f"cat_vmaildel_{vendor_id}")
+    assert [s.rule_id for s in removed] == ["CA-248", "CA-244"]
+    assert await _emails(db_pool, vendor_id) == ()
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT count(*) FROM k_audit WHERE action = 'vendor_edited' AND detail ? 'fields'"
+        )
+        row = await cur.fetchone()
+    assert row is not None
+    assert row[0] >= 3
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_volver_leaves_the_question_for_the_vendor(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-K46: "Volver" under the address question reopens the vendor, with nothing changed."""
+    vendor_id = await _vendor(db_pool)
+    [asked] = await chat.press(f"cat_vmailset_{vendor_id}")
+
+    back = await chat.press(asked.buttons[-1].id)
+
+    assert [s.rule_id for s in back] == ["CA-244"]
+    assert await _emails(db_pool, vendor_id) == ()
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_vendor_without_a_ruc_is_never_asked(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-I22 matches by RUC, so an address on a vendor with none would do nothing, in silence."""
+    vendor_id = await _vendor(db_pool, "Sin RUC", None)
+
+    [card] = await chat.press(f"cat_vmail_{vendor_id}")
+    after = await chat.press(f"cat_vmailset_{vendor_id}")
+
+    assert card.rule_id == "CA-245"
+    assert [b.title for b in card.buttons] == ["Volver"]
+    assert [s.rule_id for s in after] == ["CA-245"]
+
+
+async def test_only_the_admin_may_list_an_address(db_pool: Pool) -> None:
+    """E-D888: gastos, catalogo and compras are refused, in the rights and in the api."""
+    vendor_id = await _vendor(db_pool)
+
+    assert [allowed({area}, "edit_vendor_email") for area in ("admin", "gastos", "catalogo", "compras")] == [
+        True,
+        False,
+        False,
+        False,
+    ]
+    async with db_pool.connection() as conn:
+        for area in ("gastos", "catalogo", "compras"):
+            with pytest.raises(CatalogDenied):
+                await api.set_vendor_email(conn, {area}, vendor_id, "a@b.example", actor=OWNER, now=NOW)
+        await api.set_vendor_email(conn, {"admin"}, vendor_id, "A@B.example", actor=OWNER, now=NOW)
+        with pytest.raises(ValueError, match="not an email"):
+            await api.set_vendor_email(
+                conn, {"admin"}, vendor_id, "a@b.example, c@d.example", actor=OWNER, now=NOW
+            )
+    assert await _emails(db_pool, vendor_id) == ("a@b.example",)
+
+
+async def test_the_api_takes_only_a_vendor_with_a_ruc(db_pool: Pool) -> None:
+    """A supplier is not a vendor, and a vendor with no RUC cannot hold an address."""
+    bare = await _vendor(db_pool, "Sin RUC", None)
+    async with db_pool.connection() as conn:
+        with pytest.raises(ValueError, match="no RUC"):
+            await api.set_vendor_email(conn, {"admin"}, bare, "a@b.example", actor=OWNER, now=NOW)
+        with pytest.raises(ValueError, match="not a vendor"):
+            await api.set_vendor_email(conn, {"admin"}, 999_999, "a@b.example", actor=OWNER, now=NOW)
+
+
+async def test_a_listed_address_lets_the_scan_claim_its_mail_and_count_the_rest(db_pool: Pool) -> None:
+    """R-I22: the mail is claimed and its sender is the issuer's once listed; before, it is only counted."""
+    vendor_id = await _vendor(db_pool)
+    async with db_pool.connection() as conn:
+        await conn.execute("TRUNCATE inbox_mail, inbox_scan_attempts RESTART IDENTITY")
+        for message_id, sender in (("a", "facturas@urbina.example"), ("b", "otro@stranger.example")):
+            new = records.NewEntry(message_id, f"t-{message_id}", sender, "Factura", "", "x.pdf", True, NOW)
+            await records.keep(conn, new, scan=True)
+        before = await records.claim_scan(conn, listed_only=True)
+        unlisted_before = await records.count_unlisted(conn, 30)
+        await api.set_vendor_email(
+            conn, {"admin"}, vendor_id, "Facturas@Urbina.example", actor=OWNER, now=NOW
+        )
+        claimed = await records.claim_scan(conn, listed_only=True)
+        listed = await records.issuer_is_sender(conn, "facturas@urbina.example", URBINA_RUC)
+        other = await records.issuer_is_sender(conn, "otro@stranger.example", URBINA_RUC)
+        unlisted_after = await records.count_unlisted(conn, 30)
+
+    assert before is None
+    assert unlisted_before == 2
+    assert claimed is not None
+    assert claimed.message_id == "a"
+    assert listed
+    assert not other
+    assert unlisted_after == 1
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize("area", ["gastos", "catalogo", "compras"])
+async def test_a_person_without_the_admin_right_gets_no_button_and_a_refusal(
+    db_pool: Pool, tmp_path: Path, channel: Channel, area: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """E-D888: no home button, a pressed vendor-mail id is refused, nothing is written."""
+    vendor_id = await _vendor(db_pool)
+    async with db_pool.connection() as conn:
+        person = await store.add_db_person(
+            conn, "Eva Ejemplo", telegram_user_id=45, whatsapp="51900000045", now=NOW
+        )
+        await store.grant(conn, person.profile_id, area, OWNER, NOW)
+    monkeypatch.setitem(catalog_chat._CHANNEL_IDS, person.profile_id, ("51900000045", 45))
+    deps = ModuleDeps(sunat=catalog_fake_sunat(), company_ruc=COMPANY_RUC)
+    other = CatalogChat(db_pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=person.profile_id)
+
+    if area != "gastos":
+        home = await other.press("cat_home")
+        assert "Correos de facturas" not in [b.title for b in home[-1].buttons]
+    refused = [
+        await other.press("cat_vmails"),
+        await other.press(f"cat_vmail_{vendor_id}"),
+        await other.press(f"cat_vmailset_{vendor_id}"),
+    ]
+    await other.send("intruso@urbina.example")
+
+    # Only catalogo opens the catalog and meets CA-219; gastos and compras are turned away (K-002).
+    expected = "CA-219" if area == "catalogo" else "K-002"
+    assert [replies[0].rule_id for replies in refused] == [expected] * 3
+    assert await _emails(db_pool, vendor_id) == ()
+
+
+async def test_one_vendors_address_does_not_satisfy_another_vendors_ruc(db_pool: Pool) -> None:
+    """R-I22: the sender must be listed on the party with the invoice's own RUC."""
+    mine = await _vendor(db_pool)
+    await _vendor(db_pool, "Otro Proveedor", "20100000025")
+    async with db_pool.connection() as conn:
+        await api.set_vendor_email(conn, {"admin"}, mine, "facturas@urbina.example", actor=OWNER, now=NOW)
+        own = await records.issuer_is_sender(conn, "facturas@urbina.example", URBINA_RUC)
+        wrong = await records.issuer_is_sender(conn, "facturas@urbina.example", "20100000025")
+
+    assert own
+    assert not wrong
+
+
+async def test_restoring_a_vendor_version_never_brings_back_an_address(db_pool: Pool) -> None:
+    """E-D888: only the admin's screen sets a vendor's address, so a restore leaves ``emails`` alone."""
+    vendor_id = await _vendor(db_pool)
+    async with db_pool.connection() as conn:
+        await api.set_vendor_email(
+            conn, {"admin"}, vendor_id, "facturas@urbina.example", actor=OWNER, now=NOW
+        )
+        await api.set_vendor_email(conn, {"admin"}, vendor_id, None, actor=OWNER, now=NOW)
+        versions = await history.latest(conn, "vendor", vendor_id)
+        with_address = next(v for v in versions if v.after["emails"])
+        await restore.restore_version(conn, with_address, actor=OWNER, now=NOW, with_bank=True)
+
+    assert await _emails(db_pool, vendor_id) == ()
+
+
+async def test_restoring_a_vendor_version_keeps_the_ruc_of_a_listed_address(db_pool: Pool) -> None:
+    """E-D888: a restore cannot move the RUC an admin-listed address registers for."""
+    vendor_id = await _vendor(db_pool)
+    async with db_pool.connection() as conn:
+        await api.set_vendor_email(
+            conn, {"admin"}, vendor_id, "facturas@urbina.example", actor=OWNER, now=NOW
+        )
+        [original, *_] = await history.latest(conn, "vendor", vendor_id)
+        await conn.execute("UPDATE catalog_parties SET ruc = '20100000025' WHERE id = %s", (vendor_id,))
+        await restore.restore_version(conn, original, actor=OWNER, now=NOW, with_bank=True)
+        party = await parties.get_party(conn, vendor_id)
+
+    assert party is not None
+    assert party.ruc == "20100000025"
+    assert party.emails == ("facturas@urbina.example",)

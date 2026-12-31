@@ -21,7 +21,7 @@ from invoicebot.modules.catalog.handler import (
 )
 from invoicebot.modules.catalog.match import similarity
 from invoicebot.modules.catalog.normalize import normalize
-from invoicebot.modules.catalog.rights import require
+from invoicebot.modules.catalog.rights import allowed, require
 from invoicebot.modules.catalog.ruc import is_valid_ruc
 from invoicebot.modules.catalog.screens_history import home_row
 from invoicebot.modules.catalog.suppliers import FLAG, marked_name, party_mark
@@ -99,6 +99,8 @@ async def _show_home(ctx: CatalogContext) -> None:
         ("doubts", ctx.texts[texts_es.REVIEW_DOUBTS].format(n=open_doubts)),
     )
     rows = [button(ids.button_id(name), title) for name, title in sections]
+    if allowed(ctx.areas, "edit_vendor_email"):
+        rows.append(button(ids.button_id("vmails"), ctx.texts["CA-253"]))
     history = home_row(ctx)
     if history is not None:
         rows.append(history)

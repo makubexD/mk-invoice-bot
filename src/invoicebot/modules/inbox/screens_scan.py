@@ -83,6 +83,8 @@ class LookBack:
                 registered=tally.registered,
                 read=tally.read,
             )
+            if (unlisted := await records.count_unlisted(conn, LOOK_BACK_DAYS)) > 0:
+                await task.notify(conn, person, "BZ-059", record=task.texts["BZ-510"], count=unlisted)
         if tally.limit_hit:
             await self._say(task, person, "BZ-058")
 

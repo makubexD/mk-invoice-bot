@@ -81,6 +81,10 @@ INBOX = Catalog(
         "BZ-056": "La búsqueda de facturas en el correo está apagada.",
         "BZ-057": "No pude leer el correo ahora. Inténtalo en un rato.",
         "BZ-058": "Llegué al límite de hoy; sigo cuando se libere.",
+        "BZ-059": (
+            "No leí {count} correos con PDF porque su remitente no está anotado en ningún proveedor. "
+            "Si alguno es de un proveedor de gastos, anota su correo en Catálogo → Correos de facturas."
+        ),
         "BZ-101": "Correo sin atender",
         "BZ-102": "Ver correo",
         "BZ-103": "Más",
@@ -116,6 +120,7 @@ INBOX = Catalog(
         "BZ-056": SUMMARY_LINE,
         "BZ-057": SUMMARY_LINE,
         "BZ-058": SUMMARY_LINE,
+        "BZ-059": SUMMARY_LINE,
         "BZ-051": SUMMARY_LINE,
         "BZ-052": SUMMARY_LINE,
         "BZ-053": SUMMARY_LINE,

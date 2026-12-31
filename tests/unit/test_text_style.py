@@ -350,6 +350,8 @@ _DATA_TITLES = frozenset(
         "modules.catalog.screens_home: marked_name(hit.title, hit.sunat_estado, hit.sunat_condicion)",
         "modules.purchases.screens_new: "
         "catalog_api.marked_name(s.short_name, s.sunat_estado, s.sunat_condicion)[:BUTTONS_LABEL_MAX_CHARS]",
+        # A vendor's name as the person typed it, one button each (E-D888).
+        "modules.catalog.screens_vendor_mail: vendor.short_name[:BUTTONS_LABEL_MAX_CHARS]",
         "modules.purchases.screens_supplier: _marked(party)",
         "modules.purchases.screens_supplier: _marked(s.party)",
         "modules.purchases.screens_supplier: _marked(seller.party)",

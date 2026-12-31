@@ -391,6 +391,22 @@ async def reads_today(conn: Conn) -> int:
     return 0 if row is None else int(row[0])
 
 
+_UNLISTED_SQL = """
+    SELECT count(*) FROM inbox_mail
+    WHERE scan = 'todo' AND verified AND NOT oversized AND sender <> ''
+      AND state NOT IN ('linking', 'linked', 'ignored') AND received_at > now() - %s
+      AND NOT EXISTS (
+            SELECT 1 FROM catalog_parties p WHERE p.hidden_at IS NULL AND p.ruc IS NOT NULL
+              AND (inbox_mail.sender = ANY(p.emails) OR lower(p.quote_email) = inbox_mail.sender))
+"""
+
+
+async def count_unlisted(conn: Conn, days: int) -> int:
+    """How many mails of the last ``days`` wait unread: their sender is listed by no party (R-I22)."""
+    row = await (await conn.execute(_UNLISTED_SQL, (timedelta(days=days),))).fetchone()
+    return 0 if row is None else int(row[0])
+
+
 async def issuer_is_sender(conn: Conn, sender: str, issuer: str) -> bool:
     """Whether a catalog party with RUC ``issuer`` lists ``sender`` as one of its addresses (R-I22)."""
     if not sender or not issuer:

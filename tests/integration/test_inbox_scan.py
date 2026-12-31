@@ -358,13 +358,20 @@ async def test_records_keep_matches_the_ledger_after_a_registration(db_pool: Poo
         assert (await records.registered_today(conn), await records.reads_today(conn)) == (1, 1)
 
 
-async def _look_back_rig(db_pool: Pool, tmp_path: Path, *, age_days: int, minutes: int = 0) -> _Rig:
+async def _look_back_rig(
+    db_pool: Pool,
+    tmp_path: Path,
+    *,
+    age_days: int,
+    minutes: int = 0,
+    sender: str = "ventas@proveedor.example",
+) -> _Rig:
     """A mail of ``age_days`` ago that the watcher never saw (it was there before the first look)."""
     await _seller(db_pool)
     rig = _Rig(db_pool, tmp_path)
     mail = rig.mail.add(
         "old",
-        sender="ventas@proveedor.example",
+        sender=sender,
         subject="Factura vieja",
         verified=True,
         attachment_names=("F001-20.pdf",),
@@ -394,6 +401,19 @@ async def test_look_back_registers_a_mail_the_watcher_never_saw_and_never_lists_
     assert any("ventas@proveedor․example" in n and "Factura vieja" in n for n in notices)
     assert any("Facturas registradas: 1" in n and "PDF revisados: 1" in n for n in notices)
     assert await rig.listed() == 0
+
+
+async def test_look_back_counts_the_pdf_mail_it_left_unread_for_an_unlisted_sender(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I22, E-D888: a mail whose sender no party lists is not read; the summary counts it, naming nobody."""
+    rig = await _look_back_rig(db_pool, tmp_path, age_days=12, sender="alguien@desconocido.example")
+
+    await _press_look_back(rig)
+
+    assert await rig.invoices() == 0
+    notices = await rig.notices()
+    assert any("No leí 1 correos con PDF" in n and "desconocido" not in n for n in notices)
 
 
 async def test_look_back_twice_registers_once(db_pool: Pool, tmp_path: Path) -> None:
