@@ -48,8 +48,8 @@ MAX_XML_DOWNLOADS = 5
 MAX_PDF_DOWNLOADS = 3
 #: How far before the invoice date a message may have arrived (S11.9).
 DATE_SLACK = timedelta(days=1)
-#: How long one mailbox may take to search. With the PDF reads it stays under the job's lease, so a
-#: slow mailbox cannot use up the time of the others (D278).
+#: How long one mailbox may take to search, so a slow search leaves time for the others (D278).
+#: shortcut: listings and downloads have only the client's timeout per call; the worker's lease ends the rest.
 SEARCH_TIMEOUT_S = 120
 
 
@@ -276,8 +276,11 @@ class EmailInboxFetcher:
         pdf = None if match is None else match.pdf
         # A mailed XML that contradicts the reading, or that nobody read, is evidence against a PDF alone.
         doubtful = tally.reason is FetchReason.XML_MISMATCH or tally.unread or pool.may_hide_a_pdf()
-        if pdf is None and invoice.pdf_required and not doubtful:
+        if pdf is None and (match is None or invoice.pdf_required) and not doubtful:
             pdf = await self._find_pdf(pool, messages, invoice, pattern, tally.pdfs_tried)
+        if match is not None and pdf is None and invoice.pdf_required and pool.may_hide_a_pdf():
+            # The flow would drop an XML alone for good, while the failed mailbox may hold the PDF.
+            return _result(FetchReason.NOT_FOUND_YET)
         files = [] if match is None else [_write("xml", match.data, out_dir)]
         if pdf is not None:
             files.append(_write("pdf", pdf, out_dir))

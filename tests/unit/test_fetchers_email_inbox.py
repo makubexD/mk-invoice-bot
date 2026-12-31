@@ -668,6 +668,13 @@ def _with_file(name: str, data: bytes, received_at: datetime = RECEIVED) -> Fake
     )
 
 
+def _with_receipt() -> FakeMailbox:
+    """Return a mailbox with one mail that carries the matching XML and its PDF."""
+    xml = _xml()
+    attachments = [_attachment("A1", "F001-123.xml", len(xml)), _attachment("A2", "F001-123.pdf", len(PDF))]
+    return FakeMailbox([_message("M1", RECEIVED)], {"M1": attachments}, {"A1": xml, "A2": PDF})
+
+
 @pytest.mark.parametrize("in_second", [False, True])
 async def test_fetch_finds_the_file_in_either_mailbox(tmp_path: Path, in_second: bool) -> None:
     """R-5.2, D278: the invoice is found whichever of the flow's mailboxes holds it."""
@@ -738,11 +745,11 @@ async def test_fetch_shares_the_pdf_cap_between_the_mailboxes(tmp_path: Path) ->
 
 @pytest.mark.parametrize("error", [AuthRequired("bot"), MailboxError("down"), httpx.ConnectError("down")])
 @pytest.mark.parametrize("main_fails", [False, True])
-async def test_fetch_finds_the_xml_while_the_other_mailbox_fails(
+async def test_fetch_finds_the_receipt_while_the_other_mailbox_fails(
     tmp_path: Path, error: Exception, main_fails: bool
 ) -> None:
     """D278: a mailbox that cannot be searched does not stop the other one."""
-    good, bad = _with_file("F001-123.xml", _xml()), _failing(error)
+    good, bad = _with_receipt(), _failing(error)
     fetcher = _pair(bad, good) if main_fails else _pair(good, bad)
 
     result = await fetcher.fetch(_invoice(), tmp_path)
@@ -808,7 +815,7 @@ async def test_fetch_matches_again_without_a_mailbox_that_fails_on_the_way(tmp_p
     """D278: a mailbox that fails while its mail is read leaves the other one's XML to be found."""
     broken = BrokenAfterSearch([_message("M9", datetime(2026, 11, 14, tzinfo=UTC))], MailboxError("down"))
 
-    result = await _pair(broken, _with_file("F001-123.xml", _xml())).fetch(_invoice(), tmp_path)
+    result = await _pair(broken, _with_receipt()).fetch(_invoice(), tmp_path)
 
     assert result.reason is FetchReason.OK
 
@@ -827,9 +834,7 @@ async def test_fetch_leaves_out_a_mailbox_that_searches_too_long(
     """D278: a slow mailbox is a technical failure of its own, logged by name; the other's XML is found."""
     monkeypatch.setattr("invoicebot.fetchers.email_inbox.SEARCH_TIMEOUT_S", 0.01)
 
-    result = await _pair(_with_file("F001-123.xml", _xml()), SlowMailbox([], {}, {})).fetch(
-        _invoice(), tmp_path
-    )
+    result = await _pair(_with_receipt(), SlowMailbox([], {}, {})).fetch(_invoice(), tmp_path)
 
     assert result.reason is FetchReason.OK
     [record] = [record for record in caplog.records if record.getMessage() == "email inbox fetch failed"]
@@ -901,3 +906,22 @@ async def test_fetch_takes_the_pdf_of_one_mailbox_with_the_xml_of_the_other(tmp_
     result = await fetcher.fetch(PDF_ONLY, tmp_path)
 
     assert [file.kind for file in result.files] == ["xml", "pdf"]
+
+
+@pytest.mark.parametrize(
+    ("error", "pdf_required", "reason"),
+    [
+        (MailboxError("down"), True, FetchReason.NOT_FOUND_YET),
+        (MailboxError("down"), False, FetchReason.OK),
+        (AuthRequired("bot"), True, FetchReason.OK),
+    ],
+)
+async def test_fetch_with_only_the_xml_waits_for_a_broken_mailbox_that_may_hold_the_pdf(
+    tmp_path: Path, error: Exception, pdf_required: bool, reason: FetchReason
+) -> None:
+    """D278: an XML alone would end the search for good, so a needed PDF waits for the broken mailbox."""
+    invoice = replace(_invoice(), pdf_required=pdf_required)
+
+    result = await _pair(_with_file("F001-123.xml", _xml()), _failing(error)).fetch(invoice, tmp_path)
+
+    assert result.reason is reason
