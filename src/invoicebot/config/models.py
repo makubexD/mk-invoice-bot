@@ -692,19 +692,42 @@ class Reimbursement(BaseModel):
 
 
 #: The inbox provider that talks to Gmail instead of Graph (R-6.5, D135).
-#: The ``Literal[...]`` annotation on ``FlowInbox.provider`` repeats this text: pydantic
+#: The ``Literal[...]`` annotation on the inbox ``provider`` fields repeats this text: pydantic
 #: needs a literal, not a constant.
 GMAIL_PROVIDER = "gmail"
 
 
-class FlowInbox(BaseModel):
-    """One flow's invoice mailbox: which provider, which account, how to retry (D98)."""
+class InboxAccount(BaseModel):
+    """One mailbox to search: which provider, which account (D98, D278)."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     provider: Literal["gmail", "graph"]
     account: str = Field(pattern=r"^[a-z0-9_]+$")
+
+
+class FlowInbox(BaseModel):
+    """One flow's invoice mailboxes, the main one first, and how to retry them (D98, D278)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    provider: Literal["gmail", "graph"]
+    account: str = Field(pattern=r"^[a-z0-9_]+$")
+    #: D278: more mailboxes searched together with the main one, on the same schedule.
+    also: tuple[InboxAccount, ...] = ()
     retry_schedule: tuple[Delay, ...]
+
+    @property
+    def mailboxes(self) -> tuple[InboxAccount, ...]:
+        """Every mailbox of the flow, the main one first (D278)."""
+        return (InboxAccount(provider=self.provider, account=self.account), *self.also)
+
+    @model_validator(mode="after")
+    def _mailboxes_differ(self) -> Self:
+        """D278: the same mailbox twice would only be searched twice."""
+        if len(set(self.mailboxes)) != len(self.mailboxes):
+            raise ValueError("email_inbox names the same provider and account twice")
+        return self
 
 
 #: The fetcher name that requires ``Flow.email_inbox`` settings (D98, R-5.2).
@@ -1040,11 +1063,13 @@ def smtp_send_accounts(cfg: Config) -> set[str]:
 
 
 def mail_read_accounts(cfg: Config) -> set[str]:
-    """Return the accounts a Graph ``email_inbox`` fetcher searches (R-6.5, D98)."""
+    """Return the accounts a Graph ``email_inbox`` fetcher searches (R-6.5, D98, D278)."""
     return {
-        flow.email_inbox.account
+        inbox.account
         for flow in cfg.flows.values()
-        if flow.email_inbox is not None and flow.email_inbox.provider == GRAPH_MODE
+        if flow.email_inbox is not None
+        for inbox in flow.email_inbox.mailboxes
+        if inbox.provider == GRAPH_MODE
     }
 
 
@@ -1054,11 +1079,10 @@ def google_sink_accounts_in(flow: Flow) -> list[str]:
 
 
 def gmail_inbox_accounts_in(flow: Flow) -> list[str]:
-    """Return the account ``flow``'s ``gmail`` inbox fetcher searches, if any (R-6.5, D138)."""
-    inbox = flow.email_inbox
-    if inbox is None or inbox.provider != GMAIL_PROVIDER:
+    """Return the accounts ``flow``'s ``gmail`` inbox fetcher searches, if any (R-6.5, D138, D278)."""
+    if flow.email_inbox is None:
         return []
-    return [inbox.account]
+    return [inbox.account for inbox in flow.email_inbox.mailboxes if inbox.provider == GMAIL_PROVIDER]
 
 
 def google_accounts_in(flow: Flow) -> list[str]:

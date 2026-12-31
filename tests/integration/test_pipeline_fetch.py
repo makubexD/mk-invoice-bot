@@ -32,6 +32,7 @@ from invoicebot.config.models import (
     Brand,
     Config,
     Flow,
+    InboxAccount,
     MediaMaxBytes,
     Portal,
     Store,
@@ -251,8 +252,10 @@ class FakeFetcher:
         reason: FetchReason,
         kinds: tuple[Literal["pdf", "xml"], ...] = ("pdf", "xml"),
         portal_key: str = PORTAL_KEY,
+        sign_ins: tuple[InboxAccount, ...] = (),
     ) -> None:
         self.portal_key = portal_key
+        self.sign_ins = sign_ins
         self.reason = reason
         self.kinds = kinds
         self.calls = 0
@@ -263,9 +266,9 @@ class FakeFetcher:
         self.invoices.append(invoice)
         if self.reason is not FetchReason.OK:
             _written(out_dir, "pdf", PDF_BYTES)
-            return FetchResult(self.reason, (), self.portal_key)
+            return FetchResult(self.reason, (), self.portal_key, sign_ins=self.sign_ins)
         files = tuple(_written(out_dir, kind, _FILE_BYTES[kind]) for kind in self.kinds)
-        return FetchResult(FetchReason.OK, files, self.portal_key)
+        return FetchResult(FetchReason.OK, files, self.portal_key, sign_ins=self.sign_ins)
 
 
 class LeavingFetcher(FakeFetcher):
@@ -2065,7 +2068,9 @@ async def test_inbox_auth_required_alerts_admins_once_and_retries(
     """S7.1, S11.9, D100: an inbox auth_required alerts each admin once and schedules the next try."""
     profile_id = f"fetch-{uuid4().hex}"
     invoice_id = await _fetching_invoice(db_pool, profile_id)
-    fetcher = FakeFetcher(FetchReason.AUTH_REQUIRED)
+    fetcher = FakeFetcher(
+        FetchReason.AUTH_REQUIRED, sign_ins=(InboxAccount(provider="graph", account="bot"),)
+    )
     cfg = _config(("email_inbox",))
     handler = make_fetch_handler(db_pool, cfg, _directory(), {FLOW: {"email_inbox": fetcher}}, tmp_path)
 
@@ -2097,14 +2102,10 @@ async def test_gmail_inbox_auth_required_alerts_with_google_slug(
     """BR-D01: a Gmail inbox auth_required names auth_google and the account in the admin text."""
     profile_id = f"fetch-{uuid4().hex}"
     invoice_id = await _fetching_invoice(db_pool, profile_id)
-    fetcher = FakeFetcher(FetchReason.AUTH_REQUIRED)
+    fetcher = FakeFetcher(
+        FetchReason.AUTH_REQUIRED, sign_ins=(InboxAccount(provider="gmail", account="invoices_a"),)
+    )
     cfg = _config(("email_inbox",))
-    flow = cfg.flows[FLOW]
-    inbox = flow.email_inbox
-    assert inbox is not None
-    gmail = inbox.model_copy(update={"provider": "gmail", "account": "invoices_a"})
-    flow = flow.model_copy(update={"email_inbox": gmail})
-    cfg = cfg.model_copy(update={"flows": {**cfg.flows, FLOW: flow}})
     handler = make_fetch_handler(db_pool, cfg, _directory(), {FLOW: {"email_inbox": fetcher}}, tmp_path)
 
     await handler(_job(invoice_id))
@@ -2124,6 +2125,63 @@ async def test_gmail_inbox_auth_required_alerts_with_google_slug(
         }
     assert {admin_id: len(texts) for admin_id, texts in alerts.items()} == {"yo": 1}
     assert "invoices_a" in alerts["yo"][0]
+
+
+async def _sign_in_alerts(conn: AsyncConnection[Any], admin_id: str, account: str) -> int:
+    """Count the admin's BR-D01 alerts that name ``account``."""
+    outbox = await _outbox(conn, admin_id)
+    return sum(rule_id == "BR-D01_admin" and f"--account {account}" in text for text, rule_id in outbox)
+
+
+async def test_both_mailboxes_signed_out_alert_for_each_account(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-D01, D278: with no mailbox left, the first attempt names every account to sign in."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")
+    accounts = [f"box_{uuid4().hex}" for _ in range(2)]
+    sign_ins = tuple(InboxAccount(provider="graph", account=account) for account in accounts)
+    fetcher = FakeFetcher(FetchReason.AUTH_REQUIRED, sign_ins=sign_ins)
+    registry: dict[str, dict[str, Fetcher]] = {FLOW: {"email_inbox": fetcher}}
+    handler = make_fetch_handler(db_pool, _config(("email_inbox",)), _directory(), registry, tmp_path)
+
+    await handler(_job(invoice_id))
+
+    async with db_pool.connection() as conn:
+        assert [await _sign_in_alerts(conn, "yo", account) for account in accounts] == [1, 1]
+
+
+@pytest.mark.parametrize("reason", [FetchReason.NOT_FOUND_YET, FetchReason.OK, FetchReason.XML_MISMATCH])
+async def test_one_mailbox_signed_out_alerts_once_a_day_whatever_the_other_answers(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, reason: FetchReason
+) -> None:
+    """BR-D01, D278: the account alerts once over two invoices while the flow's other mailbox answers."""
+    account = f"box_{uuid4().hex}"
+    fetcher = FakeFetcher(reason, sign_ins=(InboxAccount(provider="graph", account=account),))
+    registry: dict[str, dict[str, Fetcher]] = {FLOW: {"email_inbox": fetcher}}
+    handler = make_fetch_handler(db_pool, _config(("email_inbox",)), _directory(), registry, tmp_path)
+
+    for _ in range(2):
+        await handler(_job(await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")))
+
+    async with db_pool.connection() as conn:
+        assert await _sign_in_alerts(conn, "yo", account) == 1
+    assert fetcher.calls == 2
+
+
+async def test_missing_docs_still_alerts_about_the_signed_out_mailbox(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-5.1, D278: an ok fetch that lacks a required file keeps the account that needs a sign-in."""
+    account = f"box_{uuid4().hex}"
+    sign_ins = (InboxAccount(provider="graph", account=account),)
+    fetcher = FakeFetcher(FetchReason.OK, kinds=("xml",), sign_ins=sign_ins)
+    registry: dict[str, dict[str, Fetcher]] = {FLOW: {"email_inbox": fetcher}}
+    handler = make_fetch_handler(db_pool, _config(("email_inbox",)), _directory(), registry, tmp_path)
+
+    await handler(_job(await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")))
+
+    async with db_pool.connection() as conn:
+        assert await _sign_in_alerts(conn, "yo", account) == 1
 
 
 async def test_reading_document_url_reaches_the_fetcher(

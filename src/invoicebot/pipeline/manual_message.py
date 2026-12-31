@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 
 from invoicebot.config.checks import MANUAL_PORTAL
-from invoicebot.config.models import PERUNIO_FETCHER, Flow, Portal, Store, StoreDirectory
+from invoicebot.config.models import PERUNIO_FETCHER, Flow, FlowInbox, Portal, Store, StoreDirectory
 from invoicebot.extract.fields import Reading
 from invoicebot.fetchers.base import TECHNICAL_REASONS, FetchReason
 from invoicebot.fetchers.chain import Attempt
@@ -143,10 +143,15 @@ def docs_needed_text(
         id=invoice_id,
         docs_desc=docs_desc(flow.required_docs),
         searched_lines=searched_lines,
-        mailbox_desc=MAILBOX_DESC[inbox.provider],
+        mailbox_desc=_mailbox_desc(inbox),
         last_desc=when_desc(looks.last_at, looks.today),
     )
     return text if searched_lines else text.replace("\n\n", "\n")
+
+
+def _mailbox_desc(inbox: FlowInbox) -> str:
+    """Name the kinds of mailbox the flow searches, once each (BR-F13, D278)."""
+    return " y ".join(dict.fromkeys(MAILBOX_DESC[mailbox.provider] for mailbox in inbox.mailboxes))
 
 
 def _store_for(reading: Reading, directory: StoreDirectory) -> Store | None:

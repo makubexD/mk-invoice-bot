@@ -30,6 +30,7 @@ from invoicebot.config.models import (
     GapsGithub,
     GoogleDriveSink,
     GoogleSheetsSink,
+    InboxAccount,
     MailerSink,
     Microsoft,
     OneDriveFolderSink,
@@ -40,6 +41,7 @@ from invoicebot.config.models import (
     Profile,
     WhatsAppChannel,
     google_accounts_in,
+    mail_read_accounts,
     parse_delay,
     smtp_send_accounts,
 )
@@ -1350,6 +1352,65 @@ def test_email_inbox_account_with_an_invalid_name_fails() -> None:
     """D98, R-5.2: an inbox account is lowercase letters, digits and underscores only."""
     with pytest.raises(ValidationError, match="account"):
         FlowInbox(provider="gmail", account="Bad-Name", retry_schedule=["5m"])
+
+
+def test_email_inbox_mailboxes_start_with_the_main_one() -> None:
+    """D278: a flow without ``also`` has one mailbox; with it, the main one comes first."""
+    main = InboxAccount(provider="gmail", account="invoices_a")
+    second = InboxAccount(provider="graph", account="bot")
+    alone = FlowInbox(provider="gmail", account="invoices_a", retry_schedule=["5m"])
+    both = FlowInbox(provider="gmail", account="invoices_a", also=[second], retry_schedule=["5m"])
+
+    assert alone.mailboxes == (main,)
+    assert both.mailboxes == (main, second)
+
+
+@pytest.mark.parametrize(
+    "also",
+    [
+        [{"provider": "gmail", "account": "invoices_a"}],
+        [{"provider": "graph", "account": "bot"}, {"provider": "graph", "account": "bot"}],
+    ],
+)
+def test_email_inbox_naming_one_mailbox_twice_fails(also: list[dict[str, str]]) -> None:
+    """D278: the same provider and account twice is refused, the main one included."""
+    with pytest.raises(ValidationError, match="twice"):
+        FlowInbox.model_validate(
+            {"provider": "gmail", "account": "invoices_a", "also": also, "retry_schedule": ["5m"]}
+        )
+
+
+def test_email_inbox_may_name_one_account_name_at_two_providers() -> None:
+    """D278: an account name belongs to its provider, so the two are different mailboxes."""
+    second = InboxAccount(provider="graph", account="owner")
+    inbox = FlowInbox(provider="gmail", account="owner", also=[second], retry_schedule=["5m"])
+
+    assert len(inbox.mailboxes) == 2
+
+
+def _config_with_second_mailbox(tmp_path: Path, provider: str, account: str) -> Config:
+    """Load the example config with one more mailbox on the personal flow."""
+    document = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    inbox = document["flows"]["personal_google"]["email_inbox"]
+    inbox["also"] = [{"provider": provider, "account": account}]
+    return load_config(_write_yaml(tmp_path / "example.yaml", document))
+
+
+@pytest.mark.parametrize(
+    ("provider", "message"), [("gmail", "google.accounts"), ("graph", "microsoft.accounts")]
+)
+def test_second_mailbox_needs_its_account_pinned(tmp_path: Path, provider: str, message: str) -> None:
+    """R-6.5, D119, D278: a second mailbox's account must be pinned like the main one's."""
+    with pytest.raises(ValidationError, match=message):
+        _config_with_second_mailbox(tmp_path, provider, "unknown")
+
+
+def test_second_mailbox_joins_the_accounts_that_read_mail(tmp_path: Path) -> None:
+    """R-6.5, D278: a second Graph mailbox gets the mail scope and is not a Google account."""
+    cfg = _config_with_second_mailbox(tmp_path, "graph", "personal")
+
+    assert "personal" in mail_read_accounts(cfg)
+    assert "personal" not in google_accounts_in(cfg.flows["personal_google"])
 
 
 _RETRY_SCHEDULE_MODELS = [

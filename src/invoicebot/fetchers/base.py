@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol
 
 if TYPE_CHECKING:
+    from invoicebot.config.models import InboxAccount
     from invoicebot.fetchers.browser.protocol import CaptchaChallenge
     from invoicebot.fetchers.link_template import FollowedLink
 
@@ -98,6 +99,9 @@ class FetchResult:
     #: The bytes of an XML the pipeline dropped because the flow does not keep one (D242); it only
     #: confirms the reading (BR-F16) and is never stored, delivered or asked for.
     confirming_xml: bytes | None = field(default=None, repr=False)
+    #: The mailboxes that need a sign-in, whatever the reason says: one of a flow's mailboxes may be
+    #: down while another answers (D278). ``AUTH_REQUIRED`` always names at least one.
+    sign_ins: tuple[InboxAccount, ...] = ()
 
     @property
     def ok(self) -> bool:

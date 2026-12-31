@@ -306,6 +306,7 @@ status: active # active | todo | broken
   - **To validate manually in Phase 0 (S0.4, still a blocker):** that this menu actually offers the XML for received invoices. SIRE Compras returns rows, not XML, so it can't replace this fetcher.
 - **`email_inbox`:**
   - Each flow names its mailbox (D98): `flows.<name>.email_inbox: {provider, account, retry_schedule}`. Flow B reads the bot's Outlook.com mailbox (`account: bot`, `Mail.Read`) through Graph: `$search` on the exact and zero-padded serie-número, then on the serie, the 25 newest messages with attachments received since the invoice date minus one day, an attachment name matching `{serie}-0*{numero}`, at most 5 XMLs downloaded; a sign-in needed waits on the retry schedule (D100).
+  - A flow may name more mailboxes under `also: [{provider, account}]`; they share the main one's `retry_schedule` (D278). All are searched at the same time and their mails are read as one list, newest first, so the download caps and the PDF rules of D242 hold across them. A mailbox that fails is left out; the fetch is `auth_required` or `technical` only when none answers. `FetchResult.sign_ins` names the accounts that need a sign-in.
   - Gmail query `has:attachment (filename:xml OR filename:pdf) "{term}"`, one per search term. Both mailboxes keep only mails received since the invoice date minus one day. A dedicated invoice mailbox is preferred (R-6.5).
   - Parse the XML with the hardened parser (R-2.12) and match it against the invoice (R-5.6).
   - Retry schedule: +5 min, +1 h, +6 h, +24 h, because issuers send asynchronously. Each retry is a scheduled job, so nothing waits in the worker; meanwhile the invoice stays in `FETCHING_DOCS` with "esperando correo". After the last retry fails, the chain moves to the **next fetcher** (with the default order, `manual`).
@@ -338,6 +339,7 @@ work_microsoft:
   email_inbox:
     provider: graph
     account: bot
+    # also: [{ provider: gmail, account: invoices_b }] # more mailboxes, searched together (D278)
     retry_schedule: ["5m", "1h", "6h", "24h"]
   deliver_without_docs: false
   reimbursement: { cap: 50.00, track_payments: true } # BR-D06, /pagado

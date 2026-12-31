@@ -113,7 +113,13 @@ from invoicebot.pipeline.manual_message import (
     manual_message,
     portal_for,
 )
-from invoicebot.pipeline.outgoing import Addressee, outbound, queue_admin_alert, queue_outbound
+from invoicebot.pipeline.outgoing import (
+    Addressee,
+    outbound,
+    queue_admin_alert,
+    queue_outbound,
+    queue_rate_limited_alert,
+)
 from invoicebot.pipeline.person_only import person_only_reason
 from invoicebot.pipeline.portal_guess import candidate_urls
 from invoicebot.pipeline.portal_link import open_portal_link, portal_offer
@@ -197,6 +203,8 @@ _BROKEN_GAP_STATES = frozenset({"open", "reported"})
 RULE_ASK_PORTAL = "BR-F02"
 #: The rule id of the notice that the captcha tries are used up (BR-F23, D226).
 RULE_TRIES_RAN_OUT = "BR-F23"
+#: How often one mailbox that needs a sign-in alerts while the flow's other mailbox answers (BR-D01, D278).
+SIGN_IN_ALERT_EVERY = timedelta(days=1)
 #: The longest link an admin notice carries (BR-F31).
 _LINK_SHOWN_MAX = 300
 #: The characters a shown link keeps as they are; ``quote`` also keeps letters, digits and ``_.-~``.
@@ -1009,7 +1017,7 @@ async def _record_result(
     elif result.ok:
         await _record_found(conn, inputs, reading, fetcher, result)
     elif result.reason in WAIT_REASONS:
-        await _record_wait(conn, inputs, reading, fetcher, result, delay)
+        await _record_wait(conn, inputs, reading, fetcher, delay)
     elif fetcher == PERUNIO_FETCHER and (mailbox_delay := _mailbox_delay(inputs)) is not None:
         # D260: Perunio had no file, so the mailbox's wait begins now, with the notice it held back.
         run_after = await run_after_delay(conn, mailbox_delay)
@@ -1022,6 +1030,7 @@ async def _record_result(
         await enqueue(conn, inputs.job.invoice_id, FETCH_STEP, await run_after_delay(conn, delay))
     else:
         await enqueue(conn, inputs.job.invoice_id, FETCH_STEP)
+    await _alert_sign_ins(conn, inputs, fetcher, result)
 
 
 def _asks_left(inputs: _Inputs, fetcher: str) -> bool:
@@ -1143,7 +1152,6 @@ async def _record_wait(
     inputs: _Inputs,
     reading: Reading,
     fetcher: str,
-    result: FetchResult,
     delay: timedelta | None,
 ) -> None:
     """Schedule the retry of a wait and send its first notice; a wait with no delay moves on (D100, D206)."""
@@ -1155,10 +1163,6 @@ async def _record_wait(
         await post_summary(conn, inputs.cfg, inputs.job.invoice_id)
         if _is_first_attempt(inputs.attempts, fetcher, WAIT_REASONS):
             await _wait_notice(conn, inputs, reading, fetcher, run_after)
-    if result.reason is FetchReason.AUTH_REQUIRED and _is_first_attempt(
-        inputs.attempts, fetcher, {FetchReason.AUTH_REQUIRED}
-    ):
-        await _alert_sign_in(conn, inputs)
 
 
 #: The fetchers whose XML confirms the reading: the issuer's portal and the printed QR link;
@@ -1328,16 +1332,27 @@ async def _offer_portal(conn: AsyncConnection[Any], inputs: _Inputs, reading: Re
     return not await taught_links.exists(conn, int(ruc_emisor))
 
 
-async def _alert_sign_in(conn: AsyncConnection[Any], inputs: _Inputs) -> None:
-    """Alert the admins that the flow's mailbox needs a sign-in (BR-D01, D98, D100)."""
-    inbox = inputs.flow.email_inbox
-    if inbox is None:
+async def _alert_sign_ins(
+    conn: AsyncConnection[Any], inputs: _Inputs, fetcher: str, result: FetchResult
+) -> None:
+    """Alert the admins about each mailbox that needs a sign-in (BR-D01, D98, D100, D278).
+
+    When no mailbox answered, the invoice waits for the sign-in, so its first such attempt alerts.
+    When another one answered, the stored reason does not tell, so each account alerts once per
+    ``SIGN_IN_ALERT_EVERY`` whatever the invoice.
+    """
+    waits = result.reason is FetchReason.AUTH_REQUIRED
+    if waits and not _is_first_attempt(inputs.attempts, fetcher, {FetchReason.AUTH_REQUIRED}):
         return
-    slug = AUTH_PROVIDER_SLUGS.get(inbox.provider)
-    if slug is None:
-        return
-    text = MESSAGES[RULE_AUTH_ADMIN].format(provider=slug, account=inbox.account)
-    await queue_admin_alert(conn, inputs.cfg.profiles, RULE_AUTH_ADMIN, text)
+    profiles = inputs.cfg.profiles
+    for inbox in result.sign_ins:
+        slug = AUTH_PROVIDER_SLUGS[inbox.provider]
+        text = MESSAGES[RULE_AUTH_ADMIN].format(provider=slug, account=inbox.account)
+        if waits:
+            await queue_admin_alert(conn, profiles, RULE_AUTH_ADMIN, text)
+        else:
+            key = f"{RULE_AUTH_ADMIN}:{slug}:{inbox.account}"
+            await queue_rate_limited_alert(conn, profiles, key, SIGN_IN_ALERT_EVERY, RULE_AUTH_ADMIN, text)
 
 
 async def _spend_perunio_choice(conn: AsyncConnection[Any], inputs: _Inputs) -> None:
@@ -1629,7 +1644,7 @@ def _with_required_docs(result: FetchResult, required_docs: Sequence[str]) -> Fe
         # the run folder's cleanup removes it; a raise here would retry and pay again (R-S5)
         with contextlib.suppress(OSError):
             fetched.path.unlink(missing_ok=True)
-    return FetchResult(FetchReason.MISSING_DOCS, (), result.portal_key)
+    return FetchResult(FetchReason.MISSING_DOCS, (), result.portal_key, sign_ins=result.sign_ins)
 
 
 def _without_unneeded_xml(
