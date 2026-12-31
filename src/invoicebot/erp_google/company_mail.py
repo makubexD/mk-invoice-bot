@@ -13,11 +13,12 @@ import json
 import logging
 import re
 import unicodedata
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from email.message import EmailMessage, Message
 from email.utils import getaddresses
+from functools import partial
 from html import unescape
 from itertools import islice
 from typing import Any
@@ -188,14 +189,30 @@ def _line(value: object) -> str:
 _CID_REFERENCE = re.compile(r"cid:([^\"'\s>)]+)", re.IGNORECASE)
 
 
-def _files(message: Message) -> list[Message]:
+def _files(message: Message, *, inline: bool = False) -> list[Message]:
     """The named parts of a message that are files; a footer logo is not one, so it takes no place in the cap.
 
-    ``attachment_names`` and ``attachments()`` both come from here, so their indexes stay the same.
+    ``attachment_names`` and ``attachments()`` both come from here, so their indexes stay the same. With
+    ``inline`` the small images the body shows by Content-ID are kept too (a screenshot pasted into a reply
+    is one, R-G79; its caller tells a logo from a proof) and the files of an attached message are left out.
     """
-    shown = {m.lower() for m in _CID_REFERENCE.findall(_part_text(message, "text/html", _MAX_HTML_BYTES))}
-    named = (part for part in message.walk() if part.get_filename() and not _is_signature_image(part, shown))
+    shown = (
+        set()
+        if inline
+        else {m.lower() for m in _CID_REFERENCE.findall(_part_text(message, "text/html", _MAX_HTML_BYTES))}
+    )
+    parts = _own_parts(message) if inline else message.walk()
+    named = (part for part in parts if part.get_filename() and not _is_signature_image(part, shown))
     return list(islice(named, _MAX_NAMES))
+
+
+def _own_parts(message: Message) -> Iterator[Message]:
+    """The parts of a message itself: those of a message attached to it (a forward) are not its own."""
+    yield message
+    if message.is_multipart() and message.get_content_type() != "message/rfc822":
+        for part in message.get_payload():
+            if isinstance(part, Message):
+                yield from _own_parts(part)
 
 
 def _is_signature_image(part: Message, shown: set[str]) -> bool:
@@ -426,8 +443,8 @@ def headers_verified(lines: Sequence[tuple[str, str]]) -> bool:
     return _verified(message, _sender(_raw_headers(message, "from")))
 
 
-def _attached(raw: bytes) -> tuple[MediaFile, ...]:
-    return tuple(_file(part) for part in _files(_bounded_parse(raw)))
+def _attached(raw: bytes, *, inline: bool = False) -> tuple[MediaFile, ...]:
+    return tuple(_file(part) for part in _files(_bounded_parse(raw), inline=inline))
 
 
 def _is_report(message: Message) -> bool:
@@ -627,13 +644,13 @@ class GmailCompanyMail:
                     return None
                 raise
 
-    async def attachments(self, message_id: str) -> tuple[MediaFile, ...]:
-        """Return a message's files (R-Q38)."""
+    async def attachments(self, message_id: str, *, inline: bool = False) -> tuple[MediaFile, ...]:
+        """Return a message's files (R-Q38); ``inline`` keeps the small images its body shows."""
         async with storage_errors():
             try:
                 body = await self._request("GET", f"messages/{_path_id(message_id)}", {"format": "raw"})
                 raw = base64.urlsafe_b64decode(_text(body.get("raw")))
-                return await asyncio.to_thread(_attached, raw)
+                return await asyncio.to_thread(partial(_attached, inline=inline), raw)
             except (_TooLarge, RecursionError):
                 return ()
             except ValueError as err:

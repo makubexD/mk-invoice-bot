@@ -50,22 +50,31 @@ async def _answer(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
         d.kind == capture_proof.PROOF_KIND
         for d in changes.waiting(await expenses.documents(ctx.conn, expense_id))
     )
-    if found[2] == "n" or not waiting:
+    if found[2] == "n":
         await ctx.conn.execute(
             "UPDATE expenses_mail_proofs SET state = 'refused' WHERE id = %s", (int(found[1]),)
         )
-        await _after_no(ctx, expense_id, expense.number, waiting=waiting)
+        await _after_no(ctx, expense_id, expense.number, mail_proof.REFUSED, waiting=waiting)
+        return
+    taken = await ctx.conn.execute(
+        "SELECT 1 FROM expenses_mail_proofs WHERE sha256 = %s AND state = 'filed'", (sha,)
+    )
+    if not waiting or await taken.fetchone() is not None:  # the proof came another way: an old question
+        await ctx.conn.execute(
+            "UPDATE expenses_mail_proofs SET state = 'not_proof' WHERE id = %s", (int(found[1]),)
+        )
+        await stale(ctx, seams, msg)
         return
     await _file_it(ctx, seams, (int(found[1]), message_id, sha), expense.id, expense.number)
 
 
-async def _after_no(ctx: ModuleContext, expense_id: int, number: str, *, waiting: bool) -> None:
-    """Say the file was not kept and, while the proof is still expected, send the held chat offer."""
+async def _after_no(ctx: ModuleContext, expense_id: int, number: str, code: str, *, waiting: bool) -> None:
+    """Say (``code``) the file was not kept and, while the proof is expected, send the held chat offer."""
     cur = await ctx.conn.execute(
         "UPDATE expenses_mail_offers SET state = 'sent' WHERE expense_id = %s AND state = 'deferred'",
         (expense_id,),
     )
-    await ctx.reply(mail_proof.REFUSED, record=number)
+    await ctx.reply(code, record=number)
     if waiting and cur.rowcount:
         send = button("capproof", ctx.texts[PIECES["capture_send_proof"]], str(expense_id))
         await ctx.reply(capture_proof.OFFER, buttons=(send,), number=number)
@@ -89,7 +98,9 @@ async def _file_it(
         )
     ext = None if data is None else kind_of(data)
     if data is None or ext is None:
-        await ctx.reply(_GONE, record=number)
+        # The file is out of reach: the question is closed and the chat offer, which GA-757 names, goes out.
+        await ctx.conn.execute("UPDATE expenses_mail_proofs SET state = 'not_proof' WHERE id = %s", (row_id,))
+        await _after_no(ctx, expense_id, number, _GONE, waiting=True)
         return
     env = seams.env(ctx.timezone)
     async with seams.slots.hold(), env.lock:

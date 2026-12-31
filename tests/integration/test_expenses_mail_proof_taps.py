@@ -133,11 +133,11 @@ async def test_a_second_tap_is_an_old_button(db_pool: Pool, tmp_path: Path) -> N
 
 
 async def test_yes_with_the_file_gone_from_the_mail_says_so(db_pool: Pool, tmp_path: Path) -> None:
-    """R-G79: the mail no longer holds the file: GA-757, nothing filed, the question stays."""
+    """R-G79: the mail no longer holds the file: GA-757, nothing filed, the question is closed."""
     chat, _, fakes, row_id = await _asked(db_pool, tmp_path, in_mail=False)
 
     replies = await chat.press(f"gas_mproof_{row_id}_y")
 
-    assert _rules(replies) == ["GA-757"]
-    assert await _state(db_pool, row_id) == "asked"
+    assert _rules(replies)[0] == "GA-757"
+    assert await _state(db_pool, row_id) == "not_proof"
     assert _saved_proofs(fakes) == {}

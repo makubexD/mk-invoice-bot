@@ -184,8 +184,11 @@ class CompanyMail(Protocol):
         """Return one message, or None when it is gone."""
         ...
 
-    async def attachments(self, message_id: str) -> tuple[MediaFile, ...]:
+    async def attachments(self, message_id: str, *, inline: bool = False) -> tuple[MediaFile, ...]:
         """Return a message's files in the order of ``attachment_names``, with their declared type.
+
+        ``inline`` also returns the small images the body shows by Content-ID (a pasted screenshot, but also a
+        logo), which ``attachment_names`` leaves out; the caller tells them apart.
 
         Names, types and bytes are untrusted. A message that is gone or over the size cap has none.
         """

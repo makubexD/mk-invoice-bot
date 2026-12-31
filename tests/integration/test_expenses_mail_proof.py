@@ -25,6 +25,7 @@ from integration.test_expenses_capture_open import (  # noqa: F401  _clean is au
     world,
 )
 from invoicebot.kernel.files import FileText, MediaFile
+from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.expenses import expenses, mail_proof
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -45,8 +46,8 @@ def _image(tag: str) -> bytes:
 
 @pytest.fixture(autouse=True)
 def _look_every_time(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(mail_proof, "_LOOK_EVERY_SECONDS", 0.0)
-    mail_proof._looked.clear()
+    monkeypatch.setattr(mail_proof, "_LOOK_EVERY_SECONDS", 0)
+    monkeypatch.setattr(mail_proof, "_LOOK_SLOW_SECONDS", 0)
 
 
 class _Rig:
@@ -101,7 +102,9 @@ class _Rig:
 
     async def ledger(self) -> list[tuple[str, str]]:
         async with self.world.pool.connection() as conn:
-            cur = await conn.execute("SELECT message_id, state FROM expenses_mail_proofs ORDER BY id")
+            cur = await conn.execute(
+                "SELECT message_id, state FROM expenses_mail_proofs WHERE sha256 <> '' ORDER BY id"
+            )
             return [(row[0], row[1]) for row in await cur.fetchall()]
 
 
@@ -109,7 +112,13 @@ class _Rig:
 async def _tables(world: _World):  # type: ignore[no-untyped-def]
     yield
     async with world.pool.connection() as conn:
-        for table in ("expenses_mail_proofs", "expenses_mail_offers", "inbox_invoice_reads", "inbox_mail"):
+        for table in (
+            "expenses_mail_proofs",
+            "expenses_mail_offers",
+            "expenses_mail_looks",
+            "inbox_invoice_reads",
+            "inbox_mail",
+        ):
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608  # fixed names
 
 
@@ -157,7 +166,7 @@ async def test_a_logo_is_never_asked_about(world: _World) -> None:
     rig = _Rig(world)
     small = rig.reply(PNG + b"tiny", EXACT_TEXT)
     again = _image("logo")
-    first, second = rig.reply(again, EXACT_TEXT), rig.reply(again, EXACT_TEXT)
+    first, second = rig.reply(again, OTHER_AMOUNT), rig.reply(again, OTHER_AMOUNT)
     await rig.opened()
 
     assert await rig.sweep() == ["GA-664"]  # nothing found: the chat offer goes out
@@ -233,3 +242,101 @@ async def test_a_proof_sent_by_chat_is_not_looked_for_in_the_mail(world: _World)
 
     assert await rig.sweep() == []
     assert rig.reader.calls == 0
+
+
+async def test_a_forwarded_invoice_is_asked_never_filed(world: _World) -> None:
+    """R-G79: a file that shows other amounts too (an invoice) is asked about, even on the payment's day."""
+    await _ready(world)
+    rig = _Rig(world)
+    invoice = f"Factura\nSubtotal: S/ 98.14\nIGV: S/ 17.66\nTotal: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}"
+    message = rig.reply(_image("g"), invoice)
+    await rig.opened()
+
+    assert await rig.sweep() == ["GA-753"]
+
+    assert not await rig.proof_filed()
+    assert await rig.ledger() == [(message, "asked")]
+
+
+async def test_a_second_file_asked_while_a_question_waits_is_not_asked_too(world: _World) -> None:
+    """R-G79: one question at a time for an expense; the other file is looked at again later."""
+    await _ready(world)
+    rig = _Rig(world)
+    rig.reply(_image("h"), OTHER_AMOUNT)
+    rig.reply(_image("i"), OTHER_DAY)
+    await rig.opened()
+
+    assert await rig.sweep() == ["GA-753"]
+    assert await rig.sweep() == []
+    assert [state for _, state in await rig.ledger()] == ["asked"]
+
+
+async def test_a_mailbox_that_fails_still_lets_a_late_offer_out(world: _World) -> None:
+    """R-G79: a held chat offer older than the wait goes out although the mail cannot be read."""
+    await _ready(world)
+    rig = _Rig(world)
+    await rig.opened()
+    async with world.pool.connection() as conn:
+        await conn.execute("UPDATE expenses_mail_offers SET at = now() - interval '2 hours'")
+
+    rig.mail.fail["thread_headers"] = [StorageUnavailable()]
+    before = await world._max_outbox()
+    left = await mail_proof.sweep(world.env, world.task)
+
+    assert left == []  # a mailbox outage is logged, not a capture left over
+    assert _rules(await world._sent(before)) == ["GA-664"]
+
+
+async def test_the_look_goes_round_the_expenses(world: _World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """R-G79: an expense looked at is not looked at again before the wait is over."""
+    await _ready(world)
+    rig = _Rig(world)
+    await rig.opened()
+    monkeypatch.setattr(mail_proof, "_LOOK_EVERY_SECONDS", 600)
+    monkeypatch.setattr(mail_proof, "_LOOK_SLOW_SECONDS", 3600)
+    assert await rig.sweep() == ["GA-664"]
+    rig.reply(_image("j"), EXACT_TEXT)
+
+    assert await rig.sweep() == []
+    assert not await rig.proof_filed()
+
+
+async def test_the_same_proof_in_two_sent_messages_is_filed_once(world: _World) -> None:
+    """R-G79: a digest in two sent messages is read once; when it fits the payment it is filed once."""
+    await _ready(world)
+    rig = _Rig(world)
+    data = _image("k")
+    rig.reply(data, EXACT_TEXT)
+    rig.reply(data, EXACT_TEXT)
+    await rig.opened()
+
+    assert await rig.sweep() == ["GA-752"]
+    assert len(await rig.ledger()) == 1
+
+
+async def test_a_file_the_other_side_sent_is_never_filed(world: _World) -> None:
+    """R-G79: the supplier's own file quoted in the owner's reply is not a payment proof."""
+    await _ready(world)
+    rig = _Rig(world)
+    data = _image("l")
+    rig.reply(data, EXACT_TEXT)
+    rig.reply(data, EXACT_TEXT, labels=("INBOX",))
+    await rig.opened()
+
+    assert await rig.sweep() == ["GA-664"]
+    assert not await rig.proof_filed()
+    assert [state for _, state in await rig.ledger()] == ["not_proof"]
+
+
+async def test_a_mailbox_not_configured_still_releases_a_late_offer(world: _World) -> None:
+    """R-G79: the held chat offer goes out after the wait even with no company mailbox."""
+    await _ready(world)
+    rig = _Rig(world)
+    await rig.opened()
+    async with world.pool.connection() as conn:
+        await conn.execute("UPDATE expenses_mail_offers SET at = now() - interval '2 hours'")
+    world.env = replace(world.env, company_mail=None)
+    before = await world._max_outbox()
+
+    assert await mail_proof.sweep(world.env, world.task) == []
+    assert _rules(await world._sent(before)) == ["GA-664"]

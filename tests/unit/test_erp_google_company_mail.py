@@ -762,6 +762,14 @@ async def test_only_small_images_the_body_shows_are_not_files(
     assert list((await mail.read("m1")).attachment_names) == names
 
 
+async def test_inline_keeps_the_small_images_the_body_shows(gmail: FakeGmail, mail: GmailCompanyMail) -> None:
+    """R-G79: a screenshot pasted into a reply is a small inline image; ``inline`` returns it."""
+    gmail.answers["GET messages/m1"] = raw(_with_logos(html=_SHOWN).as_string(), ["INBOX"])
+
+    assert [file.name for file in await mail.attachments("m1")] == ["b.pdf"]
+    assert [file.name for file in await mail.attachments("m1", inline=True)] == ["logo.png", "b.pdf"]
+
+
 def _crafted(header: str) -> str:
     """A mail whose one part carries ``header`` (a crafted value for the parser to chew on)."""
     return f"From: a@example.com\nContent-Type: multipart/mixed; boundary=x\n\n--x\n{header}\n\nhi\n--x--\n"

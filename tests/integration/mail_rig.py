@@ -58,7 +58,7 @@ class FakeMail:
         if self.fail.get(method):
             raise self.fail[method].pop(0)
 
-    async def attachments(self, message_id: str) -> tuple[MediaFile, ...]:
+    async def attachments(self, message_id: str, *, inline: bool = False) -> tuple[MediaFile, ...]:
         self._raise("attachments")
         return self.files.get(message_id, ())
 
