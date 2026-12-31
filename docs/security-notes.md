@@ -174,5 +174,5 @@ Scope: main since 1af334ffabd3 (inbox mail-invoice scan, `MailInvoiceChecker`, r
 
 Main since 4e5b545d (#907-#911) audited: no Critical, High or Medium finding.
 
-- Low, fixed: `reading._after_label` copied the rest of the lines for every value-less "amount paid" / "date paid" label, so a crafted proof (about 19 000 such lines, inside the `filetext` 256 KB output cap) stalled the event loop for about a second (about 0.3 s after the fix). It now scans by index and stops at the next non-empty line.
+- Low, fixed: `reading._after_label` copied the rest of the lines for every value-less "amount paid" / "date paid" label, so a crafted proof (about 19 000 such lines, inside the `filetext` 256 KB output cap) stalled the event loop for about a second (about 0.3 s after the fix, on the dev machine). It now scans by index and stops at the next non-empty line.
 - pip-audit: only the pillow advisory CI already ignores.

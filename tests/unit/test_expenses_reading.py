@@ -452,20 +452,21 @@ def test_a_row_of_columns_gives_no_amount_paid() -> None:
 
 def _seconds_to_read(label: str, lines: int) -> float:
     text = "Invoice number: X1234\n" + (label + "\n") * lines
-    best = float("inf")
-    for _ in range(3):
-        started = time.perf_counter()
-        reading.read_proof(text, date(2026, 12, 31))
-        best = min(best, time.perf_counter() - started)
-    return best
+    started = time.perf_counter()
+    reading.read_proof(text, date(2026, 12, 31))
+    return time.perf_counter() - started
 
 
 @pytest.mark.parametrize("label", ["amount paid", "date paid"])
 def test_a_proof_of_endless_labels_is_read_in_linear_time(label: str) -> None:
     """Weekly audit 2026-12-31: a label with no value must not copy the rest of the lines each time.
 
-    It checks the growth (4x the lines, about 4x the time; the quadratic scan took about 16x), so a slow
+    It checks the growth (12x the lines: about 12x the time, the quadratic scan about 144x), so a slow
     runner or coverage tracing does not matter.
     """
-    ratio = _seconds_to_read(label, 16_000) / _seconds_to_read(label, 4_000)
-    assert ratio < 8
+    small = float("inf")
+    large = float("inf")
+    for _ in range(4):  # interleaved, so a burst of load hits both sizes
+        small = min(small, _seconds_to_read(label, 2_000))
+        large = min(large, _seconds_to_read(label, 24_000))
+    assert large / small < 48
