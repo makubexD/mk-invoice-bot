@@ -15,6 +15,14 @@ EXPENSES = Catalog(
         "GA-004": "No pude leer {field} en la constancia. Escribe el dato.",
         "GA-005": "¿De qué cuenta salió el pago?",
         "GA-748": "¿A qué cuenta llegó la devolución?",
+        "GA-749": (
+            "¿Cuánto cobró el banco por la {kind} {doc} de {issuer}? Si fue {total}, toca el botón. "
+            "Si cobró más, con propina, escribe el monto: hasta {most}."
+        ),
+        "GA-750": (
+            "Ese monto no sirve: el banco cobró {total} o más, hasta {most}. "
+            "Escribe otro o toca el botón del total."
+        ),
         "GA-006": 'No tengo a "{text}". Envíame su RUC para registrarlo, o toca "Sin RUC".',
         "GA-007": "¿En qué categoría?",
         "GA-008": "Guardado en {path}. Falta su factura. Fila agregada al libro de bancos:\n{concept}",
@@ -695,6 +703,7 @@ EXPENSES = Catalog(
         "first": ("el primer día en que busqué", "28/09"),
         "last": ("el último día en que busqué", "29/11"),
         "over": ("lo pagado de más", "S/ 3.00"),
+        "most": ("lo más que se acepta que cobró el banco, con propina", "S/ 129.72"),
         "rate": ("el cambio que resulta", "3.750"),
     },
 )
