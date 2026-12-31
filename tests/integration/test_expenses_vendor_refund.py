@@ -467,3 +467,23 @@ async def test_a_cancelled_expense_is_not_a_candidate(db_pool: Pool, tmp_path: P
 
     assert _button(sent, "gas_lin_rf") is None
     assert _button(sent, "gas_lin_x:") is not None
+
+
+async def test_yes_after_the_invoice_changed_currency_writes_nothing(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G77: the account's currency must be the invoice's: otherwise no refund and the plain question."""
+    expense = await _expense(db_pool)
+    chat = _chat(db_pool, tmp_path)
+    yes = _button(await _ask(db_pool, tmp_path, chat), "gas_lin_rfy:")
+    assert yes is not None
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE expenses_expenses SET invoice_currency = 'USD' WHERE id = %s", (expense.id,)
+        )
+        await conn.commit()
+
+    await chat.press(yes)
+
+    assert await _refunds(db_pool, expense) == []
+    async with db_pool.connection() as conn:
+        [stored] = await bank_store.open_lines(conn)
+        assert stored.asked
