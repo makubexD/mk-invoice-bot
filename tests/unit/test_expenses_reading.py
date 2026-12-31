@@ -266,9 +266,18 @@ def test_full_width_typed_amount_and_date_are_read_as_plain_ones() -> None:
         ("Total excluding tax $20.00\nTax $1.20\nTotal $21.20", True),
         ("Monto: S/ 300.00\nComisión: S/ 3.50", True),
         ("Monto: S/ 300.00\nComisión: S/ 3,50", True),
+        ("Total 21.20 USD\nTax $1.20", True),
+        ("Subtotal $20.00\nTotal 21.20", True),
+        ("Monto S/ 300.00\nTotal cargado 303.50", True),
+        ("Total $20.00\nTotal S/ 20.00", True),
+        ("Total S/ 1.00\nSaldo S/ 1 234.50", True),
+        ("Monto: S/ 1,200.00\nSaldo 15,300.25", True),
         ("Monto: S/ 300.00\nTotal: S/ 300.00", False),
         ("Monto: S/ 300.00\nComisión: S/ 0.00", False),
+        ("Monto: S/ 300.00\nComisión 0.00", False),
         ("Monto: S/ 1,200.00", False),
+        ("Monto: S/ 300.00\nFecha 14/11/2026 10:32\nOperación 01467901", False),
+        ("Monto: S/ 300.00\nTipo de cambio 3.4710\nIGV 18.00%", False),
     ],
 )
 def test_read_proof_says_when_the_text_shows_another_amount(text: str, other: bool) -> None:

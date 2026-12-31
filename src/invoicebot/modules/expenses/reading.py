@@ -36,6 +36,9 @@ _MONEY: Final = re.compile(
 _AMOUNT_LABEL: Final = re.compile(r"(?<!sub)(?<!sub )(?<!sub-)\b(?:monto|importe|total)(?=\b|s/|us\$|usd|\$)")
 # Thousands set apart by a space ("S/ 1 234.50"): the first group alone is never the amount.
 _SPACED_THOUSANDS: Final = re.compile(r"[ \t\u00a0\u202f][0-9]{3}(?![0-9])")
+# A number with two decimals, whatever stands around it ("Total 21.20", "21.20 USD"): no part of a date, an
+# hour, a longer number, a rate of more decimals or a percentage.
+_TWO_DECIMALS: Final = re.compile(r"(?<![\d.,/:])((?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2})(?![\d/:]|\.\d|\s?%)")
 _DATE: Final = re.compile(
     r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b|\b(\d{1,2})\s+(?:de\s+)?([a-z]{3,10})\.?\s+(?:del?\s+)?(\d{4})\b"
 )
@@ -106,15 +109,23 @@ def _money_of(text: str) -> tuple[Decimal, Literal["PEN", "USD"]] | None:
     found = _MONEY.search(text)
     if found is None:
         return None
+    if _cents_unread(found, text):
+        raise _DecimalComma
+    return Decimal(found.group(2).replace(",", "")), _currency_of(found)
+
+
+def _cents_unread(found: re.Match[str], text: str) -> bool:
+    """Whether a money's cents are not read: a decimal comma, or thousands set apart by a space."""
     spaced = (
         len(found.group(2)) <= _GROUP
         and found.group(2).isdigit()
         and _SPACED_THOUSANDS.match(text, found.end())
     )
-    if found.group(3) or spaced:
-        raise _DecimalComma
-    currency: Literal["PEN", "USD"] = "PEN" if found.group(1).upper().startswith("S/") else "USD"
-    return Decimal(found.group(2).replace(",", "")), currency
+    return bool(found.group(3) or spaced)
+
+
+def _currency_of(found: re.Match[str]) -> Literal["PEN", "USD"]:
+    return "PEN" if found.group(1).upper().startswith("S/") else "USD"
 
 
 def _read_amount(text: str) -> tuple[Decimal, Literal["PEN", "USD"]] | None:
@@ -140,15 +151,19 @@ def _labelled_or_only_money(text: str) -> tuple[Decimal, Literal["PEN", "USD"]] 
     return None
 
 
-def _other_amounts(text: str, amount: Decimal) -> bool:
-    """Whether the text shows a positive money that differs from ``amount``.
+def _other_amounts(text: str, money: tuple[Decimal, Literal["PEN", "USD"]]) -> bool:
+    """Whether the text shows another amount than ``money``; a zero is none.
 
-    A money whose cents are not read (a decimal comma, spaced thousands) counts as another one.
+    Another one is a money of another value or currency, a money whose cents are not read, or a number with
+    two decimals and no currency before it ("Total 21.20", "21.20 USD").
     """
     for found in _MONEY.finditer(text):
-        if found.group(3) or Decimal(found.group(2).replace(",", "")) not in (0, amount):
+        if _cents_unread(found, text):
             return True
-    return False
+        value = Decimal(found.group(2).replace(",", ""))
+        if value != 0 and (value, _currency_of(found)) != money:
+            return True
+    return any(Decimal(bare.replace(",", "")) not in (0, money[0]) for bare in _TWO_DECIMALS.findall(text))
 
 
 #: A year before this is a slip or a misread; "01/01/0001" would not read back from the book.
@@ -201,7 +216,7 @@ def read_proof(text: str, today: date) -> ProofReading:
         currency=money[1] if money else None,
         paid_on=_read_date(text, today),
         payee=_read_payee(text),
-        other_amounts=money is not None and _other_amounts(text, money[0]),
+        other_amounts=money is not None and _other_amounts(text, money),
     )
 
 

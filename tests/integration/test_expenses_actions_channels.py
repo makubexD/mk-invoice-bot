@@ -400,16 +400,18 @@ async def test_a_payment_amount_read_among_several_is_saved_only_after_a_yes(
     assert "Pago de S/ 300.00 registrado" in saved[0].text
 
 
-async def test_a_corrected_payment_amount_is_the_one_saved(db_pool: Pool, tmp_path: Path) -> None:
-    """R-G4, E-D885: "Corregir monto" in "Registrar pago" saves the typed amount, not the one read."""
+async def test_a_typed_payment_amount_is_the_one_saved(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G4, E-D885: an amount typed at GA-731 in "Registrar pago" is saved, not the one read."""
     expense = await _expense(db_pool)
     chat = _chat(db_pool, tmp_path, "telegram")
     await chat.press(f"gas_pay_{expense.id}")
 
-    asked = await chat.send_file("proof.jpg", "image/jpeg", FEE_PROOF)
-    await chat.press(next(b.id for b in asked[-1].buttons if b.title == "Corregir monto"))
-    saved = await chat.send("S/ 303.50")
+    await chat.send_file("proof.jpg", "image/jpeg", FEE_PROOF)
+    saved = await chat.send("303.50")
 
     assert "Pago de S/ 303.50 registrado" in saved[0].text
     async with db_pool.connection() as conn:
-        assert len(await expenses.book_rows(conn, expense.id)) == 1
+        cur = await conn.execute(
+            "SELECT amount, currency FROM expenses_payments WHERE expense_id = %s", (expense.id,)
+        )
+        assert await cur.fetchall() == [(Decimal("303.50"), "PEN")]

@@ -346,6 +346,9 @@ unchanged; its Drive files are not copied but moved (the first point below).
   imply, with no limit on that rate. The expense opens in the month of the line's day with the line's amount in the
   line's currency, its invoice is filed in the receipt's currency, and GA-652 closes it with both amounts. No tip is
   assumed or offered.
+- **A proof's amount (R-G4, E-D885, `screens_proof.py`).** In "Nuevo gasto" and "Registrar pago", an amount read
+  from a proof whose text shows another amount is shown first (GA-731): "Sí" keeps it, a typed amount replaces
+  it. A proof with one amount goes on with no extra question.
 - **Joining two expenses of one order (R-G74, R-G75, `screens_join.py`, `screens_other_payment.py`).** One order
   paid in two transfers and entered twice is joined from the card. "Unir con otro gasto" (`join`, rights of "Anular")
   lists the payee's other open expenses (`queries.joinable`, GA-690); a pick (`joinpick`) shows the confirmation
@@ -357,9 +360,6 @@ unchanged; its Drive files are not copied but moved (the first point below).
   commit `after.after_message(rewrite=True)` renames the moved rows to the survivor's folder by the usual rewrite
   (row id and bank link kept, E-D865; a failed write is retried by the sync). Drive files stay where they are
   (R-G10). The closed card is GA-706: "Anulado" and "Unido con {kept}" (GA-704), with no invoice line.
-  A proof's amount: in "Nuevo gasto" and "Registrar pago" (`screens_proof.py`), an amount read from a proof whose
-  text shows another positive amount is asked for a yes first (GA-731, "Sí" or "Corregir monto", E-D885); a proof
-  with one amount goes on with no extra question.
   Prevention: in "Nuevo gasto", once the proof is read and the payee taken, `queries.awaiting_payment` finds the
   payee's expenses waiting for an invoice or paid short (at most 3); GA-705 asks if it is another payment of one
   (`ownpay` continues as "Registrar pago" on it) or "No, es otro gasto" (`ownno`, as before), once per draft.
