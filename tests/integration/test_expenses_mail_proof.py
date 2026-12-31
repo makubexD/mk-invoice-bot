@@ -680,6 +680,21 @@ async def test_their_message_that_could_not_be_read_makes_the_owners_file_asked(
     assert not await rig.proof_filed()
 
 
+async def test_the_question_says_when_their_side_was_not_fully_read(world: _World) -> None:
+    """R-G79: an incomplete look at their messages is said in the question, not hidden."""
+    await _ready(world)
+    rig = _Rig(world)
+    rig.mail.incomplete.add(_theirs(rig, ()))
+    rig.reply(_image("p"), EXACT_TEXT)
+    await rig.opened()
+    before = await world._max_outbox()
+
+    await mail_proof.sweep(world.env, world.task)
+
+    [message] = [m for m in await world._sent(before) if m.rule_id == "GA-753"]
+    assert "no pude revisar todo el hilo" in message.text
+
+
 async def test_more_than_six_earlier_messages_of_theirs_is_not_complete(world: _World) -> None:
     """R-G79: the other side is not read past six earlier messages: ask instead."""
     await _ready(world)
