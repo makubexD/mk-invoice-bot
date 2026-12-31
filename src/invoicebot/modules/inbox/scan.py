@@ -18,9 +18,9 @@ from invoicebot.kernel.mail_invoice import Confirmation, MailInvoice, MailInvoic
 from invoicebot.kernel.registry import TaskContext
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.kernel.wiring import InvoiceRefused, InvoiceRegistrar
-from invoicebot.modules.inbox import records, texts_es
+from invoicebot.modules.inbox import records, texts_es, vouch
 from invoicebot.modules.inbox.mail_invoices import Candidate, pick_pdfs
-from invoicebot.modules.inbox.settings import InboxSettings
+from invoicebot.modules.inbox.settings import LOOK_BACK_DAYS, InboxSettings
 
 logger = logging.getLogger(__name__)
 
@@ -72,8 +72,9 @@ class Scanner:
         self._busy = asyncio.Lock()
 
     async def run(self, task: TaskContext) -> None:
-        """The periodic task: take a few marked mails."""
+        """The periodic task: take a few marked mails, then ask about unproven ones not yet asked (R-I23)."""
         await self.scan(task, MAILS_PER_TICK)
+        await vouch.sweep(task, LOOK_BACK_DAYS)
 
     async def scan(self, task: TaskContext, max_mails: int) -> ScanTally:
         """Take up to ``max_mails`` marked mails, stopping at a daily limit (R-I21)."""

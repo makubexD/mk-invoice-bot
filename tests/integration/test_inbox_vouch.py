@@ -163,7 +163,7 @@ async def test_a_yes_for_a_sender_no_longer_listed_changes_nothing(db_pool: Pool
     _unproven(rig, "t1")
     await rig.scan()
     async with db_pool.connection() as conn:
-        await conn.execute("UPDATE catalog_parties SET hidden_at = now()")
+        await conn.execute("UPDATE catalog_parties SET hidden_at = now() WHERE ruc = '20000000001'")
 
     assert "ya no está abierta" in await _answer(rig, True)
     await rig.scan()
@@ -217,3 +217,78 @@ async def test_buttons_of_a_bad_shape_answer_as_stale(db_pool: Pool, tmp_path: P
     for button_id in ("bz_vouch_9999_y", "bz_vouch_x_y", "bz_vouch_1_z", "bz_vouch_"):
         assert "ya no está abierta" in said(await rig.chat.press(button_id))
     assert (await rig.rows("SELECT count(*) FROM inbox_mail WHERE vouch = 'asked'"))[0][0] == 1
+
+
+async def test_a_mail_left_unasked_by_the_cap_is_asked_when_room_frees_up(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I23: the scan task asks again about unproven mail the cap had left out."""
+    rig = await _rig(db_pool, tmp_path)
+    for n in range(5):
+        _unproven(rig, f"t{n}", doc=f"F001-{n}")
+    await rig.scan()
+    assert len(await _questions(rig)) == 3
+
+    await _answer(rig, False)
+    await rig.scan()
+    await rig.scan()
+
+    assert len(await _questions(rig)) == 4
+
+
+async def test_a_question_whose_mail_was_ignored_no_longer_counts_toward_the_cap(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I23: a dead question gives its room back."""
+    rig = await _rig(db_pool, tmp_path)
+    for n in range(4):
+        _unproven(rig, f"t{n}", doc=f"F001-{n}")
+    await rig.scan()
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE inbox_mail SET state = 'ignored' WHERE vouch = 'asked'")
+    await rig.scan()
+
+    assert len(await _questions(rig)) == 4
+
+
+async def test_a_yes_after_the_sender_was_ignored_or_the_mail_closed_changes_nothing(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I23: the yes is checked again for an ignored sender and a mail the admin already closed."""
+    rig = await _rig(db_pool, tmp_path)
+    _unproven(rig, "t1")
+    await rig.scan()
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO inbox_ignored (address, added_by, hides_verified)"
+            " VALUES ('ventas@proveedor.example', 'x', false)"
+        )
+    first = await _answer(rig, True)
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM inbox_ignored")
+        await conn.execute("UPDATE inbox_mail SET state = 'linked'")
+    second = await _answer(rig, True)
+    await rig.scan()
+
+    assert ("ya no está abierta" in first, "ya no está abierta" in second) == (True, True)
+    assert (await rig.invoices(), rig.checker.reads) == (0, 0)
+
+
+async def test_an_oversized_mail_is_never_asked_about(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I23: a mail too big to read is not offered to the admin."""
+    rig = await _rig(db_pool, tmp_path)
+    _unproven(rig, "t1", oversized=True)
+
+    await rig.scan()
+
+    assert await _questions(rig) == []
+
+
+async def test_with_the_switch_off_nothing_is_asked(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I23: the question needs ``mail_invoices`` on."""
+    rig = await _rig(db_pool, tmp_path, {"mail_invoices": False})
+    _unproven(rig, "t1")
+
+    await arrive(rig.chat)
+
+    assert await _questions(rig) == []

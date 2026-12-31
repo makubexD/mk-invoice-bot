@@ -93,7 +93,9 @@ INBOX = Catalog(
         ),
         "BZ-060": (
             "No pude verificar de quién es un correo de {sender} del {date}: "
-            '"{subject}" con {file}. ¿Es suyo? Si dices que sí, leo ese PDF; solo vale para este correo.'
+            '"{subject}" con {file}. '
+            "Ábrelo en Gmail antes de responder. ¿Es suyo? "
+            "Si dices que sí, leo ese PDF; solo vale para este correo."
         ),
         "BZ-061": "Listo, voy a leer ese PDF.",
         "BZ-062": "Listo, no lo leo.",

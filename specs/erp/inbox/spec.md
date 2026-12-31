@@ -12,7 +12,7 @@ module ships off. Every name, number and address here and in the tests is invent
   claimed. The order of `modules.enabled` never changes who takes a mail.
 - **R-I3** A mail from an ignored address is never listed.
 - **R-I4** The bot never sends, moves, labels or deletes mail, and sends no instant message about one, except the
-  one message of R-I18.
+  one message of R-I18 and the question of R-I23.
 - **R-I5** Sender, subject, text and file names are untrusted: one line each, cut, no links, no chat formatting.
 - **R-I6** The list shows pending mails of the last 30 days, newest first, five to a page. Mail older than the day
   the watcher first ran is never listed, also when the look-back of R-I20 reads it.
@@ -70,7 +70,11 @@ module ships off. Every name, number and address here and in the tests is invent
   and judges again the headers of kept mail from before the verdict was stored (20 mails a run). A yes marks that
   one mail for the scan, nothing more: the sender stays unverified, the card keeps its warning (BZ-022), and R-I22
   and SUNAT still decide whether it registers. A no, an expired or a repeated tap changes nothing (BZ-063). An
-  unlisted sender, a failed verdict and the rest are never asked about (E-D889).
+  unlisted sender, a failed verdict and the rest are never asked about (E-D889). It all needs `mail_invoices` on. The scan task
+  asks again each minute about such mail of the last 30 days not yet asked, newest first, as room under the cap frees
+  (cap, 7-day expiry and the room count only questions still answerable). The question goes to the owner; it says to
+  open the mail in Gmail first. Known risk, accepted in E-D889: the yes rests on the admin's own look at the mail, not on
+  the PDF's bytes.
 
 ## Texts
 
@@ -109,7 +113,7 @@ module ships off. Every name, number and address here and in the tests is invent
 | BZ-057 | No pude leer el correo ahora. Inténtalo en un rato.                                                                                                                                |
 | BZ-058 | Llegué al límite de hoy; sigo cuando se libere.                                                                                                                                    |
 | BZ-059 | No leí {count} correos con PDF porque su remitente no está anotado en ningún proveedor. Si alguno es de un proveedor de gastos, anota su correo en Catálogo → Correos de facturas. |
-| BZ-060 | No pude verificar de quién es un correo de {sender} del {date}: "{subject}" con {file}. ¿Es suyo? Si dices que sí, leo ese PDF; solo vale para este correo. |
+| BZ-060 | No pude verificar de quién es un correo de {sender} del {date}: "{subject}" con {file}. Ábrelo en Gmail antes de responder. ¿Es suyo? Si dices que sí, leo ese PDF; solo vale para este correo. |
 | BZ-061 | Listo, voy a leer ese PDF. |
 | BZ-062 | Listo, no lo leo. |
 | BZ-063 | Esa pregunta ya no está abierta. |

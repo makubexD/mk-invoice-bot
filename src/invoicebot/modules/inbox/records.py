@@ -495,7 +495,8 @@ _ASK_SQL = f"""
     UPDATE inbox_mail SET vouch = 'asked', vouch_at = now()
     WHERE message_id = %(message_id)s AND {_ASKABLE}
       AND (SELECT count(*) FROM inbox_mail o
-           WHERE o.vouch = 'asked' AND o.vouch_at > now() - %(expiry)s) < %(cap)s
+           WHERE o.vouch = 'asked' AND o.vouch_at > now() - %(expiry)s
+             AND o.state NOT IN ('linked', 'ignored')) < %(cap)s
     RETURNING id, sender, subject, files, received_at
 """  # noqa: S608  # nosec B608  # constant fragments, every value is a parameter
 _RECHECK_SQL = """
@@ -537,6 +538,8 @@ class VouchAsk:
 async def ask_vouch(conn: Conn, message_id: str) -> VouchAsk | None:
     """Mark a listed sender's unproven mail as asked, once; None when it may not be asked now (R-I23)."""
     params = {"message_id": message_id, "expiry": VOUCH_EXPIRES_AFTER, "cap": MAX_OPEN_VOUCH}
+    # One asker at a time, so two transactions never both see room under the cap.
+    await conn.execute("SELECT pg_advisory_xact_lock(hashtext('inbox_vouch'))")
     row = await (await conn.execute(_ASK_SQL, params)).fetchone()
     return None if row is None else VouchAsk(*row)
 
@@ -558,3 +561,16 @@ async def answer_vouch(conn: Conn, entry_id: int, *, yes: bool) -> bool:
     """Record the admin's answer; False when the question is no longer open (answered, expired, gone)."""
     params = {"id": entry_id, "expiry": VOUCH_EXPIRES_AFTER}
     return (await conn.execute(_YES_SQL if yes else _NO_SQL, params)).rowcount == 1
+
+
+_UNASKED_SQL = f"""
+    SELECT message_id FROM inbox_mail
+    WHERE {_ASKABLE} AND received_at > now() - %(since)s
+    ORDER BY received_at DESC, id DESC LIMIT %(limit)s
+"""  # noqa: S608  # nosec B608  # constant fragments, every value is a parameter
+
+
+async def unasked(conn: Conn, days: int, limit: int) -> list[str]:
+    """Message ids of unproven mail of listed senders, of the last ``days``, still not asked about."""
+    params = {"since": timedelta(days=days), "limit": limit}
+    return [str(row[0]) for row in await (await conn.execute(_UNASKED_SQL, params)).fetchall()]

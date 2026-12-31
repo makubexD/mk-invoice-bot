@@ -19,7 +19,7 @@ from invoicebot.modules.inbox.records import Conn
 
 logger = logging.getLogger(__name__)
 
-_FILE_MAX = 80
+_SHOWN_MAX = 80
 _ARG_YES = "y"
 _ARG_NO = "n"
 
@@ -40,13 +40,23 @@ async def ask(task: TaskContext, conn: Conn, message_id: str) -> bool:
             screens.button("vouch", task.texts[texts_es.VOUCH_YES], f"{found.id}_{_ARG_YES}"),
             screens.button("vouch", task.texts[texts_es.VOUCH_NO], f"{found.id}_{_ARG_NO}"),
         ),
-        sender=shown.address(found.sender, _FILE_MAX),
+        sender=shown.address(found.sender, _SHOWN_MAX),
         date=f"{when:%d/%m/%Y}",
-        subject=shown.line(found.subject, _FILE_MAX),
-        file=shown.file_name(first, _FILE_MAX),
+        subject=shown.line(found.subject, _SHOWN_MAX),
+        file=shown.line(first, _SHOWN_MAX),
     )
     logger.info("inbox: mail %s from a listed sender is unproven, asked the admin", found.id)
     return True
+
+
+async def sweep(task: TaskContext, days: int) -> None:
+    """Ask about mail that was not asked when it arrived: the cap was full, or the scan was off (R-I23)."""
+    async with task.transaction() as conn:
+        waiting = await records.unasked(conn, days, records.MAX_OPEN_VOUCH * 4)
+    for message_id in waiting:
+        async with task.transaction() as conn:
+            if not await ask(task, conn, message_id):
+                break
 
 
 async def _answer(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
