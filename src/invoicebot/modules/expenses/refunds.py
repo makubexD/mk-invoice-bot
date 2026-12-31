@@ -30,7 +30,7 @@ Conn = AsyncConnection[Any]
 HOLDER = "expenses_refund"
 _PROPOSAL = "GA-741"
 _PREFIX = "gas_lin_"
-_ANSWER_ARG = re.compile(rf"rf([yn]):{reconcile.KEY_ARG.pattern}:([0-9]+)")
+_ANSWER_ARG = re.compile(rf"rf([yn]):{reconcile.KEY_ARG.pattern}:([0-9]{{1,18}})")
 
 
 def answer_id(yes: bool, key: bank_api.LineKey, expense_id: int) -> str:
