@@ -823,7 +823,7 @@ CATALOG = Catalog(
         "note": ("una nota, si hay", "\nEstá oculta."),
         "other": ("el producto parecido", "Gaseosa Ej. 2L"),
         "period": ("los meses leídos", "enero – noviembre 2026"),
-        "limit": ("cuántos correos como máximo", "10"),
+        "limit": ("cuántos correos como máximo", "9"),
         "prices": ("cuántos precios", "120"),
         "products": ("cuántos productos", "80"),
         "purchase": ("la unidad de compra", "caja"),

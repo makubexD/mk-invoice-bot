@@ -70,7 +70,10 @@ async def _card(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> None:
         )
     ]
     if vendor.emails:
-        rows.append(button(ids.button_id("vmaildel", record=vendor.id), ctx.texts["CA-252"]))
+        # One address: its own tag, so a stale button never removes another. Several: ask which.
+        only = _tag(vendor.emails[0]) if len(vendor.emails) == 1 else None
+        action = None if only is None else f"x{only}"
+        rows.append(button(ids.button_id("vmaildel", action, vendor.id), ctx.texts["CA-252"]))
     await show(
         ctx, "CA-244", [*rows, back_to_list], short_name=vendor.short_name, ruc=vendor.ruc, email=address
     )
@@ -136,12 +139,13 @@ async def _remove(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     if vendor is None:
         await _list(ctx, msg, "")
         return
-    if len(vendor.emails) > 1 and not tag:
+    if not tag:
+        shown = vendor.emails[:MAX_ADDRESSES]  # a seed load may list more; the rest follow once these go
         rows = [
             button(ids.button_id("vmaildel", f"x{_tag(address)}", vendor.id), f"Quitar {n}")
-            for n, address in enumerate(vendor.emails, 1)
+            for n, address in enumerate(shown, 1)
         ]
-        numbered = "\n".join(f"{n}. {address}" for n, address in enumerate(vendor.emails, 1))
+        numbered = "\n".join(f"{n}. {address}" for n, address in enumerate(shown, 1))
         await show(
             ctx,
             "CA-256",
@@ -150,15 +154,17 @@ async def _remove(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
             email=numbered,
         )
         return
-    chosen = next((a for a in vendor.emails if tag == f"x{_tag(a)}"), None) if tag else None
-    target = vendor.emails[0] if len(vendor.emails) == 1 and not tag else chosen
-    if target is not None:
+    chosen = next((a for a in vendor.emails if tag == f"x{_tag(a)}"), None)
+    if chosen is not None:
         try:
-            await remove_email(ctx.conn, ctx.areas, vendor.id, target, actor=ctx.person, now=ctx.now)
+            removed = await remove_email(
+                ctx.conn, ctx.areas, vendor.id, chosen, actor=ctx.person, now=ctx.now
+            )
         except ValueError:
             await _list(ctx, msg, "")
             return
-        await show(ctx, "CA-248", short_name=vendor.short_name, email=target)
+        if removed:
+            await show(ctx, "CA-248", short_name=vendor.short_name, email=chosen)
     await _card(ctx, msg, raw)
 
 

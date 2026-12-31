@@ -811,24 +811,6 @@ async def set_quote_email(
     await parties.update_party(conn, party_id, {"quote_email": email.lower()}, actor=actor, now=now)
 
 
-async def set_vendor_email(
-    conn: AsyncConnection[Any],
-    areas: AbstractSet[str],
-    party_id: int,
-    email: str | None,
-    *,
-    actor: str,
-    now: datetime,
-) -> None:
-    """Set the one address a vendor's mailed invoices come from, or clear it with ``None`` (E-D888).
-
-    Raises:
-        CatalogDenied: the areas are not the admin's.
-        ValueError: ``email`` is not one address, ``party_id`` is not a vendor, or it has no RUC.
-    """
-    await vendor_mail.set_email(conn, areas, party_id, email, actor=actor, now=now)
-
-
 async def add_vendor_email(
     conn: AsyncConnection[Any],
     areas: AbstractSet[str],
@@ -838,7 +820,7 @@ async def add_vendor_email(
     actor: str,
     now: datetime,
 ) -> bool:
-    """Add one address to a vendor's list and say whether it was new (E-D890); at most ten.
+    """Add one address to a vendor's list and say whether it was new (E-D890); at most nine.
 
     Raises:
         CatalogDenied: the areas are not the admin's.
