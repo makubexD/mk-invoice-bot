@@ -9,7 +9,7 @@ to the tip limit, is kept as the tip (R-G66, R-G73). The category and the name t
 from __future__ import annotations
 
 import re
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 from typing import Final
 
 from invoicebot.channels.base import InboundMessage
@@ -59,19 +59,30 @@ async def _paid_by_bank(ctx: ModuleContext, seams: Seams, msg: InboundMessage, a
         await _ask_charge(ctx, seams, draft, row)
 
 
+def _values(
+    ctx: ModuleContext, seams: Seams, row: Captured, currency: str
+) -> tuple[capture_task.ReceiptValues, str]:
+    """Return what GA-749 and GA-750 name: the receipt, its total and the most the bank may have charged.
+
+    The money is shown in the account's currency, which a receipt of unknown currency does not have yet.
+    """
+    limit = seams.env(ctx.timezone).settings.tip_limit_percent
+    most = capture_pick.ceiling(row.total, limit).quantize(_CENT, rounding=ROUND_DOWN)
+    values = capture_task.receipt_values(ctx.settings, row)
+    values["total"] = names.money(row.total, currency)
+    return values, names.money(most, currency)
+
+
 async def _ask_charge(ctx: ModuleContext, seams: Seams, draft: Draft, row: Captured) -> None:
     """Ask what the bank charged: GA-749, with the receipt's total as one tap, then "Después"."""
-    limit = seams.env(ctx.timezone).settings.tip_limit_percent
-    values = capture_task.receipt_values(ctx.settings, row)
-    currency = draft["cash"]
-    most = capture_pick.ceiling(row.total, limit).quantize(_CENT, rounding="ROUND_DOWN")
+    values, most = _values(ctx, seams, row, draft["cash"])
     await ask_at(ctx, _STEP, draft)
     tap = choice("capchg", "si", draft["ask"], values["total"])
     await ctx.reply(
         _ASK,
         buttons=(tap, capture_task.later_button(ctx.texts)),
         **values,
-        most=names.money(most, currency),
+        most=most,
     )
 
 
@@ -111,10 +122,9 @@ async def _typed_charge(ctx: ModuleContext, seams: Seams, msg: InboundMessage, t
         await _ask_charge(ctx, seams, draft, row)
         return
     charged = typed[0].quantize(_CENT)
-    limit = seams.env(ctx.timezone).settings.tip_limit_percent
-    most = capture_pick.ceiling(row.total, limit).quantize(_CENT, rounding="ROUND_DOWN")
+    most = capture_pick.ceiling(row.total, seams.env(ctx.timezone).settings.tip_limit_percent)
     if not row.total <= charged <= most:
-        values = capture_task.receipt_values(ctx.settings, row)
-        await ctx.reply(_OUT_OF_LIMIT, **values, most=names.money(most, draft["cash"]))
+        values, shown = _values(ctx, seams, row, draft["cash"])
+        await ctx.reply(_OUT_OF_LIMIT, **values, most=shown)
         return
     await go_on(ctx, seams, {**draft, "charged": None if charged == row.total else str(charged)}, row)

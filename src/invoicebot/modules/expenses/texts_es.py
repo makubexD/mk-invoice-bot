@@ -19,10 +19,7 @@ EXPENSES = Catalog(
             "¿Cuánto cobró el banco por la {kind} {doc} de {issuer}? Si fue {total}, toca el botón. "
             "Si cobró más, con propina, escribe el monto: hasta {most}."
         ),
-        "GA-750": (
-            "Ese monto no sirve: el banco cobró {total} o más, hasta {most}. "
-            "Escribe otro o toca el botón del total."
-        ),
+        "GA-750": ("Ese monto no sirve. Escribe un monto de {total} a {most} o toca el botón del total."),
         "GA-006": 'No tengo a "{text}". Envíame su RUC para registrarlo, o toca "Sin RUC".',
         "GA-007": "¿En qué categoría?",
         "GA-008": "Guardado en {path}. Falta su factura. Fila agregada al libro de bancos:\n{concept}",

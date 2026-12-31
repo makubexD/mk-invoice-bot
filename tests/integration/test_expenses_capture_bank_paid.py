@@ -296,7 +296,7 @@ async def test_an_amount_with_a_tip_within_the_limit_is_the_payment_and_the_diff
     category = await _charged(company, told, "117.80")
     opened = await _finish_after_charge(company, category)
 
-    assert _rules(category) != ["GA-750"]
+    assert _rules(category) == ["GA-661"]
     assert set(_rules(opened)) == {"GA-617", "GA-664"}
     [expense] = await company.expenses()
     [payment] = await company.payments(expense)
@@ -338,7 +338,7 @@ async def test_an_amount_above_the_limit_or_below_the_total_is_refused_and_asked
 
     assert _rules(above) == ["GA-750"]
     assert _rules(below) == ["GA-750"]
-    assert "GA-750" not in _rules(edge)
+    assert _rules(edge) == ["GA-661"]
     assert await company.expenses() == []
     assert "S/ 129.72" in above[0].text
 
