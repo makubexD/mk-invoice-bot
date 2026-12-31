@@ -347,7 +347,7 @@ def _tip_of(env: ExpensesEnv, row: Captured, line: bank_api.OpenLine) -> Decimal
 
 
 def _paid_in_cash(env: ExpensesEnv, row: Captured) -> _Paid | None:
-    """Return the receipt's total paid on its date, or the day the person gave, on a person's word, or None when it cannot (R-G62, R-G76).
+    """Return the receipt's total paid on its day, on a person's word, else None (R-G62, R-G76).
 
     Cash, or the bank account the person named: no line is linked. The person may have said the bank charged
     more, and the difference is the tip, which the question already held within the limit; else none is
