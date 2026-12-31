@@ -191,9 +191,14 @@ class Scanner:
         """Register a confirmed invoice in the owner's name and tell them once (R-I18)."""
         async with task.transaction() as conn:
             await self._registrar.lock(conn, task.owner)
-            if not await records.lock_open(conn, row.id):
-                # The admin took the mail (linking, linked or ignored) while SUNAT answered: leave it to them.
-                await records.finish_scan(conn, row.id)
+            state = await records.lock_open(conn, row.id)
+            if state not in ("pending", "seen"):
+                # The admin took the mail while SUNAT answered. A link in progress can still be undone, so
+                # the mail waits for the scan; a linked or ignored one is theirs for good.
+                if state == "linking":
+                    await records.defer_scan(conn, row.id)
+                else:
+                    await records.finish_scan(conn, row.id)
                 return False
             holder = await self._holder(conn, invoice)  # another scan may have won while SUNAT answered
             if holder is not None:

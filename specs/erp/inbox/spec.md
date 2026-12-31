@@ -15,7 +15,7 @@ module ships off. Every name, number and address here and in the tests is invent
   one message of R-I18.
 - **R-I5** Sender, subject, text and file names are untrusted: one line each, cut, no links, no chat formatting.
 - **R-I6** The list shows pending mails of the last 30 days, newest first, five to a page. Mail older than the day
-  the watcher first ran is never listed, also when the look-back of R-I20 reads it. The look-back leaves out mail of the last hour: the watcher routes it.
+  the watcher first ran is never listed, also when the look-back of R-I20 reads it.
 - **R-I7** A mail's card shows sender, subject, time, the start of its text and its file names, and says when the
   mailbox does not vouch for the sender; a mail over the mailbox's size or part cap says so instead of its text and
   files.
@@ -139,7 +139,8 @@ module ships off. Every name, number and address here and in the tests is invent
 - A mail the watcher gave up on after five tries is not listed.
 - An invoice the daily search (R-G20) files does not take its mail off this list; "Ya está visto" does.
 - A scanned PDF is read by capture's reader; unvouched mail (no DMARC or DKIM) is never scanned, and a manual register button is not built.
-- The look-back does not run the claimers; a mail waiting on a limit has no expiry.
+- The look-back does not run the claimers and leaves out mail of the last hour (the watcher routes it); a mail waiting on a limit has no expiry.
+- A mail with two invoices leaves the list once the first is registered; if the second is then not confirmed or SUNAT stays silent, only its unlisted card says so, and the three SUNAT tries are counted per mail.
 - The scan's gate checks the file name `.pdf`; picking a PDF also accepts its MIME.
 - Mails still on file after 30 days are kept in the database; they are only not shown.
 - A filing that lost its hold (E-D649) ends with no message.

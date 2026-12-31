@@ -331,9 +331,7 @@ async def test_records_keep_matches_the_ledger_after_a_registration(db_pool: Poo
         assert (await records.registered_today(conn), await records.reads_today(conn)) == (1, 1)
 
 
-async def _look_back_rig(
-    db_pool: Pool, tmp_path: Path, *, age_days: int, docs: tuple[str, ...] = ("F001-20",)
-) -> _Rig:
+async def _look_back_rig(db_pool: Pool, tmp_path: Path, *, age_days: int, minutes: int = 0) -> _Rig:
     """A mail of ``age_days`` ago that the watcher never saw (it was there before the first look)."""
     rig = _Rig(db_pool, tmp_path)
     mail = rig.mail.add(
@@ -342,11 +340,9 @@ async def _look_back_rig(
         subject="Factura vieja",
         verified=True,
         attachment_names=("F001-20.pdf",),
-        received=datetime.now(UTC) - timedelta(days=age_days),
+        received=datetime.now(UTC) - timedelta(days=age_days, minutes=minutes),
     )
-    rig.mail.files[mail.id] = tuple(
-        MediaFile(f"%PDF-{d}".encode(), "application/pdf", f"{d}.pdf") for d in docs
-    )
+    rig.mail.files[mail.id] = (MediaFile(b"%PDF-F001-20", "application/pdf", "F001-20.pdf"),)
     await rig.start()
     return rig
 
@@ -544,3 +540,41 @@ async def test_a_mail_the_admin_is_linking_is_not_registered_by_the_scan(
     await rig.scan()
 
     assert (await rig.invoices(), rig.checker.reads) == (0, 0)
+
+
+async def test_a_link_started_while_sunat_answers_leaves_the_mail_to_the_admin_and_the_scan_later(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I10, R-I21: a mail the admin starts linking during the check is not registered; once the link is
+    undone the scan registers it."""
+    rig = await _rig(db_pool, tmp_path)
+    real = rig.checker.confirm
+
+    async def confirm(invoice: MailInvoice) -> Confirmation:
+        async with db_pool.connection() as conn:
+            await conn.execute("UPDATE inbox_mail SET state = 'linking'")
+        return await real(invoice)
+
+    rig.checker.confirm = confirm  # type: ignore[method-assign]  # the admin presses a button meanwhile
+    rig.add("t1", "F001-43")
+
+    await rig.scan()
+
+    assert await rig.invoices() == 0
+    assert await rig.rows("SELECT scan FROM inbox_mail") == [("todo",)]
+    rig.checker.confirm = real  # type: ignore[method-assign]
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE inbox_mail SET state = 'pending'")
+
+    await rig.scan()
+
+    assert (await rig.invoices(), await rig.listed()) == (1, 0)
+
+
+async def test_look_back_leaves_out_mail_of_the_last_hour(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I20: a mail that just arrived is the watcher's, not the look-back's."""
+    rig = await _look_back_rig(db_pool, tmp_path, age_days=0, minutes=30)
+
+    await _press_look_back(rig)
+
+    assert (rig.checker.reads, await rig.invoices()) == (0, 0)

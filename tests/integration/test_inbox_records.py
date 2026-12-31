@@ -431,3 +431,15 @@ async def test_requeue_marks_only_recent_vouched_pdf_mail_never_scanned(db_pool:
         assert await records.requeue_unscanned(conn, 30) == 1
         assert (await _scan_of(conn, "ok"))[0] == "todo"
         assert (await _scan_of(conn, "done"))[0] == "done"
+
+
+async def test_a_file_too_big_to_read_does_not_use_the_daily_read_limit(db_pool: Pool) -> None:
+    """R-I21: only the PDFs read count."""
+    async with db_pool.connection() as conn:
+        await records.keep(conn, _mail("m"), scan=True)
+        claimed = await records.claim_scan(conn)
+        assert claimed is not None
+        for position, outcome in enumerate(("too_big", "not_invoice")):
+            await records.log_read(conn, records.ReadLog(claimed.message_id, position, outcome))
+
+        assert await records.reads_today(conn) == 1

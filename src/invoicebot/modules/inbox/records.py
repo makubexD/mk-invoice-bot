@@ -331,14 +331,12 @@ class ReadLog:
     capture_id: int | None = None
 
 
-async def lock_open(conn: Conn, entry_id: int) -> bool:
-    """Lock the mail's row; False when the admin took it meanwhile (linking, linked or ignored)."""
+async def lock_open(conn: Conn, entry_id: int) -> str | None:
+    """Lock the mail's row and say its state, so the scan can tell an open mail from one the admin took."""
     row = await (
-        await conn.execute(
-            "SELECT 1 FROM inbox_mail WHERE id = %s AND state IN ('pending', 'seen') FOR UPDATE", (entry_id,)
-        )
+        await conn.execute("SELECT state FROM inbox_mail WHERE id = %s FOR UPDATE", (entry_id,))
     ).fetchone()
-    return row is not None
+    return None if row is None else str(row[0])
 
 
 async def judged_positions(conn: Conn, message_id: str) -> frozenset[int]:
