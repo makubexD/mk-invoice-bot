@@ -148,7 +148,10 @@ async def test_an_invoice_pdf_is_registered_with_one_message_naming_the_mail(
     [(state, capture_id)] = await rig.rows("SELECT state, capture_id FROM inbox_mail")
     assert state == "seen"
     assert capture_id is not None
-    assert [r[0] for r in await rig.rows("SELECT step FROM jobs")] == ["extract"]
+    jobs = await rig.rows(
+        "SELECT j.step FROM jobs j JOIN invoices i ON i.id = j.invoice_id WHERE i.id = %s" % capture_id  # noqa: UP031, S608  # an int from our own row
+    )
+    assert [r[0] for r in jobs] == ["extract"]
 
 
 async def test_a_pdf_that_is_no_invoice_to_the_company_registers_nothing_and_stays_listed(
