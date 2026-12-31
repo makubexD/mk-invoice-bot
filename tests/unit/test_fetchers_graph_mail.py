@@ -259,13 +259,12 @@ class FailingTokens:
 async def test_a_failed_token_refresh_is_the_mailbox_failure(
     raised: Exception, expected: type[Exception]
 ) -> None:
-    """R-5.2, D278: an outage of Microsoft's sign-in is a MailboxError in every call; a sign-in need stays one."""
+    """R-5.2, D278: a sign-in outage is a MailboxError in every call; a sign-in need stays itself."""
     async with httpx.AsyncClient() as http:
         mailbox = GraphMailbox(http, FailingTokens(raised), ACCOUNT, TIMEOUT_S)
-        for call in (
-            mailbox.search("serie", 10),
-            mailbox.attachments("M1"),
-            mailbox.download("M1", "A1", 10),
-        ):
-            with pytest.raises(expected):
-                await call
+        with pytest.raises(expected):
+            await mailbox.search("serie", 10)
+        with pytest.raises(expected):
+            await mailbox.attachments("M1")
+        with pytest.raises(expected):
+            await mailbox.download("M1", "A1", 10)
