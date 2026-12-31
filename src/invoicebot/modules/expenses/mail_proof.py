@@ -108,7 +108,7 @@ WHERE e.state <> 'cancelled'
   AND (l.at IS NULL
        OR l.at < now() - make_interval(secs => CASE WHEN o.state = 'deferred' THEN %s ELSE %s END))
 ORDER BY (o.state = 'deferred') DESC NULLS LAST, l.at NULLS FIRST, e.id
-"""  # noqa: S608  # fixed text
+"""  # noqa: S608  # nosec B608  # fixed text
 
 #: The expenses, among those of some captures, that still wait for their proof, oldest first.
 _SIBLINGS = f"""
@@ -117,7 +117,7 @@ FROM expenses_expenses e
 JOIN expenses_captured c ON c.expense_id = e.id AND c.state = 'done'
 WHERE c.capture_id = ANY(%s) AND e.id <> %s AND e.state <> 'cancelled' AND {_WAITING}
 ORDER BY e.id
-"""  # noqa: S608  # fixed text
+"""  # noqa: S608  # nosec B608  # fixed text
 
 
 async def _targets(conn: Conn) -> list[Target]:
