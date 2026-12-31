@@ -42,9 +42,9 @@ _COLUMNS = (
     "id, message_id, thread_id, sender, subject, snippet, files, verified, received_at, oversized,"
     " capture_id, scan_note"
 )
-_PAGE_SQL = f"SELECT {_COLUMNS} FROM inbox_open ORDER BY received_at DESC, id DESC LIMIT %s OFFSET %s"  # noqa: S608  # constant column list
-_ONE_SQL = f"SELECT {_COLUMNS} FROM inbox_open WHERE id = %s"  # noqa: S608  # constant column list
-_ANY_SQL = f"SELECT {_COLUMNS} FROM inbox_mail WHERE id = %s"  # noqa: S608  # constant column list
+_PAGE_SQL = f"SELECT {_COLUMNS} FROM inbox_open ORDER BY received_at DESC, id DESC LIMIT %s OFFSET %s"  # noqa: S608  # nosec B608  # constant column list
+_ONE_SQL = f"SELECT {_COLUMNS} FROM inbox_open WHERE id = %s"  # noqa: S608  # nosec B608  # constant column list
+_ANY_SQL = f"SELECT {_COLUMNS} FROM inbox_mail WHERE id = %s"  # noqa: S608  # nosec B608  # constant column list
 _DECIDE_SQL = "UPDATE inbox_open SET state = %s, decided_by = %s, decided_at = now() WHERE id = %s"
 _KEEP_SQL = """
     INSERT INTO inbox_mail
