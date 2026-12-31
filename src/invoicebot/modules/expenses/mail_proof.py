@@ -89,6 +89,9 @@ _PAPER_SIGN: Final = re.compile(
     r"|\b(enviar|envie|envienos|adjuntar|adjunte|adjuntenos|indicar|indique|indiquenos|remitir|remita)\b"
 )
 _REASON_EXACT: Final = "Coincide con el pago, pero no estoy seguro de que sea la constancia."
+_REASON_PARTIAL: Final = (
+    "Coincide con el pago, pero no pude revisar todo el hilo y no estoy seguro de que sea la constancia."
+)
 _REASON_UNREAD: Final = "No pude leerlo bien."
 
 
@@ -184,15 +187,18 @@ async def sweep(env: ExpensesEnv, task: TaskContext) -> list[str]:
     async with task.transaction() as conn:
         targets = await _targets(conn)
     left: list[str] = []
+    down: list[int] = []
     for target in targets:
         try:
             await look(env, task, target)
         except _MailboxDown:
-            logger.warning("mail proof: the mailbox could not be read (expense %s)", target.expense_id)
+            down.append(target.expense_id)
         except MediaUnavailable:
             left.append(f"{target.expense_id} (unavailable)")
         except Exception as err:  # one expense must not starve the next
             left.append(f"{target.expense_id} ({type(err).__name__} at {error_where(err)})")
+    if down:
+        logger.warning("mail proof: the mailbox could not be read (expenses %s)", down)
     return left
 
 
@@ -345,7 +351,7 @@ class _Run:
         if exact_here and not exact_there:
             doc = None if expense is None else expense.invoice_doc
             return await self._file_or_ask(
-                one, found, text, doc, other_complete=other_complete and not shared
+                one, found, text, doc, other_complete=other_complete, shared=shared
             )
         if exact_here:
             # Several expenses of the thread fit: only the oldest is asked; the others wait for its answer.
@@ -363,11 +369,18 @@ class _Run:
         return True
 
     async def _file_or_ask(
-        self, one: _File, found: reading.ProofReading, text: str, doc: str | None, *, other_complete: bool
+        self,
+        one: _File,
+        found: reading.ProofReading,
+        text: str,
+        doc: str | None,
+        *,
+        other_complete: bool,
+        shared: bool,
     ) -> bool:
         """The file fits the payment alone: file it when it is safe, else ask."""
-        if not self._safe(found, text, doc, other_complete=other_complete):
-            return await self._ask(one, found, _REASON_EXACT)
+        if not self._safe(found, text, doc, other_complete=other_complete and not shared):
+            return await self._ask(one, found, _REASON_EXACT if other_complete else _REASON_PARTIAL)
         if await _file(self.env, self.task, self.target, one):
             self.outcome = "filed"
         else:
