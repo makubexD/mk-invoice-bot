@@ -1,9 +1,9 @@
 """A payment from its proof: the fields read or asked, then the account (R-G4, R-G7, E-D045, D7).
 
 "Nuevo gasto" and "Registrar pago" share it; each registers in ``FLOWS`` where its draft goes next. An
-amount read from a proof that shows several is confirmed first (R-G4, E-D885). The
-draft lives in the focus state. A proof's bytes are not kept there: its channel and attachment are, and
-the bytes are read again when the payment is written.
+amount read from a proof that shows several is confirmed first (R-G4, E-D885), and "Nuevo gasto" asks about
+a receipt from abroad before that (R-G78). The draft lives in the focus state. A proof's bytes are not kept
+there: its channel and attachment are, and the bytes are read again when the payment is written.
 """
 
 from __future__ import annotations
@@ -40,6 +40,7 @@ FIELD_STEP: Final = "nuevo_dato"
 ACCOUNT_STEP: Final = "nuevo_cuenta"
 AMOUNT_OK_STEP: Final = "nuevo_monto"
 _AMOUNT_OK: Final = "ok"
+RECEIPT_STEP: Final = "nuevo_recibo"
 PAYEE_MAX: Final = 60
 #: The files a proof may be: those an expense saves, but its XML.
 _PROOF_EXTENSIONS: Final = {mime: ext for ext, mime in drive.EXTENSIONS.items() if ext != "xml"}
@@ -59,6 +60,8 @@ class Flow:
 
     fields_done: DraftFn
     account_done: DraftFn
+    #: Whether a receipt from abroad may be filed as the expense's document, once GA-744 says so (R-G78).
+    takes_receipts: bool = False
 
 
 #: The flows a draft names in ``draft["flow"]``.
@@ -136,20 +139,26 @@ async def _read_fields(ctx: ModuleContext, seams: Seams, file: MediaFile) -> Dra
         "paid_on": None if found.paid_on is None else found.paid_on.isoformat(),
         "payee": found.payee,
         "confirm": found.other_amounts,
+        "receipt_no": found.receipt_no,
     }
 
 
 async def advance(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
     """Ask for the first field the proof did not give (GA-004), else go on with the draft's flow.
 
-    An amount read from a proof that shows several is first shown for a yes, or for the right one (GA-731).
+    A receipt from abroad is first shown for a yes (GA-744), where the flow files one; an amount read from
+    any other proof that shows several is shown for a yes, or for the right one (GA-731).
     """
     for field, word in _FIELDS:
         if draft[field] is None:
             await ask_at(ctx, FIELD_STEP, {**draft, "field": field})
             await ctx.reply("GA-004", buttons=(back_row(ctx),), field=ctx.texts[PIECES[word]])
             return
-    if draft.get("confirm"):  # .get: a draft opened before this key existed has none
+    # .get, here and below: a draft opened before these keys existed has none
+    if FLOWS[draft["flow"]].takes_receipts and draft.get("receipt_no") and not draft.get("abroad"):
+        await _ask_receipt(ctx, seams, draft)
+        return
+    if draft.get("confirm"):
         await _ask_amount_ok(ctx, seams, draft)
         return
     await FLOWS[draft["flow"]].fields_done(ctx, seams, draft)
@@ -183,11 +192,70 @@ async def _typed_at_amount_ok(ctx: ModuleContext, seams: Seams, _msg: InboundMes
     await advance(ctx, seams, {**draft, **typed})
 
 
+# --- A receipt from abroad (R-G78) ---
+
+
+async def _ask_receipt(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
+    """GA-744, with a token of its own: a "Sí" given to other values than these is an older question's."""
+    token = new_token()
+    await ask_at(ctx, RECEIPT_STEP, {**draft, "receipt_ask": token})
+    rows = (
+        choice("abroad", token, draft["ask"], ctx.texts[PIECES["own_yes"]]),
+        choice("notabroad", token, draft["ask"], ctx.texts[PIECES["not_abroad"]]),
+        back_row(ctx),
+    )
+    amount, currency = Decimal(draft["amount"]), draft["currency"]
+    await ctx.reply(
+        "GA-744",
+        buttons=rows,
+        vendor=draft["payee"],
+        number=draft["receipt_no"],
+        amount=names.money(amount, currency) if currency else f"{amount:,.2f}",  # typed with no currency
+        date=f"{date.fromisoformat(draft['paid_on']):%d/%m/%Y}",
+    )
+
+
+def _answers_receipt(ctx: ModuleContext, arg: str) -> bool:
+    """Whether the pressed button belongs to the GA-744 that is open."""
+    return pressed(ctx, RECEIPT_STEP, arg) == str(draft_of(ctx).get("receipt_ask"))
+
+
+@screen("abroad")
+async def _is_abroad(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "Sí": the receipt is the expense's document, with the amount and the date shown."""
+    if not _answers_receipt(ctx, arg):
+        await stale(ctx, seams, msg)
+        return
+    await advance(ctx, seams, {**draft_of(ctx), "abroad": True, "confirm": False})
+
+
+@screen("notabroad")
+async def _not_abroad(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "No es del exterior": an ordinary proof, whose amount is asked unless the person typed it."""
+    if not _answers_receipt(ctx, arg):
+        await stale(ctx, seams, msg)
+        return
+    draft = draft_of(ctx)
+    await advance(ctx, seams, {**draft, "receipt_no": None, "confirm": not draft.get("amount_typed")})
+
+
+@step(RECEIPT_STEP)
+async def _typed_at_receipt(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
+    """A typed amount or date, the bank's say, replaces the one shown; GA-744 comes again either way."""
+    draft = draft_of(ctx)
+    values = _typed_field(ctx, "amount", text) or _typed_field(ctx, "paid_on", text) or {}
+    if "amount" in values:
+        values["currency"] = values["currency"] or draft["currency"]
+    await _ask_receipt(ctx, seams, {**draft, **values})
+
+
 def _typed_field(ctx: ModuleContext, field: str, text: str) -> Draft | None:
     """Return the draft's new values for what was typed, or None when it does not read as ``field``."""
     if field == "amount":
         money = reading.typed_amount(text)
-        return None if money is None else {"amount": str(money[0]), "currency": money[1]}
+        return (
+            None if money is None else {"amount": str(money[0]), "currency": money[1], "amount_typed": True}
+        )
     if field == "paid_on":
         day = reading.typed_date(text, today(ctx))
         return None if day is None else {"paid_on": day.isoformat()}
@@ -259,6 +327,7 @@ async def _back(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str)
 
 REASK[ACCOUNT_STEP] = _ask_account
 REASK[AMOUNT_OK_STEP] = _ask_amount_ok
+REASK[RECEIPT_STEP] = _ask_receipt
 REASK[FIELD_STEP] = advance
 
 
