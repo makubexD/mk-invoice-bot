@@ -416,3 +416,49 @@ async def test_a_typed_payment_amount_is_the_one_saved(db_pool: Pool, tmp_path: 
         )
         assert await cur.fetchall() == [(Decimal("303.50"), "PEN")]
         assert len(await expenses.book_rows(conn, expense.id)) == 1
+
+
+_TWO_ACCOUNTS = {
+    "accounts": [
+        {"code": "BA-PEN", "name": "Banco A", "currency": "PEN", "sheet_code": "A S/"},
+        {"code": "BCP-PEN", "name": "Banco B", "currency": "PEN", "sheet_code": "B S/"},
+    ]
+}
+
+
+async def _overpaid_expense(pool: Pool) -> Expense:
+    """An expense paid 300.00 whose invoice is 250.00: 50.00 over."""
+    expense = await _expense(pool, paid=True)
+    async with pool.connection() as conn:
+        invoice = InvoiceFile("factura", "FF02-2830", Decimal("250.00"), "PEN", "file-1", "Factura.pdf")
+        await changes.file_invoice(conn, expense.id, invoice, actor=OWNER, now=OPENED)
+    return expense
+
+
+async def test_the_refund_asks_which_account_it_arrived_in(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G7: the refund's account question is GA-748, and a typed word asks it again."""
+    expense = await _overpaid_expense(db_pool)
+    chat = _chat(db_pool, tmp_path, "telegram")
+    chat.erp_modules["bank"] = _TWO_ACCOUNTS
+    amount = await chat.press(f"gas_refund_{expense.id}")
+    assert [r.rule_id for r in amount] == ["GA-734"]
+
+    asked = await chat.press(amount[-1].buttons[0].id)
+
+    assert [r.rule_id for r in asked] == ["GA-748"]
+    assert asked[0].text.endswith("¿A qué cuenta llegó la devolución?")
+    typed = await chat.send("hola")
+    assert [r.rule_id for r in typed] == ["GA-748"]
+
+
+async def test_the_payment_flows_still_ask_ga005(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G7: "Registrar pago" keeps "¿De qué cuenta salió el pago?"."""
+    expense = await _expense(db_pool, paid=True)
+    chat = _chat(db_pool, tmp_path, "telegram")
+    chat.erp_modules["bank"] = _TWO_ACCOUNTS
+    await chat.press(f"gas_pay_{expense.id}")
+
+    asked = await chat.send_file("proof.jpg", "image/jpeg", PROOF)
+
+    assert [r.rule_id for r in asked] == ["GA-005"]
+    assert asked[0].text.endswith("¿De qué cuenta salió el pago?")

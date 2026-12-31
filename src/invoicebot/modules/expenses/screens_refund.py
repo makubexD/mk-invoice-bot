@@ -246,7 +246,7 @@ async def _record(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
     await show_card(ctx, expense.id, expense.number)
 
 
-FLOWS[_FLOW] = Flow(fields_done=choose_account, account_done=_after_account)
+FLOWS[_FLOW] = Flow(fields_done=choose_account, account_done=_after_account, account_text="GA-748")
 REASK[AMOUNT_STEP] = _reask_amount
 REASK[DAY_STEP] = _reask_day
 REASK[PROOF_STEP] = _reask_proof
