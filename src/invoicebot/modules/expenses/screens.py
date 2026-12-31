@@ -15,7 +15,7 @@ from invoicebot.channels.base import Button
 from invoicebot.kernel import screens as kernel_screens
 from invoicebot.kernel.files import FileReader, Media, SlowSlots
 from invoicebot.kernel.live_settings import LiveSection
-from invoicebot.kernel.mail import MailSearch
+from invoicebot.kernel.mail import CompanyMail, MailSearch
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.storage import Folders, SheetValues
 from invoicebot.kernel.wiring import InvoiceRegistrar
@@ -50,6 +50,8 @@ class Seams:
     registrar: InvoiceRegistrar | None = None
     #: The company's own RUC (D242).
     company_ruc: str = ""
+    #: The company's own mailbox, for the payment proof the owner mailed back (R-G79).
+    company_mail: CompanyMail | None = None
 
     @property
     def settings(self) -> ExpenseSettings:
@@ -69,6 +71,7 @@ class Seams:
             self.reader,
             self.mail,
             self.company_ruc,
+            self.company_mail,
         )
 
 

@@ -136,6 +136,7 @@ def build(
         goods,
         deps.invoices,
         deps.company_ruc,
+        deps.company_mail,
     )
     deps.expenses_seams.held = seams  # the payer's door (R-Q65)
     held = asyncio.Event()

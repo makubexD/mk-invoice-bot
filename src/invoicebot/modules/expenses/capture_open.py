@@ -556,7 +556,13 @@ async def _told(
         row=book_row.sheet_row,
         concept=book.concept_of(expense),
     )
-    await capture_proof.offer(task, conn, expense.id, _person(task, row))
+    await capture_proof.offer(
+        task,
+        conn,
+        expense.id,
+        _person(task, row),
+        defer=env.company_mail is not None and env.reader is not None,
+    )
     if row.by_hand:
         await capture_tip.offer(task, conn, expense.id, _person(task, row))
     return True

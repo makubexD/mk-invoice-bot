@@ -24,6 +24,19 @@ EXPENSES = Catalog(
         "GA-751": (
             "Ese día no sirve. Escribe un día del {issued} a hoy, {today}, o toca el botón del total."
         ),
+        # R-G79: the proof the owner mailed back in the thread of the invoice.
+        "GA-752": (
+            "Encontré la constancia de pago del gasto {number} en tu respuesta por correo "
+            "y la guardé en {path}."
+        ),
+        "GA-753": (
+            "En tu respuesta por correo hay un archivo ({file}) que podría ser la constancia de pago "
+            "del gasto {number}, pero no coincide con el pago o no pude leerlo. ¿Es la constancia?"
+        ),
+        "GA-754": "Sí, es la constancia",
+        "GA-755": "No es",
+        "GA-756": "Listo, no la guardé.",
+        "GA-757": 'No pude volver a abrir ese archivo del correo. Toca "Enviar constancia" y envíamelo.',
         "GA-006": 'No tengo a "{text}". Envíame su RUC para registrarlo, o toca "Sin RUC".',
         "GA-007": "¿En qué categoría?",
         "GA-008": "Guardado en {path}. Falta su factura. Fila agregada al libro de bancos:\n{concept}",
@@ -610,7 +623,7 @@ EXPENSES = Catalog(
         "GA-717": SUMMARY_LINE,
         "GA-718": LABEL,
         "GA-720": LABEL,
-        **dict.fromkeys(("GA-721", "GA-724", "GA-725", "GA-727", "GA-728"), LABEL),
+        **dict.fromkeys(("GA-721", "GA-724", "GA-725", "GA-727", "GA-728", "GA-754", "GA-755"), LABEL),
     },
     samples={
         "length": ("cuántos dígitos tiene", "10"),
@@ -662,6 +675,7 @@ EXPENSES = Catalog(
             "quién envió por correo cada factura, y su asunto",
             "\n\nDel correo (revisa quién lo envió):\nF001-5: someone@example.com «Su factura»",
         ),
+        "file": ("el nombre del archivo", "image.png"),
         "path": ("la carpeta donde quedó", "Noviembre/12_Taller"),
         "pairs": ("las cuentas que difieren y por cuánto", "Banco A · PEN (S/ 12.50)"),
         "payee": ("a quién se pagó", "Taller Ejemplo"),

@@ -30,6 +30,7 @@ from invoicebot.modules.expenses import (
     screens_expected,  # noqa: F401  importing it registers its screens
     screens_hand,  # noqa: F401  importing it registers its screens
     screens_join,  # noqa: F401  importing it registers its screens
+    screens_mail_proof,  # noqa: F401  importing it registers its screens
     screens_new,  # noqa: F401  importing it registers its screens
     screens_other_payment,  # noqa: F401  importing it registers its screens
     screens_refund,  # noqa: F401  importing it registers its screens

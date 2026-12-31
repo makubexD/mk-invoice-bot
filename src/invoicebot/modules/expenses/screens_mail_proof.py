@@ -1,0 +1,119 @@
+"""The answer to "¿Es la constancia?" about a file of the owner's own mail reply (R-G79).
+
+The tap names the ledger row of the file (``expenses_mail_proofs``) and the answer. "Sí" files the file as the
+expense's payment proof, read again from the mail; "No" keeps it from being asked again and lets the chat
+offer of the proof (GA-664) go out. A tap on a row no longer waiting for its answer is an old button's.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from typing import Final
+
+from invoicebot.channels.base import InboundMessage
+from invoicebot.kernel.files import kind_of
+from invoicebot.kernel.registry import ModuleContext
+from invoicebot.modules.expenses import api, capture_proof, changes, drive, expenses, mail_proof
+from invoicebot.modules.expenses.screens import Seams, button, screen
+from invoicebot.modules.expenses.screens_actions import allowed_expense
+from invoicebot.modules.expenses.screens_proof import stale
+from invoicebot.modules.expenses.texts_es import PIECES
+
+_ARG: Final = re.compile(r"([0-9]{1,18})_([yn])")
+_GONE: Final = "GA-757"
+_MIME: Final = {"pdf": "application/pdf", "jpg": "image/jpeg", "png": "image/png"}
+
+
+@screen(mail_proof.BUTTON)
+async def _answer(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """Answer GA-753: "Sí" files the mail's file as the proof, "No" drops the question (R-G79)."""
+    found = _ARG.fullmatch(arg)
+    cur = (
+        None
+        if found is None
+        else await ctx.conn.execute(
+            "SELECT message_id, sha256, expense_id FROM expenses_mail_proofs "
+            "WHERE id = %s AND state = 'asked' FOR UPDATE",
+            (int(found[1]),),
+        )
+    )
+    row = None if cur is None else await cur.fetchone()
+    if found is None or row is None:
+        await stale(ctx, seams, msg)
+        return
+    message_id, sha, expense_id = row
+    expense = await allowed_expense(ctx, expense_id, "change")
+    if expense is None:
+        return
+    waiting = any(
+        d.kind == capture_proof.PROOF_KIND
+        for d in changes.waiting(await expenses.documents(ctx.conn, expense_id))
+    )
+    if found[2] == "n" or not waiting:
+        await ctx.conn.execute(
+            "UPDATE expenses_mail_proofs SET state = 'refused' WHERE id = %s", (int(found[1]),)
+        )
+        await _after_no(ctx, expense_id, expense.number, waiting=waiting)
+        return
+    await _file_it(ctx, seams, (int(found[1]), message_id, sha), expense.id, expense.number)
+
+
+async def _after_no(ctx: ModuleContext, expense_id: int, number: str, *, waiting: bool) -> None:
+    """Say the file was not kept and, while the proof is still expected, send the held chat offer."""
+    cur = await ctx.conn.execute(
+        "UPDATE expenses_mail_offers SET state = 'sent' WHERE expense_id = %s AND state = 'deferred'",
+        (expense_id,),
+    )
+    await ctx.reply(mail_proof.REFUSED, record=number)
+    if waiting and cur.rowcount:
+        send = button("capproof", ctx.texts[PIECES["capture_send_proof"]], str(expense_id))
+        await ctx.reply(capture_proof.OFFER, buttons=(send,), number=number)
+
+
+async def _file_it(
+    ctx: ModuleContext, seams: Seams, row: tuple[int, str, str], expense_id: int, number: str
+) -> None:
+    """Read the file again from the mail and file it as the proof; say so when the mail no longer has it."""
+    row_id, message_id, sha = row
+    mailbox = seams.company_mail
+    data = None
+    if mailbox is not None:
+        data = next(
+            (
+                one.data
+                for one in await mailbox.attachments(message_id)
+                if hashlib.sha256(one.data).hexdigest() == sha
+            ),
+            None,
+        )
+    ext = None if data is None else kind_of(data)
+    if data is None or ext is None:
+        await ctx.reply(_GONE, record=number)
+        return
+    env = seams.env(ctx.timezone)
+    async with seams.slots.hold(), env.lock:
+        document = await api.file_document(
+            ctx.conn,
+            ctx.areas,
+            env,
+            person=ctx.person,
+            expense_id=expense_id,
+            kind=capture_proof.PROOF_KIND,
+            label=None,
+            data=data,
+            ext=ext,
+            mime=_MIME[ext],
+            invoice=None,
+            now=ctx.now,
+        )
+    await ctx.conn.execute("UPDATE expenses_mail_proofs SET state = 'filed' WHERE id = %s", (row_id,))
+    await ctx.conn.execute(
+        "UPDATE expenses_mail_offers SET state = 'sent' WHERE expense_id = %s", (expense_id,)
+    )
+    await ctx.reply(
+        mail_proof.FILED,
+        record=number,
+        number=number,
+        path=drive.place_of(document.kind, document.file_name or ""),
+    )
