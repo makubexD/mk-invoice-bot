@@ -161,10 +161,13 @@ async def file_document(conn: Conn, new: NewDocument, *, actor: str, now: dateti
 
 
 async def number_taken(conn: Conn, party_id: int, doc: str) -> bool:
-    """Whether this vendor's number is already on an expense that stands (a cancelled one frees it)."""
+    """Whether this vendor's number is already on an expense that stands (a cancelled one frees it).
+
+    Case does not count: a photo's reading may differ from the PDF's (R-G78).
+    """
     cur = await conn.execute(
         "SELECT 1 FROM expenses_expenses"
-        " WHERE party_id = %s AND invoice_doc = %s AND state <> 'cancelled' LIMIT 1",
+        " WHERE party_id = %s AND upper(invoice_doc) = upper(%s) AND state <> 'cancelled' LIMIT 1",
         (party_id, doc),
     )
     return await cur.fetchone() is not None

@@ -295,7 +295,7 @@ async def test_file_document_on_a_cancelled_expense_touches_nothing(
     ("invoice", "message", "name"),
     [
         (("boleta", "B001-9", Decimal("5.00"), "PEN"), None, "Boleta_B001-9.pdf"),
-        (("recibo", "R-1", Decimal("5.00"), "PEN"), "invoice kind", None),
+        (("ticket", "R-1", Decimal("5.00"), "PEN"), "invoice kind", None),
         (("factura", "F001-1", None, "PEN"), "invoice needs", None),
         (None, "invoice needs", None),
     ],

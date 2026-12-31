@@ -45,7 +45,9 @@ _OUT_PEN_INDEX: Final = 4
 _IN_USD_INDEX: Final = 5
 _OUT_USD_INDEX: Final = 6
 _MONTH_FORM: Final = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
-_DOC_NUMBER: Final = re.compile(r"^[A-Za-z0-9]+-[0-9]+$")
+# Only the shape the inventory reads from a file name (``ops/reconcile_names.py``): any other document, as the
+# number of a receipt from abroad (R-G78), would always be a row without its file.
+_DOC_NUMBER: Final = re.compile(r"^[A-Za-z][A-Za-z0-9]{3}-[0-9]{1,8}$")
 _INVOICE_PATH: Final = re.compile(r"^[^/]+/Facturas/(\d{4})/(0[1-9]|1[0-2])(?:/|$)")
 #: Drive subfolders under a month that hold guides, quotes and proofs, never invoices.
 _NOT_INVOICE_FOLDERS: Final = frozenset(SUBFOLDERS.values())
@@ -193,13 +195,15 @@ async def inventory_files(conn: AsyncConnection[Any], month: str | None) -> list
     """Read the invoice files filed under ``Facturas/YYYY/MM`` of ``month``, or of every month (R-9.16).
 
     A file's month is the one in its folder path. Guides, quotes, proofs and anything outside ``Facturas`` are
-    left out.
+    left out. So is a receipt from abroad (R-G78), unless its whole number is what the inventory reads: a part
+    of it ("INV-ABCD-0001") matches no row.
     """
     if month is not None:
         _month_range(month)
     cur = await conn.execute(
         "SELECT drive_id, serie_numero, folder_path FROM reconcile_inventory "
-        "WHERE serie_numero IS NOT NULL ORDER BY drive_id"
+        "WHERE serie_numero IS NOT NULL AND (NOT starts_with(name, 'Recibo_')"
+        " OR starts_with(upper(name), 'RECIBO_' || upper(serie_numero) || '.')) ORDER BY drive_id"
     )
     files: list[InventoryFile] = []
     for drive_id, serie_numero, folder_path in await cur.fetchall():

@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from decimal import Decimal
 from typing import Final
 
@@ -20,6 +21,7 @@ from invoicebot.modules.expenses import (
     api,
     container_question,
     drive,
+    expenses,
     names,
     queries,
     reading,
@@ -27,7 +29,7 @@ from invoicebot.modules.expenses import (
     screens_container,  # noqa: F401  importing it registers its screens
 )
 from invoicebot.modules.expenses.format import cut
-from invoicebot.modules.expenses.records import Expense
+from invoicebot.modules.expenses.records import Expense, ExpensesEnv, NewPayment, StagedFile
 from invoicebot.modules.expenses.screens import (
     Seams,
     ask_at,
@@ -69,6 +71,8 @@ _CATEGORY_STEP: Final = "nuevo_categoria"
 _PAYEE_KINDS: Final = frozenset({"supplier", "vendor"})
 _PAYEE_SEARCH: Final = 50
 _PAYEE_SHOWN: Final = 8
+#: The catalog's search finds no shorter name.
+_SEARCHABLE_MIN: Final = 2
 _PAGE: Final = 8
 _PURPOSES: Final = ("catalog", "expenses")
 
@@ -145,7 +149,7 @@ async def find_payee(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
     elif (ruc := _ruc_in(text)) is not None and len(ruc) == catalog.RUC_LENGTH:
         await _ask_name(ctx, {**draft, "ruc": ruc})  # a RUC is no name: it names nothing
     else:
-        await _offer_new(ctx, draft)
+        await _offer_new(ctx, seams, draft)
 
 
 async def _reask_payee(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
@@ -154,8 +158,30 @@ async def _reask_payee(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
     await _list_payees(ctx, draft, hits, exact)
 
 
-async def _offer_new(ctx: ModuleContext, draft: Draft) -> None:
-    await _ask_ruc(ctx, draft, "GA-006", text=draft["payee"])
+async def _offer_new(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
+    """Ask the new payee's RUC (GA-006); a seller abroad has none and is added at once (R-G78)."""
+    if not draft.get("abroad"):
+        await _ask_ruc(ctx, draft, "GA-006", text=draft["payee"])
+    else:
+        await _add_abroad(ctx, seams, draft, draft["payee"])
+
+
+async def _add_abroad(ctx: ModuleContext, seams: Seams, draft: Draft, text: str) -> None:
+    """Take the one payee the catalog has under the name's stored form, else add it with no RUC (R-G78).
+
+    A second vendor of the same name would hide a receipt already filed: the number is looked up by vendor.
+    """
+    # shortcut: a vendor is still added when two people add the same new seller in the same instant, when the
+    # catalog has two of that name already, or when the one it has is hidden.
+    name = names.clean_short_name(text)
+    if name is None or len(name) < _SEARCHABLE_MIN:
+        await _ask_name(ctx, draft)
+        return
+    _, exact = await _payee_hits(ctx, name)
+    if len(exact) == 1:
+        await _take_party(ctx, seams, draft, exact[0].id, exact[0].title)
+        return
+    await _add_vendor(ctx, seams, {**draft, "payee": name}, catalog.VendorRequest(name, None))
 
 
 async def _ask_ruc(ctx: ModuleContext, draft: Draft, rule: str, **values: str | None) -> None:
@@ -165,8 +191,9 @@ async def _ask_ruc(ctx: ModuleContext, draft: Draft, rule: str, **values: str | 
     await ctx.reply(rule, buttons=(without, back_row(ctx)), **values)
 
 
-async def _reoffer_new(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
-    await _offer_new(ctx, draft)
+async def _reask_ruc(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
+    """Ask the RUC again and add nothing, a seller abroad included."""
+    await _ask_ruc(ctx, draft, "GA-006", text=draft["payee"])
 
 
 async def _reask_name(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
@@ -202,7 +229,7 @@ async def _none_of_these(ctx: ModuleContext, seams: Seams, msg: InboundMessage, 
     if (ruc := _ruc_in(draft["payee"])) is not None and len(ruc) == catalog.RUC_LENGTH:
         await _ask_name(ctx, {**draft, "ruc": ruc})  # a RUC is no name: ask for one, keep the RUC
         return
-    await _offer_new(ctx, draft)
+    await _offer_new(ctx, seams, draft)
 
 
 #: "RUC 20123456789", "20 123 456 789" or "20-12345678-9": a RUC as people write it.
@@ -251,6 +278,9 @@ async def _ask_name(ctx: ModuleContext, draft: Draft) -> None:
 @step(_NAME_STEP)
 async def _typed_name(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
     draft = draft_of(ctx)
+    if draft.get("abroad") and draft.get("ruc") is None:
+        await _add_abroad(ctx, seams, draft, text)
+        return
     name = names.clean_short_name(text)
     if name is None:
         await _ask_name(ctx, draft)
@@ -288,7 +318,8 @@ async def _take_party(ctx: ModuleContext, seams: Seams, draft: Draft, party_id: 
     if draft["proof"] is None:
         await _ask_category(ctx, seams, draft)
         return
-    for offer in PAYEE_OFFERS:
+    # A receipt from abroad opens its own expense: it is that expense's document (R-G78).
+    for offer in () if draft.get("abroad") else PAYEE_OFFERS:
         if await offer(ctx, seams, draft):
             return
     await choose_account(ctx, seams, draft)
@@ -357,9 +388,9 @@ async def _ask_category(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
 
 REASK[PAYEE_STEP] = _reask_payee
 REASK[_CATEGORY_STEP] = _ask_category
-REASK[_RUC_STEP] = _reoffer_new
+REASK[_RUC_STEP] = _reask_ruc
 REASK[_NAME_STEP] = _reask_name
-FLOWS["new"] = Flow(fields_done=find_payee, account_done=_ask_category)
+FLOWS["new"] = Flow(fields_done=find_payee, account_done=_ask_category, takes_receipts=True)
 
 
 @step(_CATEGORY_STEP)
@@ -393,45 +424,114 @@ async def _picked_category(ctx: ModuleContext, seams: Seams, msg: InboundMessage
 
 
 async def _create(ctx: ModuleContext, seams: Seams, draft: Draft, category_id: int) -> None:
-    env = seams.env(ctx.timezone)
     kept = None if draft["proof"] is None else await payment_of(seams, draft)
     if draft["proof"] is not None and kept is None:  # the proof expired: ask for it again
         await ask_at(ctx, PROOF_STEP, new_draft("new"))
         await ctx.reply("GA-002", buttons=(back_row(ctx),))
         return
-    payment, proof = kept if kept is not None else (None, None)
     try:
-        async with seams.slots.hold():
-            expense, staged = await api.create_expense(
-                ctx.conn,
-                ctx.areas,
-                env,
-                person=ctx.person,
-                opened_at=ctx.now,
-                party_id=draft["party_id"],
-                short_name=api.short_name(draft["payee"]),
-                category_id=category_id,
-                payment=payment,
-                proof=proof,
-                now=ctx.now,
-            )
+        if kept is not None and draft.get("abroad"):
+            expense = await _save_receipt(ctx, seams, draft, category_id, *kept)
+        else:
+            expense = await _save(ctx, seams, draft, category_id, *(kept or (None, None)))
     except rights.ExpensesDenied:
         await ctx.reply("K-002", area=AREA_TITLES[rights.AREA])
         return
-    if staged is not None:
-        await drive.stage(env.data_dir, staged)
+    except api.InvoiceAlreadyFiled:
+        home = button("home", ctx.texts[PIECES["back"]])
+        await ctx.reply("GA-746", buttons=(home,), number=draft["receipt_no"], vendor=draft["payee"])
+        await ctx.close_focus()
+        return
+    env = seams.env(ctx.timezone)
     ctx.after_commit(after.after_message(env, expense.id, person=ctx.person, rewrite=False))
-    await _confirm(ctx, expense, paid=payment is not None)
+    await _confirm(ctx, expense, paid=kept is not None)
     await container_question.ask(ctx, seams, expense)
     await ctx.close_focus()
 
 
+async def _save(
+    ctx: ModuleContext,
+    seams: Seams,
+    draft: Draft,
+    category_id: int,
+    payment: NewPayment | None,
+    proof: bytes | None,
+) -> Expense:
+    """Open the expense and stage its proof, which the job after the commit files (R-G9)."""
+    env = seams.env(ctx.timezone)
+    async with seams.slots.hold():
+        expense, staged = await _open(ctx, env, draft, category_id, payment, proof)
+    if staged is not None:
+        await drive.stage(env.data_dir, staged)
+    return expense
+
+
+async def _save_receipt(
+    ctx: ModuleContext, seams: Seams, draft: Draft, category_id: int, payment: NewPayment, data: bytes
+) -> Expense:
+    """Open the expense and file the receipt from abroad as its document, all or nothing (R-G78).
+
+    The file is saved once: the payment carries no proof of its own.
+
+    Raises:
+        api.InvoiceAlreadyFiled: the seller's number is on another expense; nothing is written.
+    """
+    env = seams.env(ctx.timezone)
+    ext = payment.proof_ext or ""
+    # shortcut: when Drive fails after making the folder, the empty folder stays and the retry takes the next
+    # number; the bot bins no folder (E-D887).
+    # The slot first, so at most two messages wait for the lock with a connection in hand. The savepoint
+    # takes the expense back when its receipt is refused.
+    async with seams.slots.hold(), env.lock, ctx.conn.transaction():
+        opened, _ = await _open(ctx, env, draft, category_id, replace(payment, proof_ext=None), None)
+        await api.file_document(
+            ctx.conn,
+            ctx.areas,
+            env,
+            person=ctx.person,
+            expense_id=opened.id,
+            kind="invoice",
+            label=None,
+            data=data,
+            ext=ext,
+            mime=drive.mime_of(ext),
+            invoice=("recibo", draft["receipt_no"], payment.amount, payment.currency),
+            now=ctx.now,
+        )
+        return await expenses.get(ctx.conn, opened.id) or opened
+
+
+async def _open(
+    ctx: ModuleContext,
+    env: ExpensesEnv,
+    draft: Draft,
+    category_id: int,
+    payment: NewPayment | None,
+    proof: bytes | None,
+) -> tuple[Expense, StagedFile | None]:
+    return await api.create_expense(
+        ctx.conn,
+        ctx.areas,
+        env,
+        person=ctx.person,
+        opened_at=ctx.now,
+        party_id=draft["party_id"],
+        short_name=api.short_name(draft["payee"]),
+        category_id=category_id,
+        payment=payment,
+        proof=proof,
+        now=ctx.now,
+    )
+
+
 async def _confirm(ctx: ModuleContext, expense: Expense, *, paid: bool) -> None:
     path = drive.shown_path(expense)
+    home = (button("home", ctx.texts[PIECES["back"]]),)
     if not paid:
-        await ctx.reply("GA-025", buttons=(button("home", ctx.texts[PIECES["back"]]),), path=path)
+        await ctx.reply("GA-025", buttons=home, path=path)
         return
     concept = names.concept(expense.folder_name, expense.invoice_state, expense.invoice_doc)
-    await ctx.reply(
-        "GA-008", buttons=(button("home", ctx.texts[PIECES["back"]]),), path=path, concept=concept
-    )
+    if expense.invoice_state == "filed":
+        await ctx.reply("GA-747", buttons=home, path=path, concept=concept)
+        return
+    await ctx.reply("GA-008", buttons=home, path=path, concept=concept)

@@ -500,6 +500,17 @@ EXPENSES = Catalog(
             "Devolución de {amount} registrada en el gasto {number} ({account}). "
             "La línea del banco quedó enlazada a su fila."
         ),
+        # R-G78: a receipt from a seller abroad.
+        "GA-744": (
+            "¿Es un recibo del exterior?\n{vendor}, recibo {number}\n{amount}, {date}\n"
+            "Si el banco muestra otro monto u otra fecha, escribe el dato correcto."
+        ),
+        "GA-745": "No es del exterior",
+        "GA-746": "El recibo {number} de {vendor} ya está en otro gasto. No guardé nada.",
+        "GA-747": (
+            "Guardado en {path}. El recibo queda como documento del gasto; no falta factura. "
+            "Fila agregada al libro de bancos:\n{concept}"
+        ),
     },
     title=AREA_TITLES["gastos"],
     kinds={
@@ -548,6 +559,7 @@ EXPENSES = Catalog(
         "GA-733": LABEL,
         "GA-738": LABEL,
         "GA-742": LABEL,
+        "GA-745": LABEL,
         "GA-108": LABEL,
         "GA-109": LABEL,
         "GA-110": LABEL,
@@ -663,6 +675,7 @@ EXPENSES = Catalog(
         "tip": ("la propina", "S/ 3.00"),
         "GA-614.name": ("el nombre corto que propongo", "Restaurante Ejemplo"),
         "GA-659.name": ("el nombre corto que escribiste", "Restaurante Ejemplo"),
+        **dict.fromkeys(("GA-744.number", "GA-746.number"), ("el número del recibo", "EJEMPLO-0001")),
         **dict.fromkeys(
             (
                 "GA-612.paid",
@@ -796,6 +809,7 @@ PIECES = {
     "skip": "GA-604",
     "no_proof": "GA-738",
     "refund_yes": "GA-742",
+    "not_abroad": "GA-745",
     "offer_none": "GA-606",
     "offer_undo": "GA-608",
     "something_else": "GA-588",

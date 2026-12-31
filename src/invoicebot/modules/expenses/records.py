@@ -157,9 +157,12 @@ class NewDocument:
 
 @dataclass(frozen=True)
 class InvoiceFile:
-    """An invoice's reading and its filed file, as ``file_invoice`` records them."""
+    """An invoice's reading and its filed file, as ``file_invoice`` records them.
 
-    kind: Literal["factura", "boleta"]
+    ``recibo`` is a receipt from a seller abroad: it stands in the invoice's place (R-G78).
+    """
+
+    kind: Literal["factura", "boleta", "recibo"]
     doc: str
     total: Decimal
     currency: str
