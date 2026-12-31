@@ -62,6 +62,8 @@ class Flow:
     account_done: DraftFn
     #: Whether a receipt from abroad may be filed as the expense's document, once GA-744 says so (R-G78).
     takes_receipts: bool = False
+    #: The text that asks which account: the payment left from it (GA-005) or the refund came in (GA-748).
+    account_text: str = "GA-005"
 
 
 #: The flows a draft names in ``draft["flow"]``.
@@ -278,7 +280,7 @@ async def _typed(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: s
 
 
 async def choose_account(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
-    """Take the currency's only account, else ask which one paid (GA-005)."""
+    """Take the currency's only account, else ask which one (the flow's ``account_text``)."""
     currency = draft["currency"]
     if currency and not _accounts(seams, currency):
         await ctx.reply("GA-036", currency=currency)
@@ -300,7 +302,7 @@ async def _ask_account(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
     await ask_at(ctx, ACCOUNT_STEP, draft)
     accounts = _accounts(seams, draft["currency"])[:_ACCOUNT_ROWS]
     rows = tuple(choice("acct", a.code, draft["ask"], account_title(a)) for a in accounts)
-    await ctx.reply("GA-005", buttons=(*rows, back_row(ctx)))
+    await ctx.reply(FLOWS[draft["flow"]].account_text, buttons=(*rows, back_row(ctx)))
 
 
 @screen("back")

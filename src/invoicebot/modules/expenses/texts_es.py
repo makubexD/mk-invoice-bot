@@ -14,6 +14,7 @@ EXPENSES = Catalog(
         "GA-003": "Transferencia de {amount} a {payee}. ¿En qué categoría?",
         "GA-004": "No pude leer {field} en la constancia. Escribe el dato.",
         "GA-005": "¿De qué cuenta salió el pago?",
+        "GA-748": "¿A qué cuenta llegó la devolución?",
         "GA-006": 'No tengo a "{text}". Envíame su RUC para registrarlo, o toca "Sin RUC".',
         "GA-007": "¿En qué categoría?",
         "GA-008": "Guardado en {path}. Falta su factura. Fila agregada al libro de bancos:\n{concept}",
