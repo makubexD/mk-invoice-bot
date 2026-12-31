@@ -252,7 +252,7 @@ async def get(conn: Conn, invoice_id: int, *, lock: bool = False) -> Captured | 
 async def save(conn: Conn, row: Captured) -> None:
     """Insert the receipt, or replace every column of the one with its invoice id.
 
-    ``cash``, ``by_hand``, ``bank_account`` and ``charged`` are kept only on a row that is ``ready``,
+    ``cash``, ``by_hand``, ``bank_account``, ``charged`` and ``paid_on`` are kept only on a row that is ``ready``,
     ``opened`` or ``done``: a receipt that waits or is asked again has no payment yet, and a bank line may
     still be found for it (R-G62, R-G65, R-G76). A row that becomes ``dropped`` or ``known`` is marked for the
     move of its files, whichever path closes it, and one that stops being either loses the mark (E-D882).

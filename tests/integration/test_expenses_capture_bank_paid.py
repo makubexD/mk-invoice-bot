@@ -375,6 +375,7 @@ async def test_the_day_the_bank_paid_is_the_payment_and_the_statement_line_links
     [payment] = await company.payments(expense)
     assert (payment.amount, payment.paid_on, expense.tip) == (TOTAL, paid, None)
     assert "el 02/11/2026: S/ 112.80" in opened.texts_with("GA-617")[0]
+    assert (expense.year, expense.month) == (2026, 11)
     captured = await company.captured(invoice_id)
     assert (captured.paid_on, captured.charged) == (paid, None)
     [row] = await company.book_rows()
@@ -433,3 +434,39 @@ async def test_a_day_before_the_receipt_or_in_the_future_is_asked_again(
     assert "29/10/2026" in before[0].text
     assert _rules(again) == ["GA-661"]
     assert await company.expenses() == []
+
+
+async def test_a_day_kept_while_the_amount_above_the_limit_is_asked_again(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G76: "500 02/11" is answered GA-750; the amount written next opens it on 02/11."""
+    company = _Company(db_pool, tmp_path)
+    invoice_id, told = await _told(company)
+
+    refused = await _charged(company, told, "500 02/11")
+    await _finish_after_charge(company, await company.chat.send("117.80"))
+
+    assert _rules(refused) == ["GA-750"]
+    captured = await company.captured(invoice_id)
+    assert (captured.paid_on, captured.charged) == (date(2026, 11, 2), Decimal("117.80"))
+
+
+async def test_a_day_with_dashes_is_no_day_and_asks_the_amount_again(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G76: only dd/mm and dd/mm/yyyy are days; "02-11" is no amount either: GA-749 again."""
+    company = _Company(db_pool, tmp_path)
+    _, told = await _told(company)
+
+    assert _rules(await _charged(company, told, "02-11")) == ["GA-749"]
+
+
+async def test_a_book_row_on_the_day_the_bank_paid_stops_a_second_row(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G61, R-G76: the owner typed the payment on 02/11; the receipt of 29/10 paid that day waits."""
+    company = _Company(db_pool, tmp_path)
+    invoice_id, told = await _told(company)
+    company.sheet.seed(*BOOK, 40, ["BA S/", "02/11/2026", "Almuerzo", None, TOTAL, None, None])
+    await company.task("sync")
+
+    await _finish_after_charge(company, await _charged(company, told, "02/11"))
+
+    assert await company.expenses() == []
+    assert (await company.captured(invoice_id)).state == "waiting"

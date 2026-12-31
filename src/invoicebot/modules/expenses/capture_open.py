@@ -129,7 +129,7 @@ async def _fresh_book(env: ExpensesEnv, task: TaskContext, invoice_id: int) -> b
 def wanted_of(env: ExpensesEnv, row: Captured) -> capture_pick.Wanted:
     """Return what ``row`` asks of its payment, among the accounts that may have paid it."""
     codes = capture_pick.codes_for(env.settings.accounts, row.currency)
-    return capture_pick.Wanted(row.total, row.issued_on, codes)
+    return capture_pick.Wanted(row.total, row.paid_on or row.issued_on, codes)
 
 
 def other_wanted_of(env: ExpensesEnv, row: Captured) -> capture_pick.Wanted:
@@ -138,7 +138,7 @@ def other_wanted_of(env: ExpensesEnv, row: Captured) -> capture_pick.Wanted:
     No account when the receipt's currency is unknown: ``wanted_of`` already looks at every one.
     """
     codes = capture_pick.other_codes_for(env.settings.accounts, row.currency)
-    return capture_pick.Wanted(row.total, row.issued_on, codes)
+    return capture_pick.Wanted(row.total, row.paid_on or row.issued_on, codes)
 
 
 def accounts_of(env: ExpensesEnv) -> dict[str, Account]:
@@ -281,7 +281,10 @@ async def _cash_waits(env: ExpensesEnv, conn: Conn, row: Captured) -> Captured |
     if row.told == capture_store.IN_BOOK:
         return None
     ceiling = capture_pick.ceiling(row.total, env.settings.tip_limit_percent)
-    if await capture_store.book_payment(conn, row.currency, row.total, ceiling, row.issued_on) is None:
+    if (
+        await capture_store.book_payment(conn, row.currency, row.total, ceiling, row.paid_on or row.issued_on)
+        is None
+    ):
         return None
     return _waiting_untold(row)
 
@@ -344,7 +347,7 @@ def _tip_of(env: ExpensesEnv, row: Captured, line: bank_api.OpenLine) -> Decimal
 
 
 def _paid_in_cash(env: ExpensesEnv, row: Captured) -> _Paid | None:
-    """Return the receipt's total paid on its date on a person's word, or None when it cannot (R-G62, R-G76).
+    """Return the receipt's total paid on its date, or the day the person gave, on a person's word, or None when it cannot (R-G62, R-G76).
 
     Cash, or the bank account the person named: no line is linked. The person may have said the bank charged
     more, and the difference is the tip, which the question already held within the limit; else none is
