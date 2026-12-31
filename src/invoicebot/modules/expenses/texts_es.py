@@ -639,6 +639,8 @@ EXPENSES = Catalog(
         "count_lines": ("los totales por revisar", "\n✗ 1 pago sin carpeta"),
         "currency": ("la moneda", "USD"),
         "date": ("la fecha", "05/12"),
+        "issued": ("el día del comprobante", "18/12"),
+        "today": ("el día de hoy", "31/12"),
         "row": ("el número de fila en la hoja", "24"),
         "column": ("la columna del monto", "E"),
         "code": ("el código de la cuenta en la hoja", "BCP S/"),
