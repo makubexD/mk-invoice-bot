@@ -25,6 +25,8 @@ class NewEntry:
     verified: bool
     received_at: datetime
     oversized: bool = field(default=False, kw_only=True)
+    #: The mailbox could not verify the sender but holds nothing against it (R-I23).
+    unproven: bool = field(default=False, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -48,9 +50,10 @@ _ANY_SQL = f"SELECT {_COLUMNS} FROM inbox_mail WHERE id = %s"  # noqa: S608  # n
 _DECIDE_SQL = "UPDATE inbox_open SET state = %s, decided_by = %s, decided_at = now() WHERE id = %s"
 _KEEP_SQL = """
     INSERT INTO inbox_mail
-        (message_id, thread_id, sender, subject, snippet, files, verified, received_at, oversized, scan)
+        (message_id, thread_id, sender, subject, snippet, files, verified, received_at, oversized,
+         unproven, scan)
     SELECT %(message_id)s, %(thread_id)s, %(sender)s, %(subject)s, %(snippet)s, %(files)s,
-           %(verified)s, %(received_at)s, %(oversized)s, CASE WHEN %(scan)s THEN 'todo' END
+           %(verified)s, %(received_at)s, %(oversized)s, %(unproven)s, CASE WHEN %(scan)s THEN 'todo' END
     WHERE NOT EXISTS (SELECT 1 FROM inbox_ignored
                       WHERE address = %(sender)s AND (hides_verified OR NOT %(verified)s))
     ON CONFLICT (message_id) DO NOTHING
@@ -251,7 +254,8 @@ _REOPEN_SQL = "UPDATE inbox_mail SET scan = 'todo' WHERE scan = 'busy' AND scan_
 _CLAIM_SQL = """
     UPDATE inbox_mail SET scan = 'busy', scan_at = now() WHERE id = (
         SELECT id FROM inbox_mail
-        WHERE scan = 'todo' AND verified AND NOT oversized AND state NOT IN ('linking', 'linked', 'ignored')
+        WHERE scan = 'todo' AND (verified OR vouch = 'yes') AND NOT oversized
+          AND state NOT IN ('linking', 'linked', 'ignored')
           AND (scan_at IS NULL OR scan_at < now() - %(retry)s)
           AND (NOT %(listed_only)s OR EXISTS (
                 SELECT 1 FROM catalog_parties p WHERE p.hidden_at IS NULL AND p.ruc IS NOT NULL
@@ -446,10 +450,11 @@ async def registered_for(conn: Conn, issuer: str, doc: str) -> int | None:
 
 _LOOK_BACK_SQL = """
     INSERT INTO inbox_mail
-        (message_id, thread_id, sender, subject, snippet, files, verified, received_at, oversized,
+        (message_id, thread_id, sender, subject, snippet, files, verified, received_at, oversized, unproven,
          state, decided_by, decided_at, scan)
     SELECT %(message_id)s, %(thread_id)s, %(sender)s, %(subject)s, %(snippet)s, %(files)s,
-           %(verified)s, %(received_at)s, %(oversized)s, 'seen', 'look-back', now(), 'todo'
+           %(verified)s, %(received_at)s, %(oversized)s, %(unproven)s, 'seen', 'look-back', now(),
+           CASE WHEN %(verified)s THEN 'todo' END
     WHERE NOT EXISTS (SELECT 1 FROM inbox_ignored
                       WHERE address = %(sender)s AND (hides_verified OR NOT %(verified)s))
     ON CONFLICT (message_id) DO NOTHING
@@ -469,3 +474,103 @@ async def queue_look_back(conn: Conn, new: NewEntry) -> bool:
 async def requeue_unscanned(conn: Conn, days: int) -> int:
     """Mark kept mails of the last ``days`` that the scan never saw (kept while the switch was off)."""
     return (await conn.execute(_REQUEUE_SQL, (timedelta(days=days),))).rowcount
+
+
+# --- the admin's yes or no for a listed sender the mailbox could not verify (R-I23) ---
+
+#: Questions that may wait for the admin at once; more mails are left on the list, unasked.
+MAX_OPEN_VOUCH = 3
+#: A question older than this is closed: it no longer counts toward the cap and its buttons are stale.
+VOUCH_EXPIRES_AFTER: timedelta = timedelta(days=7)
+
+#: Mail the admin may be asked about: a listed sender, a PDF, not oversized, not ignored, not asked before.
+_ASKABLE = """
+    NOT verified AND unproven AND vouch IS NULL AND scan IS NULL AND NOT oversized AND sender <> ''
+    AND state NOT IN ('linking', 'linked', 'ignored') AND lower(files) LIKE '%%pdf%%'
+    AND NOT EXISTS (SELECT 1 FROM inbox_ignored i WHERE i.address = inbox_mail.sender)
+    AND EXISTS (SELECT 1 FROM catalog_parties p WHERE p.hidden_at IS NULL AND p.ruc IS NOT NULL
+                  AND (inbox_mail.sender = ANY(p.emails) OR lower(p.quote_email) = inbox_mail.sender))
+"""
+_ASK_SQL = f"""
+    UPDATE inbox_mail SET vouch = 'asked', vouch_at = now()
+    WHERE message_id = %(message_id)s AND {_ASKABLE}
+      AND (SELECT count(*) FROM inbox_mail o
+           WHERE o.vouch = 'asked' AND o.vouch_at > now() - %(expiry)s
+             AND o.state NOT IN ('linked', 'ignored')) < %(cap)s
+    RETURNING id, sender, subject, files, received_at
+"""  # noqa: S608  # nosec B608  # constant fragments, every value is a parameter
+_RECHECK_SQL = """
+    SELECT id, message_id FROM inbox_mail
+    WHERE NOT verified AND unproven IS NULL AND vouch IS NULL AND scan IS NULL AND NOT oversized
+      AND sender <> '' AND state NOT IN ('linking', 'linked', 'ignored') AND lower(files) LIKE '%%pdf%%'
+      AND received_at > now() - %(since)s
+      AND EXISTS (SELECT 1 FROM catalog_parties p WHERE p.hidden_at IS NULL AND p.ruc IS NOT NULL
+                    AND (inbox_mail.sender = ANY(p.emails) OR lower(p.quote_email) = inbox_mail.sender))
+    ORDER BY received_at DESC, id DESC LIMIT %(limit)s
+"""
+#: The yes marks the mail for the scan, and only while the question is open, the sender still listed and
+#: not ignored: the answer vouches for this one mail (R-I23).
+_YES_SQL = """
+    UPDATE inbox_mail SET vouch = 'yes', vouch_at = now(), scan = 'todo', scan_at = NULL
+    WHERE id = %(id)s AND vouch = 'asked' AND vouch_at > now() - %(expiry)s AND NOT verified AND scan IS NULL
+      AND state NOT IN ('linking', 'linked', 'ignored')
+      AND NOT EXISTS (SELECT 1 FROM inbox_ignored i WHERE i.address = inbox_mail.sender)
+      AND EXISTS (SELECT 1 FROM catalog_parties p WHERE p.hidden_at IS NULL AND p.ruc IS NOT NULL
+                    AND (inbox_mail.sender = ANY(p.emails) OR lower(p.quote_email) = inbox_mail.sender))
+"""
+_NO_SQL = """
+    UPDATE inbox_mail SET vouch = 'no', vouch_at = now()
+    WHERE id = %(id)s AND vouch = 'asked' AND vouch_at > now() - %(expiry)s
+"""
+
+
+@dataclass(frozen=True)
+class VouchAsk:
+    """A mail the admin is now asked about: what the question names, never its text."""
+
+    id: int
+    sender: str
+    subject: str
+    files: str
+    received_at: datetime
+
+
+async def ask_vouch(conn: Conn, message_id: str) -> VouchAsk | None:
+    """Mark a listed sender's unproven mail as asked, once; None when it may not be asked now (R-I23)."""
+    params = {"message_id": message_id, "expiry": VOUCH_EXPIRES_AFTER, "cap": MAX_OPEN_VOUCH}
+    # One asker at a time, so two transactions never both see room under the cap.
+    await conn.execute("SELECT pg_advisory_xact_lock(hashtext('inbox_vouch'))")
+    row = await (await conn.execute(_ASK_SQL, params)).fetchone()
+    return None if row is None else VouchAsk(*row)
+
+
+async def unchecked_unverified(conn: Conn, days: int, limit: int) -> list[tuple[int, str]]:
+    """Kept mails of the last ``days`` from a listed sender with a PDF whose headers were never judged."""
+    params = {"since": timedelta(days=days), "limit": limit}
+    return [(int(row[0]), str(row[1])) for row in await (await conn.execute(_RECHECK_SQL, params)).fetchall()]
+
+
+async def set_unproven(conn: Conn, entry_id: int, *, unproven: bool) -> None:
+    """Record what the headers of a mail kept before ``unproven`` existed say."""
+    await conn.execute(
+        "UPDATE inbox_mail SET unproven = %s WHERE id = %s AND unproven IS NULL", (unproven, entry_id)
+    )
+
+
+async def answer_vouch(conn: Conn, entry_id: int, *, yes: bool) -> bool:
+    """Record the admin's answer; False when the question is no longer open (answered, expired, gone)."""
+    params = {"id": entry_id, "expiry": VOUCH_EXPIRES_AFTER}
+    return (await conn.execute(_YES_SQL if yes else _NO_SQL, params)).rowcount == 1
+
+
+_UNASKED_SQL = f"""
+    SELECT message_id FROM inbox_mail
+    WHERE {_ASKABLE} AND received_at > now() - %(since)s
+    ORDER BY received_at DESC, id DESC LIMIT %(limit)s
+"""  # noqa: S608  # nosec B608  # constant fragments, every value is a parameter
+
+
+async def unasked(conn: Conn, days: int, limit: int) -> list[str]:
+    """Message ids of unproven mail of listed senders, of the last ``days``, still not asked about."""
+    params = {"since": timedelta(days=days), "limit": limit}
+    return [str(row[0]) for row in await (await conn.execute(_UNASKED_SQL, params)).fetchall()]

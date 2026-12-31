@@ -34,6 +34,12 @@ SENDER_LINE = "BZ-506"
 EXPENSE_LINE = "BZ-507"
 SKIPPED = "BZ-508"
 TITLE = "BZ-509"
+VOUCH_ASK = "BZ-060"
+VOUCH_YES_DONE = "BZ-061"
+VOUCH_NO_DONE = "BZ-062"
+VOUCH_STALE = "BZ-063"
+VOUCH_YES = "BZ-116"
+VOUCH_NO = "BZ-117"
 
 INBOX = Catalog(
     "BZ-",
@@ -85,6 +91,15 @@ INBOX = Catalog(
             "No leí {count} correos con PDF porque su remitente no está anotado en ningún proveedor. "
             "Si alguno es de un proveedor de gastos, anota su correo en Catálogo → Correos de facturas."
         ),
+        "BZ-060": (
+            "No pude verificar de quién es un correo de {sender} del {date}: "
+            '"{subject}" con {file}. '
+            "Ábrelo en Gmail antes de responder. ¿Es suyo? "
+            "Si dices que sí, leo ese PDF; solo vale para este correo."
+        ),
+        "BZ-061": "Listo, voy a leer ese PDF.",
+        "BZ-062": "Listo, no lo leo.",
+        "BZ-063": "Esa pregunta ya no está abierta.",
         "BZ-101": "Correo sin atender",
         "BZ-102": "Ver correo",
         "BZ-103": "Más",
@@ -100,6 +115,8 @@ INBOX = Catalog(
         "BZ-113": "A {number}",
         "BZ-114": "Un mes de impuestos",
         "BZ-115": "Buscar facturas",
+        "BZ-116": "Sí, es suyo",
+        "BZ-117": "No es suyo",
         "BZ-501": "(sin asunto)",
         "BZ-502": "(sin texto)",
         "BZ-503": "ninguno",
@@ -121,11 +138,14 @@ INBOX = Catalog(
         "BZ-057": SUMMARY_LINE,
         "BZ-058": SUMMARY_LINE,
         "BZ-059": SUMMARY_LINE,
+        "BZ-061": SUMMARY_LINE,
+        "BZ-062": SUMMARY_LINE,
+        "BZ-063": SUMMARY_LINE,
         "BZ-051": SUMMARY_LINE,
         "BZ-052": SUMMARY_LINE,
         "BZ-053": SUMMARY_LINE,
         "BZ-101": MENU_DESCRIPTION,
-        **{f"BZ-{n}": LABEL for n in range(102, 116)},
+        **{f"BZ-{n}": LABEL for n in range(102, 118)},
         "BZ-501": VALUE_WORD,
         "BZ-502": VALUE_WORD,
         "BZ-503": VALUE_WORD,
@@ -150,6 +170,7 @@ INBOX = Catalog(
         "number": ("el gasto", "G-2026-12-08"),
         "skipped": ("lo que no se guardó", "No guardé: nota.docx."),
         "n": ("el número en la lista", "1"),
+        "date": ("la fecha del correo", "08/12/2026"),
         "days": ("los días que se revisan", "30"),
         "registered": ("las facturas registradas", "2"),
         "read": ("los PDF revisados", "5"),

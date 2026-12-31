@@ -12,7 +12,7 @@ from invoicebot.kernel.mail import CompanyMail, ReadMail
 from invoicebot.kernel.mail_watch import thread_is_registered, unseen_ids
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import StorageUnavailable
-from invoicebot.modules.inbox import ids, records, screens
+from invoicebot.modules.inbox import ids, records, screens, vouch
 from invoicebot.modules.inbox.intake import entry_of, has_pdf
 from invoicebot.modules.inbox.scan import Scanner
 from invoicebot.modules.inbox.settings import LOOK_BACK_DAYS
@@ -21,6 +21,8 @@ logger = logging.getLogger(__name__)
 
 #: The most messages one look-back reads; the mailbox's list has no cap of its own.
 MAX_LOOK_BACK_MESSAGES = 300
+#: The kept mails one look-back reads again to judge their sender (R-I23).
+MAX_JUDGED_KEPT = 20
 #: A message newer than this is the watcher's, not the look-back's: it may be about to be routed (R-I20).
 LOOK_BACK_SETTLE = timedelta(hours=1)
 #: Labels of mail the inbox never takes (R-I2): the company's own, drafts, spam, trash.
@@ -29,7 +31,12 @@ _SKIPPED_LABELS = frozenset({"SENT", "DRAFT", "SPAM", "TRASH"})
 
 def _worth_scanning(mail: ReadMail) -> bool:
     """Whether a message the watcher never saw could hold an invoice PDF to scan (R-I14, R-I20)."""
-    return mail.verified and not mail.oversized and has_pdf(mail) and not _SKIPPED_LABELS & mail.labels
+    return (
+        (mail.verified or bool(mail.unproven))
+        and not mail.oversized
+        and has_pdf(mail)
+        and not _SKIPPED_LABELS & mail.labels
+    )
 
 
 class LookBack:
@@ -98,10 +105,26 @@ class LookBack:
             if mail is None or not _worth_scanning(mail) or mail.received > task.now() - LOOK_BACK_SETTLE:
                 continue
             async with task.transaction() as conn:
-                if not await thread_is_registered(conn, mail.thread_id):
-                    await records.queue_look_back(conn, entry_of(mail))
+                kept = not await thread_is_registered(conn, mail.thread_id) and await records.queue_look_back(
+                    conn, entry_of(mail)
+                )
+                if kept and not mail.verified:
+                    await vouch.ask(task, conn, mail.id)
+        await self._judge_kept(task)
         async with task.transaction() as conn:
             await records.requeue_unscanned(conn, LOOK_BACK_DAYS)
+
+    async def _judge_kept(self, task: TaskContext) -> None:
+        """Read again the headers of listed senders' kept mail from before ``unproven`` was stored (R-I23)."""
+        async with task.transaction() as conn:
+            kept = await records.unchecked_unverified(conn, LOOK_BACK_DAYS, MAX_JUDGED_KEPT)
+        for entry_id, message_id in kept:
+            mail = await self._mail.read(message_id)
+            unproven = mail is not None and not mail.verified and bool(mail.unproven)
+            async with task.transaction() as conn:
+                await records.set_unproven(conn, entry_id, unproven=unproven)
+                if unproven:
+                    await vouch.ask(task, conn, message_id)
 
     async def _say(self, task: TaskContext, person: str, text_id: str) -> None:
         async with task.transaction() as conn:
