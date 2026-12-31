@@ -676,3 +676,20 @@ async def test_a_receipt_number_is_no_document_of_the_drive_inventory(db_pool: P
         rows = await doc_rows(conn, BOOK, "2025-08")
 
     assert [(row.id, row.parsed_doc) for row in rows] == [(ids[2], "F001-7")]
+
+
+async def test_a_receipts_file_counts_only_when_its_whole_number_is_read(db_pool: Pool) -> None:
+    """R-G78, R-9.16: part of a receipt's number is no document, so its file is no "file without row"."""
+    path = "Empresa/Facturas/2025/08/Compras - Pagos/01_Foo"
+    files = (
+        ("Recibo_INV-ABCD-0001", "ABCD-0001"),
+        ("Recibo_ABCD-0002", "ABCD-0002"),
+        ("Factura_F001-7", "F001-7"),
+    )
+    async with db_pool.connection() as conn, conn.transaction(force_rollback=True):
+        await conn.execute("DELETE FROM reconcile_inventory")
+        for drive_id, doc in files:
+            await _inventory_row(conn, drive_id, modified_at=None, serie_numero=doc, path=path)
+        found = await inventory_files(conn, "2025-08")
+
+    assert [file.drive_id for file in found] == ["Factura_F001-7", "Recibo_ABCD-0002"]

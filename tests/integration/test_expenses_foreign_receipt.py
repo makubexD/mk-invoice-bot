@@ -345,7 +345,10 @@ async def test_a_receipt_already_filed_for_the_seller_saves_nothing(
 async def test_an_unreachable_drive_saves_nothing_of_the_receipt(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
-    """R-G78: all or nothing. K-001, and the same category press works once Drive is back."""
+    """R-G78: all or nothing. K-001, and the same category press works once Drive is back.
+
+    E-D887: the folder made before the failure stays empty, and the retry takes the next number.
+    """
     folders = FakeFolders("root")
     chat = _chat(db_pool, tmp_path, channel, folders)
     category = await chat.press(_button(await _ask(chat), "Sí"))
@@ -358,6 +361,11 @@ async def test_an_unreachable_drive_saves_nothing_of_the_receipt(
     assert _ids(failed) == ["K-001"]
     assert left == []
     assert _ids(done) == ["GA-747"]
+    (expense,) = await _saved(db_pool)
+    assert expense.folder_name == "02_Nube Sur"
+    month = f"root/{expense.year}/{expense.month:02d}/Compras - Pagos"
+    assert folders.files_in(folders.mkdir(f"{month}/01_Nube Sur")) == {}
+    assert folders.files_in(folders.mkdir(f"{month}/02_Nube Sur")) == {f"Recibo_{NUMBER}.pdf": RECEIPT}
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -447,3 +455,64 @@ async def test_a_payment_of_an_expense_asks_nothing_about_the_receipt(
         (payment,) = await expenses.payments(conn, expense_id)
     assert (payment.amount, payment.currency) == (Decimal("21.20"), "USD")
     assert [expense.invoice_state for expense in await _saved(db_pool)] == ["missing"]
+
+
+async def _vendors(pool: Pool) -> list[str]:
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT short_name FROM catalog_parties WHERE short_name LIKE 'Nube%'")
+        return [row[0] for row in await cur.fetchall()]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_seller_typed_another_way_is_still_the_one_with_the_receipt(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G78: the short name asked with GA-028 is looked up before a vendor is added, so GA-746 comes."""
+    chat = _chat(db_pool, tmp_path, channel)
+    await _press_category(chat, await chat.press(_button(await _ask(chat), "Sí")))
+
+    name = await chat.press(_button(await _ask(chat, "Nube Sur (Irlanda)"), "Sí"))
+    again = await _press_category(chat, await chat.send("Nube Sur"))
+
+    assert _ids(name) == ["GA-028"]
+    assert _ids(again) == ["GA-746"]
+    assert len(await _saved(db_pool)) == 1
+    assert await _vendors(db_pool) == ["Nube Sur"]
+
+
+async def test_a_long_seller_name_is_added_once(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G78: the catalog keeps 40 characters of a name, and the second receipt finds that vendor."""
+    chat = _chat(db_pool, tmp_path, "telegram")
+    long_name = "Nube Sur Servicios Internacionales de Computo Limitada"
+    await _press_category(chat, await chat.press(_button(await _ask(chat, long_name), "Sí")))
+
+    again = await _press_category(chat, await chat.press(_button(await _ask(chat, long_name), "Sí")))
+
+    assert _ids(again) == ["GA-746"]
+    assert await _vendors(db_pool) == [long_name[:40].rstrip()]
+
+
+async def test_a_receipt_number_in_capitals_is_the_same_number(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G78: a photo's reading of the number may differ in case from the PDF's."""
+    first = _chat(db_pool, tmp_path, "telegram")
+    await _press_category(first, await first.press(_button(await _ask(first), "Sí")))
+    capitals = RECEIPT_TEXT.replace(NUMBER, NUMBER.upper())
+    chat = _chat(db_pool, tmp_path, "telegram", text=capitals)
+
+    again = await _press_category(chat, await chat.press(_button(await _ask(chat), "Sí")))
+
+    assert _ids(again) == ["GA-746"]
+
+
+async def test_an_older_button_at_the_ruc_question_adds_no_seller(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G78, R-K46: a refused RUC is asked again, never taken as "Sin RUC"."""
+    chat = _chat(db_pool, tmp_path, "telegram")
+    asked = await _ask(chat, "20000000002")
+    await chat.press(_button(asked, "Sí"))
+    refused = await chat.send("Nube Sur")
+
+    stale = await chat.press(_button(asked, "Sí"))
+
+    assert _ids(refused) == ["GA-048"]
+    assert _ids(stale)[-1] == "GA-006"
+    assert await _vendors(db_pool) == []

@@ -71,6 +71,8 @@ _CATEGORY_STEP: Final = "nuevo_categoria"
 _PAYEE_KINDS: Final = frozenset({"supplier", "vendor"})
 _PAYEE_SEARCH: Final = 50
 _PAYEE_SHOWN: Final = 8
+#: The catalog's search finds no shorter name.
+_SEARCHABLE_MIN: Final = 2
 _PAGE: Final = 8
 _PURPOSES: Final = ("catalog", "expenses")
 
@@ -160,10 +162,25 @@ async def _offer_new(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
     """Ask the new payee's RUC (GA-006); a seller abroad has none and is added at once (R-G78)."""
     if not draft.get("abroad"):
         await _ask_ruc(ctx, draft, "GA-006", text=draft["payee"])
-    elif (name := names.clean_short_name(draft["payee"])) is None:
-        await _ask_name(ctx, draft)
     else:
-        await _add_vendor(ctx, seams, draft, catalog.VendorRequest(name, None))
+        await _add_abroad(ctx, seams, draft, draft["payee"])
+
+
+async def _add_abroad(ctx: ModuleContext, seams: Seams, draft: Draft, text: str) -> None:
+    """Take the one payee the catalog has under the name's stored form, else add it with no RUC (R-G78).
+
+    A second vendor of the same name would hide a receipt already filed: the number is looked up by vendor.
+    """
+    # shortcut: two people who add the same new seller in the same instant still make two vendors.
+    name = names.clean_short_name(text)
+    if name is None or len(name) < _SEARCHABLE_MIN:
+        await _ask_name(ctx, draft)
+        return
+    _, exact = await _payee_hits(ctx, name)
+    if len(exact) == 1:
+        await _take_party(ctx, seams, draft, exact[0].id, exact[0].title)
+        return
+    await _add_vendor(ctx, seams, {**draft, "payee": name}, catalog.VendorRequest(name, None))
 
 
 async def _ask_ruc(ctx: ModuleContext, draft: Draft, rule: str, **values: str | None) -> None:
@@ -173,8 +190,9 @@ async def _ask_ruc(ctx: ModuleContext, draft: Draft, rule: str, **values: str | 
     await ctx.reply(rule, buttons=(without, back_row(ctx)), **values)
 
 
-async def _reoffer_new(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
-    await _offer_new(ctx, seams, draft)
+async def _reask_ruc(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
+    """Ask the RUC again and add nothing, a seller abroad included."""
+    await _ask_ruc(ctx, draft, "GA-006", text=draft["payee"])
 
 
 async def _reask_name(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
@@ -259,6 +277,9 @@ async def _ask_name(ctx: ModuleContext, draft: Draft) -> None:
 @step(_NAME_STEP)
 async def _typed_name(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
     draft = draft_of(ctx)
+    if draft.get("abroad") and draft.get("ruc") is None:
+        await _add_abroad(ctx, seams, draft, text)
+        return
     name = names.clean_short_name(text)
     if name is None:
         await _ask_name(ctx, draft)
@@ -366,7 +387,7 @@ async def _ask_category(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
 
 REASK[PAYEE_STEP] = _reask_payee
 REASK[_CATEGORY_STEP] = _ask_category
-REASK[_RUC_STEP] = _reoffer_new
+REASK[_RUC_STEP] = _reask_ruc
 REASK[_NAME_STEP] = _reask_name
 FLOWS["new"] = Flow(fields_done=find_payee, account_done=_ask_category, takes_receipts=True)
 
@@ -456,6 +477,8 @@ async def _save_receipt(
     """
     env = seams.env(ctx.timezone)
     ext = payment.proof_ext or ""
+    # shortcut: when Drive fails after making the folder, the empty folder stays and the retry takes the next
+    # number; the bot bins no folder (E-D887).
     # The slot first, so at most two messages wait for the lock with a connection in hand. The savepoint
     # takes the expense back when its receipt is refused.
     async with seams.slots.hold(), env.lock, ctx.conn.transaction():

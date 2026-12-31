@@ -195,13 +195,15 @@ async def inventory_files(conn: AsyncConnection[Any], month: str | None) -> list
     """Read the invoice files filed under ``Facturas/YYYY/MM`` of ``month``, or of every month (R-9.16).
 
     A file's month is the one in its folder path. Guides, quotes, proofs and anything outside ``Facturas`` are
-    left out.
+    left out. So is a receipt from abroad (R-G78), unless its whole number is what the inventory reads: a part
+    of it ("INV-ABCD-0001") matches no row.
     """
     if month is not None:
         _month_range(month)
     cur = await conn.execute(
         "SELECT drive_id, serie_numero, folder_path FROM reconcile_inventory "
-        "WHERE serie_numero IS NOT NULL ORDER BY drive_id"
+        "WHERE serie_numero IS NOT NULL AND (NOT starts_with(name, 'Recibo_')"
+        " OR starts_with(upper(name), 'RECIBO_' || upper(serie_numero) || '.')) ORDER BY drive_id"
     )
     files: list[InventoryFile] = []
     for drive_id, serie_numero, folder_path in await cur.fetchall():

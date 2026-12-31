@@ -353,13 +353,13 @@ unchanged; its Drive files are not copied but moved (the first point below).
   it. A proof with one amount goes on with no extra question.
 - **A receipt from abroad (R-G78, E-D887, `reading.py`, `screens_proof.py`, `screens_new.py`).** In "Nuevo gasto", a
   proof with an "Invoice number" or "Receipt number" line and no Peruvian document number (`ProofReading.receipt_no`)
-  takes its amount from the "Amount paid" line. Once the amount, the date and the seller are known, GA-744 shows them
+  takes its amount from the "Amount paid" line and its date from "Date paid", only when it names the month. Once the amount, the date and the seller are known, GA-744 shows them
   with the number; a typed amount or date replaces the one shown and asks again. "Sí" adds an unknown seller with no RUC question
   and offers no open expense (R-G75). The category press opens the expense, records its payment and files the receipt
   as its document in one transaction: kind `recibo` (migration 0108), `Recibo_<number>.<ext>`, no `Pago_` copy, book
   row `(NN_Name) -- <number>`, GA-747. A number that seller already has saves nothing (GA-746). "No es del exterior"
   goes on as R-G4. "Registrar pago" only gains the "Amount paid" amount and the month-first date. The compare with the Drive
-  files (`reconcile_compare.py`) skips these numbers: a file name cannot give them back.
+  files (`reconcile_compare.py`) skips these rows and files, unless the number is shaped like a series and number.
 - **Joining two expenses of one order (R-G74, R-G75, `screens_join.py`, `screens_other_payment.py`).** One order
   paid in two transfers and entered twice is joined from the card. "Unir con otro gasto" (`join`, rights of "Anular")
   lists the payee's other open expenses (`queries.joinable`, GA-690); a pick (`joinpick`) shows the confirmation

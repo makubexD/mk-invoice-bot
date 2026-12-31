@@ -137,7 +137,7 @@ async def _read_fields(ctx: ModuleContext, seams: Seams, file: MediaFile) -> Dra
         "amount": None if found.amount is None else str(found.amount),
         "currency": found.currency,
         "paid_on": None if found.paid_on is None else found.paid_on.isoformat(),
-        "payee": found.payee,
+        "payee": names.clean_issuer_name(found.payee or "") or None,
         "confirm": found.other_amounts,
         "receipt_no": found.receipt_no,
     }
