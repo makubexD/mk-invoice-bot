@@ -845,7 +845,7 @@ asked for 30 minutes, the admin gets EM-096 once, with two buttons:
 sent from here: nothing was filed, check in SOL. After a restart that removed the `issuing` key, an unclear attempt
 cannot be asked about; the bot says so (EM-096) and the same two buttons apply.
 
-### Correo: facturas que llegan por correo (`inbox`, R-I14 to R-I21)
+### Correo: facturas que llegan por correo (`inbox`, R-I14 to R-I23)
 
 Off by default. To turn it on, add to `erp.yaml` under `modules:` and restart the app (a change is applied at the next
 start):
@@ -864,8 +864,11 @@ modules:
 It needs the company mailbox, an `apiperu` SUNAT check that is on, and capture. A bad section keeps `/correo` working with the
 scan off; the log names the bad key. What the admin sees:
 
-- A mail the mailbox vouches for, with a PDF that reads as a factura or boleta to the company, is checked with SUNAT and
-  registered in capture. The admin gets one message with the sender and subject; capture's usual flow follows.
+- A mail the mailbox vouches for, from an address a Gastos vendor lists (the admin sets it from the catalog) whose RUC is
+  the invoice's issuer, with a PDF that reads as a factura or boleta to the company, is checked with SUNAT and
+  registered in capture. The admin gets one message with the sender and subject; capture's usual flow follows (R-I22).
+- Mail from an address no Gastos vendor lists is not read at all; "Buscar facturas" only says how many it left unread.
+  A listed sender the mailbox could not verify, with nothing against it, is asked about once (R-I23).
 - A PDF with another buyer, or that is not an invoice, stays on the `/correo` list, with no message.
 - An invoice capture already holds is not registered again; the mail leaves the list, with no message.
 - SUNAT does not confirm: nothing is saved, the card says "SUNAT no la confirma", no message. If SUNAT cannot be asked
