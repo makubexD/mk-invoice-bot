@@ -128,8 +128,9 @@ class ReadMail:
 class EveryFile:
     """All the files of one message, and whether that is really all of them (R-G79).
 
-    ``complete`` is False when the message is gone, too large or cut at the part limit, or a file's name
-    could not be parsed: what is in ``files`` may then miss some.
+    ``complete`` is False when the message is gone, too large or cut at the part limit, when a file's name
+    could not be parsed, or when a file may hold others inside (a zip, a saved message): what is in
+    ``files`` may then miss some.
     """
 
     files: tuple[MediaFile, ...]

@@ -12,6 +12,7 @@ while the mail is looked at, and goes out only when the mail holds nothing (``ex
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import re
@@ -72,12 +73,17 @@ _LOOK_SLOW_SECONDS: Final = 3600
 _RECENT_DAYS: Final = 60
 _NAME_MAX: Final = 40
 
-#: A file may be filed without asking only when its text shows what a bank voucher shows ...
+#: A file may be filed without asking only when its text tells the RESULT of a bank operation. The words
+#: alone are not enough: a supplier's paper also says "pago por transferencia" or "aceptamos Yape" ...
 _BANK_SIGN: Final = re.compile(
-    r"numero de operacion|transferencia|constancia|operacion exitosa|pago exitoso|\byape\b|\bplin\b"
+    r"(numero|nro\.?|n[°º]) de operacion|(transferencia|operacion|pago) (exitos[ao]|realizad[ao])"
+    r"|constancia de (pago|transferencia|operacion)"
 )
 #: ... and nothing a commercial paper shows (an invoice, a pro forma and so on).
-_PAPER_SIGN: Final = re.compile(r"factura|boleta|proforma|cotizacion|invoice|receipt|recibo por honorarios")
+_PAPER_SIGN: Final = re.compile(
+    r"factura|boleta|pro[\s-]?forma|cotizacion|presupuesto|liquidacion|estado de cuenta|quotation|invoice"
+    r"|receipt|recibo por honorarios|nota de (venta|debito|credito)|orden de (servicio|compra)"
+)
 _REASON_EXACT: Final = "Coincide con el pago, pero no estoy seguro de que sea la constancia."
 _REASON_UNREAD: Final = "No pude leerlo bien."
 
@@ -133,13 +139,15 @@ WHERE e.state <> 'cancelled'
 ORDER BY (o.state = 'deferred') DESC NULLS LAST, l.at NULLS FIRST, e.id
 """  # noqa: S608  # nosec B608  # fixed text
 
-#: The expenses, among those of some captures, that still wait for their proof, oldest first.
+#: The expenses, among those of some captures, that still wait for their proof, oldest first, and whether
+#: each may still take a file: not when it already decided it, nor when it is too old to be looked at.
 _SIBLINGS = f"""
-SELECT e.id
+SELECT e.id,
+       e.created_at > now() - make_interval(days => %s) AND NOT EXISTS (
+           SELECT 1 FROM expenses_mail_proofs p WHERE p.expense_id = e.id AND p.sha256 = %s) AS open
 FROM expenses_expenses e
 JOIN expenses_captured c ON c.expense_id = e.id AND c.state = 'done'
 WHERE c.capture_id = ANY(%s) AND e.id <> %s AND e.state <> 'cancelled' AND {_WAITING}
-  AND NOT EXISTS (SELECT 1 FROM expenses_mail_proofs p WHERE p.expense_id = e.id AND p.sha256 = %s)
 ORDER BY e.id
 """  # noqa: S608  # nosec B608  # fixed text
 
@@ -271,7 +279,7 @@ class _Run:
     received: dict[str, datetime]
     #: The expense's proof came another way meanwhile: nothing more is asked.
     stop: bool = False
-    _theirs_files: dict[str, EveryFile] = field(default_factory=dict)
+    _theirs_files: dict[str, tuple[set[str], bool]] = field(default_factory=dict)
 
     async def message(self, message_id: str) -> bool:
         """Decide the files of one sent message; True when every one is decided for this expense."""
@@ -395,11 +403,16 @@ class _Run:
         complete = True
         for head in earlier:
             if head.id not in self._theirs_files:
-                self._theirs_files[head.id] = await _mailbox(mailbox.every_file(head.id))
-            every = self._theirs_files[head.id]
-            complete = complete and every.complete
-            found |= {hashlib.sha256(one.data).hexdigest() for one in every.files}
+                every = await _mailbox(mailbox.every_file(head.id))
+                self._theirs_files[head.id] = await asyncio.to_thread(_digests, every), every.complete
+            digests, whole = self._theirs_files[head.id]
+            complete = complete and whole
+            found |= digests
         return found, complete
+
+
+def _digests(every: EveryFile) -> set[str]:
+    return {hashlib.sha256(one.data).hexdigest() for one in every.files}
 
 
 def _squash(text: str) -> str:
@@ -440,10 +453,16 @@ def _same_amount(found: reading.ProofReading, payment: Payment) -> bool:
 
 
 async def _siblings(conn: Conn, target: Target, sha: str) -> list[tuple[int, list[Payment]]]:
-    """The other expenses of the same thread that still wait for their proof and have not decided ``sha``."""
+    """The other expenses of the same thread that wait for their proof, with the payments ``sha`` may prove.
+
+    One that already decided the file has none: it still waits, but this file is not for it.
+    """
     captures = await invoice_mail_lookup.captures_of_thread(conn, target.thread_id)
-    cur = await conn.execute(_SIBLINGS, (captures, target.expense_id, sha))
-    return [(expense_id, await expenses.payments(conn, expense_id)) for (expense_id,) in await cur.fetchall()]
+    cur = await conn.execute(_SIBLINGS, (_RECENT_DAYS, sha, captures, target.expense_id))
+    return [
+        (expense_id, await expenses.payments(conn, expense_id) if may_take else [])
+        for expense_id, may_take in await cur.fetchall()
+    ]
 
 
 async def _finished_messages(conn: Conn, expense_id: int) -> set[str]:
@@ -480,15 +499,23 @@ async def _decided_elsewhere(conn: Conn, sha: str, expense_id: int) -> bool:
     return bool(row and row[0])
 
 
+_QUESTION_OPEN = f"""
+SELECT EXISTS (
+    SELECT 1 FROM expenses_mail_proofs p
+    JOIN expenses_expenses e ON e.id = p.expense_id
+    LEFT JOIN expenses_captured c ON c.expense_id = p.expense_id
+    WHERE p.state = 'asked' AND (p.expense_id = %s OR c.capture_id = ANY(%s))
+      AND e.state <> 'cancelled' AND {_WAITING})
+"""  # noqa: S608  # nosec B608  # fixed text
+
+
 async def _question_open(conn: Conn, target: Target) -> bool:
-    """Whether a question about a file waits for its answer on any expense of this expense's thread."""
+    """Whether a question about a file waits for its answer on any expense of this expense's thread.
+
+    One about an expense that was cancelled, or that got its proof another way, waits for nothing.
+    """
     captures = await invoice_mail_lookup.captures_of_thread(conn, target.thread_id)
-    cur = await conn.execute(
-        "SELECT EXISTS (SELECT 1 FROM expenses_mail_proofs p "
-        "LEFT JOIN expenses_captured c ON c.expense_id = p.expense_id "
-        "WHERE p.state = 'asked' AND (p.expense_id = %s OR c.capture_id = ANY(%s)))",
-        (target.expense_id, captures),
-    )
+    cur = await conn.execute(_QUESTION_OPEN, (target.expense_id, captures))
     row = await cur.fetchone()
     return bool(row and row[0])
 

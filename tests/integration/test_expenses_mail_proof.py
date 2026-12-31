@@ -30,7 +30,7 @@ from invoicebot.modules.expenses import expenses, mail_proof
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
-THREAD: Final = "thread-urbina"
+THREAD: Final = "thread-vendor"
 INVOICE_MAIL: Final = "mail-invoice"
 PNG: Final = b"\x89PNG\r\n\x1a\n"
 #: Reads as the payment: 115.80 soles on the payment's day.
@@ -566,8 +566,18 @@ async def test_the_real_vouchers_text_is_filed_without_asking(world: _World) -> 
         f"Monto: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}",
         f"Proforma\nTransferencia\nTotal: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}",
         f"Transferencia exitosa\nMonto: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}\nFactura F001-5",
+        f"NOTA DE VENTA\nTotal: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}\nPago: transferencia bancaria",
+        f"PRO FORMA\nTotal: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}\nConstancia de pago",
+        f"TICKET\nTotal: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}\nAceptamos Yape y Plin",
     ],
-    ids=["no-sign-of-a-bank", "proforma", "invoice-word"],
+    ids=[
+        "no-sign-of-a-bank",
+        "proforma",
+        "invoice-word",
+        "paper-paid-by-transfer",
+        "pro-forma",
+        "takes-yape",
+    ],
 )
 async def test_a_file_that_fits_but_does_not_read_as_a_voucher_is_asked(world: _World, text: str) -> None:
     """R-G79: the amount and day alone never file a file: a bank voucher's own words are needed."""
@@ -770,3 +780,67 @@ async def test_a_drive_failure_is_reported_and_the_next_run_files_the_proof(worl
     assert len(left) == 1
     assert not await rig.proof_filed()
     assert await rig.sweep() == ["GA-752"]
+
+
+@pytest.mark.parametrize("closed_by", ["proof", "cancelled"])
+async def test_a_question_nobody_needs_does_not_hold_the_thread(world: _World, closed_by: str) -> None:
+    """R-G79: the open question of an expense with its proof, or cancelled, never stops another one's look."""
+    await _ready(world)
+    rig = _Rig(world)
+    asked = rig.reply(_image("q1"), OTHER_AMOUNT)
+    await rig.opened()
+    assert await rig.sweep() == ["GA-753"]
+    newer = await _clone_expense(world, capture_id=INVOICE_ID + 1, paid_on=PAID_ON + timedelta(days=2))
+    theirs = f"Operación exitosa\nMonto: S/ 115.80\nFecha: {PAID_ON + timedelta(days=2):%d/%m/%Y}"
+    rig.reply(_image("q2"), theirs)
+    assert await rig.sweep() == []  # the question is still open: nothing is read
+    del rig.mail.messages[asked]  # so that only the newer one's proof is left to decide
+
+    async with world.pool.connection() as conn:
+        if closed_by == "proof":
+            await conn.execute(
+                "UPDATE expenses_documents SET file_id = 'x', file_name = 'Pago_01.png' "
+                "WHERE kind = 'payment_proof' AND expense_id <> %s",
+                (newer,),
+            )
+        else:
+            await conn.execute(
+                "UPDATE expenses_expenses SET state = 'cancelled', cancelled_at = now() WHERE id <> %s",
+                (newer,),
+            )
+
+    assert await rig.sweep() == ["GA-752"]
+
+
+async def test_a_file_that_fits_no_expense_of_two_is_asked_about_none(world: _World) -> None:
+    """R-G79: with two expenses waiting nobody can tell whose an unknown file is: both chat offers stand."""
+    await _ready(world)
+    rig = _Rig(world)
+    await rig.opened()
+    await _clone_expense(world, capture_id=INVOICE_ID + 1)
+    rig.reply(_image("whose"), "")
+
+    assert await rig.sweep() == ["GA-664"]  # the first one's held offer; the second one has none held
+    assert [state for _, state in await rig.ledger()] == ["not_proof", "not_proof"]
+
+
+async def test_more_expenses_than_one_run_takes_are_all_looked_at(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G79: a run takes a few expenses; the ones left come first in the next."""
+    monkeypatch.setattr(mail_proof, "_MAX_TARGETS", 1)
+    monkeypatch.setattr(mail_proof, "_LOOK_EVERY_SECONDS", 600)
+    monkeypatch.setattr(mail_proof, "_LOOK_SLOW_SECONDS", 3600)
+    await _ready(world)
+    rig = _Rig(world)
+    await rig.opened()
+    newer = await _clone_expense(world, capture_id=INVOICE_ID + 1)
+
+    await rig.sweep()
+    await rig.sweep()
+
+    async with world.pool.connection() as conn:
+        cur = await conn.execute("SELECT expense_id FROM expenses_mail_looks")
+        looked = {row[0] for row in await cur.fetchall()}
+    assert len(looked) == 2
+    assert newer in looked

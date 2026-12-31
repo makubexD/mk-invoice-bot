@@ -27,7 +27,7 @@ import httpx
 
 from invoicebot.erp_google import storage_errors
 from invoicebot.erp_google.html_text import lines_of
-from invoicebot.kernel.files import MediaFile
+from invoicebot.kernel.files import MediaFile, kind_of
 from invoicebot.kernel.mail import (
     DraftGone,
     EveryFile,
@@ -452,24 +452,49 @@ def headers_verified(lines: Sequence[tuple[str, str]]) -> bool:
     return _verified(message, _sender(_raw_headers(message, "from")))
 
 
+#: The text parts that are the message itself when they have no name.
+_BODY_TYPES = frozenset({"text/plain", "text/html", "text/calendar"})
+
+
+def _opaque(file: MediaFile) -> bool:
+    """Whether a file may hold others inside (a zip, a saved message): only PDFs, images and XML do not."""
+    if kind_of(file.data) is not None or file.mime.startswith("image/"):
+        return False
+    return not file.data.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"<?xml")
+
+
+def _encoded_message(part: Message) -> bool:
+    """Whether an attached message was sent encoded: the parser does not open it."""
+    encoding = str(part["Content-Transfer-Encoding"] or "").strip().lower()
+    return part.get_content_maintype() == "message" and (
+        not part.is_multipart() or encoding in {"base64", "quoted-printable"}
+    )
+
+
 def _everything(raw: bytes) -> EveryFile:
-    """Every file part of a message, those of attached messages too, and whether none was left out."""
+    """Every file part of a message, those of attached messages too, and whether none was left out.
+
+    A file that may hold others inside leaves it incomplete: what is in there was not seen.
+    """
     message = _bounded_parse(raw)
     files: list[MediaFile] = []
     complete = True
     for part in message.walk():
         if part.is_multipart() or part.get_content_maintype() == "message":
+            complete = complete and not _encoded_message(part)
             continue
         try:
             name = part.get_filename()
         except UnicodeError:
             complete = False
             continue
-        if not name and part.get_content_maintype() not in {"image", "application"}:
+        if not name and part.get_content_type() in _BODY_TYPES:
             continue
         if len(files) >= _MAX_NAMES:
             return EveryFile(tuple(files), False)
-        files.append(_file(part))
+        file = _file(part)
+        complete = complete and not _opaque(file)
+        files.append(file)
     return EveryFile(tuple(files), complete)
 
 

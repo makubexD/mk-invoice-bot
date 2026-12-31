@@ -19,7 +19,7 @@ their own files plus ruff, mypy, lint-imports.
    the lookup likely goes through a kernel seam such as `capture_lookup`.
 4. **Ports are ready:** `CompanyMail.thread_headers` (labels, no download) and `attachments`. Use `ReadMail.sent`,
    never the From text, and download only SENT messages that carry files.
-5. **Logo trap:** a pasted screenshot is an inline `image.png`, exactly what the Urbina reply carries, so "skip inline
+5. **Logo trap:** a pasted screenshot is an inline `image.png`, exactly what that reply carries, so "skip inline
    images" would drop the real proof. A signature or logo is told apart by size and by identical bytes repeated across
    the thread's messages, never by inline-ness. A logo never reaches the "ask once" path.
 6. **Dedup:** reuse `mailbox_filing_log` (message_id, kind, name, state <> 'undone') for "one proof is never filed on
@@ -50,4 +50,4 @@ taken. Test: proof that arrives after the expense.
 
 ## Not in this plan
 
-The live proof on G-2026-12-09 (file in `09_Urbina Consultores`) needs a deploy; it is lane-recon's.
+The live proof on G-2026-12-09 (file in its own folder) needs a deploy; it is lane-recon's.

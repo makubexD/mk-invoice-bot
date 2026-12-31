@@ -1123,3 +1123,52 @@ async def test_inline_leaves_out_any_attached_message_type(gmail: FakeGmail, mai
     gmail.answers["GET messages/m1"] = raw(text, ["INBOX"])
 
     assert [f.name for f in await mail.attachments("m1", inline=True)] == ["own.pdf"]
+
+
+def _with_part(*headers: str, body: bytes) -> str:
+    """A message with a text body and one base64 part with the given headers."""
+    lines = [
+        "From: a@example.com",
+        "MIME-Version: 1.0",
+        'Content-Type: multipart/mixed; boundary="b"',
+        "",
+        "--b",
+        "Content-Type: text/plain",
+        "",
+        "Hola",
+        "--b",
+        *headers,
+        "Content-Transfer-Encoding: base64",
+        "",
+        base64.b64encode(body).decode(),
+        "--b--",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+@pytest.mark.parametrize(
+    ("headers", "body", "complete"),
+    [
+        (('Content-Type: application/zip; name="d.zip"',), b"PK\x03\x04 x", False),
+        (('Content-Type: application/octet-stream; name="m.eml"',), b"From: a@example.com\r\n\r\nx", False),
+        (("Content-Type: message/rfc822",), b"From: a@example.com\r\n\r\nx", False),
+        (("Content-Type: application/ms-tnef",), b"\x78\x9f\x3e\x22", False),
+        (("Content-Type: text/pdf",), b"%PDF-1.4 x", True),
+        (('Content-Type: application/octet-stream; name="boleta"',), b"%PDF-1.4 x", True),
+        (('Content-Type: text/xml; name="f.xml"',), b"\xef\xbb\xbf<?xml version='1.0'?><a/>", True),
+        (('Content-Type: image/png; name="l.png"',), b"\x89PNG\r\n\x1a\nx", True),
+    ],
+    ids=["zip", "eml-as-bytes", "encoded-message", "winmail", "text-pdf", "no-suffix", "xml", "png"],
+)
+async def test_every_file_is_incomplete_when_a_part_may_hold_others(
+    gmail: FakeGmail, mail: GmailCompanyMail, headers: tuple[str, ...], body: bytes, complete: bool
+) -> None:
+    """R-G79: what is inside a zip or a saved message was not seen, so the message was not read whole."""
+    gmail.answers["GET messages/m1"] = raw(_with_part(*headers, body=body), ["INBOX"])
+
+    found = await mail.every_file("m1")
+
+    assert found.complete is complete
+    if complete:
+        assert [f.data for f in found.files] == [body]
