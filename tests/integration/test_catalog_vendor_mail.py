@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -22,7 +23,7 @@ from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from invoicebot.kernel import store
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
-from invoicebot.modules.catalog import api, history, parties, restore
+from invoicebot.modules.catalog import api, history, parties, restore, vendor_mail
 from invoicebot.modules.catalog.rights import CatalogDenied, allowed
 from invoicebot.modules.inbox import records
 
@@ -61,10 +62,8 @@ async def _quote_email(pool: Pool, party_id: int) -> str | None:
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
-async def test_the_admin_lists_replaces_and_removes_a_vendors_address(
-    chat: CatalogChat, db_pool: Pool
-) -> None:
-    """E-D888: set, shown back in lower case, replaced (one at a time), removed; each a history row."""
+async def test_the_admin_lists_adds_and_removes_a_vendors_addresses(chat: CatalogChat, db_pool: Pool) -> None:
+    """E-D888, E-D890: listed in lower case, a second added, one picked off; each a history row."""
     vendor_id = await _vendor(db_pool)
     home = await chat.press("cat_home")
     assert "Correos de facturas" in [b.title for b in home[-1].buttons]
@@ -77,19 +76,34 @@ async def test_the_admin_lists_replaces_and_removes_a_vendors_address(
     saved = await chat.send("Facturas@Urbina.Example")
 
     assert [b.title for b in listing.buttons] == ["Urbina Consultores", "Volver"]
-    assert "Correo de facturas: —" in card.text
+    assert "Correos de facturas: —" in card.text
     assert [b.title for b in card.buttons] == ["Poner correo", "Volver"]
     assert [s.rule_id for s in asked] == ["CA-246"]
     assert [s.rule_id for s in refused] == ["CA-123"]
     assert [s.rule_id for s in two] == ["CA-123"]
     assert [s.rule_id for s in saved] == ["CA-247", "CA-244"]
     assert "facturas@urbina.example" in saved[0].text
-    assert [b.title for b in saved[1].buttons] == ["Cambiar correo", "Quitar correo", "Volver"]
+    assert [b.title for b in saved[1].buttons] == ["Agregar otro correo", "Quitar correo", "Volver"]
     assert await _emails(db_pool, vendor_id) == ("facturas@urbina.example",)
     assert await _quote_email(db_pool, vendor_id) is None
 
     await chat.press(f"cat_vmailset_{vendor_id}")
-    await chat.send("cuentas@urbina.example")
+    added = await chat.send("cuentas@urbina.example")
+    assert [s.rule_id for s in added] == ["CA-247", "CA-244"]
+    assert "facturas@urbina.example, cuentas@urbina.example" in added[1].text
+    assert await _emails(db_pool, vendor_id) == ("facturas@urbina.example", "cuentas@urbina.example")
+
+    [which] = await chat.press(f"cat_vmaildel_{vendor_id}")
+    assert which.rule_id == "CA-256"
+    assert [b.title for b in which.buttons] == [
+        "Quitar 1",
+        "Quitar 2",
+        "Volver",
+    ]
+    assert "1. facturas@urbina.example\n2. cuentas@urbina.example" in which.text
+    removed = await chat.press(which.buttons[0].id)
+    assert [s.rule_id for s in removed] == ["CA-248", "CA-244"]
+    assert "facturas@urbina.example" in removed[0].text
     assert await _emails(db_pool, vendor_id) == ("cuentas@urbina.example",)
 
     removed = await chat.press(f"cat_vmaildel_{vendor_id}")
@@ -102,6 +116,76 @@ async def test_the_admin_lists_replaces_and_removes_a_vendors_address(
         row = await cur.fetchone()
     assert row is not None
     assert row[0] >= 3
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_address_already_listed_is_said_so_and_nothing_changes(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """E-D890: the same address typed again, in any case, writes nothing (CA-255)."""
+    vendor_id = await _vendor(db_pool)
+    await chat.press(f"cat_vmailset_{vendor_id}")
+    await chat.send("facturas@urbina.example")
+    await chat.press(f"cat_vmailset_{vendor_id}")
+
+    again = await chat.send("FACTURAS@urbina.example")
+
+    assert [s.rule_id for s in again] == ["CA-255", "CA-244"]
+    assert await _emails(db_pool, vendor_id) == ("facturas@urbina.example",)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_at_the_cap_the_question_is_not_asked_and_a_late_address_is_refused(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """E-D890: ten addresses is the most; CA-254 says so before the question and after a typed one."""
+    vendor_id = await _vendor(db_pool)
+    nine = tuple(f"a{n}@urbina.example" for n in range(9))
+    async with db_pool.connection() as conn:
+        await parties.update_party(conn, vendor_id, {"emails": nine}, actor=OWNER, now=NOW)
+    [asked] = await chat.press(f"cat_vmailset_{vendor_id}")
+    tenth = await chat.send("a9@urbina.example")
+    full = await chat.press(f"cat_vmailset_{vendor_id}")
+    async with db_pool.connection() as conn:
+        with pytest.raises(vendor_mail.TooManyAddresses):
+            await api.add_vendor_email(
+                conn, {"admin"}, vendor_id, "late@urbina.example", actor=OWNER, now=NOW
+            )
+
+    assert asked.rule_id == "CA-246"
+    assert [s.rule_id for s in tenth] == ["CA-247", "CA-244"]
+    assert [s.rule_id for s in full] == ["CA-254", "CA-244"]
+    assert len(await _emails(db_pool, vendor_id)) == 10
+
+
+async def test_two_admins_adding_at_once_lose_neither_address(db_pool: Pool) -> None:
+    """E-D890: the vendor row is locked while the list is read and written."""
+    vendor_id = await _vendor(db_pool)
+
+    async def add(address: str) -> None:
+        async with db_pool.connection() as conn:
+            await api.add_vendor_email(conn, {"admin"}, vendor_id, address, actor=OWNER, now=NOW)
+
+    await asyncio.gather(*(add(f"p{n}@urbina.example") for n in range(4)))
+
+    assert sorted(await _emails(db_pool, vendor_id)) == [f"p{n}@urbina.example" for n in range(4)]
+
+
+async def test_removing_an_address_leaves_the_others_and_a_stale_pick_changes_nothing(
+    db_pool: Pool,
+) -> None:
+    """E-D890: the api removes one address; one not listed (already gone) answers False."""
+    vendor_id = await _vendor(db_pool)
+    async with db_pool.connection() as conn:
+        for address in ("a@b.example", "c@d.example"):
+            await api.add_vendor_email(conn, {"admin"}, vendor_id, address, actor=OWNER, now=NOW)
+        gone = await api.remove_vendor_email(conn, {"admin"}, vendor_id, "A@B.example", actor=OWNER, now=NOW)
+        again = await api.remove_vendor_email(conn, {"admin"}, vendor_id, "a@b.example", actor=OWNER, now=NOW)
+        with pytest.raises(CatalogDenied):
+            await api.remove_vendor_email(conn, {"gastos"}, vendor_id, "c@d.example", actor=OWNER, now=NOW)
+
+    assert (gone, again) == (True, False)
+    assert await _emails(db_pool, vendor_id) == ("c@d.example",)
 
 
 @pytest.mark.parametrize("channel", CHANNELS)

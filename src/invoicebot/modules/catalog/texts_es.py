@@ -458,16 +458,19 @@ CATALOG = Catalog(
         "CA-243": "Elige el proveedor de gastos cuyo correo de facturas quieres anotar:",
         "CA-244": (
             "{short_name} · RUC {ruc}\n"
-            "Correo de facturas: {email}\n"
-            "Las facturas que lleguen desde ese correo se registran solas."
+            "Correos de facturas: {email}\n"
+            "Las facturas que lleguen desde esos correos se registran solas."
         ),
         "CA-245": "{short_name} no tiene RUC, así que no puedo registrar sus facturas por correo.",
         "CA-246": "Escribe el correo desde el que te llegan sus facturas:",
         "CA-247": "Guardado. Las facturas de {short_name} que lleguen desde {email} se registran solas.",
-        "CA-248": "Quité el correo de {short_name}.",
+        "CA-248": "Quité {email} de {short_name}.",
         "CA-249": "Todavía no hay proveedores de gastos.",
         "CA-250": "Poner correo",
-        "CA-251": "Cambiar correo",
+        "CA-251": "Agregar otro correo",
+        "CA-254": "{short_name} ya tiene {limit} correos, el máximo. Quita uno para poner otro.",
+        "CA-255": "{email} ya estaba en {short_name}; no cambié nada.",
+        "CA-256": "¿Cuál correo de {short_name} quito?\n{email}",
         "CA-252": "Quitar correo",
         "CA-253": "Correos de facturas",
         "CA-241": (
@@ -820,6 +823,7 @@ CATALOG = Catalog(
         "note": ("una nota, si hay", "\nEstá oculta."),
         "other": ("el producto parecido", "Gaseosa Ej. 2L"),
         "period": ("los meses leídos", "enero – noviembre 2026"),
+        "limit": ("cuántos correos como máximo", "10"),
         "prices": ("cuántos precios", "120"),
         "products": ("cuántos productos", "80"),
         "purchase": ("la unidad de compra", "caja"),

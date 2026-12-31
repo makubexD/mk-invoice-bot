@@ -829,6 +829,43 @@ async def set_vendor_email(
     await vendor_mail.set_email(conn, areas, party_id, email, actor=actor, now=now)
 
 
+async def add_vendor_email(
+    conn: AsyncConnection[Any],
+    areas: AbstractSet[str],
+    party_id: int,
+    email: str,
+    *,
+    actor: str,
+    now: datetime,
+) -> bool:
+    """Add one address to a vendor's list and say whether it was new (E-D890); at most ten.
+
+    Raises:
+        CatalogDenied: the areas are not the admin's.
+        vendor_mail.TooManyAddresses: the vendor already lists the most.
+        ValueError: ``email`` is not one address, ``party_id`` is not a vendor, or it has no RUC.
+    """
+    return await vendor_mail.add_email(conn, areas, party_id, email, actor=actor, now=now)
+
+
+async def remove_vendor_email(
+    conn: AsyncConnection[Any],
+    areas: AbstractSet[str],
+    party_id: int,
+    email: str,
+    *,
+    actor: str,
+    now: datetime,
+) -> bool:
+    """Take one address off a vendor's list and say whether it was there (E-D890).
+
+    Raises:
+        CatalogDenied: the areas are not the admin's.
+        ValueError: ``party_id`` is not a vendor.
+    """
+    return await vendor_mail.remove_email(conn, areas, party_id, email, actor=actor, now=now)
+
+
 async def add_customer_email(
     conn: AsyncConnection[Any],
     areas: AbstractSet[str],
