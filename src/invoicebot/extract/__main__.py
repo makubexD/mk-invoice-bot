@@ -22,7 +22,7 @@ says whether Tesseract returned text and ``qr`` is how the search for a QR ended
 when no page was searched or the search itself failed. A photo's result also holds ``"ms"``, the time
 of the whole read, and ``"passes"``, one entry per OCR read in order:
 ``{"psm", "size", "ms", "fields"}``, with no
-name the OCR read (R-2.16). OpenCV, Tesseract, zxing and pypdfium2 live here and are
+name the OCR read (R-2.16). A PDF page read by OCR also holds ``"passes"``, with its one read (D277). OpenCV, Tesseract, zxing and pypdfium2 live here and are
 released when the process exits (D78). Nothing else is printed: stderr is discarded by the
 handler because it could carry decoded text (R-9.16). A rules file that cannot be read exits
 non-zero, so the caller raises and the queue retries. The process caps its own address space,
