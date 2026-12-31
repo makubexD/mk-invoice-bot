@@ -1158,8 +1158,25 @@ def _with_part(*headers: str, body: bytes) -> str:
         (('Content-Type: application/octet-stream; name="boleta"',), b"%PDF-1.4 x", True),
         (('Content-Type: text/xml; name="f.xml"',), b"\xef\xbb\xbf<?xml version='1.0'?><a/>", True),
         (('Content-Type: image/png; name="l.png"',), b"\x89PNG\r\n\x1a\nx", True),
+        (('Content-Type: image/png; name="l.png"',), b"PK\x03\x04 x", False),
+        (('Content-Type: image/webp; name="l.webp"',), b"RIFF\x00\x00\x00\x00WEBPx", True),
+        (("Content-Type: text/plain",), b"%PDF-1.4 x", True),
+        (("Content-Type: text/plain",), b"PK\x03\x04 x", False),
     ],
-    ids=["zip", "eml-as-bytes", "encoded-message", "winmail", "text-pdf", "no-suffix", "xml", "png"],
+    ids=[
+        "zip",
+        "eml-as-bytes",
+        "encoded-message",
+        "winmail",
+        "text-pdf",
+        "no-suffix",
+        "xml",
+        "png",
+        "zip-as-png",
+        "webp",
+        "pdf-as-unnamed-text",
+        "zip-as-unnamed-text",
+    ],
 )
 async def test_every_file_is_incomplete_when_a_part_may_hold_others(
     gmail: FakeGmail, mail: GmailCompanyMail, headers: tuple[str, ...], body: bytes, complete: bool

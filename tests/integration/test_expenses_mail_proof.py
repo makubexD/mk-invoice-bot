@@ -569,6 +569,9 @@ async def test_the_real_vouchers_text_is_filed_without_asking(world: _World) -> 
         f"NOTA DE VENTA\nTotal: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}\nPago: transferencia bancaria",
         f"PRO FORMA\nTotal: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}\nConstancia de pago",
         f"TICKET\nTotal: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}\nAceptamos Yape y Plin",
+        f"Total: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}\nIndicar numero de operacion al pagar",
+        f"Total: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}\nEnviar constancia de pago a ventas",
+        f"NOTA DE PEDIDO\nTotal: S/ 115.80\nFecha: {PAID_ON:%d/%m/%Y}\nNumero de operacion",
     ],
     ids=[
         "no-sign-of-a-bank",
@@ -577,6 +580,9 @@ async def test_the_real_vouchers_text_is_filed_without_asking(world: _World) -> 
         "paper-paid-by-transfer",
         "pro-forma",
         "takes-yape",
+        "operation-number-asked",
+        "constancia-sent-to-sales",
+        "order-note",
     ],
 )
 async def test_a_file_that_fits_but_does_not_read_as_a_voucher_is_asked(world: _World, text: str) -> None:
@@ -844,3 +850,15 @@ async def test_more_expenses_than_one_run_takes_are_all_looked_at(
         looked = {row[0] for row in await cur.fetchall()}
     assert len(looked) == 2
     assert newer in looked
+
+
+async def test_a_later_exact_proof_is_filed_before_an_older_unclear_file_is_asked(world: _World) -> None:
+    """R-G79: the question about an older file waits until every file of the thread was read."""
+    await _ready(world)
+    rig = _Rig(world)
+    rig.reply(_image("older"), OTHER_AMOUNT, ago=timedelta(days=9))
+    rig.reply(_image("later"), EXACT_TEXT, ago=timedelta(days=8))
+    await rig.opened()
+
+    assert await rig.sweep() == ["GA-752"]
+    assert await rig.proof_filed()

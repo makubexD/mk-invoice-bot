@@ -76,13 +76,15 @@ _NAME_MAX: Final = 40
 #: A file may be filed without asking only when its text tells the RESULT of a bank operation. The words
 #: alone are not enough: a supplier's paper also says "pago por transferencia" or "aceptamos Yape" ...
 _BANK_SIGN: Final = re.compile(
-    r"(numero|nro\.?|n[°º]) de operacion|(transferencia|operacion|pago) (exitos[ao]|realizad[ao])"
-    r"|constancia de (pago|transferencia|operacion)"
+    r"(numero|nro\.?|n[°º]) de operacion[\s:.#-]{0,30}\d{4,}|(transferencia|operacion|pago) (exitos[ao]|realizad[ao])"
+    r"|^\s*constancia de (pago|transferencia|operacion)",
+    re.MULTILINE,
 )
 #: ... and nothing a commercial paper shows (an invoice, a pro forma and so on).
 _PAPER_SIGN: Final = re.compile(
     r"factura|boleta|pro[\s-]?forma|cotizacion|presupuesto|liquidacion|estado de cuenta|quotation|invoice"
-    r"|receipt|recibo por honorarios|nota de (venta|debito|credito)|orden de (servicio|compra)"
+    r"|receipt|recibo por honorarios|nota de (venta|debito|credito|pedido)|orden de (servicio|compra)"
+    r"|ticket|bol\.? ?venta|reserva"
 )
 _REASON_EXACT: Final = "Coincide con el pago, pero no estoy seguro de que sea la constancia."
 _REASON_UNREAD: Final = "No pude leerlo bien."
@@ -258,6 +260,8 @@ async def _look(env: ExpensesEnv, task: TaskContext, target: Target) -> str:
             return run.outcome
         if complete:
             await _done(task, target, head.id)
+    if run.pending is not None and run.outcome == "none" and not run.stop:
+        await run.ask_pending()
     return run.outcome
 
 
@@ -279,6 +283,8 @@ class _Run:
     received: dict[str, datetime]
     #: The expense's proof came another way meanwhile: nothing more is asked.
     stop: bool = False
+    #: The first file that does not fit but may be asked about: asked only when no file fits exactly.
+    pending: tuple[_File, reading.ProofReading, str] | None = None
     _theirs_files: dict[str, tuple[set[str], bool]] = field(default_factory=dict)
 
     async def message(self, message_id: str) -> bool:
@@ -307,6 +313,11 @@ class _Run:
             if self.stop or self.outcome == "filed":
                 return True
         return complete
+
+    async def ask_pending(self) -> None:
+        """No file of the thread fit exactly: ask about the first one that did not fit."""
+        if self.pending is not None:
+            await self._ask(*self.pending)
 
     async def _record(self, one: _File, state: str) -> None:
         await _record(self.task, one, self.target.expense_id, state)
@@ -341,7 +352,10 @@ class _Run:
             return True
         # Fits no payment: ask only when the amount is one of this expense's or it is the thread's only one.
         if any(_same_amount(found, payment) for payment in mine) or not others:
-            return await self._ask(one, found, _differs(found, mine))
+            # A later file of the thread may still fit exactly: the question waits until all were read.
+            if self.pending is None:
+                self.pending = (one, found, _differs(found, mine))
+            return False
         await self._record(one, "not_proof")
         return True
 
