@@ -21,7 +21,7 @@ from invoicebot.kernel.registry import (
     TaskContext,
 )
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.inbox import ids, records, screens, texts_es
+from invoicebot.modules.inbox import ids, records, screens, texts_es, vouch
 from invoicebot.modules.inbox.intake import Intake
 from invoicebot.modules.inbox.scan import Scanner
 from invoicebot.modules.inbox.screens_link import Linking
@@ -99,7 +99,7 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
         raise ModuleOff("inbox needs the company mailbox")
     scanner = _scanner(_settings(erp), deps)
     base = screens.SCREENS if scanner is None else screens.with_look_back()
-    extra = {} if scanner is None else LookBack(deps.company_mail, scanner).screens
+    extra = {} if scanner is None else LookBack(deps.company_mail, scanner).screens | vouch.SCREENS
     return Module(
         name=NAME,
         area=ids.AREA,

@@ -63,6 +63,14 @@ module ships off. Every name, number and address here and in the tests is invent
   the sender's domain (DMARC or DKIM), not for one mailbox, so the rule is as strong as that vouching. A Gastos vendor's
   address is listed by the admin from the catalog (E-D888). "Buscar facturas" says how many mails with a PDF it left
   unread because their sender is not listed (BZ-059), a count only: no sender, no subject (R-I5).
+- **R-I23** A mail from a listed sender (R-I22) that the mailbox could not verify but holds nothing against (no DMARC or
+  SPF fail, no failed signature of the sender's own domain: the "unproven" verdict of R-TX13) is asked about once, only
+  when it has a PDF, is not oversized and its sender is not ignored (BZ-060, buttons BZ-116 and BZ-117). At most 3
+  questions wait at once; a question expires after 7 days. "Buscar facturas" also asks about such mail it finds,
+  and judges again the headers of kept mail from before the verdict was stored (20 mails a run). A yes marks that
+  one mail for the scan, nothing more: the sender stays unverified, the card keeps its warning (BZ-022), and R-I22
+  and SUNAT still decide whether it registers. A no, an expired or a repeated tap changes nothing (BZ-063). An
+  unlisted sender, a failed verdict and the rest are never asked about (E-D889).
 
 ## Texts
 
@@ -101,7 +109,13 @@ module ships off. Every name, number and address here and in the tests is invent
 | BZ-057 | No pude leer el correo ahora. Inténtalo en un rato.                                                                                                                                |
 | BZ-058 | Llegué al límite de hoy; sigo cuando se libere.                                                                                                                                    |
 | BZ-059 | No leí {count} correos con PDF porque su remitente no está anotado en ningún proveedor. Si alguno es de un proveedor de gastos, anota su correo en Catálogo → Correos de facturas. |
+| BZ-060 | No pude verificar de quién es un correo de {sender} del {date}: "{subject}" con {file}. ¿Es suyo? Si dices que sí, leo ese PDF; solo vale para este correo. |
+| BZ-061 | Listo, voy a leer ese PDF. |
+| BZ-062 | Listo, no lo leo. |
+| BZ-063 | Esa pregunta ya no está abierta. |
 | BZ-115 | Buscar facturas (button label)                                                                                                                                                     |
+| BZ-116 | Sí, es suyo (button label) |
+| BZ-117 | No es suyo (button label) |
 | BZ-510 | Correo                                                                                                                                                                             |
 
 ## Decisions
@@ -140,6 +154,10 @@ module ships off. Every name, number and address here and in the tests is invent
   RUC matches the invoice's issuer registers (R-I22). An unvouched mail stays listed with its warning.
 - **E-D656** Owner decision (coordinator, 2026-12-30): register automatically only for the issuer's own catalog
   address; the "ask the admin" option is not built. A read attempt is written before the read, in its own commit.
+- **E-D889** Owner priority (coordinator, 2026-12-31, brief 1231-0732): narrows E-D656. The owner's live proof (a Gastos
+  vendor listed by the admin, its invoice mailed inside the look-back) failed because the mailbox's verdict for that
+  sender was "unproven", not a pass. For a listed sender only, the admin is asked once, per mail, yes or no (R-I23).
+  Unlisted senders and any evidence against the sender stay out. A yes is for that mail only.
 - **E-D655** The look-back reads the mailbox for messages the watcher never saw; it does not replay other modules'
   claimers on old mail.
 

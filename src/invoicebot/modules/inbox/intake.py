@@ -10,7 +10,7 @@ from invoicebot.kernel import shown
 from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.mail_address import is_mail_address
 from invoicebot.kernel.registry import MailSend, TaskContext
-from invoicebot.modules.inbox import records
+from invoicebot.modules.inbox import records, vouch
 
 _SUBJECT_MAX = 80
 _SNIPPET_MAX = 160
@@ -36,13 +36,14 @@ def entry_of(mail: ReadMail) -> records.NewEntry:
         snippet=shown.line(mail.snippet, _SNIPPET_MAX),
         files=", ".join(name for name in names if name),
         verified=mail.verified,
+        unproven=bool(mail.unproven) and not mail.verified,
         received_at=mail.received,
         oversized=mail.oversized,
     )
 
 
 class Intake:
-    """The inbox's mail handler: a keeper of leftovers, which sends nothing and has no thread.
+    """The inbox's mail handler: a keeper of leftovers, which sends no mail and has no thread.
 
     With ``scan`` on it also marks a vouched, not oversized mail that has a PDF for the scan (R-I14); the
     keep itself does no I/O.
@@ -52,10 +53,23 @@ class Intake:
         self._scan = scan
 
     async def keep(self, task: TaskContext, conn: AsyncConnection[Any], mail: ReadMail) -> bool:
-        """Keep the message unless its sender is ignored (R-I3)."""
-        del task  # the port's signature; the inbox notifies nobody (R-I4)
+        """Keep the message unless its sender is ignored (R-I3).
+
+        With the scan on, a listed sender's PDF mail the mailbox could not verify is also asked about, once
+        (R-I23): the only time the inbox speaks.
+        """
         scan = self._scan and mail.verified and not mail.oversized and has_pdf(mail)
-        return await records.keep(conn, entry_of(mail), scan=scan)
+        kept = await records.keep(conn, entry_of(mail), scan=scan)
+        if (
+            kept
+            and self._scan
+            and mail.unproven
+            and not mail.verified
+            and not mail.oversized
+            and has_pdf(mail)
+        ):
+            await vouch.ask(task, conn, mail.id)
+        return kept
 
     async def sent(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
         """The inbox sends no mail."""
