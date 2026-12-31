@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from datetime import date
 from decimal import Decimal
 
@@ -447,3 +448,12 @@ def test_a_row_of_columns_gives_no_amount_paid() -> None:
     found = read_proof("Invoice number ABCDEFGH-0001\nTotal Amount paid\n$20.00 $21.20", DECEMBER)
 
     assert found.other_amounts
+
+
+@pytest.mark.parametrize("label", ["amount paid", "date paid"])
+def test_a_proof_of_endless_labels_is_read_in_linear_time(label: str) -> None:
+    """Weekly audit 2026-12-31: a label with no value must not copy the rest of the lines each time."""
+    text = "Invoice number: X1234\n" + (label + "\n") * 19_000
+    started = time.perf_counter()
+    reading.read_proof(text, date(2026, 12, 31))
+    assert time.perf_counter() - started < 0.6
