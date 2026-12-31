@@ -97,7 +97,9 @@ class Scanner:
             ):
                 tally.limit_hit = True
                 return None
-            return await records.claim_scan(conn, per_sender=self._settings.max_reads_per_sender_per_day)
+            return await records.claim_scan(
+                conn, per_sender=self._settings.max_reads_per_sender_per_day, listed_only=True
+            )
 
     async def _guarded(self, task: TaskContext, row: records.ScanRow, tally: ScanTally) -> None:
         """Scan one mail; whatever goes wrong is logged by type and place, and the mail is tried later."""
@@ -135,20 +137,10 @@ class Scanner:
         self, task: TaskContext, row: records.ScanRow, candidate: Candidate, tally: ScanTally
     ) -> bool:
         """Judge one PDF; False when the mail's scan must stop here (it was retried or deferred)."""
-        async with (
-            task.transaction() as conn
-        ):  # committed before the read: a failed read still counts (R-I21)
-            await records.note_attempt(conn, row.message_id, row.sender)
-        invoice = await self._checker.read(candidate.file.data)
-        tally.read += 1
+        if not await self._count_attempt(task, row, tally):
+            return False
+        invoice = await self._read_issuers_pdf(task, row, candidate, tally)
         if invoice is None:
-            await self._log(task, _read_log(row, candidate, "not_invoice"))
-            return True
-        async with task.transaction() as conn:
-            ours = await records.issuer_is_sender(conn, row.sender, invoice.issuer)
-        if not ours:
-            # SUNAT confirms an invoice exists, not whose it is: only the issuer's own mail registers (R-I22).
-            await self._log(task, _read_log(row, candidate, "not_invoice"))
             return True
         if await self._close_if_held(task, row, candidate, invoice):
             return True
@@ -167,6 +159,38 @@ class Scanner:
                 await records.note_unconfirmed(conn, row.id)
             return True
         return await self._register(task, row, candidate, invoice, tally)
+
+    async def _read_issuers_pdf(
+        self, task: TaskContext, row: records.ScanRow, candidate: Candidate, tally: ScanTally
+    ) -> MailInvoice | None:
+        """Read the PDF; None, with the read logged, when it is no invoice or the sender is not its issuer."""
+        invoice = await self._checker.read(candidate.file.data)
+        tally.read += 1
+        if invoice is not None:
+            async with task.transaction() as conn:
+                if await records.issuer_is_sender(conn, row.sender, invoice.issuer):
+                    return invoice
+            # SUNAT confirms an invoice exists, not whose it is: only the issuer's own mail registers (R-I22).
+        await self._log(task, _read_log(row, candidate, "not_invoice"))
+        return None
+
+    async def _count_attempt(self, task: TaskContext, row: records.ScanRow, tally: ScanTally) -> bool:
+        """Write the attempt before the read, in its own commit, so a failed read still counts (R-I21)."""
+        async with task.transaction() as conn:
+            if await self._over_a_limit(conn, row, tally):
+                await records.defer_scan(conn, row.id)
+                return False
+            await records.note_attempt(conn, row.message_id, row.sender)
+            return True
+
+    async def _over_a_limit(self, conn: records.Conn, row: records.ScanRow, tally: ScanTally) -> bool:
+        """Both read limits again before each PDF: one mail holds several PDFs (R-I21)."""
+        if await records.reads_today(conn) >= self._settings.max_reads_per_day:
+            tally.limit_hit = True
+            return True
+        return (
+            await records.sender_reads_today(conn, row.sender) >= self._settings.max_reads_per_sender_per_day
+        )
 
     async def _holder(self, conn: records.Conn, invoice: MailInvoice) -> int | None:
         """Capture's invoice that already holds this number, or one an earlier mail registered (R-I17)."""

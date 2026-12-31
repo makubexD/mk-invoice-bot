@@ -671,6 +671,7 @@ async def test_every_read_attempt_counts_against_the_daily_limit_even_a_failed_o
 
 async def test_one_senders_junk_cannot_use_up_the_day_s_reads(db_pool: Pool, tmp_path: Path) -> None:
     """R-I21: each sender has its own share, so another sender's newer-or-older invoice is still read."""
+    await _seller(db_pool, emails=("spam@otro.example",), ruc="20000000003")
     rig = await _rig(db_pool, tmp_path, {"max_reads_per_sender_per_day": 2})
     rig.add("good", "F001-7")
     for n in range(4):
@@ -681,3 +682,43 @@ async def test_one_senders_junk_cannot_use_up_the_day_s_reads(db_pool: Pool, tmp
 
     assert rig.checker.reads == 3  # two junk reads, then the capped sender is skipped; the good one is read
     assert await rig.invoices() == 1
+
+
+async def test_mail_from_an_address_no_catalog_party_lists_is_never_read(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I22: it could not register, so the parser and the day's reads are not spent on it."""
+    rig = await _rig(db_pool, tmp_path, seller=False)
+    rig.add("t1", "F001-7")
+
+    await rig.scan()
+
+    assert rig.checker.reads == 0
+
+
+async def test_a_supplier_whose_only_address_is_its_quote_email_registers(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I22: Compras writes a supplier's address to ``quote_email``; it vouches like a listed one."""
+    await _seller(db_pool, emails=())
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE catalog_parties SET quote_email = %s WHERE ruc = %s", (_SENDER, _SELLER))
+    rig = await _rig(db_pool, tmp_path, seller=False)
+    rig.add("t1", "F001-7")
+
+    await rig.scan()
+
+    assert await rig.invoices() == 1
+
+
+async def test_one_mail_with_three_pdfs_cannot_pass_the_daily_read_limit(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I21: the limit is checked before each read, not once per mail."""
+    rig = await _rig(db_pool, tmp_path, {"max_reads_per_day": 1})
+    rig.add("t1", "estado-1", "estado-2", "estado-3")
+
+    for _ in range(3):
+        await rig.scan()
+
+    assert rig.checker.reads == 1

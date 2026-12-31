@@ -24,6 +24,7 @@ _UPGRADE = (
     )
     """,
     "CREATE INDEX inbox_scan_attempts_at ON inbox_scan_attempts (at)",
+    "CREATE INDEX inbox_scan_attempts_sender ON inbox_scan_attempts (sender, at)",
 )
 
 

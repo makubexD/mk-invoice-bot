@@ -253,6 +253,9 @@ _CLAIM_SQL = """
         SELECT id FROM inbox_mail
         WHERE scan = 'todo' AND verified AND NOT oversized AND state NOT IN ('linking', 'linked', 'ignored')
           AND (scan_at IS NULL OR scan_at < now() - %(retry)s)
+          AND (NOT %(listed_only)s OR EXISTS (
+                SELECT 1 FROM catalog_parties p WHERE p.hidden_at IS NULL AND p.ruc IS NOT NULL
+                  AND (inbox_mail.sender = ANY(p.emails) OR lower(p.quote_email) = inbox_mail.sender)))
           AND (SELECT count(*) FROM inbox_scan_attempts a
                WHERE a.sender = inbox_mail.sender AND a.at > now() - %(day)s) < %(per_sender)s
         ORDER BY received_at DESC, id DESC LIMIT 1 FOR UPDATE SKIP LOCKED)
@@ -280,14 +283,15 @@ class ScanRow:
     tries: int
 
 
-async def claim_scan(conn: Conn, *, per_sender: int = 1_000_000) -> ScanRow | None:
+async def claim_scan(conn: Conn, *, per_sender: int = 1_000_000, listed_only: bool = False) -> ScanRow | None:
     """Take the newest mail waiting for the scan and mark it ``busy``; None when there is none.
 
+    With ``listed_only`` a sender no catalog party lists is never taken (R-I22).
     A sender that already used ``per_sender`` read attempts in the last 24 hours is skipped, so one sender's
     junk cannot use up the day's reads (R-I21); the skipped mail waits for tomorrow.
     """
     await conn.execute(_REOPEN_SQL, (SCAN_STALE_AFTER,))
-    params = {"retry": SCAN_RETRY_AFTER, "day": DAY, "per_sender": per_sender}
+    params = {"retry": SCAN_RETRY_AFTER, "day": DAY, "per_sender": per_sender, "listed_only": listed_only}
     row = await (await conn.execute(_CLAIM_SQL, params)).fetchone()
     return None if row is None else ScanRow(*row)
 
@@ -369,6 +373,16 @@ async def note_attempt(conn: Conn, message_id: str, sender: str) -> None:
     )
 
 
+async def sender_reads_today(conn: Conn, sender: str) -> int:
+    """How many read attempts ``sender``'s mail used in the last 24 hours (R-I21)."""
+    row = await (
+        await conn.execute(
+            "SELECT count(*) FROM inbox_scan_attempts WHERE sender = %s AND at > now() - %s", (sender, DAY)
+        )
+    ).fetchone()
+    return 0 if row is None else int(row[0])
+
+
 async def reads_today(conn: Conn) -> int:
     """How many read attempts were made in the last 24 hours, answered or not (R-I21)."""
     row = await (
@@ -383,8 +397,9 @@ async def issuer_is_sender(conn: Conn, sender: str, issuer: str) -> bool:
         return False
     row = await (
         await conn.execute(
-            "SELECT 1 FROM catalog_parties WHERE ruc = %s AND hidden_at IS NULL AND %s = ANY(emails) LIMIT 1",
-            (issuer, sender.lower()),
+            "SELECT 1 FROM catalog_parties WHERE ruc = %(ruc)s AND hidden_at IS NULL"
+            " AND (%(sender)s = ANY(emails) OR lower(quote_email) = %(sender)s) LIMIT 1",
+            {"ruc": issuer, "sender": sender.lower()},
         )
     ).fetchone()
     return row is not None

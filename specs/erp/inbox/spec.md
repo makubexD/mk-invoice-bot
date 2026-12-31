@@ -58,8 +58,9 @@ module ships off. Every name, number and address here and in the tests is invent
   rolled back (E-D656). A sender over its own daily share of reads (`max_reads_per_sender_per_day`, 8) is skipped
   until tomorrow, so one sender's junk cannot use up the day's reads.
 - **R-I22** A mailed PDF registers by itself only when the sender's address belongs to a catalog party (not hidden)
-  whose RUC is the invoice's issuer. Any other mail, a stranger's real invoice included, stays on the list for a
-  person, in silence (E-D656).
+  whose RUC is the invoice's issuer (its addresses or its quote email). Any other mail, a stranger's real invoice included, stays on the list for a
+  person, in silence (E-D656). Mail from an address no catalog party lists is not read at all. The mailbox vouches for
+  the sender's domain (DMARC or DKIM), not for one mailbox, so the rule is as strong as that vouching.
 
 ## Texts
 
