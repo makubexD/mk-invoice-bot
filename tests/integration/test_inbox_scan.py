@@ -113,7 +113,9 @@ class _Rig:
             return await (await conn.execute(sql)).fetchall()
 
     async def invoices(self) -> int:
-        return int((await self.rows("SELECT count(*) FROM invoices"))[0][0])
+        async with self.pool.connection() as conn:
+            cur = await conn.execute("SELECT count(*) FROM invoices WHERE profile_id = %s", (OWNER,))
+            return int((await cur.fetchone() or (0,))[0])
 
     async def notices(self) -> list[str]:
         rows = await self.rows("SELECT payload_json->>'text' FROM outbox ORDER BY id")
