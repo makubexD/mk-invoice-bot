@@ -762,6 +762,44 @@ async def test_only_small_images_the_body_shows_are_not_files(
     assert list((await mail.read("m1")).attachment_names) == names
 
 
+async def test_inline_keeps_the_small_images_the_body_shows(gmail: FakeGmail, mail: GmailCompanyMail) -> None:
+    """R-G79: a screenshot pasted into a reply is a small inline image; ``inline`` returns it."""
+    gmail.answers["GET messages/m1"] = raw(_with_logos(html=_SHOWN).as_string(), ["INBOX"])
+
+    assert [file.name for file in await mail.attachments("m1")] == ["b.pdf"]
+    assert [file.name for file in await mail.attachments("m1", inline=True)] == ["logo.png", "b.pdf"]
+
+
+async def test_a_file_name_with_a_lone_surrogate_is_cleaned(gmail: FakeGmail, mail: GmailCompanyMail) -> None:
+    """R-G79: ``filename*=raw_unicode_escape''%5Cud800.png`` must not leave a name that cannot be stored."""
+    note = _crafted(
+        "Content-Type: image/png\nContent-Disposition: attachment; filename*=raw_unicode_escape''%5Cud800.png"
+    )
+    gmail.answers["GET messages/m1"] = raw(note, ["INBOX"])
+
+    assert await mail.attachments("m1") == ()
+    assert (await mail.read("m1")).attachment_names == ()
+
+
+async def test_inline_leaves_out_the_files_of_an_attached_message(
+    gmail: FakeGmail, mail: GmailCompanyMail
+) -> None:
+    """R-G79: a forwarded message's files are not the reply's own; other callers still get them."""
+    inner = EmailMessage()
+    inner["From"] = "v@example.com"
+    inner.set_content("factura")
+    inner.add_attachment(b"%PDF-1.4 inner", maintype="application", subtype="pdf", filename="inner.pdf")
+    note = EmailMessage()
+    note["From"] = "a@example.com"
+    note.set_content("Hola")
+    note.add_attachment(b"%PDF-1.4 own", maintype="application", subtype="pdf", filename="own.pdf")
+    note.add_attachment(inner)
+    gmail.answers["GET messages/m1"] = raw(note.as_string(), ["INBOX"])
+
+    assert [f.name for f in await mail.attachments("m1", inline=True)] == ["own.pdf"]
+    assert "inner.pdf" in [f.name for f in await mail.attachments("m1")]
+
+
 def _crafted(header: str) -> str:
     """A mail whose one part carries ``header`` (a crafted value for the parser to chew on)."""
     return f"From: a@example.com\nContent-Type: multipart/mixed; boundary=x\n\n--x\n{header}\n\nhi\n--x--\n"
@@ -1023,3 +1061,114 @@ async def test_search_from_asks_gmail_for_the_senders_and_skips_the_call_with_no
     count = len(gmail.requests)
     assert await mail.search_from(("not an address",), date(2026, 12, 8)) == ()
     assert len(gmail.requests) == count
+
+
+def _forward_with_inner_png(subtype_message: str = "rfc822") -> str:
+    """A reply that carries its own PDF and an attached message holding a PNG with no file name suffix."""
+    inner = EmailMessage()
+    inner["From"] = "v@example.com"
+    inner.set_content("hola")
+    inner.add_attachment(b"\x89PNG\r\n\x1a\nxx", maintype="image", subtype="png", filename="scan")
+    note = EmailMessage()
+    note["From"] = "a@example.com"
+    note.set_content("Hola")
+    note.add_attachment(b"%PDF-1.4 own", maintype="application", subtype="pdf", filename="own.pdf")
+    note.add_attachment(inner, subtype=subtype_message)
+    return note.as_string()
+
+
+async def test_every_file_reads_the_nested_message_and_names_with_no_suffix(
+    gmail: FakeGmail, mail: GmailCompanyMail
+) -> None:
+    """R-G79: the other side's files are all of them: a nested message's too, whatever their names."""
+    gmail.answers["GET messages/m1"] = raw(_forward_with_inner_png(), ["INBOX"])
+
+    found = await mail.every_file("m1")
+
+    assert [f.name for f in found.files] == ["own.pdf", "scan"]
+    assert found.complete
+
+
+async def test_every_file_says_incomplete_when_the_message_is_gone_or_too_large(
+    gmail: FakeGmail, mail: GmailCompanyMail
+) -> None:
+    """R-G79: a message that cannot be read to its end is never taken for one with no files."""
+
+    gone = await mail.every_file("m1")
+
+    assert (gone.files, gone.complete) == ((), False)
+
+
+async def test_every_file_says_incomplete_when_cut_at_the_limit(
+    gmail: FakeGmail, mail: GmailCompanyMail, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G79: more files than the cap: the ones kept are returned and the answer is not complete."""
+    monkeypatch.setattr("invoicebot.erp_google.company_mail._MAX_NAMES", 1)
+    note = EmailMessage()
+    note["From"] = "a@example.com"
+    note.set_content("Hola")
+    for name in ("a.pdf", "b.pdf"):
+        note.add_attachment(b"%PDF-1.4 x", maintype="application", subtype="pdf", filename=name)
+    gmail.answers["GET messages/m1"] = raw(note.as_string(), ["INBOX"])
+
+    found = await mail.every_file("m1")
+
+    assert [f.name for f in found.files] == ["a.pdf"]
+    assert not found.complete
+
+
+async def test_inline_leaves_out_any_attached_message_type(gmail: FakeGmail, mail: GmailCompanyMail) -> None:
+    """R-G79: ``message/global`` is an attached message as much as ``message/rfc822`` is."""
+    text = _forward_with_inner_png().replace("Content-Type: message/rfc822", "Content-Type: message/global")
+    gmail.answers["GET messages/m1"] = raw(text, ["INBOX"])
+
+    assert [f.name for f in await mail.attachments("m1", inline=True)] == ["own.pdf"]
+
+
+def _with_part(*headers: str, body: bytes) -> str:
+    """A message with a text body and one base64 part with the given headers."""
+    lines = [
+        "From: a@example.com",
+        "MIME-Version: 1.0",
+        'Content-Type: multipart/mixed; boundary="b"',
+        "",
+        "--b",
+        "Content-Type: text/plain",
+        "",
+        "Hola",
+        "--b",
+        *headers,
+        "Content-Transfer-Encoding: base64",
+        "",
+        base64.b64encode(body).decode(),
+        "--b--",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+@pytest.mark.parametrize(
+    ("headers", "body", "complete"),
+    [
+        (('Content-Type: application/zip; name="d.zip"',), b"PK\x03\x04 x", False),
+        (('Content-Type: application/octet-stream; name="m.eml"',), b"From: a@example.com\r\n\r\nx", False),
+        (("Content-Type: message/rfc822",), b"From: a@example.com\r\n\r\nx", False),
+        (("Content-Type: application/ms-tnef",), b"\x78\x9f\x3e\x22", False),
+        (("Content-Type: text/pdf",), b"%PDF-1.4 x", True),
+        (('Content-Type: application/octet-stream; name="boleta"',), b"%PDF-1.4 x", True),
+        (('Content-Type: text/xml; name="f.xml"',), b"\xef\xbb\xbf<?xml version='1.0'?><a/>", True),
+        (('Content-Type: image/png; name="l.png"',), b"\x89PNG\r\n\x1a\nx", True),
+    ],
+    ids=["zip", "eml-as-bytes", "encoded-message", "winmail", "text-pdf", "no-suffix", "xml", "png"],
+)
+async def test_every_file_is_incomplete_when_a_part_may_hold_others(
+    gmail: FakeGmail, mail: GmailCompanyMail, headers: tuple[str, ...], body: bytes, complete: bool
+) -> None:
+    """R-G79: what is inside a zip or a saved message was not seen, so the message was not read whole."""
+    gmail.answers["GET messages/m1"] = raw(_with_part(*headers, body=body), ["INBOX"])
+
+    found = await mail.every_file("m1")
+
+    assert found.complete is complete
+    if complete:
+        assert [f.data for f in found.files] == [body]

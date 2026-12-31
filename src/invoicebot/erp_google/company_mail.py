@@ -13,11 +13,12 @@ import json
 import logging
 import re
 import unicodedata
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from email.message import EmailMessage, Message
 from email.utils import getaddresses
+from functools import partial
 from html import unescape
 from itertools import islice
 from typing import Any
@@ -26,9 +27,10 @@ import httpx
 
 from invoicebot.erp_google import storage_errors
 from invoicebot.erp_google.html_text import lines_of
-from invoicebot.kernel.files import MediaFile
+from invoicebot.kernel.files import MediaFile, kind_of
 from invoicebot.kernel.mail import (
     DraftGone,
+    EveryFile,
     HistoryGone,
     MailDraft,
     NewMail,
@@ -182,20 +184,44 @@ def _meta(body: Mapping[str, Any]) -> _Meta:
 def _line(value: object) -> str:
     """Return a header as one line of bounded length, without control or direction characters."""
     words = " ".join(str(value or "").split())
-    return "".join(c for c in words if unicodedata.category(c) not in {"Cc", "Cf"})[:_MAX_TEXT_CHARS]
+    return "".join(c for c in words if unicodedata.category(c) not in {"Cc", "Cf", "Cs"})[:_MAX_TEXT_CHARS]
 
 
 _CID_REFERENCE = re.compile(r"cid:([^\"'\s>)]+)", re.IGNORECASE)
 
 
-def _files(message: Message) -> list[Message]:
+def _files(message: Message, *, inline: bool = False) -> list[Message]:
     """The named parts of a message that are files; a footer logo is not one, so it takes no place in the cap.
 
-    ``attachment_names`` and ``attachments()`` both come from here, so their indexes stay the same.
+    ``attachment_names`` and ``attachments()`` both come from here, so their indexes stay the same. With
+    ``inline`` the small images the body shows by Content-ID are kept too (a screenshot pasted into a reply
+    is one, R-G79; its caller tells a logo from a proof) and the files of an attached message are left out.
     """
-    shown = {m.lower() for m in _CID_REFERENCE.findall(_part_text(message, "text/html", _MAX_HTML_BYTES))}
-    named = (part for part in message.walk() if part.get_filename() and not _is_signature_image(part, shown))
+    shown = (
+        set()
+        if inline
+        else {m.lower() for m in _CID_REFERENCE.findall(_part_text(message, "text/html", _MAX_HTML_BYTES))}
+    )
+    parts = _own_parts(message) if inline else message.walk()
+    named = (part for part in parts if _filename(part) and not _is_signature_image(part, shown))
     return list(islice(named, _MAX_NAMES))
+
+
+def _filename(part: Message) -> str | None:
+    """The file name a part declares; one the header parser cannot take (a lone surrogate) is none."""
+    try:
+        return part.get_filename()
+    except UnicodeError:
+        return None
+
+
+def _own_parts(message: Message) -> Iterator[Message]:
+    """The parts of a message itself: those of a message attached to it (a forward) are not its own."""
+    yield message
+    if message.is_multipart() and message.get_content_maintype() != "message":
+        for part in message.get_payload():
+            if isinstance(part, Message):
+                yield from _own_parts(part)
 
 
 def _is_signature_image(part: Message, shown: set[str]) -> bool:
@@ -211,7 +237,7 @@ def _is_signature_image(part: Message, shown: set[str]) -> bool:
 def _file(part: Message) -> MediaFile:
     payload = part.get_payload(decode=True)
     data = payload if isinstance(payload, bytes) else b""
-    return MediaFile(data, part.get_content_type(), _line(part.get_filename()))
+    return MediaFile(data, part.get_content_type(), _line(_filename(part)))
 
 
 _CHARSETS = ("utf-8", "utf-16", "ascii", "iso8859", "cp125")
@@ -229,7 +255,7 @@ def _codec(charset: str | None) -> str:
 def _part_text(message: Message, content_type: str, max_bytes: int) -> str:
     """Return the first part of that type that is not a file, reading at most ``max_bytes``."""
     for part in message.walk():
-        if part.get_content_type() != content_type or part.get_filename():
+        if part.get_content_type() != content_type or _filename(part):
             continue
         payload = part.get_payload(decode=True)
         if isinstance(payload, bytes):
@@ -426,8 +452,54 @@ def headers_verified(lines: Sequence[tuple[str, str]]) -> bool:
     return _verified(message, _sender(_raw_headers(message, "from")))
 
 
-def _attached(raw: bytes) -> tuple[MediaFile, ...]:
-    return tuple(_file(part) for part in _files(_bounded_parse(raw)))
+#: The text parts that are the message itself when they have no name.
+_BODY_TYPES = frozenset({"text/plain", "text/html", "text/calendar"})
+
+
+def _opaque(file: MediaFile) -> bool:
+    """Whether a file may hold others inside (a zip, a saved message): only PDFs, images and XML do not."""
+    if kind_of(file.data) is not None or file.mime.startswith("image/"):
+        return False
+    return not file.data.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"<?xml")
+
+
+def _encoded_message(part: Message) -> bool:
+    """Whether an attached message was sent encoded: the parser does not open it."""
+    encoding = str(part["Content-Transfer-Encoding"] or "").strip().lower()
+    return part.get_content_maintype() == "message" and (
+        not part.is_multipart() or encoding in {"base64", "quoted-printable"}
+    )
+
+
+def _everything(raw: bytes) -> EveryFile:
+    """Every file part of a message, those of attached messages too, and whether none was left out.
+
+    A file that may hold others inside leaves it incomplete: what is in there was not seen.
+    """
+    message = _bounded_parse(raw)
+    files: list[MediaFile] = []
+    complete = True
+    for part in message.walk():
+        if part.is_multipart() or part.get_content_maintype() == "message":
+            complete = complete and not _encoded_message(part)
+            continue
+        try:
+            name = part.get_filename()
+        except UnicodeError:
+            complete = False
+            continue
+        if not name and part.get_content_type() in _BODY_TYPES:
+            continue
+        if len(files) >= _MAX_NAMES:
+            return EveryFile(tuple(files), False)
+        file = _file(part)
+        complete = complete and not _opaque(file)
+        files.append(file)
+    return EveryFile(tuple(files), complete)
+
+
+def _attached(raw: bytes, *, inline: bool = False) -> tuple[MediaFile, ...]:
+    return tuple(_file(part) for part in _files(_bounded_parse(raw), inline=inline))
 
 
 def _is_report(message: Message) -> bool:
@@ -471,7 +543,7 @@ def _parsed(meta: _Meta, raw: bytes) -> ReadMail:
         failed_to = tuple(filter(None, map(_recipient, failures)))[:_MAX_NAMES]
         found = _MESSAGE_ID.search(str(message.get("In-Reply-To", "")))
         bounced = found.group(0) if found else ""
-    names = (_line(part.get_filename()) for part in _files(message))
+    names = (_line(_filename(part)) for part in _files(message))
     return ReadMail(
         meta.id,
         meta.thread_id,
@@ -627,13 +699,13 @@ class GmailCompanyMail:
                     return None
                 raise
 
-    async def attachments(self, message_id: str) -> tuple[MediaFile, ...]:
-        """Return a message's files (R-Q38)."""
+    async def attachments(self, message_id: str, *, inline: bool = False) -> tuple[MediaFile, ...]:
+        """Return a message's files (R-Q38); ``inline`` keeps the small images its body shows."""
         async with storage_errors():
             try:
                 body = await self._request("GET", f"messages/{_path_id(message_id)}", {"format": "raw"})
                 raw = base64.urlsafe_b64decode(_text(body.get("raw")))
-                return await asyncio.to_thread(_attached, raw)
+                return await asyncio.to_thread(partial(_attached, inline=inline), raw)
             except (_TooLarge, RecursionError):
                 return ()
             except ValueError as err:
@@ -641,6 +713,22 @@ class GmailCompanyMail:
             except GoogleError as err:
                 if err.status == httpx.codes.NOT_FOUND:
                     return ()
+                raise
+
+    async def every_file(self, message_id: str) -> EveryFile:
+        """Return every file of a message (R-G79); one unreadable, too large or cut is not complete."""
+        async with storage_errors():
+            try:
+                body = await self._request("GET", f"messages/{_path_id(message_id)}", {"format": "raw"})
+                raw = base64.urlsafe_b64decode(_text(body.get("raw")))
+                return await asyncio.to_thread(_everything, raw)
+            except (_TooLarge, RecursionError):
+                return EveryFile((), False)
+            except ValueError as err:
+                raise GoogleError() from err
+            except GoogleError as err:
+                if err.status == httpx.codes.NOT_FOUND:
+                    return EveryFile((), False)
                 raise
 
     async def cursor_now(self) -> str:

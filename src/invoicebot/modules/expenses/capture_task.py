@@ -40,6 +40,7 @@ from invoicebot.modules.expenses import (
     changes,
     drive,
     invoices,
+    mail_proof,
     names,
     queries,
     reconcile,
@@ -169,6 +170,7 @@ async def run(env: ExpensesEnv, task: TaskContext) -> None:
             await capture_late.attach(env, task, invoice_id)
         except Exception as err:  # as above: one failure leaves the PDF for the next run
             left.append(f"{invoice_id} ({type(err).__name__} at {error_where(err)})")
+    left += await mail_proof.sweep(env, task)
     left += await _tell_unseen_payments(task)
     left += await _move_no_expense(env, task)
     left += await _move_foreign(env, task)

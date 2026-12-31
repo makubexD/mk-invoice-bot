@@ -317,6 +317,15 @@ unchanged; its Drive files are not copied but moved (the first point below).
   as `Comprobantes/Pago_<pp>.<ext>`, and GA-057 names the saved file, in one message with a button back to the card and the GA-711 line when nothing is left (as for any document filed
   with "Adjuntar" that is not the invoice, R-G13); once the proof is filed or dropped, the button answers as an old one. The proof
   is never required: the expense, its book row and its bank link are complete without it.
+- **The proof from the owner's own mail reply (R-G79, E-D892, `mail_proof.py`, `screens_mail_proof.py`).** An expense
+  opened from an invoice the mail scan registered (expense -> `expenses_captured` -> `inbox_invoice_reads` ->
+  `inbox_mail.thread_id`) holds GA-664 back (`expenses_mail_offers`) and, in the capture task's run, looks in the thread for
+  files of messages the company mailbox SENT. Each file is read with `reading.read_proof`; amount, currency and day equal to
+  a payment files it as the proof (GA-752) only when it also reads as a bank voucher and the other side's earlier
+  messages were read whole (`CompanyMail.every_file`); anything else is asked once (GA-753, `gas_mproof_<id>_y|n`), one
+  question at a time per thread. Every decided file
+  is a row of `expenses_mail_proofs` keyed by message and digest, which also keeps one file off two expenses. The chat
+  offer goes out only when the thread holds nothing. The tax module's own mail proof (R-TX15) is separate.
 - **The expected proof in the reminder (R-G11, R-G21).** While it is expected, the proof is a missing document of the
   expense, "constancia de pago": on its card, in "Pendientes", in the summary's count and in the daily reminder
   (GA-018). "Adjuntar", then "Constancia de pago", files it at any time; "Ya no falta" drops it. Nothing else ends

@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from psycopg import AsyncConnection
 
 from invoicebot.kernel.files import FileReader
-from invoicebot.kernel.mail import MailSearch
+from invoicebot.kernel.mail import CompanyMail, MailSearch
 from invoicebot.kernel.storage import Folders, SheetValues
 from invoicebot.modules.expenses.names import InvoiceState
 from invoicebot.modules.expenses.settings import Account, ExpenseSettings
@@ -230,3 +230,5 @@ class ExpensesEnv:
     mail: MailSearch | None = None
     #: The buyer a PDF with no XML must name (D242); empty, none is read without one.
     company_ruc: str = ""
+    #: The company's own mailbox; without it a proof the owner mailed back is not looked for (R-G79).
+    company_mail: CompanyMail | None = None
