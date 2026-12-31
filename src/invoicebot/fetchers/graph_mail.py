@@ -18,6 +18,7 @@ from datetime import datetime
 
 import httpx
 
+from invoicebot.auth.msal_cache import MSAL_OUTAGE_ERRORS
 from invoicebot.fetchers.base import MailboxError
 from invoicebot.sinks.base import TokenSource
 from invoicebot.sinks.onedrive import (
@@ -175,6 +176,18 @@ class GraphMailbox:
         self._account = account
         self._timeout_s = timeout_s
 
+    async def _token(self) -> str:
+        """Return an access token; an outage of Microsoft's sign-in is the mailbox's failure (R-5.2, D278).
+
+        Raises:
+            AuthRequired: the account must sign in again.
+            MailboxError: the sign-in service cannot be used now.
+        """
+        try:
+            return await self._tokens.token()
+        except MSAL_OUTAGE_ERRORS as err:
+            raise MailboxError(f"the token refresh failed: {type(err).__name__}") from err
+
     async def search(self, term: str, top: int) -> list[MailMessage]:
         """Return the messages with attachments whose contents match ``term`` (R-5.2).
 
@@ -191,7 +204,7 @@ class GraphMailbox:
                 "$top": str(top),
                 "$select": _MESSAGE_SELECT,
             }
-            token = await self._tokens.token()
+            token = await self._token()
             response = await self._http.get(
                 f"{GRAPH_BASE_URL}/me/messages",
                 params=params,
@@ -211,7 +224,7 @@ class GraphMailbox:
         """
         async with _mailbox_errors():
             message_path = encoded_graph_id(message_id)
-            token = await self._tokens.token()
+            token = await self._token()
             response = await self._http.get(
                 f"{GRAPH_BASE_URL}/me/messages/{message_path}/attachments",
                 params={"$select": _ATTACHMENT_SELECT},
@@ -234,7 +247,7 @@ class GraphMailbox:
             message_path = encoded_graph_id(message_id)
             attachment_path = encoded_graph_id(attachment_id)
             url = f"{GRAPH_BASE_URL}/me/messages/{message_path}/attachments/{attachment_path}/$value"
-            token = await self._tokens.token()
+            token = await self._token()
             chunks: list[bytes] = []
             total = 0
             async with self._http.stream(

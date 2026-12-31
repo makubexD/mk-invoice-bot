@@ -68,9 +68,9 @@ from invoicebot.config.models import (
     PERUNIO_FETCHER,
     Config,
     Flow,
-    FlowInbox,
     GoogleDriveSink,
     GoogleSheetsSink,
+    InboxAccount,
     OneDriveFolderSink,
     Portal,
     StoreDirectory,
@@ -95,7 +95,7 @@ from invoicebot.erp_seams import (
 )
 from invoicebot.extract.fields import Reading, reading_from_json
 from invoicebot.fetchers.base import Fetcher, FetchInvoice
-from invoicebot.fetchers.email_inbox import EmailInboxFetcher, Mailbox
+from invoicebot.fetchers.email_inbox import EmailInboxFetcher, Mailbox, NamedMailbox
 from invoicebot.fetchers.gmail import GmailMailbox
 from invoicebot.fetchers.graph_mail import GraphMailbox
 from invoicebot.fetchers.link_opener import DEFAULT_LINK_COMMAND, BrowserLinkOpener
@@ -311,7 +311,7 @@ LaptopTask = Callable[[FailingTasks | None], TaskFactory]
 #: Builds one flow's instance of a fetcher, or ``None`` when the flow cannot use it (S7.1).
 _FetcherBuilder = Callable[[str, Flow], Fetcher | None]
 #: Builds one flow's mailbox and, when it cannot, the reason it is disabled (D98).
-_InboxBuilder = Callable[[FlowInbox], tuple[Mailbox | None, str]]
+_InboxBuilder = Callable[[InboxAccount], tuple[Mailbox | None, str]]
 
 
 def _build_channels(
@@ -2449,27 +2449,39 @@ def _email_inbox_fetcher(
 ) -> Fetcher | None:
     """Return the flow's mailbox fetcher, or ``None`` with a warning when it cannot run (D98).
 
-    The provider picks the mailbox: Graph for ``graph`` and Gmail for ``gmail``.
+    The provider picks the mailbox: Graph for ``graph`` and Gmail for ``gmail``. A mailbox that
+    cannot run is logged and left out, and the flow's others still run (D278).
     """
-    inbox = flow.email_inbox
+    if flow.email_inbox is None:
+        _log_no_mailbox(name, "the flow has no email_inbox settings")
+        return None
     builders: dict[str, _InboxBuilder] = {
         GRAPH_MODE: partial(_graph_mailbox, settings, cfg, deps.graph_http),
         GMAIL_PROVIDER: partial(_gmail_mailbox, cfg, deps.http, deps.google_tokens),
     }
-    if inbox is None:
-        reason = "the flow has no email_inbox settings"
-    elif inbox.provider not in builders:
-        reason = f"provider {inbox.provider} is not supported"
-    else:
+    mailboxes: list[NamedMailbox] = []
+    left_out: list[str] = []
+    for inbox in flow.email_inbox.mailboxes:
         mailbox, reason = builders[inbox.provider](inbox)
-        if mailbox is not None:
-            return EmailInboxFetcher(mailbox, cfg.limits.media.max_bytes, reader)
-    logger.warning("email_inbox fetcher disabled", extra={"flow": name, "reason": reason})
-    return None
+        if mailbox is None:
+            left_out.append(f"{inbox.provider} {inbox.account}: {reason}")
+        else:
+            mailboxes.append(NamedMailbox(inbox, mailbox))
+    if not mailboxes:
+        _log_no_mailbox(name, "; ".join(left_out))
+        return None
+    if left_out:
+        logger.warning("email_inbox mailbox left out", extra={"flow": name, "reason": "; ".join(left_out)})
+    return EmailInboxFetcher(mailboxes, cfg.limits.media.max_bytes, reader)
+
+
+def _log_no_mailbox(flow_name: str, reason: str) -> None:
+    """Warn that a flow's mailbox fetcher will not run (D98)."""
+    logger.warning("email_inbox fetcher disabled", extra={"flow": flow_name, "reason": reason})
 
 
 def _graph_mailbox(
-    settings: Settings, cfg: Config, graph_http: httpx.AsyncClient, inbox: FlowInbox
+    settings: Settings, cfg: Config, graph_http: httpx.AsyncClient, inbox: InboxAccount
 ) -> tuple[Mailbox | None, str]:
     """Return the flow's Graph mailbox, or why it cannot run (R-5.2, D98)."""
     if settings.age_identity_path is None:
@@ -2482,7 +2494,7 @@ def _gmail_mailbox(
     cfg: Config,
     http: httpx.AsyncClient,
     google_tokens: Mapping[str, GoogleTokens],
-    inbox: FlowInbox,
+    inbox: InboxAccount,
 ) -> tuple[Mailbox | None, str]:
     """Return the flow's Gmail mailbox, or why it cannot run (R-5.2, D135)."""
     google = cfg.google

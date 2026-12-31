@@ -151,6 +151,7 @@ flows:
     email_inbox:
       provider: gmail                   # gmail | graph; prefer a dedicated invoice mailbox (R-6.5)
       account: invoices_a               # the mailbox the fetcher searches (D98)
+      # also: [{ provider: gmail, account: invoices_b }]   # more mailboxes, searched together; each signs in for mail (D278)
       retry_schedule: ["5m", "1h", "6h", "24h"]   # scheduled jobs; after the last one, next fetcher
     required_docs: [pdf]                # D142, D242: a fetched xml is not kept
     manual_uploads: [pdf, xml]          # what a sender may upload by hand, in preference order (R-1.5, D66)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, cast
@@ -29,8 +29,10 @@ from invoicebot.app import (
     _laptop_root_and_key,
     _portal_handlers,
 )
+from invoicebot.auth.google_oauth import GoogleTokens
 from invoicebot.config.loader import load_config
-from invoicebot.config.models import Config
+from invoicebot.config.models import Config, InboxAccount
+from invoicebot.fetchers.email_inbox import NamedMailbox
 from invoicebot.ops.reset import BackgroundReset
 from invoicebot.pipeline.commands import PaymentFlow
 from invoicebot.pipeline.intake_config import intake_settings, payment_flow, teach_setup
@@ -302,6 +304,34 @@ def test_graph_mailbox_gets_the_graph_client_not_the_plain_one(
     )
 
     assert clients[0] is graph
+
+
+@pytest.mark.parametrize("second_runs", [True, False])
+def test_email_inbox_fetcher_gets_every_mailbox_that_can_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, second_runs: bool
+) -> None:
+    """D278: a mailbox that cannot run is logged and left out, and the flow's other one still runs."""
+    cfg = _mail_config(tmp_path, None)
+    flow = cfg.flows[REIMBURSING_FLOW]
+    assert flow.email_inbox is not None
+    second = InboxAccount(provider="gmail", account="invoices_a")
+    flow = flow.model_copy(update={"email_inbox": flow.email_inbox.model_copy(update={"also": (second,)})})
+    given: list[Sequence[NamedMailbox]] = []
+    monkeypatch.setattr("invoicebot.app.EmailInboxFetcher", lambda mailboxes, *_: given.append(mailboxes))
+    monkeypatch.setattr("invoicebot.app.build_token_provider", lambda *_, **__: object())
+    identity_path = tmp_path / "identity.key"
+    identity_path.write_text(str(pyrage.x25519.Identity.generate()) + "\n", encoding="utf-8")
+    settings = Settings(age_identity_path=identity_path, data_dir=tmp_path)
+    client = cast(httpx.AsyncClient, object())
+    tokens = {"invoices_a": cast(GoogleTokens, object())} if second_runs else {}
+
+    _email_inbox_fetcher(REIMBURSING_FLOW, flow, settings, cfg, _InboxDeps(client, client, tokens))
+
+    main = InboxAccount(provider="graph", account="bot")
+    assert [named.inbox for named in given[0]] == ([main, second] if second_runs else [main])
+    left_out = [record for record in caplog.records if record.getMessage() == "email_inbox mailbox left out"]
+    assert len(left_out) == (0 if second_runs else 1)
+    assert all("gmail invoices_a" in record.__dict__["reason"] for record in left_out)
 
 
 class _FakeResetter:

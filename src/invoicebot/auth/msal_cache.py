@@ -92,6 +92,11 @@ class MsalHttp:
     timeout_s: float | None = None
 
 
+#: What MSAL raises when Microsoft's sign-in service cannot be used: the HTTP library's errors (OSError),
+#: ValueError on a bad answer, MsalServiceError on a 5xx and KeyError on a discovery answer it cannot use.
+MSAL_OUTAGE_ERRORS = (OSError, ValueError, KeyError, msal.exceptions.MsalServiceError)
+
+
 class TokenProvider:
     """One account's encrypted MSAL cache and the tokens it yields (D85).
 
@@ -230,9 +235,7 @@ class TokenProvider:
                 list(self._scopes), account=self._pinned_account(app), force_refresh=True
             )
             self._save_if_changed(cache)
-        # MSAL lets the HTTP library's errors through (OSError), raises ValueError on a bad answer
-        # MsalServiceError on a 5xx and KeyError on a discovery answer it cannot use.
-        except (OSError, ValueError, KeyError, msal.exceptions.MsalServiceError) as err:
+        except MSAL_OUTAGE_ERRORS as err:
             raise CheckInconclusive(self._account, type(err).__name__) from err
         # None means the cache holds no refresh token.
         if result is None or result.get("error") in _REFUSED_ERRORS:

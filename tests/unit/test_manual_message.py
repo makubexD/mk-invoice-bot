@@ -8,7 +8,16 @@ from typing import Literal
 
 import pytest
 
-from invoicebot.config.models import PERUNIO_FETCHER, Brand, Flow, FlowInbox, Portal, Store, StoreDirectory
+from invoicebot.config.models import (
+    PERUNIO_FETCHER,
+    Brand,
+    Flow,
+    FlowInbox,
+    InboxAccount,
+    Portal,
+    Store,
+    StoreDirectory,
+)
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.fetchers.base import FetchReason
 from invoicebot.fetchers.chain import Attempt
@@ -257,6 +266,28 @@ def test_docs_needed_text_names_the_docs_the_fetcher_bullets_and_the_mailbox() -
         "si llega, lo archivo solo y te aviso.\n"
         "¿Cómo seguimos?"
     )
+
+
+@pytest.mark.parametrize(
+    ("also", "expected"),
+    [("graph", "reviso tu Gmail y tu Outlook hasta"), ("gmail", "reviso tu Gmail hasta")],
+)
+def test_docs_needed_text_names_each_kind_of_mailbox_once(
+    also: Literal["gmail", "graph"], expected: str
+) -> None:
+    """BR-F13, D278: a flow with two mailboxes names both kinds, and one kind only once."""
+    inbox = _inbox().model_copy(update={"also": (InboxAccount(provider=also, account="second"),)})
+
+    text = docs_needed_text(
+        7,
+        _reading(),
+        _flow(inbox=inbox),
+        [],
+        StoreFacts(_with_store(), taught_portal=False),
+        LookTimes(datetime(2026, 1, 2, 14, 5, tzinfo=UTC), date(2026, 1, 1)),
+    )
+
+    assert expected in text
 
 
 def test_docs_needed_text_drops_the_search_line_without_a_bullet() -> None:
