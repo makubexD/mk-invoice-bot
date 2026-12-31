@@ -31,7 +31,7 @@ _ASK: Final = "GA-749"
 _OUT_OF_LIMIT: Final = "GA-750"
 _BAD_DAY: Final = "GA-751"
 #: A written day: ``dd/mm`` or ``dd/mm/yyyy``.
-_DAY_TEXT: Final = re.compile(r"(?<![\d,.])\d{1,2}/\d{1,2}(?:/\d{4})?(?![\d,.])")
+_DAY_TEXT: Final = re.compile(r"(?<![\d,.])\d{1,2}/\d{1,2}(?:/\d{4})?(?![\d,./])")
 #: ``<invoice id>_<currency>`` of a bank button, and ``_<account code>`` once the person chose the account.
 _BANK_ARG: Final = re.compile(r"([0-9]{1,18})_(PEN|USD)(?:_([A-Za-z0-9-]{1,16}))?")
 _CENT: Final = Decimal("0.01")
@@ -143,7 +143,8 @@ async def _typed_charge(ctx: ModuleContext, seams: Seams, msg: InboundMessage, t
     if not row.total <= charged <= most:
         values, shown = _values(ctx, seams, row, draft["cash"])
         if day is not None:  # the day written stays for the amount that follows
-            await ask_at(ctx, _STEP, {**draft, "paid_on": day.isoformat()})
+            kept = None if day == row.issued_on else day.isoformat()
+            await ask_at(ctx, _STEP, {**draft, "paid_on": kept})
         await ctx.reply(_OUT_OF_LIMIT, **values, most=shown)
         return
     paid_on = draft.get("paid_on") if day is None else (None if day == row.issued_on else day.isoformat())

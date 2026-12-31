@@ -129,7 +129,7 @@ async def _fresh_book(env: ExpensesEnv, task: TaskContext, invoice_id: int) -> b
 def wanted_of(env: ExpensesEnv, row: Captured) -> capture_pick.Wanted:
     """Return what ``row`` asks of its payment, among the accounts that may have paid it."""
     codes = capture_pick.codes_for(env.settings.accounts, row.currency)
-    return capture_pick.Wanted(row.total, row.paid_on or row.issued_on, codes)
+    return capture_pick.Wanted(row.total, row.issued_on, codes)
 
 
 def other_wanted_of(env: ExpensesEnv, row: Captured) -> capture_pick.Wanted:
@@ -138,7 +138,7 @@ def other_wanted_of(env: ExpensesEnv, row: Captured) -> capture_pick.Wanted:
     No account when the receipt's currency is unknown: ``wanted_of`` already looks at every one.
     """
     codes = capture_pick.other_codes_for(env.settings.accounts, row.currency)
-    return capture_pick.Wanted(row.total, row.paid_on or row.issued_on, codes)
+    return capture_pick.Wanted(row.total, row.issued_on, codes)
 
 
 def accounts_of(env: ExpensesEnv) -> dict[str, Account]:

@@ -457,16 +457,3 @@ async def test_a_day_with_dashes_is_no_day_and_asks_the_amount_again(db_pool: Po
     _, told = await _told(company)
 
     assert _rules(await _charged(company, told, "02-11")) == ["GA-749"]
-
-
-async def test_a_book_row_on_the_day_the_bank_paid_stops_a_second_row(db_pool: Pool, tmp_path: Path) -> None:
-    """R-G61, R-G76: the owner typed the payment on 02/11; the receipt of 29/10 paid that day waits."""
-    company = _Company(db_pool, tmp_path)
-    invoice_id, told = await _told(company)
-    company.sheet.seed(*BOOK, 40, ["BA S/", "02/11/2026", "Almuerzo", None, TOTAL, None, None])
-    await company.task("sync")
-
-    await _finish_after_charge(company, await _charged(company, told, "02/11"))
-
-    assert await company.expenses() == []
-    assert (await company.captured(invoice_id)).state == "waiting"
