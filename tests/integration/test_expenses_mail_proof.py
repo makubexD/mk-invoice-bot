@@ -869,17 +869,18 @@ async def test_a_later_exact_proof_is_filed_before_an_older_unclear_file_is_aske
     assert await rig.proof_filed()
 
 
-async def test_the_question_survives_a_later_file_that_cannot_be_read(world: _World) -> None:
-    """R-G79: a later read failing does not lose the question about an earlier unclear file."""
+async def test_a_later_file_that_cannot_be_read_yet_is_not_passed_over(world: _World) -> None:
+    """R-G79: the unreadable later file may be the proof: no question is sent, the next look files it."""
     await _ready(world)
     rig = _Rig(world)
     rig.reply(_image("older"), OTHER_AMOUNT, ago=timedelta(days=9))
-    broken = _image("broken")
-    rig.reply(broken, EXACT_TEXT, ago=timedelta(days=8))
+    later = _image("later")
+    rig.reply(later, EXACT_TEXT, ago=timedelta(days=8))
     read = rig.reader.read
+    down = True
 
     async def flaky(file: MediaFile) -> FileText:
-        if file.data == broken:
+        if down and file.data == later:
             raise MediaUnavailable("down")
         return await read(file)
 
@@ -890,7 +891,11 @@ async def test_the_question_survives_a_later_file_that_cannot_be_read(world: _Wo
 
     assert len(left) == 1
     assert left[0].endswith("(unavailable)")
-    assert _rules(await world._sent(before)) == ["GA-753"]
+    assert _rules(await world._sent(before)) == []
+    down = False
+    async with world.pool.connection() as conn:
+        await conn.execute("DELETE FROM expenses_mail_looks")
+    assert await rig.sweep() == ["GA-752"]
 
 
 async def test_the_voucher_rule_runs_in_linear_time_on_many_blank_lines() -> None:

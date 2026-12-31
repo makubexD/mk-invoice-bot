@@ -472,13 +472,20 @@ def _container(data: bytes) -> bool:
     return data.startswith(_CONTAINERS)
 
 
+_PICTURES = (b"GIF87a", b"GIF89a", b"II*\x00", b"MM\x00*", b"BM", b"\xd7\xcd\xc6\x9a", b"\x00\x00\x01\x00")
+
+
 def _picture(data: bytes) -> bool:
     """Whether the first bytes are those of a photo format (JPEG and PNG are told by ``kind_of`` already)."""
     return (
-        data.startswith((b"GIF87a", b"GIF89a", b"II*\x00", b"MM\x00*", b"BM"))
+        data.startswith(
+            (b"GIF87a", b"GIF89a", b"II*\x00", b"MM\x00*", b"BM", b"\xd7\xcd\xc6\x9a", b"\x00\x00\x01\x00")
+        )
+        or data[40:44] == b" EMF"
+        or data.lstrip().startswith((b"<svg", b"<?xml"))
         or (data[:4] == b"RIFF" and data[8:12] == b"WEBP")
         or data[4:8] == b"ftyp"
-    ) and not _container(data[:4])
+    )
 
 
 def _opaque(file: MediaFile) -> bool:

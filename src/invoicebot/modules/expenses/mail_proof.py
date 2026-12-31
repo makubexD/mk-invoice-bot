@@ -13,7 +13,6 @@ while the mail is looked at, and goes out only when the mail holds nothing (``ex
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import hashlib
 import logging
 import re
@@ -86,8 +85,8 @@ _BANK_SIGN: Final = re.compile(
 _PAPER_SIGN: Final = re.compile(
     r"factura|boleta|pro[\s-]?forma|cotizacion|presupuesto|liquidacion|estado de cuenta|quotation|invoice"
     r"|receipt|recibo por honorarios|nota de (venta|debito|credito|pedido)|orden de (servicio|compra)"
-    r"|\bticket\b|bol\.? ?venta|\breserva\b"
-    r"|\b(enviar|envie|adjuntar|adjunte|indicar|indique|remitir|remita)\b"
+    r"|\btickets?\b|bol\.? ?venta|\breservas?\b"
+    r"|\b(enviar|envie|envienos|adjuntar|adjunte|adjuntenos|indicar|indique|indiquenos|remitir|remita)\b"
 )
 _REASON_EXACT: Final = "Coincide con el pago, pero no estoy seguro de que sea la constancia."
 _REASON_UNREAD: Final = "No pude leerlo bien."
@@ -257,19 +256,13 @@ async def _look(env: ExpensesEnv, task: TaskContext, target: Target) -> str:
         outcome="none",
         received={head.id: head.received for head in heads},
     )
-    try:
-        for head in todo:
-            complete = await run.message(head.id)
-            if run.stop or run.outcome in {"filed", "asked"}:
-                return run.outcome
-            if complete:
-                await _done(task, target, head.id)
-    except Exception:
-        # a later file failed to read: the question about an earlier one is not lost
-        if run.pending is not None and run.outcome == "none" and not run.stop:
-            with contextlib.suppress(Exception):
-                await run.ask_pending()
-        raise
+    for head in todo:
+        complete = await run.message(head.id)
+        if run.stop or run.outcome in {"filed", "asked"}:
+            return run.outcome
+        if complete:
+            await _done(task, target, head.id)
+    # a failing read (raised above) asks nothing: the next look retries, and the failed file may be the proof
     if run.pending is not None and run.outcome == "none" and not run.stop:
         await run.ask_pending()
     return run.outcome
