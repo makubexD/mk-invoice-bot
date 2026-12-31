@@ -69,6 +69,31 @@ def confirm_own_buyer(reading: Reading, own_rucs: frozenset[str]) -> Reading:
     return replace(reading, fields={**reading.fields, "num_doc_adq": confirmed})
 
 
+def confirm_printed_own_buyer(
+    reading: Reading, own_rucs: frozenset[str], read_rucs: frozenset[str]
+) -> Reading:
+    """Trust a buyer OCR read as exactly one of our RUCs, whatever its confidence (BR-R04, D277).
+
+    A low confidence only doubts the digits, and a RUC that passes its check digit and is ours was not
+    misread. The QR proves the roles: it names the reading's issuer, which is not ours, and the printed
+    text does not dispute it. A repaired or disputed buyer keeps its flag and is asked about, and so is
+    one when ``read_rucs``, the RUCs every OCR pass read, holds another of ours. Only the buyer's
+    confidence changes; any other reading is returned as it is.
+    """
+    buyer = reading.fields.get("num_doc_adq")
+    if buyer is None or buyer.source != "ocr" or buyer.flag is not None or buyer.value not in own_rucs:
+        return reading
+    if (own_rucs - {buyer.value}) & read_rucs or QR_DISPUTED in reading.fields:
+        return reading
+    qr_issuer = reading.fields.get(QR_ISSUER)
+    if qr_issuer is None or qr_issuer.flag is not None or qr_issuer.value in own_rucs:
+        return reading
+    if reading.value("ruc_emisor") != qr_issuer.value:
+        return reading
+    confirmed = replace(buyer, confidence=FULL_CONFIDENCE)
+    return replace(reading, fields={**reading.fields, "num_doc_adq": confirmed})
+
+
 def confirm_own_dni(reading: Reading, owner_dni: str | None) -> Reading:
     """Trust the owner's DNI as the buyer of a boleta (D248).
 

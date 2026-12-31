@@ -39,7 +39,12 @@ from invoicebot.extract.fields import (
 )
 from invoicebot.extract.names import QrDecoder, QrStatus, QrVariant
 from invoicebot.extract.padron import with_padron
-from invoicebot.extract.parties import confirm_own_buyer, confirm_own_dni, with_own_buyer
+from invoicebot.extract.parties import (
+    confirm_own_buyer,
+    confirm_own_dni,
+    confirm_printed_own_buyer,
+    with_own_buyer,
+)
 from invoicebot.extract.validate import (
     RULE_BAD_RUC,
     RULE_UNSUPPORTED_TIPO,
@@ -492,7 +497,8 @@ def _classify(
     A document whose QR names ``owner_ruc`` as its issuer is refused first, even with fields
     missing, and keeps that issuer unswapped (BR-E12). Otherwise an own RUC read as the issuer
     is swapped with the buyer first, so a partial BR-E01 reading names the store too (D199);
-    with no buyer read it becomes the buyer (D222).
+    with no buyer read it becomes the buyer (D222). An own RUC already read as the buyer is
+    trusted before that when the QR vouches for it (D248, D277).
     """
     if result.error is not None or result.reading is None:
         return RULE_UNREADABLE, None
@@ -505,6 +511,7 @@ def _classify(
     if qr_issuer is not None and qr_issuer.flag != "inferred" and qr_issuer.value == owner_ruc:
         return RULE_OWN_ISSUE, replace(reading, fields={**reading.fields, "ruc_emisor": qr_issuer})
     reading = confirm_own_dni(confirm_own_buyer(reading, own_rucs), owner_dni)
+    reading = confirm_printed_own_buyer(reading, own_rucs, _pass_rucs(result.passes))
     reading = with_own_buyer(reading, own_rucs)
     if reading.missing_required():
         # Keep the partial reading so BR-E06 can still see an issuer RUC it did read.
@@ -516,6 +523,16 @@ def _classify(
     if (tipo_rule := check_tipo(tipo, supported)) is not None:
         return tipo_rule, reading
     return None, reading
+
+
+def _pass_rucs(passes: Sequence[Mapping[str, Any]]) -> frozenset[str]:
+    """Return every issuer and buyer number the OCR passes read, in either role (D277)."""
+    return frozenset(
+        read["fields"][name]["value"]
+        for read in passes
+        for name in ("ruc_emisor", "num_doc_adq")
+        if name in read["fields"]
+    )
 
 
 async def _drop_unknown_repair(

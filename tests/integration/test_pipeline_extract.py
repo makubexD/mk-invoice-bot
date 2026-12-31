@@ -416,14 +416,16 @@ async def _run_handler_with_reading(
     reading: Reading,
     monkeypatch: pytest.MonkeyPatch,
     buyer_match: BuyerMatch | None = None,
+    passes: Sequence[Reading] = (),
 ) -> None:
-    """Run the extract handler once with ``reading`` in place of the helper's output (R-2.5)."""
+    """Run the extract handler once with ``reading``, and ``passes``, as the helper's output (R-2.5)."""
     result = _HelperResult(
         reading=reading_to_json(reading),
         variant=None,
         decoder=None,
         ocr=True,
         error=None,
+        passes=[reading_to_json(read) for read in passes],
     )
 
     async def _fake_run_extract_helper(*_args: Any, **_kwargs: Any) -> _HelperResult:
@@ -853,10 +855,11 @@ async def _stored_parties(
     tmp_path: Path,
     reading: Reading,
     monkeypatch: pytest.MonkeyPatch,
+    passes: Sequence[Reading] = (),
 ) -> tuple[str, str | None, str, str | None, Reading]:
     """Run the handler on ``reading`` and return state, rule, both stored RUCs and the reading."""
     invoice_id, _ = await _invoice_with_photo(pool, _write_blank_photo(tmp_path / f"issue{PNG}"))
-    await _run_handler_with_reading(pool, invoice_id, reading, monkeypatch)
+    await _run_handler_with_reading(pool, invoice_id, reading, monkeypatch, passes=passes)
     async with pool.connection() as conn:
         state, rule_id = await _invoice_row(conn, invoice_id)
         cur = await conn.execute("SELECT ruc_emisor, ruc_adq FROM invoices WHERE id = %s", (invoice_id,))
@@ -916,6 +919,40 @@ async def test_issuer_not_named_as_ours_by_a_trusted_qr_is_not_refused(
 
     assert (state, rule_id, issuer, buyer) == ("ROUTING", None, *parties)
     assert QR_ISSUER not in stored.fields
+
+
+def _with_ocr_ruc(reading: Reading, name: str, ruc: str) -> Reading:
+    """Return ``reading`` with ``ruc`` as ``name``, read by OCR below the review threshold."""
+    return replace(reading, fields={**reading.fields, name: Field(ruc, "ocr", 0.74)})
+
+
+CROSSED = _with_ocr_ruc(_issuer_reading("ocr", OWNER_RUC, SYNTHETIC_RUC), "ruc_emisor", OWNER_RUC)
+STRAIGHT = _with_ocr_ruc(_issuer_reading("ocr", SYNTHETIC_RUC, OWNER_RUC), "num_doc_adq", OWNER_RUC)
+OTHER_OWN = _with_ocr_ruc(STRAIGHT, "num_doc_adq", WORK_RUC)
+
+
+@pytest.mark.parametrize(
+    ("ocr", "passes", "confidence"),
+    [(CROSSED, (CROSSED,), 1.0), (STRAIGHT, (STRAIGHT,), 1.0), (STRAIGHT, (STRAIGHT, OTHER_OWN), 0.74)],
+    ids=["crossed", "straight", "another_own_ruc_read"],
+)
+async def test_own_buyer_on_a_qr_without_one_is_trusted_unless_a_pass_read_another_own_ruc(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    ocr: Reading,
+    passes: tuple[Reading, ...],
+    confidence: float,
+) -> None:
+    """BR-R04, D277: a QR naming only the issuer proves our own RUC, read at 0.74, is the buyer."""
+    read = merge(ocr, _issuer_reading("qr", SYNTHETIC_RUC, None))
+
+    state, rule_id, issuer, buyer, stored = await _stored_parties(
+        db_pool, tmp_path, read, monkeypatch, passes=passes
+    )
+
+    assert (state, rule_id, issuer, buyer) == ("ROUTING", None, SYNTHETIC_RUC, OWNER_RUC)
+    assert stored.fields["num_doc_adq"] == Field(OWNER_RUC, "ocr", confidence)
 
 
 async def test_own_ruc_read_as_issuer_on_a_partial_reading_counts_the_store(

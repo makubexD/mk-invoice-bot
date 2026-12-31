@@ -22,7 +22,12 @@ from invoicebot.extract.fields import (
     without_hints,
 )
 from invoicebot.extract.merge import merge
-from invoicebot.extract.parties import confirm_own_buyer, confirm_own_dni, with_own_buyer
+from invoicebot.extract.parties import (
+    confirm_own_buyer,
+    confirm_own_dni,
+    confirm_printed_own_buyer,
+    with_own_buyer,
+)
 from invoicebot.extract.qr_payload import parse_qr_payload, with_url_trust
 
 #: From tests/synthetic_rucs.txt; no real RUC may appear here.
@@ -388,3 +393,67 @@ def test_owner_dni_without_an_issuer_is_left_as_read() -> None:
     reading = replace(reading, fields={n: f for n, f in reading.fields.items() if n != "ruc_emisor"})
 
     assert confirm_own_dni(reading, DNI) is reading
+
+
+def _printed(
+    buyer: str = OWN, flag: Flag | None = None, qr_issuer: str | None = STORE, source: Source = "ocr"
+) -> Reading:
+    """Return a reading whose buyer was read at 0.4 beside the issuer the QR names (``qr_issuer``)."""
+    return _bought(buyer, source=source, flag=flag, qr_issuer=qr_issuer)
+
+
+@pytest.mark.parametrize("buyer", [OWN, WORK])
+def test_own_printed_buyer_beside_the_qr_issuer_is_confirmed(buyer: str) -> None:
+    """BR-R04, D277: our own RUC read by OCR at low confidence is trusted when the QR names the issuer."""
+    reading = _printed(buyer)
+
+    result = confirm_printed_own_buyer(reading, OWN_RUCS, frozenset({buyer, STORE}))
+
+    assert result.fields["num_doc_adq"] == Field(value=buyer, source="ocr", confidence=1.0)
+    assert {**result.fields, "num_doc_adq": reading.fields["num_doc_adq"]} == reading.fields
+
+
+def _with_field(reading: Reading, name: str, field: Field) -> Reading:
+    """Return ``reading`` with ``field`` as ``name``."""
+    return replace(reading, fields={**reading.fields, name: field})
+
+
+@pytest.mark.parametrize(
+    "reading",
+    [
+        _printed("20000000004"),
+        _printed(flag="inferred"),
+        _printed(flag="conflict"),
+        _printed(source="padron"),
+        _printed(qr_issuer=None),
+        _printed(qr_issuer="20000000004"),
+        _bought(OWN, source="ocr", flag=None, issuer=None, qr_issuer=STORE),
+        _bought(OWN, source="ocr", flag=None, issuer=WORK, qr_issuer=WORK),
+        _with_field(_printed(), QR_ISSUER, Field(STORE, "qr", 0.0, flag="inferred")),
+        _with_field(_printed(), QR_DISPUTED, Field("true", "qr", 1.0)),
+        _bought(None, issuer=STORE, qr_issuer=STORE),
+    ],
+    ids=[
+        "not-ours",
+        "repaired",
+        "conflict",
+        "not-ocr",
+        "no-qr-issuer",
+        "other-qr-issuer",
+        "no-issuer",
+        "own-issuer",
+        "inferred-qr-issuer",
+        "disputed-qr",
+        "no-buyer",
+    ],
+)
+def test_other_printed_buyers_are_still_asked(reading: Reading) -> None:
+    """BR-R04, D277: without every proof, the printed buyer keeps its flag and confidence."""
+    assert confirm_printed_own_buyer(reading, OWN_RUCS, frozenset()) is reading
+
+
+def test_another_own_ruc_in_any_read_is_still_asked() -> None:
+    """BR-R04, D277: a pass that read our other company's RUC leaves the buyer in doubt."""
+    reading = _printed(OWN)
+
+    assert confirm_printed_own_buyer(reading, OWN_RUCS, frozenset({OWN, WORK})) is reading
