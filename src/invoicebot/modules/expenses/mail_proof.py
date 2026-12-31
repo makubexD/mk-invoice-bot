@@ -351,7 +351,7 @@ class _Run:
         if exact_here and not exact_there:
             doc = None if expense is None else expense.invoice_doc
             return await self._file_or_ask(
-                one, found, text, doc, other_complete=other_complete and not shared
+                one, found, text, doc, other_complete=other_complete, shared=shared
             )
         if exact_here:
             # Several expenses of the thread fit: only the oldest is asked; the others wait for its answer.
@@ -369,10 +369,17 @@ class _Run:
         return True
 
     async def _file_or_ask(
-        self, one: _File, found: reading.ProofReading, text: str, doc: str | None, *, other_complete: bool
+        self,
+        one: _File,
+        found: reading.ProofReading,
+        text: str,
+        doc: str | None,
+        *,
+        other_complete: bool,
+        shared: bool,
     ) -> bool:
         """The file fits the payment alone: file it when it is safe, else ask."""
-        if not self._safe(found, text, doc, other_complete=other_complete):
+        if not self._safe(found, text, doc, other_complete=other_complete and not shared):
             return await self._ask(one, found, _REASON_EXACT if other_complete else _REASON_PARTIAL)
         if await _file(self.env, self.task, self.target, one):
             self.outcome = "filed"
