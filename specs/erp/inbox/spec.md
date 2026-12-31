@@ -57,11 +57,10 @@ module ships off. Every name, number and address here and in the tests is invent
   more is read or registered and the mail stays listed. Every read attempt counts, also one that got no answer or
   rolled back (E-D656). A sender over its own daily share of reads (`max_reads_per_sender_per_day`, 8) is skipped
   until tomorrow, so one sender's junk cannot use up the day's reads.
-- **R-I22** A mailed PDF registers by itself only when the sender's address belongs to a catalog party (not hidden)
-  whose RUC is the invoice's issuer, and only a Gastos vendor (a party of kind vendor) with an invoice address the admin set
-  (E-D888, E-D891); a supplier's quote email, a `sup_email`, a customer's address or any address on another kind of
-  party never counts. Any other mail, a stranger's real invoice included, stays on the list for a
-  person, in silence (E-D656). Mail from an address no catalog party lists is not read at all. The mailbox vouches for
+- **R-I22** A mailed PDF registers by itself only when the sender's address belongs to a Gastos vendor (kind vendor, not
+  hidden) whose RUC is the invoice's issuer, among the invoice addresses the admin set (E-D888, E-D890, E-D891). A
+  quote email (Compras' `sup_email`), a customer's address or an address on any other kind of party never counts. Any other mail, a stranger's real invoice included, stays on the list for a
+  person, in silence (E-D656). Mail from an address no Gastos vendor lists is not read at all. The mailbox vouches for
   the sender's domain (DMARC or DKIM), not for one mailbox, so the rule is as strong as that vouching. A Gastos vendor's
   address is listed by the admin from the catalog (E-D888). "Buscar facturas" says how many mails with a PDF it left
   unread because their sender is not listed (BZ-059), a count only: no sender, no subject (R-I5).
@@ -156,7 +155,7 @@ module ships off. Every name, number and address here and in the tests is invent
   store; dedupe and the SUNAT check then agree with capture.
 - **E-D653** SUNAT is asked by the scan first. Capture saves before it validates, so entering it first would save an
   unconfirmed invoice and message the sender.
-- **E-D654** Only mail the mailbox vouches for is scanned, and only a vouched sender that is a catalog party whose
+- **E-D654** Only mail the mailbox vouches for is scanned, and only a vouched sender that is a Gastos vendor whose
   RUC matches the invoice's issuer registers (R-I22). An unvouched mail stays listed with its warning.
 - **E-D656** Owner decision (coordinator, 2026-12-30): register automatically only for the issuer's own catalog
   address; the "ask the admin" option is not built. A read attempt is written before the read, in its own commit.

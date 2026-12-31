@@ -292,3 +292,32 @@ async def test_with_the_switch_off_nothing_is_asked(db_pool: Pool, tmp_path: Pat
     await arrive(rig.chat)
 
     assert await _questions(rig) == []
+
+
+async def test_an_unproven_mail_from_a_supplier_kind_address_is_never_asked(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I22, E-D891: only a Gastos vendor's address makes the admin be asked about a mail."""
+    await _seller(db_pool, kind="supplier")
+    rig = await _rig(db_pool, tmp_path, seller=False)
+    _unproven(rig, "t1")
+
+    await rig.scan()
+
+    assert (len(await _questions(rig)), await rig.invoices(), rig.checker.reads) == (0, 0, 0)
+
+
+async def test_a_yes_for_a_sender_whose_party_stopped_being_a_vendor_changes_nothing(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I22, E-D891: a vendor turned into a supplier after the question no longer vouches."""
+    rig = await _rig(db_pool, tmp_path)
+    _unproven(rig, "t1")
+    await rig.scan()
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE catalog_parties SET kind = 'supplier' WHERE ruc = '20000000001'")
+
+    assert "ya no está abierta" in await _answer(rig, True)
+    await rig.scan()
+
+    assert (await rig.invoices(), rig.checker.reads) == (0, 0)
