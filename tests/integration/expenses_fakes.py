@@ -378,8 +378,10 @@ class FakeReader:
     def __init__(self, texts: dict[bytes, FileText]) -> None:
         self._texts = texts
         self.calls = 0
+        self.mimes: list[str] = []
 
     async def read(self, file: MediaFile) -> FileText:
         """Return the text mapped to ``file.data``, or an empty one."""
         self.calls += 1
+        self.mimes.append(file.mime)
         return self._texts.get(file.data, FileText(""))

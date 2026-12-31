@@ -23,7 +23,7 @@ from typing import Any, Final
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
-from invoicebot.kernel import shown
+from invoicebot.kernel import invoice_mail_lookup, shown
 from invoicebot.kernel.files import MediaFile, MediaUnavailable, kind_of
 from invoicebot.kernel.log import error_where
 from invoicebot.kernel.mail import CompanyMail
@@ -97,11 +97,9 @@ EXISTS (SELECT 1 FROM expenses_documents d
 """
 
 _TARGETS = f"""
-SELECT e.id, e.number, c.person, m.thread_id, m.received_at
+SELECT e.id, e.number, c.person, c.capture_id
 FROM expenses_expenses e
 JOIN expenses_captured c ON c.expense_id = e.id AND c.state = 'done'
-JOIN inbox_invoice_reads r ON r.capture_id = c.capture_id AND r.outcome = 'registered'
-JOIN inbox_mail m ON m.message_id = r.message_id
 LEFT JOIN expenses_mail_offers o ON o.expense_id = e.id
 LEFT JOIN expenses_mail_looks l ON l.expense_id = e.id
 WHERE e.state <> 'cancelled'
@@ -110,27 +108,31 @@ WHERE e.state <> 'cancelled'
   AND (l.at IS NULL
        OR l.at < now() - make_interval(secs => CASE WHEN o.state = 'deferred' THEN %s ELSE %s END))
 ORDER BY (o.state = 'deferred') DESC NULLS LAST, l.at NULLS FIRST, e.id
-LIMIT %s
 """  # noqa: S608  # fixed text
 
-#: The other expenses opened from the same mail thread that still wait for their proof, oldest first.
+#: The expenses, among those of some captures, that still wait for their proof, oldest first.
 _SIBLINGS = f"""
 SELECT e.id
 FROM expenses_expenses e
 JOIN expenses_captured c ON c.expense_id = e.id AND c.state = 'done'
-JOIN inbox_invoice_reads r ON r.capture_id = c.capture_id AND r.outcome = 'registered'
-JOIN inbox_mail m ON m.message_id = r.message_id
-WHERE m.thread_id = %s AND e.id <> %s AND e.state <> 'cancelled' AND {_WAITING}
+WHERE c.capture_id = ANY(%s) AND e.id <> %s AND e.state <> 'cancelled' AND {_WAITING}
 ORDER BY e.id
 """  # noqa: S608  # fixed text
 
 
 async def _targets(conn: Conn) -> list[Target]:
-    cur = await conn.execute(_TARGETS, (_RECENT_DAYS, _LOOK_EVERY_SECONDS, _LOOK_SLOW_SECONDS, _MAX_TARGETS))
-    return [
-        Target(expense_id, number, person or "", thread_id, received)
-        for expense_id, number, person, thread_id, received in await cur.fetchall()
+    """The due expenses that came from a mailed invoice, in the order they are looked at, at most a run's."""
+    cur = await conn.execute(_TARGETS, (_RECENT_DAYS, _LOOK_EVERY_SECONDS, _LOOK_SLOW_SECONDS))
+    due = await cur.fetchall()
+    threads = await invoice_mail_lookup.threads_of(conn, [row[3] for row in due])
+    found = [
+        Target(
+            expense_id, number, person or "", threads[capture_id].thread_id, threads[capture_id].received_at
+        )
+        for expense_id, number, person, capture_id in due
+        if capture_id in threads
     ]
+    return found[:_MAX_TARGETS]
 
 
 async def sweep(env: ExpensesEnv, task: TaskContext) -> list[str]:
@@ -211,6 +213,7 @@ async def _look(env: ExpensesEnv, task: TaskContext, target: Target) -> str:
         theirs=[head.id for head in all_heads if not head.sent][-_MAX_OTHER_MESSAGES:],
         theirs_cut=sum(1 for head in all_heads if not head.sent) > _MAX_OTHER_MESSAGES,
         outcome="asked" if asking else "none",
+        received={head.id: head.received for head in heads},
     )
     for head in todo:
         complete = await run.message(head.id)
@@ -234,6 +237,8 @@ class _Run:
     theirs: list[str]
     theirs_cut: bool
     outcome: str
+    #: When each sent message of the thread came.
+    received: dict[str, datetime]
     _theirs_hashes: set[str] | None = None
 
     async def message(self, message_id: str) -> bool:
@@ -255,7 +260,7 @@ class _Run:
                 await _record(self.task, one, self.target.expense_id, "not_proof")
                 continue
             ext = kind_of(one.media.data) or "png"
-            text = (await reader.read(MediaFile(one.media.data, _MIME[ext], one.media.name))).text
+            text = (await reader.read(MediaFile(one.media.data, drive.EXTENSIONS[ext], one.media.name))).text
             if not await self._decide(one, text):
                 complete = False
             if self.outcome == "filed":
@@ -280,12 +285,14 @@ class _Run:
             if self._safe(found, text) and await _file(env, task, target, one):
                 self.outcome = "filed"
                 return True
-            return await self._ask(one)
+            return await self._ask(one, found)
         if exact_here or exact_there:
             # Several expenses of the thread fit: only the oldest is asked; if it is another's, leave it.
-            return exact_here and target.expense_id < min(exact_there) and await self._ask(one)
+            return exact_here and target.expense_id < min(exact_there) and await self._ask(one, found)
         # Fits no payment: ask only when the amount is one of this expense's or it is the thread's only one.
-        return (any(_same_amount(found, payment) for payment in mine) or not others) and await self._ask(one)
+        return (any(_same_amount(found, payment) for payment in mine) or not others) and await self._ask(
+            one, found
+        )
 
     def _safe(self, found: reading.ProofReading, text: str) -> bool:
         """Say whether a file that fits the payment may be filed without asking (R-G79)."""
@@ -296,10 +303,14 @@ class _Run:
             and not self.theirs_cut
         )
 
-    async def _ask(self, one: _File) -> bool:
+    def _sent_on(self, one: _File) -> str:
+        when = self.received.get(one.message_id)
+        return "" if when is None else f"{when.astimezone(self.env.tz):%d/%m/%Y}"
+
+    async def _ask(self, one: _File, found: reading.ProofReading) -> bool:
         if self.outcome == "asked":
             return False  # one question at a time: the file is looked at again later
-        if await _ask(self.task, self.target, one):
+        if await _ask(self.task, self.target, one, self._sent_on(one), found):
             self.outcome = "asked"
         return True
 
@@ -334,7 +345,8 @@ def _same_amount(found: reading.ProofReading, payment: Payment) -> bool:
 
 async def _siblings(conn: Conn, target: Target) -> list[tuple[int, list[Payment]]]:
     """The other expenses of the same mail thread that still wait for their proof, with their payments."""
-    cur = await conn.execute(_SIBLINGS, (target.thread_id, target.expense_id))
+    captures = await invoice_mail_lookup.captures_of_thread(conn, target.thread_id)
+    cur = await conn.execute(_SIBLINGS, (captures, target.expense_id))
     return [(expense_id, await expenses.payments(conn, expense_id)) for (expense_id,) in await cur.fetchall()]
 
 
@@ -404,6 +416,8 @@ async def _record(task: TaskContext, one: _File, expense_id: int, state: str) ->
 async def _file(env: ExpensesEnv, task: TaskContext, target: Target, one: _File) -> bool:
     """File the proof and tell the person in one line; False when already decided or the expense moved."""
     ext = kind_of(one.media.data) or "png"
+    # shortcut: two unproven payments of one expense share one expected proof document, so the first filed
+    # takes it; the owner can add the other proof by chat.
     async with env.lock, task.transaction() as conn:
         expense = await expenses.get(conn, target.expense_id)
         if expense is None or not any(
@@ -418,7 +432,7 @@ async def _file(env: ExpensesEnv, task: TaskContext, target: Target, one: _File)
         )
         if await cur.fetchone() is None:
             return False
-        person = target.person or task.owner
+        person = await _addressee(task, conn, target.person)
         document = await api.file_document(
             conn,
             rights.OWNER_AREAS,
@@ -429,7 +443,7 @@ async def _file(env: ExpensesEnv, task: TaskContext, target: Target, one: _File)
             label=None,
             data=one.media.data,
             ext=ext,
-            mime=_MIME[ext],
+            mime=drive.EXTENSIONS[ext],
             invoice=None,
             now=task.now(),
         )
@@ -444,10 +458,7 @@ async def _file(env: ExpensesEnv, task: TaskContext, target: Target, one: _File)
     return True
 
 
-_MIME: Final = {"pdf": "application/pdf", "jpg": "image/jpeg", "png": "image/png"}
-
-
-async def _ask(task: TaskContext, target: Target, one: _File) -> bool:
+async def _ask(task: TaskContext, target: Target, one: _File, sent: str, found: reading.ProofReading) -> bool:
     """Ask once whether the file is the proof; True when asked (a file already decided is not asked again)."""
     async with task.transaction() as conn:
         cur = await conn.execute(
@@ -460,7 +471,7 @@ async def _ask(task: TaskContext, target: Target, one: _File) -> bool:
             return False
         await task.notify(
             conn,
-            target.person or task.owner,
+            await _addressee(task, conn, target.person),
             ASK,
             record=target.number,
             buttons=(
@@ -469,8 +480,30 @@ async def _ask(task: TaskContext, target: Target, one: _File) -> bool:
             ),
             number=target.number,
             file=shown.file_name(one.media.name, _NAME_MAX),
+            sent=sent,
+            read=_read_as(found),
         )
     return True
+
+
+_SYMBOLS: Final = {"PEN": "S/", "USD": "US$"}
+
+
+def _read_as(found: reading.ProofReading) -> str:
+    """What the reader found in a file, in a few words for the person to decide by (GA-753)."""
+    parts = []
+    if found.amount is not None:
+        parts.append(f"{_SYMBOLS.get(found.currency or '', found.currency or '')} {found.amount:.2f}".strip())
+    if found.paid_on is not None:
+        parts.append(f"el {found.paid_on:%d/%m/%Y}")
+    return " ".join(parts) if parts else "no pude leer el monto ni el día"
+
+
+async def _addressee(task: TaskContext, conn: Conn, person: str) -> str:
+    """Who is told: the person the expense was opened for while they still hold Gastos, else the owner."""
+    if person and (person == task.owner or person in await task.holders(conn, rights.AREA)):
+        return person
+    return task.owner
 
 
 async def _release_overdue(task: TaskContext) -> None:
@@ -484,10 +517,11 @@ async def _release_overdue(task: TaskContext) -> None:
             (_OFFER_WAIT_MINUTES,),
         )
         for expense_id, person in await cur.fetchall():
+            person = await _addressee(task, conn, person or "")
             await conn.execute(
                 "UPDATE expenses_mail_offers SET state = 'sent' WHERE expense_id = %s", (expense_id,)
             )
-            await capture_proof.offer(task, conn, expense_id, person or task.owner, defer=False)
+            await capture_proof.offer(task, conn, expense_id, person, defer=False)
 
 
 async def _settle_offer(task: TaskContext, target: Target, outcome: str) -> None:
@@ -510,4 +544,6 @@ async def _settle_offer(task: TaskContext, target: Target, outcome: str) -> None
             "UPDATE expenses_mail_offers SET state = 'sent' WHERE expense_id = %s", (target.expense_id,)
         )
         if outcome == "none":
-            await capture_proof.offer(task, conn, target.expense_id, row[0] or task.owner, defer=False)
+            await capture_proof.offer(
+                task, conn, target.expense_id, await _addressee(task, conn, row[0] or ""), defer=False
+            )

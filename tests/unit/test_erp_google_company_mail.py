@@ -770,6 +770,36 @@ async def test_inline_keeps_the_small_images_the_body_shows(gmail: FakeGmail, ma
     assert [file.name for file in await mail.attachments("m1", inline=True)] == ["logo.png", "b.pdf"]
 
 
+async def test_a_file_name_with_a_lone_surrogate_is_cleaned(gmail: FakeGmail, mail: GmailCompanyMail) -> None:
+    """R-G79: ``filename*=raw_unicode_escape''%5Cud800.png`` must not leave a name that cannot be stored."""
+    note = _crafted(
+        "Content-Type: image/png\nContent-Disposition: attachment; filename*=raw_unicode_escape''%5Cud800.png"
+    )
+    gmail.answers["GET messages/m1"] = raw(note, ["INBOX"])
+
+    assert await mail.attachments("m1") == ()
+    assert (await mail.read("m1")).attachment_names == ()
+
+
+async def test_inline_leaves_out_the_files_of_an_attached_message(
+    gmail: FakeGmail, mail: GmailCompanyMail
+) -> None:
+    """R-G79: a forwarded message's files are not the reply's own; other callers still get them."""
+    inner = EmailMessage()
+    inner["From"] = "v@example.com"
+    inner.set_content("factura")
+    inner.add_attachment(b"%PDF-1.4 inner", maintype="application", subtype="pdf", filename="inner.pdf")
+    note = EmailMessage()
+    note["From"] = "a@example.com"
+    note.set_content("Hola")
+    note.add_attachment(b"%PDF-1.4 own", maintype="application", subtype="pdf", filename="own.pdf")
+    note.add_attachment(inner)
+    gmail.answers["GET messages/m1"] = raw(note.as_string(), ["INBOX"])
+
+    assert [f.name for f in await mail.attachments("m1", inline=True)] == ["own.pdf"]
+    assert "inner.pdf" in [f.name for f in await mail.attachments("m1")]
+
+
 def _crafted(header: str) -> str:
     """A mail whose one part carries ``header`` (a crafted value for the parser to chew on)."""
     return f"From: a@example.com\nContent-Type: multipart/mixed; boundary=x\n\n--x\n{header}\n\nhi\n--x--\n"

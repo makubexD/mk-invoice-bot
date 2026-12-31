@@ -30,8 +30,8 @@ EXPENSES = Catalog(
             "y la guardé en {path}."
         ),
         "GA-753": (
-            "En tu respuesta por correo hay un archivo ({file}) que podría ser la constancia de pago "
-            "del gasto {number}, pero no coincide con el pago o no pude leerlo. ¿Es la constancia?"
+            "En tu respuesta por correo del {sent} hay un archivo ({file}) que podría ser la constancia de "
+            "pago del gasto {number}. Leí: {read}. No coincide del todo con el pago. ¿Es la constancia?"
         ),
         "GA-754": "Sí, es la constancia",
         "GA-755": "No es",

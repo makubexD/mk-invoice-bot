@@ -6,18 +6,16 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from invoicebot.kernel import invoice_mail_lookup
+
 Conn = AsyncConnection[Any]
 
 
 async def has_thread(conn: Conn, expense_id: int) -> bool:
     """Say whether the expense came from a mail the scan registered, so its proof may be in that thread."""
-    cur = await conn.execute(
-        "SELECT 1 FROM expenses_captured c "
-        "JOIN inbox_invoice_reads r ON r.capture_id = c.capture_id AND r.outcome = 'registered' "
-        "WHERE c.expense_id = %s LIMIT 1",
-        (expense_id,),
-    )
-    return await cur.fetchone() is not None
+    cur = await conn.execute("SELECT capture_id FROM expenses_captured WHERE expense_id = %s", (expense_id,))
+    captures = [row[0] for row in await cur.fetchall()]
+    return bool(captures) and bool(await invoice_mail_lookup.threads_of(conn, captures))
 
 
 async def defer_offer(conn: Conn, expense_id: int, person: str) -> None:

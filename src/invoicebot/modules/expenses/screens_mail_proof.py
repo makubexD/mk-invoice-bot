@@ -22,7 +22,6 @@ from invoicebot.modules.expenses.texts_es import PIECES
 
 _ARG: Final = re.compile(r"([0-9]{1,18})_([yn])")
 _GONE: Final = "GA-757"
-_MIME: Final = {"pdf": "application/pdf", "jpg": "image/jpeg", "png": "image/png"}
 
 
 @screen(mail_proof.BUTTON)
@@ -86,38 +85,41 @@ async def _file_it(
     """Read the file again from the mail and file it as the proof; say so when the mail no longer has it."""
     row_id, message_id, sha = row
     mailbox = seams.company_mail
-    data = None
-    if mailbox is not None:
-        data = next(
-            (
-                one.data
-                for one in await mailbox.attachments(message_id)
-                if hashlib.sha256(one.data).hexdigest() == sha
-            ),
-            None,
-        )
-    ext = None if data is None else kind_of(data)
-    if data is None or ext is None:
-        # The file is out of reach: the question is closed and the chat offer, which GA-757 names, goes out.
-        await ctx.conn.execute("UPDATE expenses_mail_proofs SET state = 'not_proof' WHERE id = %s", (row_id,))
-        await _after_no(ctx, expense_id, number, _GONE, waiting=True)
-        return
     env = seams.env(ctx.timezone)
-    async with seams.slots.hold(), env.lock:
-        document = await api.file_document(
-            ctx.conn,
-            ctx.areas,
-            env,
-            person=ctx.person,
-            expense_id=expense_id,
-            kind=capture_proof.PROOF_KIND,
-            label=None,
-            data=data,
-            ext=ext,
-            mime=_MIME[ext],
-            invoice=None,
-            now=ctx.now,
-        )
+    async with seams.slots.hold():  # the mail call holds a slot, not the pool alone
+        data = None
+        if mailbox is not None:
+            data = next(
+                (
+                    one.data
+                    for one in await mailbox.attachments(message_id, inline=True)
+                    if hashlib.sha256(one.data).hexdigest() == sha
+                ),
+                None,
+            )
+        ext = None if data is None else kind_of(data)
+        if data is None or ext is None:
+            # The mail no longer holds the file: close the question; the chat offer (GA-757) goes out.
+            await ctx.conn.execute(
+                "UPDATE expenses_mail_proofs SET state = 'not_proof' WHERE id = %s", (row_id,)
+            )
+            await _after_no(ctx, expense_id, number, _GONE, waiting=True)
+            return
+        async with env.lock:
+            document = await api.file_document(
+                ctx.conn,
+                ctx.areas,
+                env,
+                person=ctx.person,
+                expense_id=expense_id,
+                kind=capture_proof.PROOF_KIND,
+                label=None,
+                data=data,
+                ext=ext,
+                mime=drive.EXTENSIONS[ext],
+                invoice=None,
+                now=ctx.now,
+            )
     await ctx.conn.execute("UPDATE expenses_mail_proofs SET state = 'filed' WHERE id = %s", (row_id,))
     await ctx.conn.execute(
         "UPDATE expenses_mail_offers SET state = 'sent' WHERE expense_id = %s", (expense_id,)

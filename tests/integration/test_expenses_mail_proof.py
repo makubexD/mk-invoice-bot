@@ -7,7 +7,7 @@ The receipt, the statement and the opening are ``test_expenses_capture_open``'s.
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Final
 
 import pytest
@@ -24,7 +24,7 @@ from integration.test_expenses_capture_open import (  # noqa: F401  _clean is au
     _World,
     world,
 )
-from invoicebot.kernel.files import FileText, MediaFile
+from invoicebot.kernel.files import FileText, MediaFile, MediaUnavailable
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.expenses import expenses, mail_proof
 
@@ -340,3 +340,172 @@ async def test_a_mailbox_not_configured_still_releases_a_late_offer(world: _Worl
 
     assert await mail_proof.sweep(world.env, world.task) == []
     assert _rules(await world._sent(before)) == ["GA-664"]
+
+
+async def _clone_expense(world: _World, *, capture_id: int, paid_on: date | None = None) -> int:
+    """A second expense of the same mailed thread: the rows of the first, with new keys (and a new day)."""
+    async with world.pool.connection() as conn:
+        [first] = await world.expenses()
+        copies: dict[str, int] = {}
+        for table, key in (
+            ("expenses_expenses", "id"),
+            ("expenses_captured", "expense_id"),
+            ("expenses_documents", "expense_id"),
+            ("expenses_payments", "expense_id"),
+        ):
+            cur = await conn.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_name = %s "
+                "AND is_identity = 'NO' AND is_generated = 'NEVER' ORDER BY ordinal_position",
+                (table,),
+            )
+            columns = [row[0] for row in await cur.fetchall()]
+            cur = await conn.execute(
+                f"SELECT {', '.join(columns)} FROM {table} WHERE {key} = %s",  # noqa: S608  # fixed names
+                (first.id,),
+            )
+            for row in await cur.fetchall():
+                values = dict(zip(columns, row, strict=True))
+                if table == "expenses_expenses":
+                    values["number"], values["nn"] = "G-2026-10-99", 99
+                else:
+                    values["expense_id"] = copies["expenses_expenses"]
+                if table == "expenses_captured":
+                    values["capture_id"] = capture_id
+                if table == "expenses_payments" and paid_on is not None:
+                    values["paid_on"] = paid_on
+                cur = await conn.execute(
+                    f"INSERT INTO {table} ({', '.join(values)}) VALUES ({', '.join(['%s'] * len(values))}) "  # noqa: S608
+                    "RETURNING " + ("id" if table == "expenses_expenses" else "expense_id"),
+                    tuple(values.values()),
+                )
+                copies[table] = (await cur.fetchone())[0]  # type: ignore[index]
+        await conn.execute(
+            "INSERT INTO inbox_invoice_reads (message_id, position, outcome, capture_id) "
+            "VALUES (%s, 1, 'registered', %s)",
+            (INVOICE_MAIL, capture_id),
+        )
+    return copies["expenses_expenses"]
+
+
+async def test_the_proof_of_the_newer_expense_goes_to_it_and_the_older_is_not_asked(world: _World) -> None:
+    """R-G79: two expenses of one thread: a file that fits the newer one's payment is filed on it only."""
+    await _ready(world)
+    rig = _Rig(world)
+    await rig.opened()
+    newer = await _clone_expense(world, capture_id=INVOICE_ID + 1, paid_on=PAID_ON + timedelta(days=2))
+    other_day = f"Operación exitosa\nMonto: S/ 115.80\nFecha: {PAID_ON + timedelta(days=2):%d/%m/%Y}"
+    rig.reply(_image("m"), other_day)
+
+    # the older one is not asked, its chat offer goes out; the newer one's proof is filed
+    assert sorted(await rig.sweep()) == ["GA-664", "GA-752"]
+
+    async with world.pool.connection() as conn:
+        cur = await conn.execute("SELECT expense_id, state FROM expenses_mail_proofs")
+        assert await cur.fetchall() == [(newer, "filed")]
+
+
+async def test_the_live_case_an_expense_opened_before_this_code(world: _World) -> None:
+    """R-G79: no row in the offers or looks tables, the chat offer already sent, a large inline image."""
+    await _ready(world)
+    rig = _Rig(world)
+    big = PNG + b"live" + b"." * 280_000
+    message = rig.reply(big, EXACT_TEXT)
+    await rig.opened()
+    async with world.pool.connection() as conn:
+        await conn.execute("DELETE FROM expenses_mail_offers")
+        await conn.execute("DELETE FROM expenses_mail_looks")
+
+    assert await rig.sweep() == ["GA-752"]  # filed; GA-664 is not sent again
+
+    assert await rig.proof_filed()
+    assert await rig.ledger() == [(message, "filed")]
+
+
+async def test_five_files_with_the_proof_last_still_find_it(world: _World) -> None:
+    """R-G79: the cap on files counts the files that may be proofs, in the order of the message."""
+    await _ready(world)
+    rig = _Rig(world)
+    files = tuple(MediaFile(b"x" * 100, "text/plain", f"n{n}.txt") for n in range(4))
+    proof = MediaFile(_image("n"), "image/png", "proof.png")
+    mail = rig.mail.add(
+        THREAD, "SENT", received=NOW - timedelta(days=8), attachment_names=("a", "b", "c", "d", "proof.png")
+    )
+    rig.mail.files[mail.id] = (*files, proof)
+    rig.reader._texts[proof.data] = FileText(EXACT_TEXT)
+    await rig.opened()
+
+    assert await rig.sweep() == ["GA-752"]
+
+
+async def test_a_wrong_declared_type_is_read_by_its_bytes(world: _World) -> None:
+    """R-G79: the reader gets the type of the real bytes, not the sender's."""
+    await _ready(world)
+    rig = _Rig(world)
+    data = _image("o")
+    mail = rig.mail.add(THREAD, "SENT", received=NOW - timedelta(days=8), attachment_names=("p.png",))
+    rig.mail.files[mail.id] = (MediaFile(data, "application/pdf", "p.png"),)
+    rig.reader._texts[data] = FileText(EXACT_TEXT)
+    await rig.opened()
+
+    assert await rig.sweep() == ["GA-752"]
+    assert rig.reader.mimes == ["image/png"]
+
+
+async def test_a_failure_midway_through_a_message_loses_nothing(world: _World) -> None:
+    """R-G79: the reader fails on the second file; the first stays decided, the next look files the proof."""
+    await _ready(world)
+    rig = _Rig(world)
+    logo, proof = PNG + b"tiny", _image("p")
+    mail = rig.mail.add(THREAD, "SENT", received=NOW - timedelta(days=8), attachment_names=("a.png", "b.png"))
+    rig.mail.files[mail.id] = (MediaFile(logo, "image/png", "a.png"), MediaFile(proof, "image/png", "b.png"))
+    rig.reader._texts[proof] = FileText(EXACT_TEXT)
+    await rig.opened()
+    reads = rig.reader.read
+    failing = [MediaUnavailable()]
+
+    async def read(file: MediaFile) -> FileText:
+        if failing:
+            raise failing.pop()
+        return await reads(file)
+
+    rig.reader.read = read  # type: ignore[method-assign]
+
+    left = await mail_proof.sweep(world.env, world.task)
+
+    assert len(left) == 1
+    assert not await rig.proof_filed()
+    assert await rig.ledger() == [(mail.id, "not_proof")]
+    assert await rig.sweep() == ["GA-752"]
+    assert await rig.proof_filed()
+
+
+async def test_the_question_says_when_and_what_was_read(world: _World) -> None:
+    """R-G79: GA-753 names the mail's day and the amount and day read, so the person can decide."""
+    await _ready(world)
+    rig = _Rig(world)
+    rig.reply(_image("r"), OTHER_AMOUNT)
+    await rig.opened()
+    before = await world._max_outbox()
+
+    await mail_proof.sweep(world.env, world.task)
+
+    [message] = [m for m in await world._sent(before) if m.rule_id == "GA-753"]
+    assert "S/ 99.00" in message.text
+    assert f"{PAID_ON:%d/%m/%Y}" in message.text
+    assert f"{(NOW - timedelta(days=8)):%d/%m/%Y}" in message.text
+
+
+async def test_a_person_who_lost_gastos_is_not_told_the_owner_is(world: _World) -> None:
+    """R-G79: the filed-proof notice goes to the owner when the capture's person lost Gastos."""
+    await _ready(world)
+    rig = _Rig(world)
+    rig.reply(_image("s"), EXACT_TEXT)
+    await rig.opened()
+    async with world.pool.connection() as conn:
+        await conn.execute("UPDATE expenses_captured SET person = 'someone-else'")
+    before = await world._max_outbox()
+
+    await mail_proof.sweep(world.env, world.task)
+
+    [message] = [m for m in await world._sent(before) if m.rule_id == "GA-752"]
+    assert message.recipient != "someone-else"

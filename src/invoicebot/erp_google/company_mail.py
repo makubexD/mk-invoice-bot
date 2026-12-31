@@ -183,7 +183,7 @@ def _meta(body: Mapping[str, Any]) -> _Meta:
 def _line(value: object) -> str:
     """Return a header as one line of bounded length, without control or direction characters."""
     words = " ".join(str(value or "").split())
-    return "".join(c for c in words if unicodedata.category(c) not in {"Cc", "Cf"})[:_MAX_TEXT_CHARS]
+    return "".join(c for c in words if unicodedata.category(c) not in {"Cc", "Cf", "Cs"})[:_MAX_TEXT_CHARS]
 
 
 _CID_REFERENCE = re.compile(r"cid:([^\"'\s>)]+)", re.IGNORECASE)
@@ -202,8 +202,16 @@ def _files(message: Message, *, inline: bool = False) -> list[Message]:
         else {m.lower() for m in _CID_REFERENCE.findall(_part_text(message, "text/html", _MAX_HTML_BYTES))}
     )
     parts = _own_parts(message) if inline else message.walk()
-    named = (part for part in parts if part.get_filename() and not _is_signature_image(part, shown))
+    named = (part for part in parts if _filename(part) and not _is_signature_image(part, shown))
     return list(islice(named, _MAX_NAMES))
+
+
+def _filename(part: Message) -> str | None:
+    """The file name a part declares; one the header parser cannot take (a lone surrogate) is none."""
+    try:
+        return part.get_filename()
+    except UnicodeError:
+        return None
 
 
 def _own_parts(message: Message) -> Iterator[Message]:
@@ -228,7 +236,7 @@ def _is_signature_image(part: Message, shown: set[str]) -> bool:
 def _file(part: Message) -> MediaFile:
     payload = part.get_payload(decode=True)
     data = payload if isinstance(payload, bytes) else b""
-    return MediaFile(data, part.get_content_type(), _line(part.get_filename()))
+    return MediaFile(data, part.get_content_type(), _line(_filename(part)))
 
 
 _CHARSETS = ("utf-8", "utf-16", "ascii", "iso8859", "cp125")
@@ -246,7 +254,7 @@ def _codec(charset: str | None) -> str:
 def _part_text(message: Message, content_type: str, max_bytes: int) -> str:
     """Return the first part of that type that is not a file, reading at most ``max_bytes``."""
     for part in message.walk():
-        if part.get_content_type() != content_type or part.get_filename():
+        if part.get_content_type() != content_type or _filename(part):
             continue
         payload = part.get_payload(decode=True)
         if isinstance(payload, bytes):
@@ -488,7 +496,7 @@ def _parsed(meta: _Meta, raw: bytes) -> ReadMail:
         failed_to = tuple(filter(None, map(_recipient, failures)))[:_MAX_NAMES]
         found = _MESSAGE_ID.search(str(message.get("In-Reply-To", "")))
         bounced = found.group(0) if found else ""
-    names = (_line(part.get_filename()) for part in _files(message))
+    names = (_line(_filename(part)) for part in _files(message))
     return ReadMail(
         meta.id,
         meta.thread_id,
