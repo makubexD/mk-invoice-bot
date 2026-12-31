@@ -466,7 +466,7 @@ async def _file_name(conn: Conn, expense_id: int, kind: str, ext: str, label: st
 
 def _invoice_fields(
     invoice: tuple[str, str, Decimal | None, str | None] | None,
-) -> tuple[Literal["factura", "boleta"], str, Decimal, str]:
+) -> tuple[Literal["factura", "boleta", "recibo"], str, Decimal, str]:
     """Return the invoice's kind, document, total and currency; ``ValueError`` when one is missing."""
     if invoice is None:
         raise ValueError("an invoice needs its kind, document, total and currency")
@@ -477,6 +477,8 @@ def _invoice_fields(
         return "factura", doc, total, currency
     if kind == "boleta":
         return "boleta", doc, total, currency
+    if kind == "recibo":
+        return "recibo", doc, total, currency
     raise ValueError(f"unknown invoice kind {kind!r}")
 
 

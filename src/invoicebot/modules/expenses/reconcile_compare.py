@@ -45,7 +45,9 @@ _OUT_PEN_INDEX: Final = 4
 _IN_USD_INDEX: Final = 5
 _OUT_USD_INDEX: Final = 6
 _MONTH_FORM: Final = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
-_DOC_NUMBER: Final = re.compile(r"^[A-Za-z0-9]+-[0-9]+$")
+# Only the shape the inventory reads from a file name (``ops/reconcile_names.py``): any other document, as the
+# number of a receipt from abroad (R-G78), would always be a row without its file.
+_DOC_NUMBER: Final = re.compile(r"^[A-Za-z][A-Za-z0-9]{3}-[0-9]{1,8}$")
 _INVOICE_PATH: Final = re.compile(r"^[^/]+/Facturas/(\d{4})/(0[1-9]|1[0-2])(?:/|$)")
 #: Drive subfolders under a month that hold guides, quotes and proofs, never invoices.
 _NOT_INVOICE_FOLDERS: Final = frozenset(SUBFOLDERS.values())

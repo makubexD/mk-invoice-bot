@@ -659,3 +659,20 @@ async def test_documents_come_from_the_concept_and_match_across_months(db_pool: 
         async with conn.transaction():
             await _clear(conn, prefix, sept)
             await _clear(conn, prefix, octo)
+
+
+async def test_a_receipt_number_is_no_document_of_the_drive_inventory(db_pool: Pool) -> None:
+    """R-G78, R-9.16: no file name gives a receipt number from abroad, so its row is no "row without file"."""
+    prefix = "rc-test-abroad-"
+    async with db_pool.connection() as conn, conn.transaction(force_rollback=True):
+        ids = [
+            await _book_row(
+                conn,
+                f"{prefix}{doc}",
+                _Row(date(2025, 8, 5), f"(01_Foo) -- {doc}", out_usd=Decimal("21.20")),
+            )
+            for doc in ("ABCDEFGH-0001", "ab12cd34ab12cd34ab12cd34ab12cd34", "F001-7")
+        ]
+        rows = await doc_rows(conn, BOOK, "2025-08")
+
+    assert [(row.id, row.parsed_doc) for row in rows] == [(ids[2], "F001-7")]
