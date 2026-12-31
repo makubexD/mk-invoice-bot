@@ -27,11 +27,15 @@ Test: `git diff --check`.
 ## Step 2: The kind `recibo` `[inline: worker unavailable]`
 
 Files: `migrations/versions/0108_foreign_receipt.py`, `src/invoicebot/modules/expenses/records.py`,
-`src/invoicebot/modules/expenses/api.py`, `tests/integration/test_expenses_foreign_receipt.py`.
-Widen the CHECK on `invoice_kind` with `recibo` (precedent 0093). `_invoice_fields` accepts it.
+`src/invoicebot/modules/expenses/api.py`, `src/invoicebot/modules/expenses/reconcile_compare.py`,
+`tests/integration/test_expenses_foreign_receipt.py`, `tests/integration/test_ops_reconcile_compare.py`.
+Widen the CHECK on `invoice_kind` with `recibo` (precedent 0093). `_invoice_fields` accepts it. The compare's
+`_DOC_NUMBER` takes only a series and number a file name can give (`ops/reconcile_names.py`): a receipt's row is no
+"row without file".
 Cases: `file_document` with kind `recibo` stores kind, number, total and currency, names the file
 `Recibo_<number>.pdf` and turns the pending row into `(NN_Name) -- <number>`; kind `ticket` is still a `ValueError`.
-Test: `uv run pytest -q tests/integration/test_expenses_foreign_receipt.py tests/integration/test_schema.py`.
+Test: `uv run pytest -q tests/integration/test_expenses_foreign_receipt.py tests/integration/test_schema.py
+tests/integration/test_ops_reconcile_compare.py`.
 
 ## Step 3: The reader `[inline: worker unavailable]`
 
