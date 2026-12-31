@@ -72,7 +72,7 @@ module ships off. Every name, number and address here and in the tests is invent
   and SUNAT still decide whether it registers. A no, an expired or a repeated tap changes nothing (BZ-063). An
   unlisted sender, a failed verdict and the rest are never asked about (E-D889). It all needs `mail_invoices` on. The scan task
   asks again each minute about such mail of the last 30 days not yet asked, newest first, as room under the cap frees
-  (cap, 7-day expiry and the room count only questions still answerable). The question goes to the owner; it says to
+  (a question whose mail was linked or ignored gives its room back; the others hold it until answered or 7 days). The question goes to the owner; it says to
   open the mail in Gmail first. Known risk, accepted in E-D889: the yes rests on the admin's own look at the mail, not on
   the PDF's bytes.
 
