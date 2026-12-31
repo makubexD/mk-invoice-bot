@@ -426,7 +426,7 @@ def test_a_receipt_from_abroad_gives_the_day_it_was_paid(text: str, day: date | 
     assert read_proof(f"Invoice number ABCDEFGH-0001\n{text}", DECEMBER).paid_on == day
 
 
-@pytest.mark.parametrize("sign", ["CA$", "A$", "HK$", "MX$", "CAD$", "CAD $", "CA $"])
+@pytest.mark.parametrize("sign", ["CA$", "A$", "AU$", "AU$ ", "NZ$", "HK$", "MX$", "CAD$", "CAD $", "CA $"])
 def test_another_countrys_dollar_is_not_read_as_us_dollars(sign: str) -> None:
     """R-G78: only soles and US dollars are read; any other money is asked."""
     found = read_proof(f"Invoice number ABCDEFGH-0001\nTotal {sign}21.20\nAmount paid {sign}21.20", DECEMBER)

@@ -29,9 +29,9 @@ def usable_total(total: Decimal | None) -> Decimal | None:
 # A comma that is not a thousands separator ("S/ 15,50", "S/ 12,3456", "S/ 1234,567") is matched as money
 # too, so it can be told apart: it is never read as 15, 12345 or 1234. A "$" glued to one or two letters, or
 # after a country's code, is another country's dollar ("CA$21.20", "CAD $21.20"): it is not read as US ones.
-# shortcut: a code after the amount ("$21.20 CAD") is not seen.
+# shortcut: a code after the amount ("$21.20 CAD"), or two spaces before the "$", is not seen.
 _MONEY: Final = re.compile(
-    r"(S/\.?|US?\$|USD|(?<!\b[A-Z])(?<!\b[A-Z]{2})"
+    r"(S/\.?|US\$|(?<!\bA)U\$|USD|(?<!\b[A-Z])(?<!\b[A-Z]{2})"
     r"(?<!\b(?:CAD|AUD|NZD|HKD|SGD|MXN))(?<!\b(?:CAD|AUD|NZD|HKD|SGD|MXN)\s)(?<!\b(?:CA|AU|NZ|HK|SG|MX)\s)\$)"
     r"\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(,\d+)?(?!\d)",
     re.IGNORECASE,
