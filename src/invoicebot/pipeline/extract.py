@@ -526,13 +526,14 @@ def _classify(
 
 
 def _pass_rucs(passes: Sequence[Mapping[str, Any]]) -> frozenset[str]:
-    """Return every issuer and buyer number the OCR passes read, in either role (D277)."""
-    return frozenset(
+    """Return every RUC the OCR passes read, as issuer or as buyer; a DNI is left out (D277)."""
+    numbers = (
         read["fields"][name]["value"]
         for read in passes
         for name in ("ruc_emisor", "num_doc_adq")
         if name in read["fields"]
     )
+    return frozenset(number for number in numbers if len(number) == RUC_LENGTH)
 
 
 async def _drop_unknown_repair(

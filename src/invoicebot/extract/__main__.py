@@ -624,7 +624,10 @@ def _pdf_payload(document: PdfDocument, options: _Options) -> dict[str, Any]:
 
 
 def _pdf_page(pages: list[str], gray: np.ndarray, read: QrRead, options: _Options) -> dict[str, Any]:
-    """Return the result for page 1 once its QR has been searched for (R-2.15)."""
+    """Return the result for page 1 once its QR has been searched for (R-2.15).
+
+    A page read by OCR also reports that one read in ``passes``, so its RUCs can be compared (D277).
+    """
     qr_reading = None if read.hit is None else with_url_trust(read.hit.reading, options.rules.qr_url_hosts)
     if _non_space_chars(pages[0]) >= options.pdf_min_text_chars:
         reading = corroborate(merge(_pdf_reading(pages, options.rules), qr_reading), options.igv_rates)
@@ -633,10 +636,12 @@ def _pdf_page(pages: list[str], gray: np.ndarray, read: QrRead, options: _Option
         processed = preprocess(gray)
     except cv2.error:
         return _unreadable(ocr=False, qr=read.status)
+    started = time.perf_counter()
     text = read_text(processed, options.ocr)
     ocr_reading = None if text is None else parse_ocr(text, options.rules).reading
+    passes = [_pass_record(processed, None, started, ocr_reading)]
     reading = corroborate(merge(ocr_reading, qr_reading), options.igv_rates)
-    return _payload(reading, read, ocr_ran=text is not None)
+    return {**_payload(reading, read, ocr_ran=text is not None), "passes": passes}
 
 
 LOW_TOTAL_SLACK = Decimal("0.05")

@@ -431,6 +431,7 @@ def _with_field(reading: Reading, name: str, field: Field) -> Reading:
         _bought(OWN, source="ocr", flag=None, issuer=WORK, qr_issuer=WORK),
         _with_field(_printed(), QR_ISSUER, Field(STORE, "qr", 0.0, flag="inferred")),
         _with_field(_printed(), QR_DISPUTED, Field("true", "qr", 1.0)),
+        _with_field(_printed(), "tipo_doc_adq", Field("1", "qr", 1.0)),
         _bought(None, issuer=STORE, qr_issuer=STORE),
     ],
     ids=[
@@ -444,6 +445,7 @@ def _with_field(reading: Reading, name: str, field: Field) -> Reading:
         "own-issuer",
         "inferred-qr-issuer",
         "disputed-qr",
+        "qr-says-dni",
         "no-buyer",
     ],
 )
@@ -452,8 +454,20 @@ def test_other_printed_buyers_are_still_asked(reading: Reading) -> None:
     assert confirm_printed_own_buyer(reading, OWN_RUCS, frozenset()) is reading
 
 
-def test_another_own_ruc_in_any_read_is_still_asked() -> None:
-    """BR-R04, D277: a pass that read our other company's RUC leaves the buyer in doubt."""
+@pytest.mark.parametrize("third", [WORK, "20000000004"], ids=["our-other-company", "a-stranger"])
+def test_a_third_ruc_in_any_read_is_still_asked(third: str) -> None:
+    """BR-R04, D277: a pass that read a RUC of neither party may have read the real buyer's."""
     reading = _printed(OWN)
 
-    assert confirm_printed_own_buyer(reading, OWN_RUCS, frozenset({OWN, WORK})) is reading
+    assert confirm_printed_own_buyer(reading, OWN_RUCS, frozenset({OWN, STORE, third})) is reading
+
+
+@pytest.mark.parametrize(("qr_flag", "flag"), [(None, "conflict"), ("inferred", None)])
+def test_a_swap_against_the_qr_issuer_is_flagged(qr_flag: Flag | None, flag: Flag | None) -> None:
+    """BR-R04, D277: our RUC moved to the buyer is in doubt when a sure QR names it as the issuer."""
+    reading = _with_field(_reading(WORK, STORE), QR_ISSUER, Field(WORK, "qr", 1.0, flag=qr_flag))
+
+    swapped = with_own_buyer(reading, OWN_RUCS)
+
+    assert swapped.fields["num_doc_adq"] == Field(WORK, "ocr", 0.6, flag=flag)
+    assert swapped.value("ruc_emisor") == STORE

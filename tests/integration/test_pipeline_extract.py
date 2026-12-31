@@ -955,6 +955,20 @@ async def test_own_buyer_on_a_qr_without_one_is_trusted_unless_a_pass_read_anoth
     assert stored.fields["num_doc_adq"] == Field(OWNER_RUC, "ocr", confidence)
 
 
+async def test_a_crossed_read_of_an_invoice_the_work_ruc_issued_is_in_doubt(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BR-R04, D277: the QR names ``work.ruc`` as issuer, so taking it as the buyer is asked about."""
+    crossed = _issuer_reading("ocr", SYNTHETIC_RUC, WORK_RUC)
+
+    _, _, _, buyer, stored = await _stored_parties(
+        db_pool, tmp_path, merge(crossed, _issuer_reading("qr", WORK_RUC, None)), monkeypatch
+    )
+
+    assert buyer == WORK_RUC
+    assert stored.fields["num_doc_adq"].flag == "conflict"
+
+
 async def test_own_ruc_read_as_issuer_on_a_partial_reading_counts_the_store(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
     tmp_path: Path,
