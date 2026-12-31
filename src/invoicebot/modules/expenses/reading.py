@@ -267,7 +267,7 @@ def _after_label(lines: list[str], index: int, end: int, value: re.Pattern[str])
     rest = lines[index][end:]
     if _has_digit(rest):
         return rest
-    below = next((later for later in lines[index + 1 :] if later.strip()), "")
+    below = next((lines[later] for later in range(index + 1, len(lines)) if lines[later].strip()), "")
     return below if len(value.findall(fold(below))) <= 1 else None
 
 
