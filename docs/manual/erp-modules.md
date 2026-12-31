@@ -839,6 +839,7 @@ modules:
     mail_invoices: true # the switch
     max_pdfs_per_mail: 3 # PDFs read per mail
     max_reads_per_day: 40 # PDFs read in 24 hours
+    max_reads_per_sender_per_day: 8 # read attempts per sender in 24 hours
     max_registered_per_day: 10 # invoices registered in 24 hours
     max_pdf_bytes: 5242880 # never above capture's own PDF cap
 ```

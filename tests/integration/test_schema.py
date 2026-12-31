@@ -91,6 +91,7 @@ EXPECTED_TABLES = {
     "inbox_mail",
     "inbox_ignored",
     "inbox_invoice_reads",
+    "inbox_scan_attempts",
     "whatsapp_user_ids",
     "k_join_requests",
     "k_answered_presses",

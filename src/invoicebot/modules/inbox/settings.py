@@ -21,6 +21,7 @@ class InboxSettings(BaseModel):
     mail_invoices: bool = False
     max_pdfs_per_mail: int = Field(default=3, ge=1, le=10)
     max_reads_per_day: int = Field(default=40, ge=0, le=500)
+    max_reads_per_sender_per_day: int = Field(default=8, ge=1, le=500)
     max_registered_per_day: int = Field(default=10, ge=0, le=100)
     max_pdf_bytes: int = Field(default=5 * MIB, ge=64 * 1024, le=50 * MIB)
 
