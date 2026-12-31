@@ -56,23 +56,23 @@ async def _register(company: _Company, told: list) -> list:
     return await company.chat.press(_button(name, "Usar ese nombre"))
 
 
-async def _unmatched_statement(company: _Company, line: Line) -> None:
-    """File October's statement of the account with ``line``, read and not yet matched (the sync does it)."""
+async def _unmatched_statement(company: _Company, line: Line, month: int = 10) -> None:
+    """File the statement of ``month`` (October) of the account with ``line``, read and not yet matched."""
     read = Read(lines=(line,), total_in=Decimal("0.00"), total_out=line.amount, closing=-line.amount)
     async with company.pool.connection() as conn:
         await bank_store.record_statement(
             conn,
             account_code="BA-PEN",
             year=2026,
-            month=10,
-            file_id="BA-PEN-10",
-            file_name="BA-PEN-2026-10.pdf",
+            month=month,
+            file_id=f"BA-PEN-{month}",
+            file_name=f"BA-PEN-2026-{month}.pdf",
             total_in=read.total_in,
             total_out=read.total_out,
             closing_balance=read.closing,
             filed_by=OWNER,
         )
-        assert await bank_store.save_lines(conn, "BA-PEN", 2026, 10, read)
+        assert await bank_store.save_lines(conn, "BA-PEN", 2026, month, read)
 
 
 async def test_the_bank_button_opens_the_expense_paid_from_the_account_with_no_line(
@@ -355,4 +355,81 @@ async def test_text_that_is_no_amount_or_names_another_currency_asks_again(
 
     assert _rules(thanks) == ["GA-749"]
     assert _rules(dollars) == ["GA-749"]
+    assert await company.expenses() == []
+
+
+async def test_the_day_the_bank_paid_is_the_payment_and_the_statement_line_links_by_itself(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G76: the receipt is of 29/10 and the bank paid on 02/11, 4 days later and in the next month: the
+    payment and its book row are of 02/11, and November's line of that day links with no question."""
+    company = _with_bank(_Company(db_pool, tmp_path))
+    invoice_id, told = await _told(company)
+
+    category = await _charged(company, told, "02/11")
+    opened = await _finish_after_charge(company, category)
+
+    assert set(_rules(opened)) == {"GA-617", "GA-664"}
+    paid = date(2026, 11, 2)
+    [expense] = await company.expenses()
+    [payment] = await company.payments(expense)
+    assert (payment.amount, payment.paid_on, expense.tip) == (TOTAL, paid, None)
+    assert "el 02/11/2026: S/ 112.80" in opened.texts_with("GA-617")[0]
+    captured = await company.captured(invoice_id)
+    assert (captured.paid_on, captured.charged) == (paid, None)
+    [row] = await company.book_rows()
+    assert company.sheet.grid[BOOK][row.sheet_row][1] == "02/11/2026"
+    await _unmatched_statement(company, Line(paid, "COMPRA POS RESTAURANTE", "out", TOTAL), month=11)
+    await company.task("sync")
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM bank_lines WHERE book_row_id = %s", (row.id,))
+        assert await cur.fetchone() == (1,)
+
+
+async def test_the_receipts_own_day_is_the_tap(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G76: writing 29/10, the receipt's date, keeps no other day: the same expense as the tap."""
+    company = _Company(db_pool, tmp_path)
+    invoice_id, told = await _told(company)
+
+    await _finish_after_charge(company, await _charged(company, told, "29/10"))
+
+    assert (await company.captured(invoice_id)).paid_on is None
+    [expense] = await company.expenses()
+    [payment] = await company.payments(expense)
+    assert (payment.amount, payment.paid_on) == (TOTAL, ISSUED)
+
+
+async def test_a_day_may_come_with_the_amount(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G76: "117.80 31/10" is the amount with its tip and the day, in one message."""
+    company = _Company(db_pool, tmp_path)
+    invoice_id, told = await _told(company)
+
+    await _finish_after_charge(company, await _charged(company, told, "117.80 31/10"))
+
+    captured = await company.captured(invoice_id)
+    assert (captured.paid_on, captured.charged) == (date(2026, 10, 31), Decimal("117.80"))
+    [expense] = await company.expenses()
+    [payment] = await company.payments(expense)
+    assert (payment.amount, payment.paid_on, expense.tip) == (
+        Decimal("117.80"),
+        date(2026, 10, 31),
+        Decimal("5.00"),
+    )
+
+
+async def test_a_day_before_the_receipt_or_in_the_future_is_asked_again(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G76: 28/10 is before the receipt's 29/10 and 01/01/2099 is after today: GA-751, nothing opens."""
+    company = _Company(db_pool, tmp_path)
+    _, told = await _told(company)
+
+    before = await _charged(company, told, "28/10")
+    future = await company.chat.send("01/01/2099")
+    again = await company.chat.send("30/10")
+
+    assert _rules(before) == ["GA-751"]
+    assert _rules(future) == ["GA-751"]
+    assert "29/10/2026" in before[0].text
+    assert _rules(again) == ["GA-661"]
     assert await company.expenses() == []

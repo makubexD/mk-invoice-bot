@@ -1,19 +1,24 @@
-"""A captured receipt the person says the bank paid: the account, then the amount the bank charged (R-G76).
+"""A captured receipt the person says the bank paid: the account, then the amount and day it charged (R-G76).
 
 "Pagada por el banco" asks which account when several hold the currency (GA-722). The receipt is then asked
 what the bank charged, GA-749: one tap says it was the receipt's total, and a written amount above it, up
-to the tip limit, is kept as the tip (R-G66, R-G73). The category and the name that may follow are
-``screens_captured``'s; the draft carries the amount as ``"charged"`` when it is above the total.
+to the tip limit, is kept as the tip (R-G66, R-G73). A written day, alone or with the amount, is the day the
+bank paid when it is not the receipt's date; GA-751 asks again for a day before it or after today. The
+category and the name that may follow are ``screens_captured``'s; the draft carries the amount as
+``"charged"`` when it is above the total and the day as ``"paid_on"`` when it is not the receipt's date.
 """
 
 from __future__ import annotations
 
 import re
+from datetime import date
 from decimal import ROUND_DOWN, Decimal
 from typing import Final
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.report_format import shown_date
+from invoicebot.kernel.screens import today
 from invoicebot.modules.expenses import capture_pick, capture_store, capture_task, names, reading
 from invoicebot.modules.expenses.capture_store import Captured
 from invoicebot.modules.expenses.format import cut
@@ -24,6 +29,9 @@ from invoicebot.modules.expenses.screens_proof import REASK, Draft, draft_of, ne
 _STEP: Final = "capcharge"
 _ASK: Final = "GA-749"
 _OUT_OF_LIMIT: Final = "GA-750"
+_BAD_DAY: Final = "GA-751"
+#: A written day: ``dd/mm`` or ``dd/mm/yyyy``, with ``/`` or ``-``.
+_DAY_TEXT: Final = re.compile(r"(?<![\d,.])\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?(?![\d,.])")
 #: ``<invoice id>_<currency>`` of a bank button, and ``_<account code>`` once the person chose the account.
 _BANK_ARG: Final = re.compile(r"([0-9]{1,18})_(PEN|USD)(?:_([A-Za-z0-9-]{1,16}))?")
 _CENT: Final = Decimal("0.01")
@@ -117,7 +125,16 @@ async def _typed_charge(ctx: ModuleContext, seams: Seams, msg: InboundMessage, t
     row = await still_asked(ctx, seams, msg, draft)
     if row is None:
         return
-    typed = reading.typed_amount(text)
+    now = today(ctx)
+    found = _DAY_TEXT.search(text)
+    day: date | None = None
+    if found is not None:
+        day = reading.typed_date(found[0], now)
+        if day is None or day < row.issued_on:
+            await _bad_day(ctx, row, now)
+            return
+        text = (text[: found.start()] + " " + text[found.end() :]).strip()
+    typed = reading.typed_amount(text) if text else (row.total, None)
     if typed is None or typed[1] not in (None, draft["cash"]):
         await _ask_charge(ctx, seams, draft, row)
         return
@@ -127,4 +144,20 @@ async def _typed_charge(ctx: ModuleContext, seams: Seams, msg: InboundMessage, t
         values, shown = _values(ctx, seams, row, draft["cash"])
         await ctx.reply(_OUT_OF_LIMIT, **values, most=shown)
         return
-    await go_on(ctx, seams, {**draft, "charged": None if charged == row.total else str(charged)}, row)
+    paid_on = None if day is None or day == row.issued_on else day.isoformat()
+    await go_on(
+        ctx,
+        seams,
+        {**draft, "charged": None if charged == row.total else str(charged), "paid_on": paid_on},
+        row,
+    )
+
+
+async def _bad_day(ctx: ModuleContext, row: Captured, now: date) -> None:
+    """Say the day written is before the receipt's or after today, and wait for another (R-G76)."""
+    await ctx.reply(
+        _BAD_DAY,
+        **capture_task.receipt_values(ctx.settings, row),
+        issued=shown_date(ctx.settings, row.issued_on),
+        today=shown_date(ctx.settings, now),
+    )

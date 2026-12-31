@@ -357,9 +357,10 @@ def _paid_in_cash(env: ExpensesEnv, row: Captured) -> _Paid | None:
         account = account_of(env.settings, row.bank_account or CASH_CODE, currency)
     except ValueError:  # the account was switched off since the tap (R-G76)
         return None
+    day = row.paid_on or row.issued_on
     if row.charged is None or row.charged <= row.total:
-        return _Paid(row.total, row.issued_on, account)
-    return _Paid(row.charged, row.issued_on, account, row.charged - row.total)
+        return _Paid(row.total, day, account)
+    return _Paid(row.charged, day, account, row.charged - row.total)
 
 
 async def _create(env: ExpensesEnv, task: TaskContext, conn: Conn, row: Captured, payment: _Payment) -> None:

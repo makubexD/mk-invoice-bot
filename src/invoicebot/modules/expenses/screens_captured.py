@@ -22,6 +22,7 @@ import logging
 import re
 from collections.abc import Collection, Sequence
 from dataclasses import replace
+from datetime import date
 from decimal import Decimal
 from typing import Any, Final, Literal
 
@@ -647,6 +648,7 @@ async def _finish(ctx: ModuleContext, seams: Seams, row: Captured, category_id: 
             currency=cash,
             bank_account=draft.get("account"),
             charged=None if charged is None else Decimal(charged),
+            paid_on=None if draft.get("paid_on") is None else date.fromisoformat(draft["paid_on"]),
         )
     if pick is not None:
         ready = replace(ready, line=reconcile.parse_difference(pick), by_hand=bool(draft.get("hand")))

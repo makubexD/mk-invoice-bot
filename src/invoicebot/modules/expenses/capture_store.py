@@ -45,7 +45,7 @@ TAKEN: Final = "GA-625"
 _COLUMNS = (
     "capture_id, state, sender, ruc, issuer_name, kind, doc, total, currency, issued_on, person, "
     "account_code, year, month, nn, refused, category_id, expense_id, tapped, told, "
-    "cash, refused_expenses, asked_expense, offered, by_hand, bank_account, charged"
+    "cash, refused_expenses, asked_expense, offered, by_hand, bank_account, charged, paid_on"
 )
 #: The states in which a receipt has its payment, so "cash" and "by hand" stand (R-G62, R-G65).
 _PAID_STATES = frozenset({"ready", "opened", "done"})
@@ -58,9 +58,9 @@ _SAVE = """
     INSERT INTO expenses_captured (
         capture_id, state, sender, ruc, issuer_name, kind, doc, total, currency, issued_on, person,
         account_code, year, month, nn, refused, category_id, expense_id, tapped, told,
-        cash, refused_expenses, asked_expense, offered, by_hand, bank_account, charged, pending_move)
+        cash, refused_expenses, asked_expense, offered, by_hand, bank_account, charged, paid_on, pending_move)
     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-        %s, %s, %s, %s, %s)
+        %s, %s, %s, %s, %s, %s)
     ON CONFLICT (capture_id) DO UPDATE SET
         state = EXCLUDED.state, sender = EXCLUDED.sender, ruc = EXCLUDED.ruc,
         issuer_name = EXCLUDED.issuer_name, kind = EXCLUDED.kind, doc = EXCLUDED.doc,
@@ -71,6 +71,7 @@ _SAVE = """
         told = EXCLUDED.told, cash = EXCLUDED.cash, refused_expenses = EXCLUDED.refused_expenses,
         asked_expense = EXCLUDED.asked_expense, offered = EXCLUDED.offered, by_hand = EXCLUDED.by_hand,
         bank_account = EXCLUDED.bank_account, charged = EXCLUDED.charged,
+        paid_on = EXCLUDED.paid_on,
         -- The new value says whether the new state leaves files; the parameter is those states. Set
         -- when the row becomes one of them and cleared when it stops being one; else left as it is: a
         -- row saved again keeps a move that is still owed, or already made (E-D882).
@@ -185,7 +186,8 @@ class Captured:
     does not fit, or is of another currency's account (R-G65, R-G67). On a ``dropped`` row, one a person
     said is no expense, ``person`` is who said so (R-G68). ``bank_account`` is the code of the bank account a
     person said paid it, with ``cash`` true: None is cash (R-G76). ``charged`` is what the bank charged when
-    the person said it was more than ``total``, a tip within the limit (R-G76).
+    the person said it was more than ``total``, a tip within the limit (R-G76). ``paid_on`` is the day the
+    bank paid it when the person said it is not the receipt's date (R-G76); None is the receipt's date.
     """
 
     invoice_id: int
@@ -212,6 +214,7 @@ class Captured:
     by_hand: bool = False
     bank_account: str | None = None
     charged: Decimal | None = None
+    paid_on: date | None = None
 
 
 @dataclass(frozen=True)
@@ -285,6 +288,7 @@ async def save(conn: Conn, row: Captured) -> None:
             row.by_hand and row.state in _PAID_STATES,
             row.bank_account if row.state in _PAID_STATES else None,
             row.charged if row.state in _PAID_STATES else None,
+            row.paid_on if row.state in _PAID_STATES else None,
             row.state in _LEAVES_FILES,
             sorted(_LEAVES_FILES),
         ),
@@ -644,7 +648,7 @@ def _citation(doc: str) -> re.Pattern[str]:
 def _captured(values: tuple[Any, ...]) -> Captured:
     (invoice_id, state, sender, ruc, issuer_name, kind, doc, total, currency, issued_on, person) = values[:11]
     (account_code, year, month, nn, refused, category_id, expense_id, tapped, told) = values[11:20]
-    (cash, refused_expenses, asked_expense, offered, by_hand, bank_account, charged) = values[20:]
+    (cash, refused_expenses, asked_expense, offered, by_hand, bank_account, charged, paid_on) = values[20:]
     return Captured(
         invoice_id=invoice_id,
         state=state,
@@ -671,4 +675,5 @@ def _captured(values: tuple[Any, ...]) -> Captured:
         by_hand=by_hand and state in _PAID_STATES,
         bank_account=bank_account if state in _PAID_STATES else None,
         charged=charged if state in _PAID_STATES else None,
+        paid_on=paid_on if state in _PAID_STATES else None,
     )
