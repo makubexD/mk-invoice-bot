@@ -60,20 +60,26 @@ async def _card(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> None:
         return
     await ctx.close_focus()
     back_to_list = back(ctx, ids.button_id("vmails"))
-    if not vendor.ruc:
+    if not vendor.ruc and not vendor.emails:
         await show(ctx, "CA-245", [back_to_list], short_name=vendor.short_name)
         return
     address = ", ".join(vendor.emails) if vendor.emails else texts_es.FORMATS["empty"]
-    rows: list[Button] = [
-        button(
-            ids.button_id("vmailset", record=vendor.id), ctx.texts["CA-251" if vendor.emails else "CA-250"]
+    rows: list[Button] = []
+    if vendor.ruc:  # an address on a vendor with no RUC is only ever listed by a receipt from abroad (E-D894)
+        rows.append(
+            button(
+                ids.button_id("vmailset", record=vendor.id),
+                ctx.texts["CA-251" if vendor.emails else "CA-250"],
+            )
         )
-    ]
     if vendor.emails:
         # One address: its own tag, so a stale button never removes another. Several: ask which.
         only = _tag(vendor.emails[0]) if len(vendor.emails) == 1 else None
         action = None if only is None else f"x{only}"
         rows.append(button(ids.button_id("vmaildel", action, vendor.id), ctx.texts["CA-252"]))
+    if not vendor.ruc:
+        await show(ctx, "CA-257", [*rows, back_to_list], short_name=vendor.short_name, email=address)
+        return
     await show(
         ctx, "CA-244", [*rows, back_to_list], short_name=vendor.short_name, ruc=vendor.ruc, email=address
     )

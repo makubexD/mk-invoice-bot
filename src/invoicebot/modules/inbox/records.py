@@ -91,9 +91,11 @@ async def get_open(conn: Conn, entry_id: int) -> Entry | None:
 _LOCK_SQL = f"SELECT {_COLUMNS} FROM inbox_open WHERE id = %s AND state = 'pending' FOR UPDATE"  # noqa: S608  # nosec B608  # constant column list
 _PENDING_LINK_SQL = """
     UPDATE inbox_mail SET state = 'linked', expense_id = %s, expense_number = %s, decided_by = %s,
-        decided_at = now()
+        decided_at = now(), linked_via = %s
     WHERE id = %s AND state = 'pending'
 """
+#: ``inbox_mail.linked_via`` of a mail linked by the abroad-receipt button (R-G80), never by hand (R-I11).
+VIA_ABROAD = "abroad_mail"
 
 
 async def lock_pending(conn: Conn, entry_id: int) -> Entry | None:
@@ -103,9 +105,23 @@ async def lock_pending(conn: Conn, entry_id: int) -> Entry | None:
         return await cur.fetchone()
 
 
-async def link_pending(conn: Conn, entry_id: int, expense_id: int, number: str, by: str) -> bool:
-    """Record a pending mail as linked to an expense opened from it; False when it was not pending."""
-    return (await conn.execute(_PENDING_LINK_SQL, (expense_id, number, by, entry_id))).rowcount == 1
+async def link_pending(
+    conn: Conn, entry_id: int, expense_id: int, number: str, by: str, *, via: str | None = None
+) -> bool:
+    """Record a pending mail as linked to an expense opened from it; False when it was not pending.
+
+    ``via`` says how the link was made (:data:`VIA_ABROAD`), so a link by hand can be told apart (E-D894).
+    """
+    return (await conn.execute(_PENDING_LINK_SQL, (expense_id, number, by, via, entry_id))).rowcount == 1
+
+
+async def address_done(conn: Conn, entry_id: int) -> None:
+    """Note that the address of an abroad-linked mail was listed or refused; it is never looked at again."""
+    await conn.execute(
+        "UPDATE inbox_mail SET address_done_at = now()"
+        " WHERE id = %s AND linked_via = %s AND address_done_at IS NULL",
+        (entry_id, VIA_ABROAD),
+    )
 
 
 async def get_any(conn: Conn, entry_id: int) -> Entry | None:

@@ -22,6 +22,7 @@ from invoicebot.modules.expenses import (
     container_question,
     drive,
     expenses,
+    mail_listing,
     names,
     queries,
     reading,
@@ -29,6 +30,7 @@ from invoicebot.modules.expenses import (
     screens_container,  # noqa: F401  importing it registers its screens
 )
 from invoicebot.modules.expenses.format import cut
+from invoicebot.modules.expenses.mail_door import MailRef
 from invoicebot.modules.expenses.records import Expense, ExpensesEnv, NewPayment, StagedFile
 from invoicebot.modules.expenses.screens import (
     Seams,
@@ -424,16 +426,17 @@ async def _picked_category(ctx: ModuleContext, seams: Seams, msg: InboundMessage
     await _create(ctx, seams, draft, int(value))
 
 
-async def _mail_still_listed(ctx: ModuleContext, seams: Seams, draft: Draft) -> bool:
-    """Whether the mail of the draft's proof is still on the list with a sender the mailbox vouches for."""
+async def _mail_still_listed(ctx: ModuleContext, seams: Seams, draft: Draft) -> MailRef | None:
+    """The mail of the draft's proof while it is listed with a sender the mailbox vouches for, else None."""
     if seams.mail_door is None:
-        return False
+        return None
     ref = await seams.mail_door.pending(ctx.conn, draft["proof"]["mail"], lock=True)
-    return ref is not None and ref.verified and "admin" in ctx.areas
+    return ref if ref is not None and ref.verified and "admin" in ctx.areas else None
 
 
 async def _create(ctx: ModuleContext, seams: Seams, draft: Draft, category_id: int) -> None:
-    if is_mail(draft) and not await _mail_still_listed(ctx, seams, draft):
+    mail = await _mail_still_listed(ctx, seams, draft) if is_mail(draft) else None
+    if is_mail(draft) and mail is None:
         await ctx.reply("GA-761", buttons=(button("home", ctx.texts[PIECES["back"]]),))
         await ctx.close_focus()
         return
@@ -459,10 +462,21 @@ async def _create(ctx: ModuleContext, seams: Seams, draft: Draft, category_id: i
         await ctx.reply("GA-746", buttons=(home,), number=draft["receipt_no"], vendor=draft["payee"])
         await ctx.close_focus()
         return
-    if is_mail(draft) and seams.mail_door is not None:  # the mail leaves the list with the expense (R-G80)
-        await seams.mail_door.link(
-            ctx.conn, draft["proof"]["mail"], expense.id, expense.number, by=ctx.person
-        )
+    if mail is not None and seams.mail_door is not None:  # the mail leaves the list with the expense (R-G80)
+        entry_id = draft["proof"]["mail"]
+        await seams.mail_door.link(ctx.conn, entry_id, expense.id, expense.number, by=ctx.person)
+        if mail.sender:  # the admin's "Sí" also lists the sender on the seller, in this transaction (R-G81)
+            await mail_listing.list_address(
+                ctx.conn,
+                ctx.areas,
+                expense,
+                mail.sender,
+                entry_id=entry_id,
+                actor=ctx.person,
+                now=ctx.now,
+                via=mail_listing.VIA_FIRST_YES,
+            )
+        await seams.mail_door.address_done(ctx.conn, entry_id)
     env = seams.env(ctx.timezone)
     ctx.after_commit(after.after_message(env, expense.id, person=ctx.person, rewrite=False))
     await _confirm(ctx, expense, paid=kept is not None)

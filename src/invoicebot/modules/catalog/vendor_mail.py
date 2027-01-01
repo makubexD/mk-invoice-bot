@@ -8,6 +8,7 @@ from typing import Any, Final
 
 from psycopg import AsyncConnection
 
+from invoicebot.kernel import store
 from invoicebot.kernel.mail_address import is_mail_address
 from invoicebot.modules.catalog import parties
 from invoicebot.modules.catalog.rights import require
@@ -17,8 +18,28 @@ from invoicebot.modules.catalog.rights import require
 MAX_ADDRESSES: Final = 9
 
 
+#: What :func:`list_for_receipt` did: it listed the address, it was listed already, or it was refused.
+LISTED: Final = "listed"
+ALREADY: Final = "already"
+FULL: Final = "full"
+ON_ANOTHER: Final = "on_another"
+
+_MODULE: Final = "catalog"
+
+
 class TooManyAddresses(ValueError):
     """The vendor already lists ``MAX_ADDRESSES`` addresses."""
+
+
+async def _record_listed(
+    conn: AsyncConnection[Any], party_id: int, address: str, *, actor: str, now: datetime, via: str
+) -> None:
+    """Keep when the address was listed, the first time only; an address with no row is never automatic."""
+    await conn.execute(
+        "INSERT INTO catalog_vendor_mail_listed (party_id, address, listed_at, listed_by, via)"
+        " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (party_id, address) DO NOTHING",
+        (party_id, address, now, actor, via),
+    )
 
 
 async def _listed_vendor(conn: AsyncConnection[Any], party_id: int, *, needs_ruc: bool) -> parties.Party:
@@ -65,6 +86,7 @@ async def add_email(
     if len(emails) >= MAX_ADDRESSES:
         raise TooManyAddresses(f"vendor {party_id} lists {MAX_ADDRESSES} addresses")
     await parties.update_party(conn, party_id, {"emails": (*emails, new)}, actor=actor, now=now)
+    await _record_listed(conn, party_id, new, actor=actor, now=now, via="admin")
     return True
 
 
@@ -85,4 +107,74 @@ async def remove_email(
     """
     require(areas, "edit_vendor_email")
     await _listed_vendor(conn, party_id, needs_ruc=False)
-    return await parties.remove_email(conn, party_id, email, actor=actor, now=now)
+    removed = await parties.remove_email(conn, party_id, email, actor=actor, now=now)
+    if removed:
+        await conn.execute(
+            "DELETE FROM catalog_vendor_mail_listed WHERE party_id = %s AND address = %s",
+            (party_id, email.lower()),
+        )
+    return removed
+
+
+async def _on_another_vendor(conn: AsyncConnection[Any], party_id: int, address: str) -> bool:
+    cur = await conn.execute(
+        "SELECT 1 FROM catalog_parties WHERE kind = 'vendor' AND hidden_at IS NULL AND id <> %s"
+        " AND %s IN (SELECT lower(a) FROM unnest(emails) AS a) LIMIT 1",
+        (party_id, address),
+    )
+    return await cur.fetchone() is not None
+
+
+async def list_for_receipt(  # noqa: PLR0913  # one act, each value is needed by its audit line
+    conn: AsyncConnection[Any],
+    areas: AbstractSet[str],
+    party_id: int,
+    email: str,
+    *,
+    actor: str,
+    now: datetime,
+    via: str,
+    detail: dict[str, Any],
+) -> str:
+    """List the address a receipt from abroad came from on its seller; say what happened (E-D894).
+
+    The admin's own "Sí" on that receipt is the act, so a vendor with no RUC may list here; the invoice scan
+    (R-I22) reads only vendors with a RUC and is not affected. A refusal is not raised, so the caller's
+    expense still saves: ``FULL`` (the cap of :data:`MAX_ADDRESSES`) and ``ON_ANOTHER`` (the address is on
+    another visible vendor) are returned and audited as ``vendor_mail_not_listed``.
+    Every result writes one audit line whose detail is ``detail`` and the way (``via``), never the address.
+
+    Raises:
+        CatalogDenied: the areas are not the admin's.
+        ValueError: ``email`` is not one address, ``party_id`` is no visible vendor, or ``via`` is unknown.
+    """
+    require(areas, "edit_vendor_email")
+    if via not in ("abroad_mail", "pickup"):
+        raise ValueError(f"unknown way to list an address: {via!r}")
+    if not is_mail_address(email):
+        raise ValueError("not an email address")
+    address = email.lower()
+    cur = await conn.execute(
+        "SELECT emails, kind, hidden_at FROM catalog_parties WHERE id = %s FOR UPDATE", (party_id,)
+    )
+    row = await cur.fetchone()
+    if row is None or row[1] != "vendor" or row[2] is not None:
+        raise ValueError(f"party {party_id} is not a vendor")
+    emails = tuple(row[0])
+    if await _on_another_vendor(conn, party_id, address):
+        result = ON_ANOTHER
+    elif address in {listed.lower() for listed in emails}:
+        result = ALREADY
+        await _record_listed(conn, party_id, address, actor=actor, now=now, via=via)
+    elif len(emails) >= MAX_ADDRESSES:
+        result = FULL
+    else:
+        await parties.update_party(conn, party_id, {"emails": (*emails, address)}, actor=actor, now=now)
+        await _record_listed(conn, party_id, address, actor=actor, now=now, via=via)
+        result = LISTED
+    action = "vendor_mail_listed" if result in (LISTED, ALREADY) else "vendor_mail_not_listed"
+    audit = store.AuditEntry(
+        actor, _MODULE, action, f"vendor:{party_id}", {**detail, "via": via, "result": result}
+    )
+    await store.audit(conn, now, audit)
+    return result

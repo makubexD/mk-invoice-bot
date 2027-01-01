@@ -389,3 +389,29 @@ async def test_a_stale_or_forged_remove_button_changes_nothing(chat: CatalogChat
     assert [s.rule_id for s in forged] == ["CA-244"]
     assert [s.rule_id for s in untagged] == ["CA-256"]
     assert await _emails(db_pool, vendor_id) == ("b@urbina.example",)
+
+
+async def test_listing_for_a_receipt_needs_the_admin_and_a_visible_vendor(db_pool: Pool) -> None:
+    """E-D894: the admin's act; a vendor with no RUC lists, a hidden one or a bad address does not."""
+    vendor_id = await _vendor(db_pool, "Nube Sur", ruc=None)
+    hidden_id = await _vendor(db_pool, "Oculto")
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE catalog_parties SET hidden_at = %s WHERE id = %s", (NOW, hidden_id))
+
+        async def act(areas: set[str], party: int, address: str) -> str:
+            return await api.list_receipt_address(
+                conn, areas, party, address, actor=OWNER, now=NOW, via="pickup", detail={"mail": 1}
+            )
+
+        with pytest.raises(CatalogDenied):
+            await act({"gastos"}, vendor_id, "billing@nube-sur.example")
+        with pytest.raises(ValueError, match="not a vendor"):
+            await act({"admin"}, hidden_id, "billing@nube-sur.example")
+        with pytest.raises(ValueError, match="not an email"):
+            await act({"admin"}, vendor_id, "no es un correo")
+        assert await act({"admin"}, vendor_id, "Billing@Nube-Sur.example") == api.ADDRESS_LISTED
+        assert await act({"admin"}, vendor_id, "billing@nube-sur.example") == api.ADDRESS_ALREADY
+    assert await _emails(db_pool, vendor_id) == ("billing@nube-sur.example",)
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM catalog_vendor_mail_listed")
+        assert await cur.fetchone() == (1,)

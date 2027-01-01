@@ -20,6 +20,8 @@ class MailRef:
     message_id: str
     #: The mailbox vouches for the sender (R-I7).
     verified: bool
+    #: The sender's address in lower case, or ``""`` when the mail names none (E-D894).
+    sender: str = ""
 
 
 class MailDoor(Protocol):
@@ -32,7 +34,13 @@ class MailDoor(Protocol):
     async def link(self, conn: Conn, entry_id: int, expense_id: int, number: str, *, by: str) -> None:
         """Take the mail off the list and record that this expense came from it (R-I11).
 
+        The link is marked as made by the abroad-receipt button, so the pass can tell it from one by hand.
+
         Raises:
             LookupError: the mail is not pending: nothing is linked.
         """
+        ...
+
+    async def address_done(self, conn: Conn, entry_id: int) -> None:
+        """Record that the address of a mail linked by :meth:`link` was listed or refused (E-D894)."""
         ...
