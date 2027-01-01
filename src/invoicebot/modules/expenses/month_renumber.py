@@ -352,7 +352,7 @@ async def _renumber_db(tx: Tx, done: RenumberPlan, actor: str, now: datetime) ->
             (done.year, done.month),
         )
         read = tuple((int(r[0]), int(r[1]), str(r[2]), bool(r[3])) for r in await cur.fetchall())
-        if done.snapshot and sorted(read) != sorted(done.snapshot):
+        if sorted(read) != sorted(done.snapshot):
             raise RenumberRefused("the month changed while it was read: run the command again")
         for step in ordered:
             await expenses.lock_for_naming(conn, step.expense_id)

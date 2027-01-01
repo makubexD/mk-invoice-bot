@@ -369,12 +369,13 @@ async def test_a_number_left_by_a_cancelled_expense_can_be_retired_by_name_later
     """Review: a cancelled expense leaving a number is not a retire request; the new holder can be named."""
     made = await _month(conn, env)
     await month_renumber.apply(_tx(conn), env, (2026, 12), now=DEC)
-    holder = await expenses.get(conn, made["Delta"].id)
+    holder = await expenses.get(conn, made["Gama"].id)
     assert holder is not None
+    assert holder.number == made["Beta"].number
 
     await month_renumber.apply(_tx(conn), env, (2026, 12), (holder.number,), now=DEC.replace(hour=18))
 
-    after = await expenses.get(conn, made["Delta"].id)
+    after = await expenses.get(conn, made["Gama"].id)
     assert after is not None
     assert after.nn >= names.RETIRED_FROM
 
