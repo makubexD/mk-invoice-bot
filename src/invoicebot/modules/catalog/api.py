@@ -849,11 +849,11 @@ async def list_receipt_address(  # noqa: PLR0913  # one act, each value is neede
     via: str,
     detail: dict[str, Any],
 ) -> str:
-    """List the address a receipt from abroad came from on its seller, RUC or not (E-D894).
+    """List the address a receipt from abroad came from on its seller when the seller has no RUC (E-D894).
 
     ``via`` is ``"abroad_mail"`` (the first "Sí" of R-G80) or ``"pickup"`` (an earlier link); ``detail`` is
     what the audit line says about the mail and the expense, never the address. A refusal (the cap of nine, an
-    address on another vendor) is returned, not raised, so the expense that came with it still saves.
+    address on another vendor, a seller with a RUC) is returned, not raised, so the expense that came with it still saves.
 
     Raises:
         CatalogDenied: the areas are not the admin's.
