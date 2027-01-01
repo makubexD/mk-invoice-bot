@@ -391,20 +391,21 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
     ends by itself.
 - **Config** is `modules.expenses` in `$LIVE_ROOT/config/erp.yaml`; `config/erp.example.yaml` shows the shape.
 
-  | Key                   | Value                                                                                                                                                                                        |
-  | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-  | `facturas_folder_id`  | The Drive id of the `Facturas` folder (the end of its URL)                                                                                                                                   |
-  | `book`                | `spreadsheet_id` (between `/d/` and `/edit` in its URL), `tab`, `first_row` (7)                                                                                                              |
-  | `accountants_copy`    | `spreadsheet_id` and `tab`; another file than the book. The bot overwrites that tab                                                                                                          |
-  | `account`             | The Google account (its name in `config.yaml`) whose Drive and Sheets the bot uses                                                                                                           |
-  | `mailbox_account`     | The Google account whose mail is searched for supplier invoices                                                                                                                              |
-  | `daily_at`            | Time of the daily tasks, owner's time zone (default `08:00`)                                                                                                                                 |
-  | `month_check_day`     | 1 to 28, default 3: the day the month before is checked                                                                                                                                      |
-  | `invoice_days_before` | 0 to 90, default 15: how far before an expense its invoice is looked for                                                                                                                     |
-  | `copy_delay_minutes`  | 1 to 1440, default 5: how often pending work and the copy are written                                                                                                                        |
-  | `itf_start`           | empty (default) = off; the 1st of a month, `DD/MM/YYYY`: ITF is calculated from that day. Set it in /admin (which takes no month before the current one), and stop typing ITF rows from then |
-  | `tip_limit_percent`   | 0 to 100, default 15: how far above a receipt's total a payment on its date may be and count as total plus tip                                                                               |
-  | `folder_labels`       | category id to label, none by default, as `{3: "Comida"}`: the word that category's folders carry before the short name (`13_Comida_<name>`), 20 characters at most. Old folders keep theirs |
+  | Key                          | Value                                                                                                                                                                                                 |
+  | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `facturas_folder_id`         | The Drive id of the `Facturas` folder (the end of its URL)                                                                                                                                            |
+  | `book`                       | `spreadsheet_id` (between `/d/` and `/edit` in its URL), `tab`, `first_row` (7)                                                                                                                       |
+  | `accountants_copy`           | `spreadsheet_id` and `tab`; another file than the book. The bot overwrites that tab                                                                                                                   |
+  | `account`                    | The Google account (its name in `config.yaml`) whose Drive and Sheets the bot uses                                                                                                                    |
+  | `mailbox_account`            | The Google account whose mail is searched for supplier invoices                                                                                                                                       |
+  | `daily_at`                   | Time of the daily tasks, owner's time zone (default `08:00`)                                                                                                                                          |
+  | `month_check_day`            | 1 to 28, default 3: the day the month before is checked                                                                                                                                               |
+  | `invoice_days_before`        | 0 to 90, default 15: how far before an expense its invoice is looked for                                                                                                                              |
+  | `copy_delay_minutes`         | 1 to 1440, default 5: how often pending work and the copy are written                                                                                                                                 |
+  | `itf_start`                  | empty (default) = off; the 1st of a month, `DD/MM/YYYY`: ITF is calculated from that day. Set it in /admin (which takes no month before the current one), and stop typing ITF rows from then          |
+  | `tip_limit_percent`          | 0 to 100, default 15: how far above a receipt's total a payment on its date may be and count as total plus tip                                                                                        |
+  | `auto_receipt_limit_percent` | 0 to 100, default 20: a receipt from abroad in a listed address's mail registers by itself only when its amount is within this percent of the last one a person confirmed; a larger step asks (R-G81) |
+  | `folder_labels`              | category id to label, none by default, as `{3: "Comida"}`: the word that category's folders carry before the short name (`13_Comida_<name>`), 20 characters at most. Old folders keep theirs          |
 
 - **Bank accounts** come from `modules.bank.accounts` (E-D047). Gastos reads `code`, `name`, `currency`,
   `sheet_code` (what column A of the book holds for that account) and `active`. Write at least one active account,
