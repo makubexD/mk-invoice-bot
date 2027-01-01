@@ -142,6 +142,28 @@ async def _on_another_vendor(conn: AsyncConnection[Any], party_id: int, address:
     return await cur.fetchone() is not None
 
 
+async def listing_fits(conn: AsyncConnection[Any], party_id: int | None, email: str) -> bool:
+    """Whether :func:`list_for_receipt` would list ``email`` for this vendor, or for a vendor not yet made.
+
+    No when the address is on another visible vendor, when the vendor lists the most already, or when it is
+    hidden or no vendor. Nothing is written.
+    """
+    address = email.lower()
+    if party_id is None:
+        return not await _on_another_vendor(conn, 0, address)
+    cur = await conn.execute("SELECT emails, kind, hidden_at FROM catalog_parties WHERE id = %s", (party_id,))
+    row = await cur.fetchone()
+    if (
+        row is None
+        or row[1] != "vendor"
+        or row[2] is not None
+        or await _on_another_vendor(conn, party_id, address)
+    ):
+        return False
+    listed = {each.lower() for each in row[0]}
+    return address in listed or len(listed) < MAX_ADDRESSES
+
+
 async def list_for_receipt(  # noqa: PLR0913  # one act, each value is needed by its audit line
     conn: AsyncConnection[Any],
     areas: AbstractSet[str],

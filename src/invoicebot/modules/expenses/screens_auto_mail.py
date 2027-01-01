@@ -121,10 +121,15 @@ async def _void(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
     await seams.mail_door.refuse(ctx.conn, found.entry_id, expense.id)
     back = (button("home", ctx.texts[PIECES["back"]]),)
     try:
-        await catalog_api.remove_vendor_email(
+        removed = await catalog_api.remove_vendor_email(
             ctx.conn, ctx.areas, expense.party_id, found.sender, actor=ctx.person, now=ctx.now
         )
-    except catalog_api.CatalogDenied:  # the person may annul but not edit the vendor: the list stays
+    except (
+        catalog_api.CatalogDenied,
+        ValueError,
+    ):  # may not edit the vendor, or it is hidden: the list stays
+        removed = False
+    if not removed:
         await ctx.reply("GA-787", buttons=back, record=expense.number, number=expense.number)
         return
     await ctx.reply(

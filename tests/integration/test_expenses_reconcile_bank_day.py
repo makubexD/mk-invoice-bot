@@ -206,7 +206,7 @@ async def test_a_month_closed_or_matched_for_the_account_is_left_to_the_ordinary
     assert closed_month == {}
 
 
-def test_the_pure_rule_needs_an_automatic_row_and_an_ordinary_line() -> None:
+async def test_the_pure_rule_needs_an_automatic_row_and_an_ordinary_line() -> None:
     """R-G81: a row that was not registered by itself, or a fee line, pairs with nothing here."""
     day = date(2026, 11, 3)
     row = matching.Row(1, day, "out", AMOUNT, False)
@@ -241,7 +241,7 @@ async def test_correcting_a_day_twice_writes_the_sheet_once_and_an_owner_row_is_
         await book_owner.correct_day(*args, actor="bot", now=NOW)
 
 
-def test_a_row_dated_after_the_line_is_a_rival_too() -> None:
+async def test_a_row_dated_after_the_line_is_a_rival_too() -> None:
     """R-G81: no other row of the amount in the line's window, on either side of it."""
     registered = matching.Row(1, date(2026, 11, 3), "out", AMOUNT, False)
     later = matching.Row(2, date(2026, 11, 7), "out", AMOUNT, False)
@@ -250,3 +250,15 @@ def test_a_row_dated_after_the_line_is_a_rival_too() -> None:
     assert matching.bank_day_links([line], [registered], {1}) == {1: 1}
     assert matching.bank_day_links([line], [registered, later], {1}) == {}
     assert matching.bank_day_links([line], [registered, later], {1, 2}) == {}
+
+
+async def test_a_line_a_day_before_the_row_is_a_rival_line() -> None:
+    """R-G81: the receipt's day may be the UTC day after the local charge, so that line could be the row's."""
+    row = matching.Row(1, date(2026, 11, 3), "out", AMOUNT, False)
+    after = matching.Line(1, date(2026, 11, 5), "COMPRA", "out", AMOUNT)
+    before = matching.Line(2, date(2026, 11, 2), "COMPRA", "out", AMOUNT)
+    two_before = matching.Line(3, date(2026, 11, 1), "COMPRA", "out", AMOUNT)
+
+    assert matching.bank_day_links([after], [row], {1}) == {1: 1}
+    assert matching.bank_day_links([after, before], [row], {1}) == {}
+    assert matching.bank_day_links([after, two_before], [row], {1}) == {1: 1}

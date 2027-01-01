@@ -46,11 +46,12 @@ def test_no_readable_receipt_is_none() -> None:
 def test_a_mail_proof_names_the_bytes_that_were_read() -> None:
     file = MediaFile(b"%PDF-1.7 a", "application/pdf", "Receipt-1.pdf")
 
-    proof = mail_proof(7, "m1", file)
+    proof = mail_proof(7, "m1", file, "billing@nube-sur.example")
 
     assert proof == {
         "mail": 7,
         "message_id": "m1",
+        "sender": "billing@nube-sur.example",
         "name": "Receipt-1.pdf",
         "sha256": sha256(b"%PDF-1.7 a").hexdigest(),
     }

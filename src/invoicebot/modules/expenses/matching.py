@@ -110,8 +110,9 @@ def bank_day_links(lines: Sequence[Line], rows: Sequence[Row], registered: Colle
     for row in rows:
         if row.id not in registered or row.itf or not row.plain or row.direction != "out":
             continue
-        near = [line for line in lines if _charged_after(line, row)]
-        if len(near) != 1:
+        # A line a day BEFORE the row counts too: the receipt's day may be the UTC day after the local charge.
+        near = [line for line in lines if _charged_after(line, row, before=1)]
+        if len(near) != 1 or not _charged_after(near[0], row):
             continue
         rivals = [other for other in rows if not other.itf and other.plain and _in_window(near[0], other)]
         if len(rivals) == 1:
@@ -128,13 +129,16 @@ def _in_window(line: Line, row: Row) -> bool:
     )
 
 
-def _charged_after(line: Line, row: Row) -> bool:
-    """Tell whether ``line`` is an ordinary line of the row's direction and amount, 0 to 4 days after it."""
+def _charged_after(line: Line, row: Row, *, before: int = 0) -> bool:
+    """Tell whether ``line`` is an ordinary line of the row's direction and amount, 0 to 4 days after it.
+
+    With ``before`` the window starts that many days earlier, to count a line that could be the row's too.
+    """
     return (
         kind_of(line) == "other"
         and line.direction == row.direction
         and line.amount == row.amount
-        and 0 <= (line.day - row.day).days <= BANK_DAYS
+        and -before <= (line.day - row.day).days <= BANK_DAYS
     )
 
 

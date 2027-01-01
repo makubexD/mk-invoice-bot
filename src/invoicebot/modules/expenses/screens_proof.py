@@ -22,6 +22,7 @@ from invoicebot.kernel.files import MediaFile, MediaRefused, agrees
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.screens import step_back, today
 from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.modules.catalog import api as catalog
 from invoicebot.modules.expenses import drive, names, reading
 from invoicebot.modules.expenses.format import account_title
 from invoicebot.modules.expenses.records import NewPayment
@@ -232,6 +233,8 @@ async def _ask_receipt(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
     amount, currency = Decimal(draft["amount"]), draft["currency"]
     proof = draft.get("proof")
     sender = proof.get("sender") if isinstance(proof, dict) and "mail" in proof else None
+    if sender and not await catalog.address_listing_fits(ctx.conn, draft.get("party_id"), sender):
+        sender = None  # it would not be listed (another vendor's, or the list is full): no promise to make
     await ctx.reply(
         # A mail's first "Sí" also lists its address (E-D894): the admin is told which one, before they tap.
         "GA-790" if sender else "GA-744",

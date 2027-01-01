@@ -867,6 +867,11 @@ async def list_receipt_address(  # noqa: PLR0913  # one act, each value is neede
 VendorHolder = vendor_mail.Holder
 
 
+async def address_listing_fits(conn: AsyncConnection[Any], party_id: int | None, email: str) -> bool:
+    """Whether listing ``email`` for a receipt would work for this vendor (E-D894); nothing is written."""
+    return await vendor_mail.listing_fits(conn, party_id, email)
+
+
 async def vendors_holding_address(
     conn: AsyncConnection[Any], areas: AbstractSet[str], address: str
 ) -> list[VendorHolder]:

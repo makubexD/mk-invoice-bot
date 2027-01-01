@@ -125,7 +125,11 @@ async def _read_all(seams: Seams, files: tuple[MediaFile, ...], today: date) -> 
         done.append((file, reading.read_proof(text, today)))
     choice = mail_receipt.choose(done)
     paid = [found for _, found in done if found.receipt_no is not None and found.paid]
-    return Paper(choice, "" if choice.file is None else texts[id(choice.file)], untidy or len(paid) > 1)
+    return Paper(
+        choice,
+        "" if choice.file is None else texts[id(choice.file)],
+        untidy or len({found.receipt_no for found in paid}) > 1,
+    )
 
 
 async def _holders(conn: Conn, address: str) -> tuple[Holder, ...]:
@@ -302,9 +306,6 @@ async def _decide_and_save(task: TaskContext, seams: Seams, entry_id: int, paper
         found_any = picked.found
         book = Book()
         if isinstance(held, Holder) and number is not None and found_any is not None:
-            await changes.lock_number(
-                conn, held.party_id, number
-            )  # a saver of this number waits for this commit
             book = Book(
                 number_taken=await changes.number_taken(conn, held.party_id, number),
                 in_book=await _in_book(conn, number),
@@ -361,6 +362,11 @@ async def _save(  # noqa: PLR0913  # one act, each value is needed by its own st
     # whole of it back when Drive, the link or the filing fails (as R-G78's own save does).
     try:
         async with seams.slots.hold(), env.lock, conn.transaction():
+            # The number is held only after env.lock, the order every filing keeps (no deadlock), and what
+            # the decision read is read again under it: a saver of the same number that committed first wins.
+            again = await _still_new(conn, auto)
+            if again is not None:
+                return again
             expense = await ops.create_and_file(
                 conn,
                 env,
@@ -380,6 +386,18 @@ async def _save(  # noqa: PLR0913  # one act, each value is needed by its own st
     except ops.already_filed:
         return Ask(mail_auto.NUMBER_TAKEN)
     return expense
+
+
+async def _still_new(conn: Conn, auto: Auto) -> Ask | None:
+    """Hold the seller's number, then ask again whether a book or an annulled expense holds it (R-G81)."""
+    await changes.lock_number(conn, auto.party_id, auto.receipt_no)
+    if await changes.number_taken(conn, auto.party_id, auto.receipt_no):
+        return Ask(mail_auto.NUMBER_TAKEN)
+    if await _refused_number(conn, auto.party_id, auto.receipt_no):
+        return Ask(mail_auto.REFUSED_NUMBER)
+    if await _in_book(conn, auto.receipt_no):
+        return Ask(mail_auto.NUMBER_IN_BOOK)
+    return None
 
 
 async def _after(task: TaskContext, seams: Seams, expense: Expense) -> None:

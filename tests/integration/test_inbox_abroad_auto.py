@@ -30,7 +30,8 @@ from invoicebot.kernel.files import FileText, MediaFile
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
-from invoicebot.modules.catalog import parties
+from invoicebot.modules.catalog import api as catalog_api
+from invoicebot.modules.catalog import parties, vendor_mail
 from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.expenses import changes, expenses, mail_annul, mail_auto_notice, mail_auto_run
 from invoicebot.modules.expenses.mail_auto import AUTO_ACTOR
@@ -1048,7 +1049,7 @@ async def test_a_number_in_a_hand_typed_row_asks_whatever_its_separators(
     await _stands(rig, "number_in_book")
 
 
-def test_two_spellings_of_a_number_are_one() -> None:
+async def test_two_spellings_of_a_number_are_one() -> None:
     """R-G78, R-G81: the lock and the check fold the same way."""
     assert {changes.normal_number(each) for each in ("GNMRPTKA 0001", "gnmrptka0001", "GNMRPTKA-0001")} == {
         "GNMRPTKA0001"
@@ -1244,3 +1245,130 @@ async def test_the_first_yes_shows_the_address_and_says_it_will_register_by_itse
     assert [r.rule_id for r in question] == ["GA-790"]
     assert SELLER in question[0].text
     assert "se registran solos" in question[0].text
+
+
+# --- The delta review's fixes (R-G81) ---
+
+
+async def test_a_saver_of_the_number_never_waits_for_the_expenses_lock_while_holding_the_number(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """E-D894: every filing takes the expenses lock first and the number after; so must the automatic one."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT party_id FROM expenses_expenses ORDER BY id LIMIT 1")
+        ((party_id,),) = await cur.fetchall()
+    rig.send(NEXT)
+    await arrive(rig.chat)
+    entry_id = await _pending_id(db_pool)
+    lock = rig.deps.expenses_seams.held.lock  # type: ignore[union-attr]  # the module is on
+
+    async with lock:  # a filing, between taking the lock and taking the number
+        automatic = asyncio.create_task(rig.ask_directly(entry_id))
+        await asyncio.sleep(1)  # it has read and decided, and waits for the lock
+        async with db_pool.connection() as conn, conn.transaction(), asyncio.timeout(5):
+            await changes.lock_number(
+                conn, party_id, "2713 0000 0002"
+            )  # would wait for ever in the old order
+    result = await asyncio.wait_for(automatic, 30)
+
+    assert result == expenses_api.AUTO_REGISTERED
+
+
+async def test_a_mail_whose_number_was_filed_while_it_waited_for_the_lock_asks(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """E-D894: what the decision read is read again under the number's lock; the first saver wins."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    rig.send(NEXT)
+    await arrive(rig.chat)
+    entry_id = await _pending_id(db_pool)
+    lock = rig.deps.expenses_seams.held.lock  # type: ignore[union-attr]  # the module is on
+
+    async with lock:
+        automatic = asyncio.create_task(rig.ask_directly(entry_id))
+        await asyncio.sleep(1)
+        async with db_pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, date_text, concept, state)"
+                " VALUES ('owner', 'hand-2', 'BA US$', '28/12', 'Nube Sur 2713 0000 0002', 'present')"
+            )
+    result = await asyncio.wait_for(automatic, 30)
+
+    assert result == expenses_api.AUTO_ASKED
+    assert await _asked(db_pool) == ["number_in_book"]
+    assert len(await _expenses(db_pool)) == 1
+
+
+async def test_anular_of_a_hidden_vendor_still_annuls_and_says_the_list_stays(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """E-D894: a vendor hidden meanwhile cannot lose the address, and that is not a failure of the annul."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    told, _ = await _registered_message(rig)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE catalog_parties SET hidden_at = now()")
+
+    asked = await rig.chat.press(told.buttons[1].id)
+    done = await rig.chat.press(buttons(asked)["Sí, anular"])
+
+    assert [r.rule_id for r in done] == ["GA-787"]
+    assert "quit" not in done[0].text
+    assert await _listing(db_pool) == ([SELLER], 1)
+    assert (await _mails(db_pool))[1] == ("linked", "refused", 0)
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM expenses_expenses WHERE state <> 'cancelled'")
+        assert await cur.fetchone() == (1,)  # only the phase A one is left
+
+
+async def test_an_invoice_and_its_receipt_of_one_number_register_once(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G81: an invoice already marked paid next to its receipt is one paper, not two."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    invoice = MediaFile(b"%PDF-1.7 invoice 0002", "application/pdf", "Invoice-2713-0000-0002.pdf")
+    TEXTS[invoice.data] = FileText(
+        f"Invoice\n{VENDOR}, Inc.\nInvoice number 2713-0000-0002\nDate paid {_day(3)}\nAmount paid $105.00"
+    )
+    rig.send(invoice, NEXT)
+
+    await rig.run()
+
+    assert await _asked(db_pool) == []
+    assert len(await _expenses(db_pool)) == 2
+
+
+async def test_the_first_yes_does_not_promise_a_listing_that_would_fail(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """E-D894: an address on another vendor is not listed, so the plain question is shown (GA-744)."""
+    rig = await _rig(db_pool, tmp_path)
+    await watching(rig.chat)
+    async with db_pool.connection() as conn:
+        other = await parties.add_vendor(conn, parties.NewVendor("Otro Proveedor"), actor=OWNER, now=NOW)
+        await parties.update_party(conn, other.id, {"emails": (SELLER,)}, actor=OWNER, now=NOW)
+    rig.send(BASE, received=BASE_RECEIVED)
+    await arrive(rig.chat)
+    card = await rig.chat.press(buttons(await rig.chat.send("/correo"))["1"])
+    await rig.chat.press(buttons(card)["Registrar como gasto"])
+
+    question = await rig.chat.send(VENDOR)
+
+    assert [r.rule_id for r in question] == ["GA-744"]
+
+
+async def test_a_full_list_or_a_hidden_vendor_does_not_fit_one_more_address(db_pool: Pool) -> None:
+    """E-D894: the listing check is the one the listing itself makes, and writes nothing."""
+    full = tuple(f"a{n}@nube-sur.example" for n in range(vendor_mail.MAX_ADDRESSES))
+    async with db_pool.connection() as conn:
+        party = await parties.add_vendor(conn, parties.NewVendor(VENDOR), actor=OWNER, now=NOW)
+        assert await catalog_api.address_listing_fits(conn, party.id, SELLER)
+        assert await catalog_api.address_listing_fits(conn, None, SELLER)
+        await parties.update_party(conn, party.id, {"emails": full}, actor=OWNER, now=NOW)
+        assert not await catalog_api.address_listing_fits(conn, party.id, SELLER)
+        assert await catalog_api.address_listing_fits(conn, party.id, full[0].upper())
+        assert not await catalog_api.address_listing_fits(conn, None, full[0])  # another vendor's
+        await conn.execute("UPDATE catalog_parties SET hidden_at = now()")
+        assert not await catalog_api.address_listing_fits(conn, party.id, full[0])
