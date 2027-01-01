@@ -108,6 +108,8 @@ class ProofReading:
     other_amounts: bool = False
     #: The number of a receipt from a seller abroad (R-G78); None for any other proof.
     receipt_no: str | None = None
+    #: The receipt shows an "Amount paid" above zero: it is a paid one, not an invoice still to pay (R-G80).
+    paid: bool = False
 
 
 def fold(text: str) -> str:
@@ -326,6 +328,7 @@ def read_proof(text: str, today: date) -> ProofReading:
         payee=_read_payee(text),
         other_amounts=money is not None and paid is None and _other_amounts(text, money),
         receipt_no=receipt_no,
+        paid=paid is not None,
     )
 
 

@@ -320,7 +320,13 @@ def _abroad(number: str = RECEIPT_NO, paid: str = "Amount paid $21.20") -> Proof
 def test_a_receipt_from_abroad_gives_what_was_paid_and_its_number() -> None:
     """R-G78: the "Amount paid" and not the first total, with no other amount to ask about."""
     assert _abroad() == ProofReading(
-        Decimal("21.20"), "USD", date(2026, 12, 15), None, other_amounts=False, receipt_no=RECEIPT_NO
+        Decimal("21.20"),
+        "USD",
+        date(2026, 12, 15),
+        None,
+        other_amounts=False,
+        receipt_no=RECEIPT_NO,
+        paid=True,
     )
 
 

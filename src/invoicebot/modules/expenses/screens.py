@@ -19,6 +19,7 @@ from invoicebot.kernel.mail import CompanyMail, MailSearch
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.storage import Folders, SheetValues
 from invoicebot.kernel.wiring import InvoiceRegistrar
+from invoicebot.modules.expenses.mail_door import MailDoor
 from invoicebot.modules.expenses.records import ExpensesEnv
 from invoicebot.modules.expenses.settings import ExpenseSettings
 from invoicebot.modules.expenses.texts_es import PIECES
@@ -52,6 +53,8 @@ class Seams:
     company_ruc: str = ""
     #: The company's own mailbox, for the payment proof the owner mailed back (R-G79).
     company_mail: CompanyMail | None = None
+    #: The company-mail list, for a receipt taken from a listed mail (R-G80).
+    mail_door: MailDoor | None = None
 
     @property
     def settings(self) -> ExpenseSettings:

@@ -76,6 +76,11 @@ module ships off. Every name, number and address here and in the tests is invent
   (a question whose mail was linked or ignored gives its room back; the others hold it until answered or 7 days). The question goes to the owner; it says to
   open the mail in Gmail first. Known risk, accepted in E-D889: the yes rests on the admin's own look at the mail, not on
   the PDF's bytes.
+- **R-I24** A receipt from abroad in the mail (E-D893). A pending mail whose sender the mailbox vouches for, with a
+  PDF, while Gastos is on, shows "Registrar como gasto" on its card (R-G80). The button is shown before any file is
+  downloaded (R-I10: the file is read only after the tap). It files nothing by itself; R-G80 says what it opens. When
+  the expense is saved the mail leaves the list and is linked to it as "Vincular" links one (R-I11). A mail whose
+  receipt is not read, is not paid, or whose number is registered stays on the list.
 
 ## Texts
 
@@ -121,6 +126,7 @@ module ships off. Every name, number and address here and in the tests is invent
 | BZ-115 | Buscar facturas (button label)                                                                                                                                                                  |
 | BZ-116 | Sí, es suyo (button label)                                                                                                                                                                      |
 | BZ-117 | No es suyo (button label)                                                                                                                                                                       |
+| BZ-118 | Registrar como gasto (button label)                                                                             |
 | BZ-510 | Correo                                                                                                                                                                                          |
 
 ## Decisions

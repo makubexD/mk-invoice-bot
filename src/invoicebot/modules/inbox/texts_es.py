@@ -18,6 +18,7 @@ IS_OTHER = "BZ-112"
 LINK_TO = "BZ-113"
 TAX_MONTH = "BZ-114"
 LOOK_BACK = "BZ-115"
+ABROAD = "BZ-118"
 MAIL_INVOICE = "BZ-050"
 REGISTERED = "BZ-051"
 UNCONFIRMED = "BZ-052"
@@ -117,6 +118,7 @@ INBOX = Catalog(
         "BZ-115": "Buscar facturas",
         "BZ-116": "Sí, es suyo",
         "BZ-117": "No es suyo",
+        "BZ-118": "Registrar como gasto",
         "BZ-501": "(sin asunto)",
         "BZ-502": "(sin texto)",
         "BZ-503": "ninguno",

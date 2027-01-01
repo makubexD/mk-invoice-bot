@@ -43,6 +43,7 @@ from invoicebot.modules.expenses import (
     sync,
 )
 from invoicebot.modules.expenses.format import record_name
+from invoicebot.modules.expenses.mail_door import MailDoor
 from invoicebot.modules.expenses.settings import ExpenseSettings
 from invoicebot.modules.expenses.texts_es import EXPENSES, PIECES
 from invoicebot.modules.expenses.way import WAY_BACK
@@ -101,11 +102,12 @@ def build(
     *,
     containers: Callable[[AsyncConnection[Any]], Awaitable[Sequence[tuple[int, str]]]] | None = None,
     goods: Callable[[AsyncConnection[Any]], Awaitable[Collection[int]]] | None = None,
+    mail_door: MailDoor | None = None,
 ) -> Module:
     """Return the expenses module (R-G1); ``containers`` lists what a gasto may belong to (R-W6).
 
     ``goods`` lists the gastos Compras opened, which no container takes (R-W8); left out, nothing is
-    refused, so wire it wherever ``containers`` is.
+    refused, so wire it wherever ``containers`` is. ``mail_door`` is the company-mail list, for R-G80.
 
     Raises:
         ValueError: a seam the module needs is not wired, or ``modules.expenses`` is missing or bad.
@@ -137,6 +139,7 @@ def build(
         deps.invoices,
         deps.company_ruc,
         deps.company_mail,
+        mail_door,
     )
     deps.expenses_seams.held = seams  # the payer's door (R-Q65)
     held = asyncio.Event()
