@@ -835,6 +835,7 @@ ADDRESS_LISTED: Final = vendor_mail.LISTED
 ADDRESS_ALREADY: Final = vendor_mail.ALREADY
 ADDRESS_FULL: Final = vendor_mail.FULL
 ADDRESS_ON_ANOTHER: Final = vendor_mail.ON_ANOTHER
+ADDRESS_HAS_RUC: Final = vendor_mail.HAS_RUC
 
 
 async def list_receipt_address(  # noqa: PLR0913  # one act, each value is needed by its audit line

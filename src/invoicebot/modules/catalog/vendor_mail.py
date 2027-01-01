@@ -24,6 +24,7 @@ LISTED: Final = "listed"
 ALREADY: Final = "already"
 FULL: Final = "full"
 ON_ANOTHER: Final = "on_another"
+HAS_RUC: Final = "has_ruc"
 
 _MODULE: Final = "catalog"
 
@@ -189,8 +190,10 @@ async def list_for_receipt(  # noqa: PLR0913  # one act, each value is needed by
 
     The admin's own "Sí" on that receipt is the act, so a vendor with no RUC may list here; the invoice scan
     (R-I22) reads only vendors with a RUC and is not affected. A refusal is not raised, so the caller's
-    expense still saves: ``FULL`` (the cap of :data:`MAX_ADDRESSES`) and ``ON_ANOTHER`` (the address is on
-    another visible vendor) are returned and audited as ``vendor_mail_not_listed``.
+    expense still saves: ``FULL`` (the cap of :data:`MAX_ADDRESSES`), ``ON_ANOTHER`` (the address is on
+    another visible vendor) and ``HAS_RUC`` (a vendor with a RUC is never registered by itself: a name
+    printed in a paper must not widen the list the invoice scan trusts)
+    are returned and audited as ``vendor_mail_not_listed``.
     Every result writes one audit line whose detail is ``detail`` and the way (``via``), never the address.
 
     Raises:
@@ -204,13 +207,15 @@ async def list_for_receipt(  # noqa: PLR0913  # one act, each value is needed by
         raise ValueError("not an email address")
     address = email.lower()
     cur = await conn.execute(
-        "SELECT emails, kind, hidden_at FROM catalog_parties WHERE id = %s FOR UPDATE", (party_id,)
+        "SELECT emails, kind, hidden_at, ruc FROM catalog_parties WHERE id = %s FOR UPDATE", (party_id,)
     )
     row = await cur.fetchone()
     if row is None or row[1] != "vendor" or row[2] is not None:
         raise ValueError(f"party {party_id} is not a vendor")
     emails = tuple(row[0])
-    if await _on_another_vendor(conn, party_id, address):
+    if row[3]:
+        result = HAS_RUC
+    elif await _on_another_vendor(conn, party_id, address):
         result = ON_ANOTHER
     elif address in {listed.lower() for listed in emails}:
         result = ALREADY
