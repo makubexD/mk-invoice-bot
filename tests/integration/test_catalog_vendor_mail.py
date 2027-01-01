@@ -417,6 +417,29 @@ async def test_listing_for_a_receipt_needs_the_admin_and_a_visible_vendor(db_poo
         assert await cur.fetchone() == (1,)
 
 
+async def test_a_vendor_with_a_ruc_is_never_listed_by_a_receipt_and_the_refusal_is_audited(
+    db_pool: Pool,
+) -> None:
+    """R-G81: a name printed in a paper must not widen the list the invoice scan trusts (R-I22)."""
+    vendor_id = await _vendor(db_pool, "Urbina Consultores")
+    async with db_pool.connection() as conn:
+        result = await api.list_receipt_address(
+            conn,
+            {"admin"},
+            vendor_id,
+            "fake@attacker.example",
+            actor=OWNER,
+            now=NOW,
+            via="abroad_mail",
+            detail={"mail": 1},
+        )
+        cur = await conn.execute("SELECT count(*) FROM k_audit WHERE action = 'vendor_mail_not_listed'")
+        audited = await cur.fetchone()
+    assert result == api.ADDRESS_HAS_RUC
+    assert await _emails(db_pool, vendor_id) == ()
+    assert audited == (1,)
+
+
 async def test_an_address_that_leaves_the_list_by_any_path_takes_its_moment_and_comes_back_new(
     db_pool: Pool,
 ) -> None:

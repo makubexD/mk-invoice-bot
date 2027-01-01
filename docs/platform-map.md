@@ -386,7 +386,7 @@ unchanged; its Drive files are not copied but moved (the first point below).
   exterior" ends a mail draft (GA-762).
   Phase B (R-G81, R-I25, E-D894; migration 0113): the same transaction lists the sender on the seller
   (`mail_listing.list_address` -> `catalog.api.list_receipt_address` -> `vendor_mail.list_for_receipt`: a vendor with no
-  RUC may list for this act, at most 9, never an address of another vendor, each result audited as `vendor_mail_listed`
+  RUC may list for this act, at most 9, never an address of another vendor, never a seller with a RUC (R-I22), each result audited as `vendor_mail_listed`
   or `vendor_mail_not_listed`), records the moment in `catalog_vendor_mail_listed` (an address with no row is never
   automatic) and sets `inbox_mail.address_done_at`. `inbox/pickup.py` (periodic task `pick_up_addresses`, every 10 minutes)
   lists the address of each mail linked by the button and not dealt with (`MailDoor` is not used: inbox calls

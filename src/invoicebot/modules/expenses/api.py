@@ -429,7 +429,7 @@ async def pick_up_mail_address(
     For a mail linked before its address was listed. The admin's "Sí" that linked it was the act of listing,
     so ``actor`` is that person and the catalog's admin right is the one they had then. Idempotent: an address
     already listed changes nothing. Returns ``PICKUP_DONE`` or ``PICKUP_REFUSED`` (a full list, another
-    vendor's address, a hidden seller); each writes its audit line.
+    vendor's address, a hidden seller, a seller with a RUC); each writes its audit line.
     """
     expense = await expenses.get(conn, expense_id)
     if expense is None:
