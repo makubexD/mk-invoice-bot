@@ -130,9 +130,13 @@ def _rules(sent: list[OutboundMessage]) -> list[str | None]:
 
 async def _pay(chat: CatalogChat) -> list[str | None]:
     """Create an expense from a payment proof, the way a person does."""
+    chat.at(_TURNED_ON)
     await chat.send("/gastos")
+    chat.at(_TURNED_ON)
     await chat.press("gas_new")
+    chat.at(_TURNED_ON)
     asked = await chat.send_file("proof.jpg", "image/jpeg", _PROOF)
+    chat.at(_TURNED_ON)
     done = await chat.press(asked[0].buttons[0].id)
     return [message.rule_id for message in done]
 

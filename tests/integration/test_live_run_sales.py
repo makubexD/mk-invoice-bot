@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -38,7 +39,8 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 BUYER = "prueba@example.com"
 _BOOK = "SELECT sheet_code, concept, in_usd FROM expenses_book_rows"
-_CONCEPT = "Transferencia de Cliente Uno SL · COT-2026-001"
+_YEAR = datetime.now(ZoneInfo("America/Lima")).year  # the quotation series restarts each year (R-Q22)
+_CONCEPT = f"Transferencia de Cliente Uno SL · COT-{_YEAR}-001"
 PHOTO = b"synthetic photo"
 _NOTICES = ("VE-088", "VE-089")
 
@@ -261,7 +263,7 @@ async def _quote_and_send_steps(walk: Walk) -> int:
     assert walk.titles() == ["Nueva cotización", "Mis cotizaciones", "Por cobrar (0)", "Salir"]
     await _draft(walk)
     assert any("1_Cotizacion" in str(c) for c in walk.folders.calls)  # 3
-    assert [a[2] for a in _calls(walk, "copy_file")] == ["COT-2026-001_proforma_v1"]
+    assert [a[2] for a in _calls(walk, "copy_file")] == [f"COT-{_YEAR}-001_proforma_v1"]
     await _priced(walk)
 
     await walk.tap("Ver PDF")  # 6
@@ -287,10 +289,10 @@ async def _quote_and_send_steps(walk: Walk) -> int:
     assert walk.rules() == ["VE-038"], (walk.rules(), walk.text())
     assert walk.notices() == ["VE-088"]
     [mail] = walk.mail.sent
-    assert mail.subject == "[COT-2026-001] Cotización · Cliente Uno SL"
+    assert mail.subject == f"[COT-{_YEAR}-001] Cotización · Cliente Uno SL"
     assert mail.to == (BUYER,)
     assert "daniel" in mail.body.lower(), mail.body  # the VE-204 signature
-    assert [f.name for f in mail.files] == ["COT-2026-001_proforma_v1.pdf"]
+    assert [f.name for f in mail.files] == [f"COT-{_YEAR}-001_proforma_v1.pdf"]
     ((state,),) = await walk.sql("SELECT state FROM sales_quotes")
     assert state == "sent"
     await walk.chat.press(f"ven_send_{quote}")  # a repeat press sends nothing
@@ -326,7 +328,7 @@ async def _payment_steps(walk: Walk, quote: int) -> None:
     await walk.tap("Confirmar")
     assert walk.rules() == ["VE-061"]  # 16
     assert walk.notices() == ["VE-089"]
-    assert "COT-2026-001_pago_01.jpg" in [a[1] for a in _calls(walk, "put_file")]
+    assert f"COT-{_YEAR}-001_pago_01.jpg" in [a[1] for a in _calls(walk, "put_file")]
     assert "faltan USD 50.00" in walk.text()
     assert walk.titles() == ["Sigue debiendo", "Cerrar con nota", "Corregir monto"]
     assert await walk.sql(_BOOK) == [("BANCOAD", _CONCEPT, Decimal("100.00"))]
@@ -369,7 +371,7 @@ async def _new_version_steps(walk: Walk, quote: int) -> None:
     await walk.say("/ventas")
     await walk.tap("Por cobrar")
     # v2 totals 200 and 190 is paid: the 40 in favour now counts for v2, and 10 is owed (E-D355).
-    await walk.tap("COT-2026-001")
+    await walk.tap(f"COT-{_YEAR}-001")
     assert walk.rules() == ["VE-073"], (walk.rules(), walk.text())
     assert "USD 10.00" in walk.text(), walk.text()
 
@@ -521,7 +523,7 @@ async def test_cancel_draft_and_sent(walk: Walk) -> None:
     await _priced(walk)
     await walk.tap("Enviar")
     ((number,),) = await walk.sql("SELECT number FROM sales_quotes ORDER BY id DESC LIMIT 1")
-    assert number == "COT-2026-002"
+    assert number == f"COT-{_YEAR}-002"
     await walk.card(await walk.quote(2))
     await walk.tap("Anular")
     assert walk.rules() == ["VE-081"]
@@ -543,7 +545,7 @@ async def test_cancel_a_paid_quotation_and_the_owed_list(walk: Walk, choice: str
     await walk.say("/ventas")  # 23
     await walk.tap("Por cobrar")
     assert walk.rules() == ["VE-071"], (walk.rules(), walk.text())
-    await walk.tap("COT-2026-001")
+    await walk.tap(f"COT-{_YEAR}-001")
     assert walk.rules() == ["VE-073"], (walk.rules(), walk.text())
     assert {"Registrar pago", "Recordar cliente"} <= set(walk.titles())
     drafts = len(walk.mail.drafts)
@@ -551,7 +553,7 @@ async def test_cancel_a_paid_quotation_and_the_owed_list(walk: Walk, choice: str
     assert walk.rules() == ["VE-074"], (walk.rules(), walk.text())
     assert len(walk.mail.drafts) == drafts + 1
     reminder = list(walk.mail.drafts.values())[-1][0]
-    assert "COT-2026-001" in reminder.body, reminder.body  # VE-205
+    assert f"COT-{_YEAR}-001" in reminder.body, reminder.body  # VE-205
     assert "150.00" in reminder.body, reminder.body
     assert len(walk.mail.sent) == 1
 
