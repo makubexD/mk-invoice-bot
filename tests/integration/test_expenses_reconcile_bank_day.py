@@ -239,3 +239,14 @@ async def test_correcting_a_day_twice_writes_the_sheet_once_and_an_owner_row_is_
         await conn.execute("UPDATE expenses_book_rows SET origin = 'owner' WHERE id = %s", (row_id,))
     with pytest.raises(ValueError, match="not written by the bot"):
         await book_owner.correct_day(*args, actor="bot", now=NOW)
+
+
+def test_a_row_dated_after_the_line_is_a_rival_too() -> None:
+    """R-G81: no other row of the amount in the line's window, on either side of it."""
+    registered = matching.Row(1, date(2026, 11, 3), "out", AMOUNT, False)
+    later = matching.Row(2, date(2026, 11, 7), "out", AMOUNT, False)
+    line = matching.Line(1, date(2026, 11, 5), "COMPRA", "out", AMOUNT)
+
+    assert matching.bank_day_links([line], [registered], {1}) == {1: 1}
+    assert matching.bank_day_links([line], [registered, later], {1}) == {}
+    assert matching.bank_day_links([line], [registered, later], {1, 2}) == {}

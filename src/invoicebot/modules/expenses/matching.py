@@ -102,7 +102,8 @@ def bank_day_links(lines: Sequence[Line], rows: Sequence[Row], registered: Colle
 
     ``registered`` holds the ids of the rows of expenses a receipt from abroad registered by itself. A row
     of those pairs with a money-out line of its amount that is 0 to ``BANK_DAYS`` days after it, when that
-    is the only such line and the line has no other row of its amount in that window. Two candidates on
+    is the only such line and the line has no other row of its amount within that many days of it, before or
+    after (a row dated after the line could be the one it pays). Two candidates on
     either side pair nothing here: R-G43's ordinary pass and R-G44's question handle them as they do today.
     """
     chosen: dict[int, int] = {}
@@ -112,10 +113,19 @@ def bank_day_links(lines: Sequence[Line], rows: Sequence[Row], registered: Colle
         near = [line for line in lines if _charged_after(line, row)]
         if len(near) != 1:
             continue
-        rivals = [other for other in rows if not other.itf and other.plain and _charged_after(near[0], other)]
+        rivals = [other for other in rows if not other.itf and other.plain and _in_window(near[0], other)]
         if len(rivals) == 1:
             chosen[near[0].nn] = row.id
     return chosen
+
+
+def _in_window(line: Line, row: Row) -> bool:
+    """Tell whether ``row`` has the line's direction and amount and is within 4 days of it, on either side."""
+    return (
+        row.direction == line.direction
+        and row.amount == line.amount
+        and abs((line.day - row.day).days) <= BANK_DAYS
+    )
 
 
 def _charged_after(line: Line, row: Row) -> bool:
