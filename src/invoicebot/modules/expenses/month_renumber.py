@@ -56,6 +56,8 @@ class Step:
     retired: bool
     #: A cancelled expense whose Drive folder holds no file at all: it goes to the trash.
     empty_cancelled: bool
+    #: The expense's state when the plan was read (``_renumber_db`` compares it under the month lock).
+    state: str = ""
 
     @property
     def renames_drive(self) -> bool:
@@ -141,15 +143,28 @@ async def _documents(tx: Tx, expense_id: int) -> list[Document]:
         return await expenses.documents(conn, expense_id)
 
 
-async def _already_retired(tx: Tx, number: str) -> bool:
-    """Say whether a run already retired the expense that held ``number``: the same command run again."""
+async def _retired_earlier(tx: Tx, number: str, holder_id: int | None) -> bool | None:
+    """Tell a re-run of the same command from a new request, for a number an earlier run retired.
+
+    Return None when no run retired ``number``. Return True when the run did and nobody holds it now, or
+    the one who holds it took it in that same run (the audit rows of one run share their time). Return False
+    when another expense holds it: the request is about a different expense than the one the run retired.
+    """
     async with tx() as conn:
         cur = await conn.execute(
-            "SELECT 1 FROM k_audit WHERE module = 'expenses' AND action = %s AND detail->>'from' = %s "
-            "AND detail->>'retired' = 'true' LIMIT 1",
-            (ACTION, number),
+            "SELECT "
+            "EXISTS (SELECT 1 FROM k_audit r WHERE r.module = 'expenses' AND r.action = %(a)s "
+            "AND r.detail->>'from' = %(n)s AND r.detail->>'retired' = 'true'), "
+            "EXISTS (SELECT 1 FROM k_audit r JOIN k_audit t ON t.at = r.at AND t.module = r.module "
+            "AND t.action = r.action WHERE r.module = 'expenses' AND r.action = %(a)s "
+            "AND r.detail->>'from' = %(n)s AND r.detail->>'retired' = 'true' "
+            "AND t.detail->>'to' = %(n)s AND t.detail->>'expense_id' = %(h)s)",
+            {"a": ACTION, "n": number, "h": str(holder_id)},
         )
-        return await cur.fetchone() is not None
+        row = await cur.fetchone()
+    if row is None or not row[0]:
+        return None
+    return holder_id is None or bool(row[1])
 
 
 async def _foreign_folders(tx: Tx, ids: list[str]) -> set[str]:
@@ -162,13 +177,23 @@ async def _foreign_folders(tx: Tx, ids: list[str]) -> set[str]:
 
 
 async def _retiring(tx: Tx, everyone: list[Expense], retire: tuple[str, ...], label: str) -> set[int]:
-    """Return the ids of the open trial expenses named in ``retire``; a number already retired is skipped."""
+    """Return the ids of the open trial expenses named in ``retire``.
+
+    A number an earlier run retired is skipped when nobody holds it now or the one that holds it took it in
+    that run (the same command run again), and refused when another expense holds it (a new request).
+    """
     by_number = {e.number: e for e in everyone}
     retiring: set[int] = set()
     for number in retire:
-        if await _already_retired(tx, number):
-            continue
         found = by_number.get(number)
+        earlier = await _retired_earlier(tx, number, None if found is None else found.id)
+        if earlier:
+            continue
+        if earlier is False:
+            raise RenumberRefused(
+                f"{number} was retired by an earlier run and another expense holds it now: "
+                "cancel that one or rename it first"
+            )
         if found is None or found.state == "cancelled" or found.adopted or found.nn >= names.RETIRED_FROM:
             raise RenumberRefused(f"{number} is not an open expense of {label} that can be retired")
         retiring.add(found.id)
@@ -254,6 +279,7 @@ def _step(
         wanted,
         retired,
         empty,
+        expense.state,
     )
 
 
@@ -315,10 +341,16 @@ async def _renumber_db(tx: Tx, done: RenumberPlan, actor: str, now: datetime) ->
             "SELECT 1 FROM expenses_months WHERE year = %s AND month = %s FOR UPDATE", (done.year, done.month)
         )
         cur = await conn.execute(
-            "SELECT id FROM expenses_expenses WHERE year = %s AND month = %s AND NOT adopted",
+            "SELECT id, nn, state, adopted FROM expenses_expenses WHERE year = %s AND month = %s",
             (done.year, done.month),
         )
-        if {int(row[0]) for row in await cur.fetchall()} != {s.expense_id for s in done.steps}:
+        planned = {s.expense_id: (s.old_nn, s.state) for s in done.steps}
+        now_read = {
+            int(r[0]): (int(r[1]), str(r[2]))
+            for r in await cur.fetchall()
+            if not r[3] or int(r[0]) in planned
+        }
+        if now_read != planned:
             raise RenumberRefused("the month changed while it was read: run the command again")
         for step in ordered:
             await expenses.lock_for_naming(conn, step.expense_id)
@@ -333,7 +365,12 @@ async def _renumber_db(tx: Tx, done: RenumberPlan, actor: str, now: datetime) ->
                 actor,
                 ACTION,
                 moved.number,
-                {"from": expense.number, "to": moved.number, "retired": step.retired},
+                {
+                    "from": expense.number,
+                    "to": moved.number,
+                    "retired": step.retired,
+                    "expense_id": expense.id,
+                },
             )
         await conn.execute(
             "UPDATE expenses_months SET last_nn = %s WHERE year = %s AND month = %s",

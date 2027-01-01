@@ -335,6 +335,65 @@ async def test_the_same_retire_command_run_again_retires_nobody_else(
     assert sorted(e.nn for e in live) == [2, 3, 4]
 
 
+async def test_retiring_a_number_an_earlier_run_retired_is_refused_when_another_expense_holds_it(
+    conn: Conn, env: ExpensesEnv
+) -> None:
+    """A new request is not the same command run again: refuse it, retire nobody."""
+    made = await _month(conn, env)
+    trial = made["Alfa"].number
+    await month_renumber.apply(_tx(conn), env, (2026, 12), (trial,), now=DEC)
+    later = DEC.replace(hour=18)
+    # Another expense takes the number later (as a hand fix or a later renumber would leave it).
+    await conn.execute(
+        "UPDATE expenses_expenses SET nn = 950, number = 'G-2026-12-950' WHERE id = %s", (made["Gama"].id,)
+    )
+    await conn.execute(
+        "UPDATE expenses_expenses SET nn = 2, number = %s WHERE id = %s", (trial, made["Delta"].id)
+    )
+    holder = await expenses.get(conn, made["Delta"].id)
+    assert holder is not None
+    assert holder.number == trial
+
+    with pytest.raises(month_renumber.RenumberRefused, match="holds it now"):
+        await month_renumber.plan(_tx(conn), env, 2026, 12, retire=(trial,))
+    with pytest.raises(month_renumber.RenumberRefused):
+        await month_renumber.apply(_tx(conn), env, (2026, 12), (trial,), now=later.replace(hour=19))
+    same = await expenses.get(conn, made["Delta"].id)
+    assert same is not None
+    assert same.nn == holder.nn
+
+
+async def test_a_plan_is_refused_when_an_expense_changed_under_the_month_lock(
+    conn: Conn, env: ExpensesEnv
+) -> None:
+    """The ids are the same, but a cancel (or a number) changed after the plan was read: write nothing."""
+    made = await _month(conn, env)
+    old = await month_renumber.plan(_tx(conn), env, 2026, 12)
+    await changes.cancel(conn, made["Delta"].id, actor="ana", now=DEC)
+
+    with pytest.raises(month_renumber.RenumberRefused, match="changed"):
+        await month_renumber._renumber_db(_tx(conn), old, "t", DEC)
+    same = await expenses.get(conn, made["Delta"].id)
+    assert same is not None
+    assert same.nn == made["Delta"].nn
+
+
+async def test_a_folder_of_an_expense_of_another_month_is_not_a_hand_folder(
+    conn: Conn, env: ExpensesEnv
+) -> None:
+    """A month folder that a database expense of another month owns keeps out of the hand numbers."""
+    made = await _month(conn, env)
+    assert made
+    other = await _open(conn, env, "Ajena")
+    await conn.execute(
+        "UPDATE expenses_expenses SET month = 11, number = %s WHERE id = %s", ("G-2026-11-90", other.id)
+    )
+
+    plan = await month_renumber.plan(_tx(conn), env, 2026, 12)
+
+    assert plan.hand_nns == (1,)
+
+
 async def test_a_really_pending_folder_keeps_its_name_when_its_number_changes(
     conn: Conn, env: ExpensesEnv, folders: FakeFolders
 ) -> None:
