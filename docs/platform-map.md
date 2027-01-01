@@ -411,6 +411,11 @@ unchanged; its Drive files are not copied but moved (the first point below).
   "Corregir" calls `MailDoor.reopen` (mail `pending`, `refused`) and runs `screens_abroad_mail.open_mail` on it. Both
   need the admin's "cancel" right and an expense whose `created_by` is `mail:abroad` and whose mail is `registered`
   (`MailDoor.registered_mail`, row locked), else GA-767.
+  The statement's line (R-G81): `reconcile._reconcile` first asks `matching.bank_day_links` for each row of a standing
+  `mail:abroad` expense (`_registered_rows`) with one ordinary money-out line of its amount 0 to 4 days later and no rival
+  row, keeps those in one open month (`_settled_on_bank_day`), gives them to `save_matches` with the ordinary matches, and
+  after the save `_move_days` calls `book_owner.correct_day` (cell B of the sheet row, audit `day_corrected`) to make the
+  row hold the bank's day; a failure there is logged and leaves the day, never the link.
 - **Joining two expenses of one order (R-G74, R-G75, `screens_join.py`, `screens_other_payment.py`).** One order
   paid in two transfers and entered twice is joined from the card. "Unir con otro gasto" (`join`, rights of "Anular")
   lists the payee's other open expenses (`queries.joinable`, GA-690); a pick (`joinpick`) shows the confirmation

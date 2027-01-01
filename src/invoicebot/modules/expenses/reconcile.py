@@ -16,9 +16,10 @@ from psycopg.rows import class_row
 
 from invoicebot.channels.base import Button
 from invoicebot.kernel.registry import TaskContext
-from invoicebot.kernel.storage import StorageRefused
+from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.bank import api as bank_api
-from invoicebot.modules.expenses import book, matching, names, rights
+from invoicebot.modules.expenses import book, book_owner, matching, names, rights
+from invoicebot.modules.expenses.mail_auto import AUTO_ACTOR
 from invoicebot.modules.expenses.records import BookRow, ExpensesEnv
 from invoicebot.modules.expenses.screens import later_button
 from invoicebot.modules.expenses.settings import Account
@@ -196,10 +197,17 @@ async def _reconcile(env: ExpensesEnv, task: TaskContext, account: Account, year
         stored = await bank_api.statement_lines(conn, account.code, year, month)
         linked = await bank_api.linked_rows(conn)
         candidates, rows = await rows_of(conn, account, year, month, linked)
+        registered = await _registered_rows(conn, rows)
+        closed = await bank_api.closed_months(conn) | await bank_api.matched_months(conn)
     lines = [
         matching.Line(line.nn, line.day, line.description, line.direction, line.amount) for line in stored
     ]
-    matched = matching.match(lines, candidates)
+    settled = _settled_on_bank_day(account, lines, candidates, registered, closed)
+    matched = matching.match(
+        [line for line in lines if line.nn not in settled],
+        [row for row in candidates if row.id not in settled.values()],
+    )
+    matched.update(settled)
     asks = matching.differences(lines, candidates, matched)
     confirmed = await _confirm_itf(env, task, account.currency, matched.values(), rows)
     unmatched = [line for line in lines if line.nn not in matched]
@@ -219,7 +227,75 @@ async def _reconcile(env: ExpensesEnv, task: TaskContext, account: Account, year
         listed,
     )
     questions = _questions(account, lines, rows, asks)
-    await _save(task, summary, matched, asks, questions)
+    if await _save(task, summary, matched, asks, questions):
+        await _move_days(env, task, lines, rows, settled)
+
+
+async def _registered_rows(conn: Conn, rows: dict[int, BookRow]) -> set[int]:
+    """Return the ids among ``rows`` of a standing expense a receipt from abroad registered by itself."""
+    if not rows:
+        return set()
+    cur = await conn.execute(
+        "SELECT b.id FROM expenses_book_rows b JOIN expenses_expenses e ON e.id = b.expense_id "
+        "WHERE b.id = ANY(%s) AND b.kind = 'expense' AND e.created_by = %s AND e.state <> 'cancelled'",
+        (list(rows), AUTO_ACTOR),
+    )
+    return {int(found[0]) for found in await cur.fetchall()}
+
+
+def _settled_on_bank_day(
+    account: Account,
+    lines: list[matching.Line],
+    candidates: list[matching.Row],
+    registered: set[int],
+    closed: set[tuple[str, int, int]],
+) -> dict[int, int]:
+    """R-G81: the links an automatic receipt's row and its line make with no question, each in one open month.
+
+    A row whose day is in another month than its line, or in a month closed or matched for the account, is
+    left to the ordinary pass, which does not move it.
+    """
+    by_nn = {line.nn: line.day for line in lines}
+    days = {row.id: row.day for row in candidates}
+    found = matching.bank_day_links(lines, candidates, registered)
+    return {
+        nn: row_id
+        for nn, row_id in found.items()
+        if (by_nn[nn].year, by_nn[nn].month) == (days[row_id].year, days[row_id].month)
+        and (account.code, by_nn[nn].year, by_nn[nn].month) not in closed
+    }
+
+
+async def _move_days(
+    env: ExpensesEnv,
+    task: TaskContext,
+    lines: list[matching.Line],
+    rows: dict[int, BookRow],
+    settled: dict[int, int],
+) -> None:
+    """Make each settled row hold its line's day (R-G81); a row the sheet cannot be reached for keeps its day.
+
+    The link is already saved, so a failure here only leaves the day as the receipt had it; it is logged.
+    """
+    by_nn = {line.nn: line for line in lines}
+    for nn, row_id in settled.items():
+        day = by_nn[nn].day
+        if rows[row_id].row_date == day:
+            continue
+        try:
+            outcome = await book_owner.correct_day(
+                task.transaction,
+                env.sheets,
+                env.settings.book,
+                book_owner.DayCorrection(row_id, day),
+                actor="bot",
+                now=task.now(),
+            )
+        except (StorageUnavailable, StorageRefused) as err:
+            logger.warning("book row %s: its day was not moved (%s)", row_id, type(err).__name__)
+            return
+        if outcome != "corrected":
+            logger.warning("book row %s: its day was not moved (%s)", row_id, outcome)
 
 
 async def rows_of(
@@ -413,7 +489,8 @@ async def _save(
     matched: dict[int, int],
     asks: dict[int, int],
     questions: tuple[_Question, ...],
-) -> None:
+) -> bool:
+    """Save the matches and send the messages; False when the statement was already matched or gone."""
     account = summary.account
     try:
         async with task.transaction() as conn:
@@ -423,7 +500,8 @@ async def _save(
             await _send_summary(task, conn, summary)
             await _send_questions(task, conn, summary, questions)
     except _NotSaved:
-        return
+        return False
+    return True
 
 
 async def _links(conn: Conn, task: TaskContext, summary: _Summary, matched: dict[int, int]) -> dict[int, int]:

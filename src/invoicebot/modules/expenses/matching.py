@@ -6,7 +6,7 @@ direction and amount, nearest day first, one row per line and one line per row.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -91,6 +91,41 @@ def offer(line: Line, rows: Sequence[Row], days: int) -> list[Row]:
         and abs((line.day - row.day).days) <= days
     ]
     return sorted(candidates, key=lambda row: (abs((line.day - row.day).days), row.day, row.id))
+
+
+#: How many days after its receipt the bank may charge one that registered by itself (R-G81).
+BANK_DAYS = 4
+
+
+def bank_day_links(lines: Sequence[Line], rows: Sequence[Row], registered: Collection[int]) -> dict[int, int]:
+    """R-G81: return ``{line nn: row id}`` for each automatic receipt's row with one line and no rival.
+
+    ``registered`` holds the ids of the rows of expenses a receipt from abroad registered by itself. A row
+    of those pairs with a money-out line of its amount that is 0 to ``BANK_DAYS`` days after it, when that
+    is the only such line and the line has no other row of its amount in that window. Two candidates on
+    either side pair nothing here: R-G43's ordinary pass and R-G44's question handle them as they do today.
+    """
+    chosen: dict[int, int] = {}
+    for row in rows:
+        if row.id not in registered or row.itf or not row.plain or row.direction != "out":
+            continue
+        near = [line for line in lines if _charged_after(line, row)]
+        if len(near) != 1:
+            continue
+        rivals = [other for other in rows if not other.itf and other.plain and _charged_after(near[0], other)]
+        if len(rivals) == 1:
+            chosen[near[0].nn] = row.id
+    return chosen
+
+
+def _charged_after(line: Line, row: Row) -> bool:
+    """Tell whether ``line`` is an ordinary line of the row's direction and amount, 0 to 4 days after it."""
+    return (
+        kind_of(line) == "other"
+        and line.direction == row.direction
+        and line.amount == row.amount
+        and 0 <= (line.day - row.day).days <= BANK_DAYS
+    )
 
 
 def within_auto_window(a: date, b: date) -> bool:
