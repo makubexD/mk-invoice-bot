@@ -31,7 +31,7 @@ from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.catalog import parties
 from invoicebot.modules.expenses import api as expenses_api
-from invoicebot.modules.expenses import expenses
+from invoicebot.modules.expenses import expenses, mail_auto_notice
 from invoicebot.modules.expenses.mail_auto import AUTO_ACTOR
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -190,7 +190,7 @@ async def _expenses(pool: Pool) -> list[tuple[str, str, Decimal]]:
         rows = await cur.fetchall()
         found = []
         for expense_id, creator, doc in rows:
-            (payment,) = await expenses.payments(conn, expense_id)
+            payment = (await expenses.payments(conn, expense_id))[0]
             found.append((creator, doc, payment.amount))
     return found
 
@@ -684,3 +684,188 @@ async def test_expenses_off_counts_nothing_against_the_mails(db_pool: Pool, tmp_
 
     assert await _mails(db_pool) == [("linked", None, 0), ("pending", None, 0)]
     assert len(await _expenses(db_pool)) == 1
+
+
+# --- The message of a registered receipt: "Corregir" and "Anular" (R-G81, step 6) ---
+
+
+async def _registered_message(rig: Rig) -> tuple[OutboundMessage, int]:
+    """Run the task on NEXT; return the registration message and the id of the expense it made."""
+    rig.send(NEXT)
+    await rig.run()
+    (told,) = await _told(rig.pool, "GA-763")
+    async with rig.pool.connection() as conn:
+        cur = await conn.execute("SELECT id FROM expenses_expenses WHERE created_by = %s", (AUTO_ACTOR,))
+        (row,) = await cur.fetchall()
+    return told, int(row[0])
+
+
+async def _book(pool: Pool, expense_id: int) -> list[tuple[str, str, str]]:
+    """The expense's payments as ``(direction, state of its row, its state)``-like rows, oldest first."""
+    async with pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT p.direction, coalesce(b.state, 'none'), e.state FROM expenses_payments p"
+            " JOIN expenses_expenses e ON e.id = p.expense_id"
+            " LEFT JOIN expenses_book_rows b ON b.payment_id = p.id WHERE p.expense_id = %s ORDER BY p.id",
+            (expense_id,),
+        )
+        return [(r[0], r[1], r[2]) for r in await cur.fetchall()]
+
+
+async def test_a_registered_receipt_is_told_with_its_data_and_two_buttons(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G81: seller, number, amount, date, account, category; "Corregir" and "Anular"."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+
+    told, expense_id = await _registered_message(rig)
+
+    for shown in (VENDOR, "2713-0000-0002", "105.00", (NOW - timedelta(days=3)).strftime("%d/%m/%Y")):
+        assert shown in told.text
+    assert [(b.id, b.title) for b in told.buttons] == [
+        (f"gas_autofix_{expense_id}", "Corregir"),
+        (f"gas_autovoid_{expense_id}", "Anular"),
+    ]
+
+
+async def test_a_failed_send_never_undoes_the_registration(
+    db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G81: the message is queued after the commit; if it cannot be, the expense stands."""
+
+    async def _refuse(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("the outbox is down")
+
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    monkeypatch.setattr(mail_auto_notice.queries, "labels", _refuse)
+    rig.send(NEXT)
+
+    await rig.run()
+
+    assert [row[0] for row in await _expenses(db_pool)] == [OWNER, AUTO_ACTOR]
+    assert await _mails(db_pool) == [("linked", None, 0), ("linked", "registered", 0)]
+
+
+async def test_anular_asks_first_and_then_annuls_and_refuses_the_mail_for_good(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G81: GA-766, then the expense is cancelled and its payment reversed; its mail is refused for good."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    told, expense_id = await _registered_message(rig)
+
+    asked = await rig.chat.press(told.buttons[1].id)
+
+    assert [r.rule_id for r in asked] == ["GA-766"]
+    assert {state for _, _, state in await _book(db_pool, expense_id)} == {"open"}  # asking changed nothing
+    assert (await _mails(db_pool))[1] == ("linked", "registered", 0)
+    done = await rig.chat.press(buttons(asked)["Sí, anular"])
+    assert [r.rule_id for r in done] == ["GA-768"]
+    states = await _book(db_pool, expense_id)
+    assert {state for _, _, state in states} == {"cancelled"}
+    assert [direction for direction, _, _ in states] == ["out", "in"]  # synced at once, so reversed
+    assert (await _mails(db_pool))[1] == ("linked", "refused", 0)
+    rig.mail.messages.clear()
+    await rig.run()  # the scan takes nothing: the mail is linked and refused
+    assert len(await _expenses(db_pool)) == 2
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM expenses_expenses WHERE state <> 'cancelled'")
+        assert await cur.fetchone() == (1,)
+
+
+async def test_anular_reverses_a_payment_the_sheet_already_has(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G81: a row on the sheet cannot be deleted by the bot, so a refund of the same amount is written.
+
+    The after-commit job then writes that refund to the sheet too, so both rows end present.
+    """
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    told, expense_id = await _registered_message(rig)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE expenses_book_rows SET state = 'present', sheet_row = 7, synced_at = now()"
+            " WHERE expense_id = %s",
+            (expense_id,),
+        )
+
+    asked = await rig.chat.press(told.buttons[1].id)
+    await rig.chat.press(buttons(asked)["Sí, anular"])
+
+    assert await _book(db_pool, expense_id) == [
+        ("out", "present", "cancelled"),
+        ("in", "present", "cancelled"),
+    ]
+
+
+async def test_anular_takes_away_a_payment_the_sheet_never_got(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G81: a pending row with no sheet row is deleted with its payment; nothing needs reversing."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    told, expense_id = await _registered_message(rig)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE expenses_book_rows SET state = 'pending', sheet_row = NULL, synced_at = NULL"
+            " WHERE expense_id = %s",
+            (expense_id,),
+        )
+
+    asked = await rig.chat.press(told.buttons[1].id)
+    await rig.chat.press(buttons(asked)["Sí, anular"])
+
+    assert await _book(db_pool, expense_id) == []
+
+
+async def test_a_second_press_of_anular_or_a_press_on_another_expense_is_told_it_is_gone(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G81: stateless buttons: an annulled expense or one a person made is GA-767, and changes nothing."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    told, expense_id = await _registered_message(rig)
+    await rig.chat.press(buttons(await rig.chat.press(told.buttons[1].id))["Sí, anular"])
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT id FROM expenses_expenses WHERE created_by = %s", (OWNER,))
+        ((by_person,),) = await cur.fetchall()
+
+    again = await rig.chat.press(f"gas_autovoidok_{expense_id}")
+    other = await rig.chat.press(f"gas_autovoidok_{by_person}")
+
+    assert [r.rule_id for r in again] == ["GA-767"]
+    assert [r.rule_id for r in other] == ["GA-767"]
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT state FROM expenses_expenses WHERE id = %s", (by_person,))
+        assert await cur.fetchone() != ("cancelled",)
+
+
+async def test_corregir_annuls_reopens_the_mail_and_asks_r_g80_s_question_again(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G81: the person's own answer replaces the automatic expense and becomes the confirmed baseline."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    told, expense_id = await _registered_message(rig)
+
+    asked = await rig.chat.press(told.buttons[0].id)
+    assert [r.rule_id for r in asked] == ["GA-769"]
+    opened = await rig.chat.press(buttons(asked)["Sí, corregir"])
+
+    assert {state for _, _, state in await _book(db_pool, expense_id)} == {"cancelled"}
+    assert (await _mails(db_pool))[1] == ("pending", "refused", 0)
+    assert [r.rule_id for r in opened] == [
+        "GA-004"
+    ]  # as in the first registration: the person names the seller
+    question = await rig.chat.send(VENDOR)
+    category = await rig.chat.press(buttons(question)["Sí"])
+    done = await rig.chat.press(category[-1].buttons[0].id)
+    assert [r.rule_id for r in done] == ["GA-747"]
+    assert [row[:2] for row in await _expenses(db_pool)] == [
+        (OWNER, "2713-0000-0001"),
+        (AUTO_ACTOR, "2713-0000-0002"),
+        (OWNER, "2713-0000-0002"),
+    ]
+    # The person's receipt (105) is now the last one a person confirmed: 125 is within 20% of it, not of 100.
+    rig.send(_paper("2713-0000-0003", "$125.00", day=_day(2)))
+    await rig.run()
+    assert [row[:2] for row in await _expenses(db_pool)][-1] == (AUTO_ACTOR, "2713-0000-0003")

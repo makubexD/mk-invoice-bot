@@ -42,7 +42,7 @@ async def _read_all(
 
 
 @screen("abroadmail")
-async def _open(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+async def open_mail(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """Read the mail's files after the tap and open GA-744 for the paid receipt, else say why not (R-G80)."""
     entry_id = int(arg) if arg.isascii() and arg.isdecimal() and len(arg) <= _ID_DIGITS else -1
     if seams.mail_door is None or seams.company_mail is None or "admin" not in ctx.areas:

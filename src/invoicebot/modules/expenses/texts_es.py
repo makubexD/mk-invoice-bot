@@ -42,11 +42,25 @@ EXPENSES = Catalog(
         "GA-760": "Ese correo trae una factura aún sin pagar, no un recibo. No la registré.",
         "GA-761": "Ese correo ya no está en la lista o su remitente no es de confianza. No registré nada.",
         "GA-762": "Listo, no registré el correo. Sigue en la lista.",
+        "GA-763": (
+            "Registré el recibo {receipt} de {vendor}: {amount} del {date}, cuenta {account}, "
+            "categoría {category}. Es el gasto {number}."
+        ),
         "GA-764": (
             "Llegó por correo un recibo de {vendor} y no lo registré solo: {reason}. "
             "Toca el botón para revisarlo."
         ),
         "GA-765": "Revisar el recibo",
+        "GA-766": (
+            "¿Anulo el gasto {number}? Revierto su pago en el libro y el correo no se registrará solo "
+            "otra vez."
+        ),
+        "GA-767": "Ese gasto ya no se puede anular ni corregir desde aquí.",
+        "GA-768": "Anulé el gasto {number}. El correo no se registrará solo otra vez.",
+        "GA-769": (
+            "¿Corrijo el gasto {number}? Lo anulo, revierto su pago en el libro y te pregunto otra vez "
+            "los datos del recibo."
+        ),
         "GA-770": "el correo está en dos proveedores",
         "GA-771": "es una factura aún sin pagar",
         "GA-772": "no pude leer todo el recibo",
@@ -58,6 +72,8 @@ EXPENSES = Catalog(
         "GA-778": "no tengo un recibo anterior confirmado",
         "GA-779": "el monto cambió mucho",
         "GA-780": "la cuenta o la categoría ya no sirven",
+        "GA-782": "Sí, anular",
+        "GA-783": "Sí, corregir",
         "GA-006": 'No tengo a "{text}". Envíame su RUC para registrarlo, o toca "Sin RUC".',
         "GA-007": "¿En qué categoría?",
         "GA-008": "Guardado en {path}. Falta su factura. Fila agregada al libro de bancos:\n{concept}",
@@ -645,7 +661,7 @@ EXPENSES = Catalog(
         "GA-718": LABEL,
         "GA-720": LABEL,
         **dict.fromkeys(("GA-721", "GA-724", "GA-725", "GA-727", "GA-728", "GA-754", "GA-755"), LABEL),
-        "GA-765": LABEL,
+        **dict.fromkeys(("GA-765", "GA-782", "GA-783"), LABEL),
         **dict.fromkeys(tuple(f"GA-{n}" for n in range(770, 781)), VALUE_WORD),
     },
     samples={
@@ -709,6 +725,7 @@ EXPENSES = Catalog(
         "text": ("lo que escribiste", "taller"),
         "total": ("el total de la factura", "S/ 250.00"),
         "vendor": ("el proveedor", "Taller Ejemplo"),
+        "receipt": ("el número del recibo", "EJEMPLO-0001"),
         "year": ("el año del estado de cuenta", "2026"),
         "matched": ("cuántas líneas coincidieron con el libro", "39"),
         "days": ("cuántos días de ITF se confirmaron", "14"),
@@ -782,6 +799,8 @@ TITLES = {
     "join": "GA-689",
     "join_ok": "GA-695",
     "review_mail": "GA-765",
+    "void_mail_ok": "GA-782",
+    "fix_mail_ok": "GA-783",
 }
 
 #: Why a listed mail's receipt was not registered by itself, as R-G81's GA-764 says it (E-D894).

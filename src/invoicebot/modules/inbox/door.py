@@ -30,6 +30,10 @@ class _Door:
         """Mark what the automatic registration did with the mail."""
         await records.auto_done(conn, entry_id, state)
 
+    async def registered_mail(self, conn: Conn, expense_id: int) -> int | None:
+        """The mail the automatic registration made this expense from."""
+        return await records.registered_mail(conn, expense_id)
+
     async def refuse(self, conn: Conn, entry_id: int, expense_id: int) -> bool:
         """Mark the mail as refused: its expense was annulled."""
         return await records.refuse(conn, entry_id, expense_id)

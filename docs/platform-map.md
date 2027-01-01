@@ -402,6 +402,15 @@ unchanged; its Drive files are not copied but moved (the first point below).
   an `Ask` writes `auto_state = 'asked'` and tells the owner once with GA-764 (`mail_auto_notice.py`), except the silent
   reasons (unverified, unlisted, older than the listing). The last amount a PERSON confirmed is the latest standing
   expense whose `created_by` is not `mail:abroad`. The limit is `expenses.auto_receipt_limit_percent` (20).
+  After the commit `mail_auto_notice.registered` queues GA-763 (seller, number, amount, date, account, category)
+  in its own transaction, so a failure there is logged and never undoes the expense; its buttons are `gas_autofix_<id>`
+  ("Corregir", GA-129) and `gas_autovoid_<id>` ("Anular"). `screens_auto_mail.py` asks once more (GA-766, GA-769),
+  then `mail_annul.annul` cancels the expense (a payment is normally a bar to that, R-G12): a pending row the sheet
+  never got is deleted with its payment, a row on the sheet gets a refund (`direction = 'in'`) of the same amount, and
+  `after_message` syncs it. "Anular" then calls `MailDoor.refuse` (mail stays `linked`, `auto_state = 'refused'`);
+  "Corregir" calls `MailDoor.reopen` (mail `pending`, `refused`) and runs `screens_abroad_mail.open_mail` on it. Both
+  need the admin's "cancel" right and an expense whose `created_by` is `mail:abroad` and whose mail is `registered`
+  (`MailDoor.registered_mail`, row locked), else GA-767.
 - **Joining two expenses of one order (R-G74, R-G75, `screens_join.py`, `screens_other_payment.py`).** One order
   paid in two transfers and entered twice is joined from the card. "Unir con otro gasto" (`join`, rights of "Anular")
   lists the payee's other open expenses (`queries.joinable`, GA-690); a pick (`joinpick`) shows the confirmation

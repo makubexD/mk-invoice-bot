@@ -212,6 +212,18 @@ async def auto_failed(conn: Conn, entry_id: int) -> None:
     )
 
 
+async def registered_mail(conn: Conn, expense_id: int) -> int | None:
+    """The mail the automatic registration made this expense from, its row held; else None."""
+    row = await (
+        await conn.execute(
+            "SELECT id FROM inbox_mail"
+            " WHERE expense_id = %s AND state = 'linked' AND auto_state = 'registered' FOR UPDATE",
+            (expense_id,),
+        )
+    ).fetchone()
+    return None if row is None else int(row[0])
+
+
 async def reopen(conn: Conn, entry_id: int, expense_id: int) -> bool:
     """Put a mail the automatic registration linked back on the list, unlinked; False when it is not that one.
 

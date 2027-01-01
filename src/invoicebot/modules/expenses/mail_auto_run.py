@@ -276,7 +276,10 @@ async def _decide_and_save(task: TaskContext, seams: Seams, entry_id: int, paper
             await _asked(task, conn, seams, entry_id, expense, name)
             return Result(ASKED)
     await _after(task, seams, expense)
-    await mail_auto_notice.registered(task, expense, verdict, entry_id)
+    account = _account(seams, verdict.account_code, verdict.currency)
+    await mail_auto_notice.registered(
+        task, expense, verdict, account_name="" if account is None else account.name
+    )
     return Result(REGISTERED, expense, verdict)
 
 
