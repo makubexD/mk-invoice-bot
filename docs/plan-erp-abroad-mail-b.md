@@ -174,3 +174,8 @@ Read against `origin/main` 03d07cde (phase A merged). Each answer has its place 
   `api.list_receipt_address(...)` over a new `vendor_mail.list_for_receipt`; expenses gets one function that calls it
   and is used by BOTH the first "Sí" (`screens_new._create`, same transaction as the save) and the inbox's pass;
   `MailRef` gains the sender address.
+
+## Host step after the deploy (E-D894)
+
+The Anthropic mail (inbox id 7), linked by phase A before its address was listed, needs one update so the pick-up pass
+lists its address: `UPDATE inbox_mail SET linked_via = 'abroad_mail' WHERE id = 7`. It is not in the migration.

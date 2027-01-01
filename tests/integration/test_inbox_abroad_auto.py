@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -31,7 +32,7 @@ from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.catalog import parties
 from invoicebot.modules.expenses import api as expenses_api
-from invoicebot.modules.expenses import expenses, mail_annul, mail_auto_notice
+from invoicebot.modules.expenses import changes, expenses, mail_annul, mail_auto_notice, mail_auto_run
 from invoicebot.modules.expenses.mail_auto import AUTO_ACTOR
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -1020,3 +1021,226 @@ async def test_corregir_keeps_the_address_listed(db_pool: Pool, tmp_path: Path) 
     await rig.chat.press(buttons(asked)["Sí, corregir"])
 
     assert await _listing(db_pool) == ([SELLER], 1)
+
+
+# --- What the review asked for (R-G81) ---
+
+
+@pytest.mark.parametrize(
+    "typed", ["Nube Sur 2713 0000 0002", "Nube Sur 271300000002", "Nube Sur 2713-0000-0002"]
+)
+async def test_a_number_in_a_hand_typed_row_asks_whatever_its_separators(
+    db_pool: Pool, tmp_path: Path, typed: str
+) -> None:
+    """R-G81: letters and digits only are compared, case aside."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, date_text, concept, state)"
+            " VALUES ('owner', 'hand-1', 'BA US$', '28/12', %s, 'present')",
+            (typed.lower(),),
+        )
+    rig.send(NEXT)
+
+    await rig.run()
+
+    await _stands(rig, "number_in_book")
+
+
+def test_two_spellings_of_a_number_are_one() -> None:
+    """R-G78, R-G81: the lock and the check fold the same way."""
+    assert {changes.normal_number(each) for each in ("GNMRPTKA 0001", "gnmrptka0001", "GNMRPTKA-0001")} == {
+        "GNMRPTKA0001"
+    }
+
+
+async def test_two_mails_of_one_number_save_one_expense_even_at_once(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G81: the number is held per seller until the commit, so the second mail finds it taken."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    rig.send(NEXT)
+    rig.send(_paper("2713 0000 0002", "$105.00"), thread="other")  # the same number, spelled differently
+    await arrive(rig.chat)
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT id FROM inbox_mail WHERE state = 'pending' ORDER BY id")
+        ids = [int(row[0]) for row in await cur.fetchall()]
+
+    results = await asyncio.gather(*(rig.ask_directly(entry_id) for entry_id in ids))
+
+    assert sorted(results) == [expenses_api.AUTO_ASKED, expenses_api.AUTO_REGISTERED]
+    assert len(await _expenses(db_pool)) == 2  # the phase A one and a single automatic one
+
+
+async def test_a_payment_month_the_bank_closed_asks(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G81: a receipt whose paid day falls in a month closed for the account asks."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    paid = (NOW - timedelta(days=3)).date()
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT account_code FROM expenses_payments ORDER BY id LIMIT 1")
+        ((code,),) = await cur.fetchall()
+        await conn.execute(
+            "INSERT INTO bank_closed_months (account_code, year, month, closed_by) VALUES (%s, %s, %s, 'x')",
+            (code, paid.year, paid.month),
+        )
+    rig.send(NEXT)
+
+    await rig.run()
+
+    await _stands(rig, "bank_month")
+
+
+async def test_a_standing_expense_of_the_same_amount_without_an_invoice_asks(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G81: the seller's earlier payment of 105.00, still without its invoice, may be this receipt's."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE expenses_payments SET amount = 105.00, paid_on = %s",
+            ((NOW - timedelta(days=4)).date(),),
+        )
+        await conn.execute(
+            "UPDATE expenses_expenses"
+            " SET invoice_state = 'missing', invoice_doc = NULL, invoice_file_id = NULL"
+        )
+    rig.send(NEXT)
+
+    await rig.run()
+
+    await _stands(rig, "open_same")
+
+
+async def test_a_number_on_an_expense_the_admin_annulled_asks_and_is_never_registered(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G81: the same number must never come back by itself."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    rig.send(NEXT)
+    await rig.run()
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE expenses_expenses SET state = 'cancelled', cancelled_at = now() WHERE created_by = %s",
+            (AUTO_ACTOR,),
+        )
+        await conn.execute("DELETE FROM outbox")
+    rig.send(_paper("2713-0000-0002", "$105.00", seller=VENDOR), thread="again")
+
+    await rig.run()
+
+    assert await _asked(db_pool) == ["refused_number"]
+    assert len([row for row in await _expenses(db_pool) if row[0] == AUTO_ACTOR]) == 1  # the cancelled one
+
+
+async def _two_paid() -> tuple[MediaFile, MediaFile]:
+    return _paper("2713-0000-0002"), _paper("2713-0000-0003", "$106.00")
+
+
+async def test_a_mail_with_two_paid_receipts_asks(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G81: which of two is meant is not for the bot to say."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    rig.send(*await _two_paid())
+
+    await rig.run()
+
+    await _stands(rig, "unreadable")
+
+
+async def test_a_mail_with_more_pdfs_than_are_read_or_an_oversized_one_asks(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G81: what was not read may matter."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    big = MediaFile(b"%PDF-1.7 " + b"0" * (10 * 1024 * 1024), "application/pdf", "Other.pdf")
+    rig.send(NEXT, big)
+    many = [_paper(f"2713-0000-1{n:03d}", seller="Otro") for n in range(6)]
+    rig.send(NEXT, *many, thread="many")
+
+    await rig.run()
+
+    assert await _asked(db_pool) == ["unreadable", "unreadable"]  # both asked; one address is told once a day
+    assert len(await _expenses(db_pool)) == 1
+
+
+async def test_one_address_tells_the_admin_of_a_doubt_once_a_day(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G81: the later mails of that address keep their button and say nothing that day."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    rig.send(_paper("2713-0000-0002", "S/ 105.00"))
+    rig.send(_paper("2713-0000-0003", "S/ 106.00"), thread="second")
+
+    await rig.run()
+
+    assert await _asked(db_pool) == ["currency", "currency"]
+    assert len(await _told(db_pool, "GA-764")) == 1
+    assert [m[:2] for m in await _mails(db_pool)] == [
+        ("linked", None),
+        ("pending", "asked"),
+        ("pending", "asked"),
+    ]
+
+
+async def test_a_reader_that_hangs_counts_a_try_and_leaves_the_mail_pending(
+    db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G81: the mailbox and the reader have a time limit, and the mail is tried again later."""
+
+    async def _hang(*_args: object, **_kwargs: object) -> None:
+        await asyncio.sleep(30)
+
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    rig.send(NEXT)
+    monkeypatch.setattr(mail_auto_run, "_READER_SECONDS", 0.05)
+    assert rig.deps.reader is not None
+    monkeypatch.setattr(rig.deps.reader, "read", _hang)
+
+    await rig.run()
+
+    assert await _mails(db_pool) == [("linked", None, 0), ("pending", None, 1)]
+    assert len(await _expenses(db_pool)) == 1
+
+
+async def test_a_message_that_cannot_be_built_is_still_told_in_one_line(
+    db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G81: a log line alone is not enough: the admin gets GA-788, with no buttons."""
+
+    async def _refuse(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("no labels")
+
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    monkeypatch.setattr(mail_auto_notice.queries, "labels", _refuse)
+    rig.send(NEXT)
+
+    await rig.run()
+
+    (plain,) = await _told(db_pool, "GA-788")
+    assert plain.buttons == []
+    assert "2713-0000-0002" in plain.text
+    assert await _told(db_pool, "GA-763") == []
+    assert [row[0] for row in await _expenses(db_pool)] == [OWNER, AUTO_ACTOR]
+
+
+async def test_the_first_yes_shows_the_address_and_says_it_will_register_by_itself(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G81, E-D894: the admin sees which address their "Sí" lists, and what that means, before tapping."""
+    rig = await _rig(db_pool, tmp_path)
+    await watching(rig.chat)
+    rig.send(BASE, received=BASE_RECEIVED)
+    await arrive(rig.chat)
+    card = await rig.chat.press(buttons(await rig.chat.send("/correo"))["1"])
+    await rig.chat.press(buttons(card)["Registrar como gasto"])
+
+    question = await rig.chat.send(VENDOR)
+
+    assert [r.rule_id for r in question] == ["GA-790"]
+    assert SELLER in question[0].text
+    assert "se registran solos" in question[0].text

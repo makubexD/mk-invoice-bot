@@ -83,6 +83,13 @@ EXPENSES = Catalog(
         "GA-785": "ya hay uno igual sin factura",
         "GA-786": "ese recibo ya se anuló antes",
         "GA-787": "Anulé el gasto {number}. El correo no se registrará solo otra vez.",
+        "GA-790": (
+            "¿Es un recibo del exterior?\n{vendor}, recibo {number}\n{amount}, {date}\n"
+            "Si el banco muestra otro monto u otra fecha, escribe el dato correcto.\n"
+            "Al tocar Sí, desde ahora los recibos que lleguen de {address} se registran solos, sin "
+            "preguntarte. No lo hagas con la dirección de una plataforma que manda recibos de otros "
+            "vendedores."
+        ),
         "GA-789": (
             "Anulé el gasto {number} y el correo volvió a la lista. Toca el botón para darme los datos "
             "del recibo."

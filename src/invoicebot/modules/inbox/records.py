@@ -222,6 +222,20 @@ async def auto_failed(conn: Conn, entry_id: int) -> None:
     )
 
 
+async def auto_told(conn: Conn, entry_id: int, now: datetime) -> bool:
+    """Note that the admin is told about this mail's doubt, unless its address told them in the last day.
+
+    False means another mail of that sender asked within a day: this one keeps its button, says nothing.
+    """
+    cur = await conn.execute(
+        "UPDATE inbox_mail m SET auto_told_at = %s WHERE m.id = %s AND NOT EXISTS ("
+        " SELECT 1 FROM inbox_mail o WHERE lower(o.sender) = lower(m.sender) AND o.id <> m.id"
+        " AND o.auto_told_at > %s - interval '1 day')",
+        (now, entry_id, now),
+    )
+    return cur.rowcount == 1
+
+
 async def registered_mail(conn: Conn, expense_id: int) -> tuple[int, str] | None:
     """The id and sender of the mail this expense was registered from by itself, its row held; else None."""
     row = await (

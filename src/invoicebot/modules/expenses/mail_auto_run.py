@@ -7,6 +7,7 @@ The inbox's task finds the mails worth reading and calls this once for each, in 
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -19,6 +20,7 @@ from psycopg import AsyncConnection
 from invoicebot.kernel import store
 from invoicebot.kernel.files import MediaFile, agrees
 from invoicebot.kernel.registry import TaskContext
+from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog
 from invoicebot.modules.expenses import (
     after,
@@ -32,7 +34,7 @@ from invoicebot.modules.expenses import (
 )
 from invoicebot.modules.expenses.audit import audit_change
 from invoicebot.modules.expenses.door import short_name
-from invoicebot.modules.expenses.mail_auto import AUTO_ACTOR, Ask, Auto, Holder, Last, MailFacts
+from invoicebot.modules.expenses.mail_auto import AUTO_ACTOR, Ask, Auto, Book, Holder, Last, MailFacts
 from invoicebot.modules.expenses.records import Expense, ExpensesEnv, NewPayment
 from invoicebot.modules.expenses.screens import Seams
 from invoicebot.modules.expenses.settings import Account
@@ -50,6 +52,11 @@ _MODULE: Final = "expenses"
 #: What one mail may cost the reader: its first PDFs, none of them larger than this.
 MAX_PDFS: Final = 5
 MAX_PDF_BYTES: Final = 10 * 1024 * 1024
+#: The longest the mailbox may take to give a mail's files, and the reader to read one of them.
+_MAILBOX_SECONDS: Final = 120
+_READER_SECONDS: Final = 120
+#: A standing expense of the same amount within this many days, still without its invoice, is a doubt.
+_SAME_DAYS: Final = 5
 _MAIL_STATE_ASKED: Final = "asked"
 _MAIL_STATE_REGISTERED: Final = "registered"
 
@@ -98,6 +105,8 @@ class Paper:
 
     choice: mail_receipt.Choice
     text: str = ""
+    #: More than one paid receipt, more PDFs than are read, or one left out: the rules ask (R-G81).
+    untidy: bool = False
 
 
 async def _read_all(seams: Seams, files: tuple[MediaFile, ...], today: date) -> Paper:
@@ -106,17 +115,17 @@ async def _read_all(seams: Seams, files: tuple[MediaFile, ...], today: date) -> 
     texts: dict[int, str] = {}
     if seams.reader is None:
         return Paper(mail_receipt.choose(done))
-    pdfs = [
-        file
-        for file in files
-        if file.mime == drive.mime_of("pdf") and len(file.data) <= MAX_PDF_BYTES and agrees(file.data, "pdf")
-    ]
-    for file in pdfs[:MAX_PDFS]:
-        text = (await seams.reader.read(file)).text
+    pdfs = [file for file in files if file.mime == drive.mime_of("pdf") and agrees(file.data, "pdf")]
+    readable = [file for file in pdfs if len(file.data) <= MAX_PDF_BYTES]
+    untidy = len(pdfs) > MAX_PDFS or len(readable) < len(pdfs)
+    for file in readable[:MAX_PDFS]:
+        async with asyncio.timeout(_READER_SECONDS):
+            text = (await seams.reader.read(file)).text
         texts[id(file)] = text
         done.append((file, reading.read_proof(text, today)))
     choice = mail_receipt.choose(done)
-    return Paper(choice, "" if choice.file is None else texts[id(choice.file)])
+    paid = [found for _, found in done if found.receipt_no is not None and found.paid]
+    return Paper(choice, "" if choice.file is None else texts[id(choice.file)], untidy or len(paid) > 1)
 
 
 async def _holders(conn: Conn, address: str) -> tuple[Holder, ...]:
@@ -184,11 +193,44 @@ def _account(seams: Seams, code: object, currency: str) -> Account | None:
 
 
 async def _in_book(conn: Conn, number: str) -> bool:
-    """Whether a row of the book, typed by hand or not, holds this number in its concept (R-G81)."""
+    """Whether a row of the book, typed by hand or not, holds this number in its concept (R-G81).
+
+    Only letters and digits are compared, so ``GNMRPTKA 0001`` and ``GNMRPTKA-0001`` are one number. A hand
+    typed row names no seller, so the search is over the whole book: it can only ask too much, never too
+    little.
+    """
+    wanted = changes.normal_number(number)
+    if not wanted:
+        return False
     cur = await conn.execute(
-        "SELECT 1 FROM expenses_book_rows"
-        " WHERE state <> 'gone' AND strpos(upper(concept), upper(%s)) > 0 LIMIT 1",
-        (number,),
+        "SELECT 1 FROM expenses_book_rows WHERE state <> 'gone'"
+        " AND strpos(upper(regexp_replace(concept, '[^A-Za-z0-9]', '', 'g')), %s) > 0 LIMIT 1",
+        (wanted,),
+    )
+    return await cur.fetchone() is not None
+
+
+async def _refused_number(conn: Conn, party_id: int, number: str) -> bool:
+    """Whether the seller's number was on an automatic expense the admin annulled or corrected (R-G81)."""
+    cur = await conn.execute(
+        "SELECT 1 FROM expenses_expenses e WHERE e.party_id = %s AND e.state = 'cancelled'"
+        " AND e.created_by = %s"
+        " AND upper(regexp_replace(e.invoice_doc, '[^A-Za-z0-9]', '', 'g')) = %s LIMIT 1",
+        (party_id, AUTO_ACTOR, changes.normal_number(number)),
+    )
+    return await cur.fetchone() is not None
+
+
+async def _open_same(conn: Conn, party_id: int, found: reading.ProofReading) -> bool:
+    """Whether the seller has a standing expense of this amount, a few days apart, with no invoice yet."""
+    if found.amount is None or found.currency is None or found.paid_on is None:
+        return False
+    cur = await conn.execute(
+        "SELECT 1 FROM expenses_expenses e JOIN expenses_payments p ON p.expense_id = e.id"
+        " WHERE e.party_id = %s AND e.state <> 'cancelled' AND e.invoice_state = 'missing'"
+        " AND p.direction = 'out' AND p.amount = %s AND p.currency = %s"
+        " AND abs(p.paid_on - %s) <= %s LIMIT 1",
+        (party_id, found.amount, found.currency, found.paid_on, _SAME_DAYS),
     )
     return await cur.fetchone() is not None
 
@@ -196,14 +238,17 @@ async def _in_book(conn: Conn, number: str) -> bool:
 async def _asked(
     task: TaskContext, conn: Conn, seams: Seams, entry_id: int, ask: Ask, vendor: str | None
 ) -> None:
-    """Leave the mail pending with its button, once: record it, and tell the admin unless it is not theirs."""
+    """Leave the mail pending with its button, once: record it, and tell the admin unless it is not theirs.
+
+    One address tells the admin once a day: the later mails it asks about keep their button and say nothing.
+    """
     assert seams.mail_door is not None  # noqa: S101  # nosec B101  # register() returns OFF without one
     await seams.mail_door.auto_done(conn, entry_id, _MAIL_STATE_ASKED)
     entry = store.AuditEntry(
         AUTO_ACTOR, _MODULE, "abroad_auto_asked", f"mail:{entry_id}", {"reason": ask.reason}
     )
     await store.audit(conn, task.now(), entry)
-    if not ask.silent and vendor is not None:
+    if not ask.silent and vendor is not None and await seams.mail_door.auto_told(conn, entry_id, task.now()):
         await mail_auto_notice.ask(task, conn, entry_id, ask, vendor)
 
 
@@ -232,7 +277,8 @@ async def register(task: TaskContext, seams: Seams, entry_id: int, ops: Ops) -> 
         return Result(ASKED)
     today = task.now().astimezone(ZoneInfo(task.timezone)).date()
     async with seams.slots.hold():
-        files = await seams.company_mail.attachments(ref.message_id)
+        async with asyncio.timeout(_MAILBOX_SECONDS):
+            files = await seams.company_mail.attachments(ref.message_id)
         paper = await _read_all(seams, files, today)
     return await _decide_and_save(expenses_task, seams, entry_id, paper, ops)
 
@@ -253,20 +299,29 @@ async def _decide_and_save(task: TaskContext, seams: Seams, entry_id: int, paper
         held = mail_auto.check_sender(facts)
         name = _names_of(holders)
         last = await _last(conn, seams, held.party_id) if isinstance(held, Holder) else None
-        taken = (
-            isinstance(held, Holder)
-            and number is not None
-            and await changes.number_taken(conn, held.party_id, number)
-        )
-        booked = number is not None and await _in_book(conn, number)
+        found_any = picked.found
+        book = Book()
+        if isinstance(held, Holder) and number is not None and found_any is not None:
+            await changes.lock_number(
+                conn, held.party_id, number
+            )  # a saver of this number waits for this commit
+            book = Book(
+                number_taken=await changes.number_taken(conn, held.party_id, number),
+                in_book=await _in_book(conn, number),
+                refused_number=await _refused_number(conn, held.party_id, number),
+                open_same=await _open_same(conn, held.party_id, found_any),
+                closed_months=frozenset(
+                    await bank_api.closed_months(conn) | await bank_api.matched_months(conn)
+                ),
+            )
         verdict = mail_auto.decide(
             facts,
             picked,
             paper.text,
             last,
-            number_taken=taken,
-            in_book=booked,
+            book=book,
             limit_percent=seams.settings.auto_receipt_limit_percent,
+            untidy=paper.untidy,
         )
         if isinstance(verdict, Ask):
             await _asked(task, conn, seams, entry_id, verdict, name)

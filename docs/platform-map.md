@@ -411,6 +411,13 @@ unchanged; its Drive files are not copied but moved (the first point below).
   "Corregir" calls `MailDoor.reopen` (mail `pending`, `refused`) and runs `screens_abroad_mail.open_mail` on it. Both
   need the admin's "cancel" right and an expense whose `created_by` is `mail:abroad` and whose mail is `registered`
   (`MailDoor.registered_mail`, row locked), else GA-767.
+  More asks (review): `mail_auto.Book` carries what the books say (number taken, number in a book row, number of an
+  annulled automatic expense, an open expense of the same amount, months the bank closed or matched); numbers are
+  compared letters-and-digits only (`changes.normal_number`) and held with `changes.lock_number` (an advisory lock
+  until the commit, taken by `file_document` for every invoice and by the automatic decision). `Paper.untidy`
+  (more than one paid receipt, more than 5 PDFs, a skipped PDF) asks; the mailbox and the reader have 120 s limits.
+  `MailDoor.auto_told` lets one address tell the admin of a doubt once a day. If GA-763 fails, `_plain` sends GA-788.
+  The first "Sí" shows the address (GA-790). `mail_annul` refuses what is not the registration's own (GA-767, GA-784).
   The statement's line (R-G81): `reconcile._reconcile` first asks `matching.bank_day_links` for each row of a standing
   `mail:abroad` expense (`_registered_rows`) with one ordinary money-out line of its amount 0 to 4 days later and no rival
   row, keeps those in one open month (`_settled_on_bank_day`), gives them to `save_matches` with the ordinary matches, and

@@ -67,7 +67,7 @@ async def open_mail(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg:
         return
     draft = {
         **new_draft("new"),
-        "proof": mail_proof(entry_id, ref.message_id, picked.file),
+        "proof": mail_proof(entry_id, ref.message_id, picked.file, ref.sender),
         **fields_of(picked.found),
     }
     await advance(ctx, seams, draft)

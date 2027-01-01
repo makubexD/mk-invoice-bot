@@ -66,3 +66,19 @@ async def registered(  # the values of one message
         logger.warning(
             "automatic receipt %s: its message was not queued (%s)", expense.number, type(err).__name__
         )
+        await _plain(task, expense, auto)
+
+
+async def _plain(task: TaskContext, expense: Expense, auto: mail_auto.Auto) -> None:
+    """Say in one line, with no buttons, that the receipt was registered: a log line alone is not enough."""
+    try:
+        async with task.transaction() as conn:
+            await task.notify(
+                conn, task.owner, "GA-788", receipt=auto.receipt_no, vendor=auto.name, number=expense.number
+            )
+    except Exception as err:  # nothing more can be said; the expense stands and the log has it
+        logger.warning(
+            "automatic receipt %s: not even its short message was queued (%s)",
+            expense.number,
+            type(err).__name__,
+        )

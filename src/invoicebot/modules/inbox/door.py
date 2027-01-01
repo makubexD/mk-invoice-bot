@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from invoicebot.modules.expenses.api import MailRef
 from invoicebot.modules.inbox import records
 from invoicebot.modules.inbox.records import Conn
@@ -29,6 +31,10 @@ class _Door:
     async def auto_done(self, conn: Conn, entry_id: int, state: str) -> None:
         """Mark what the automatic registration did with the mail."""
         await records.auto_done(conn, entry_id, state)
+
+    async def auto_told(self, conn: Conn, entry_id: int, now: datetime) -> bool:
+        """Whether the admin may be told about this mail's doubt now (one per address a day)."""
+        return await records.auto_told(conn, entry_id, now)
 
     async def registered_mail(self, conn: Conn, expense_id: int) -> tuple[int, str] | None:
         """The mail the automatic registration made this expense from."""

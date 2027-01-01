@@ -10,7 +10,7 @@ import pytest
 
 from invoicebot.kernel.files import MediaFile
 from invoicebot.modules.expenses import mail_auto, mail_receipt
-from invoicebot.modules.expenses.mail_auto import Ask, Auto, Holder, Last, MailFacts
+from invoicebot.modules.expenses.mail_auto import Ask, Auto, Book, Holder, Last, MailFacts
 from invoicebot.modules.expenses.reading import ProofReading
 
 LISTED = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
@@ -32,13 +32,14 @@ def _decide(  # noqa: PLR0913  # every fact of a decision, each a keyword of its
     text: str = PAPER,
     last: Last | None = LAST,
     *,
+    book: Book | None = None,
     number_taken: bool = False,
     in_book: bool = False,
     limit_percent: int = 20,
+    untidy: bool = False,
 ) -> Auto | Ask:
-    return mail_auto.decide(
-        mail, choice, text, last, number_taken=number_taken, in_book=in_book, limit_percent=limit_percent
-    )
+    known = book or Book(number_taken=number_taken, in_book=in_book)
+    return mail_auto.decide(mail, choice, text, last, book=known, limit_percent=limit_percent, untidy=untidy)
 
 
 def _found(**changes: object) -> mail_receipt.Choice:
@@ -267,3 +268,34 @@ def test_the_seller_is_named_when_every_word_of_one_of_its_names_is_in_the_text(
 ) -> None:
     """R-G81: words, not substrings; legal forms and accents do not count."""
     assert mail_auto.names_seller(text, names) is named
+
+
+def test_a_number_of_an_expense_the_admin_annulled_never_comes_back_by_itself() -> None:
+    """R-G81: the number was on an automatic expense that was annulled or corrected: it asks."""
+    assert _decide(book=Book(refused_number=True)) == Ask(mail_auto.REFUSED_NUMBER)
+
+
+def test_a_month_the_bank_closed_or_matched_for_the_account_asks() -> None:
+    """R-G81: the paid day falls in a month closed or matched for the account the expense would use."""
+    closed = frozenset({("BA-USD", 2026, 12)})
+    other_account = frozenset({("BA-PEN", 2026, 12)})
+    other_month = frozenset({("BA-USD", 2026, 11)})
+
+    assert _decide(book=Book(closed_months=closed)) == Ask(mail_auto.BANK_MONTH)
+    assert isinstance(_decide(book=Book(closed_months=other_account)), Auto)
+    assert isinstance(_decide(book=Book(closed_months=other_month)), Auto)
+
+
+def test_a_standing_expense_of_the_same_amount_still_without_its_invoice_asks() -> None:
+    """R-G81: the receipt may be the invoice of a payment already in the book."""
+    assert _decide(book=Book(open_same=True)) == Ask(mail_auto.OPEN_SAME)
+
+
+def test_an_untidy_mail_asks() -> None:
+    """R-G81: more than one paid receipt, too many PDFs or one left out: what was not read may matter."""
+    assert _decide(untidy=True) == Ask(mail_auto.UNREADABLE)
+
+
+def test_an_unverified_sender_stays_silent_even_when_the_mail_is_untidy() -> None:
+    """R-G80: the sender check comes first."""
+    assert _decide(mail=replace(MAIL, verified=False), untidy=True) == Ask(mail_auto.UNVERIFIED)

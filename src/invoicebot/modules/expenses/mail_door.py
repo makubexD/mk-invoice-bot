@@ -52,6 +52,10 @@ class MailDoor(Protocol):
         """Record what the automatic registration did, ``asked`` or ``registered``; never decided twice."""
         ...
 
+    async def auto_told(self, conn: Conn, entry_id: int, now: datetime) -> bool:
+        """Note that the admin is told about this mail's doubt; False when its address told them today."""
+        ...
+
     async def registered_mail(self, conn: Conn, expense_id: int) -> tuple[int, str] | None:
         """The id and sender address of the mail the automatic registration made this expense from; else None.
 

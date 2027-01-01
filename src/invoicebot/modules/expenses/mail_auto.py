@@ -35,6 +35,9 @@ NUMBER_IN_BOOK: Final = "number_in_book"
 NO_LAST: Final = "no_last"
 AMOUNT_LIMIT: Final = "amount_limit"
 STALE_LAST: Final = "stale_last"
+BANK_MONTH: Final = "bank_month"
+OPEN_SAME: Final = "open_same"
+REFUSED_NUMBER: Final = "refused_number"
 #: What a mail that asks is not told to the admin for: it is not theirs to decide, or it was never offered.
 SILENT: Final = frozenset({UNVERIFIED, UNLISTED, OLD})
 
@@ -178,18 +181,36 @@ def _doubt_of_paper(mail: MailFacts, choice: mail_receipt.Choice, text: str, hol
     return None
 
 
-def _doubt_of_history(
-    found: reading.ProofReading,
-    last: Last | None,
-    *,
-    number_taken: bool,
-    in_book: bool,
-    limit_percent: int,
-) -> Ask | None:
-    """Why the seller's history asks, or None: the number is new, and the receipt is like the last one."""
+@dataclass(frozen=True)
+class Book:
+    """What the caller found in the books about this receipt (R-G81); each flag asks and saves nothing.
+
+    ``number_taken``: the seller's number is on a standing expense. ``in_book``: a book row's concept holds
+    it (a hand-typed row can). ``refused_number``: it was on an automatic expense the admin annulled or
+    corrected, and must never come back by itself. ``open_same``: the seller has a standing expense of the
+    same amount and currency, a few days apart, still without its invoice (it may be this very receipt,
+    paid another way). ``closed_months``: the ``(account, year, month)`` the bank closed or matched.
+    """
+
+    number_taken: bool = False
+    in_book: bool = False
+    refused_number: bool = False
+    open_same: bool = False
+    closed_months: frozenset[tuple[str, int, int]] = frozenset()
+
+
+def _doubt_of_number(book: Book) -> Ask | None:
+    """Why the receipt's number asks, or None: no book holds it."""
+    if book.number_taken:
+        return Ask(NUMBER_TAKEN)
+    if book.refused_number:
+        return Ask(REFUSED_NUMBER)
+    return Ask(NUMBER_IN_BOOK) if book.in_book else None
+
+
+def _doubt_of_last(found: reading.ProofReading, last: Last | None, limit_percent: int) -> Ask | None:
+    """Why the last receipt asks, or None: same currency, near the amount, account and category valid."""
     assert found.amount is not None  # noqa: S101  # nosec B101  # _doubt_of_paper asked otherwise
-    if number_taken or in_book:
-        return Ask(NUMBER_TAKEN if number_taken else NUMBER_IN_BOOK)
     if last is None or last.confirmed is None or last.confirmed <= 0 or last.currency is None:
         return Ask(NO_LAST)
     if last.currency != found.currency:
@@ -201,33 +222,48 @@ def _doubt_of_history(
     return None
 
 
+def _doubt_of_history(
+    found: reading.ProofReading, last: Last | None, book: Book, limit_percent: int
+) -> Ask | None:
+    """Why the seller's history asks, or None: the number is new, and the receipt is like the last one."""
+    assert found.amount is not None  # noqa: S101  # nosec B101  # _doubt_of_paper asked otherwise
+    assert found.paid_on is not None  # noqa: S101  # nosec B101
+    if (doubt := _doubt_of_number(book) or _doubt_of_last(found, last, limit_percent)) is not None:
+        return doubt
+    assert last is not None  # noqa: S101  # nosec B101  # _doubt_of_last asked otherwise
+    assert last.account_code is not None  # noqa: S101  # nosec B101
+    if (last.account_code, found.paid_on.year, found.paid_on.month) in book.closed_months:
+        return Ask(BANK_MONTH)
+    return Ask(OPEN_SAME) if book.open_same else None
+
+
 def decide(  # noqa: PLR0913  # the facts of one decision, each needed by its own rule
     mail: MailFacts,
     choice: mail_receipt.Choice,
     text: str,
     last: Last | None,
     *,
-    number_taken: bool,
-    in_book: bool,
+    book: Book,
     limit_percent: int,
+    untidy: bool = False,
 ) -> Auto | Ask:
     """Say whether the mail's receipt registers by itself, or why it asks (R-G81).
 
-    ``text`` is the chosen paper's text, read only for the seller's name. ``number_taken`` says the seller's
-    number is on an expense that stands; ``in_book`` says a book row's concept holds it (a hand-typed row
-    can). Both ask and save nothing.
+    ``text`` is the chosen paper's text, read only for the seller's name. ``book`` is what the books say
+    about the receipt. ``untidy`` says the mail held more than one paid receipt, more PDFs than are read, or
+    a PDF that was skipped; any of those asks, since what was not read may matter.
     """
     holder = check_sender(mail)
     if isinstance(holder, Ask):
         return holder
+    if untidy:
+        return Ask(UNREADABLE)
     doubt = _doubt_of_paper(mail, choice, text, holder)
     if doubt is not None:
         return doubt
     found = choice.found
     assert found is not None  # noqa: S101  # nosec B101  # _doubt_of_paper asked otherwise
-    doubt = _doubt_of_history(
-        found, last, number_taken=number_taken, in_book=in_book, limit_percent=limit_percent
-    )
+    doubt = _doubt_of_history(found, last, book, limit_percent)
     if doubt is not None:
         return doubt
     assert last is not None  # noqa: S101  # nosec B101  # _doubt_of_history asked otherwise
