@@ -74,6 +74,7 @@ The `invoicebot` command (inside the container, or `uv run invoicebot`):
 | `invoicebot catalog-load --drive <id>`                | Loads the catalog from the configured Drive folders and mailbox; `--dry-run` saves nothing                          |
 | `invoicebot catalog-import --file <f>`                | Loads the catalog from a reviewed seed file, reading nothing else; `--dry-run` saves nothing                        |
 | `invoicebot expenses-book-load`                       | Loads the bank book into the database and compares its totals; `--dry-run` saves nothing                            |
+| `invoicebot expenses-month-move`                      | Moves expenses to the month of their first payment (R-G8); a preview unless `--apply`                               |
 | `invoicebot reconcile-inventory`                      | Lists the old Drive tree read-only into `reconcile_inventory`; `--csv-folder <id>` also writes a CSV                |
 | `invoicebot reconcile-compare`                        | Compares `--month` sheet lines with the database, read-only; `--csv-folder <id>` also writes a CSV                  |
 | `invoicebot reconcile-exceptions`                     | Lists sheet/file/database exceptions and missing bank statements for `--from` to `--to`; CSV to `--csv-folder <id>` |
