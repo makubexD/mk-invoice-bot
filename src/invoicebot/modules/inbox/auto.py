@@ -30,7 +30,12 @@ async def run(slot: SeamSlot, task: TaskContext) -> None:
             outcome = await expenses_api.auto_register_mail(task, slot, entry_id)
         except Exception as err:  # the job runner's boundary: one bad mail must not stop the others
             # Nothing of the file, the subject or the text is logged (R-I5).
-            logger.warning("inbox auto receipt failed (%s at %s)", type(err).__name__, error_where(err))
+            logger.warning(
+                "inbox auto receipt failed (mail %s, %s at %s)",
+                entry_id,
+                type(err).__name__,
+                error_where(err),
+            )
             async with task.transaction() as conn:
                 await records.auto_failed(conn, entry_id)
             continue

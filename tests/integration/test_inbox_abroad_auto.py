@@ -612,7 +612,7 @@ async def test_drive_failing_midway_leaves_the_mail_listed_and_nothing_saved(
 
 
 async def test_a_mailbox_failing_on_one_mail_leaves_it_listed_and_the_others_still_run(
-    db_pool: Pool, tmp_path: Path
+    db_pool: Pool, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """R-G81: one mail's files cannot be fetched; it stays pending with a try, the other registers."""
     rig = await _rig(db_pool, tmp_path)
@@ -626,6 +626,11 @@ async def test_a_mailbox_failing_on_one_mail_leaves_it_listed_and_the_others_sti
 
     assert [row[1] for row in await _expenses(db_pool)] == ["2713-0000-0001", "2713-0000-0003"]
     assert await _mails(db_pool) == [("linked", None, 0), ("pending", None, 1), ("linked", "registered", 0)]
+    [failed] = [r.getMessage() for r in caplog.records if "auto receipt failed" in r.getMessage()]
+    assert failed.startswith(
+        f"inbox auto receipt failed (mail {await _pending_id(db_pool)}, StorageUnavailable at "
+    )
+    assert "down" not in failed  # the error text is never logged
 
 
 async def test_a_mail_that_keeps_failing_is_left_to_its_button_after_three_tries(
