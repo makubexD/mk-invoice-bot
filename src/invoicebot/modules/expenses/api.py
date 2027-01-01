@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import PurePath
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 from psycopg import AsyncConnection
 
@@ -43,6 +43,7 @@ from invoicebot.modules.expenses import (
     expenses,
     hand_rows,
     mail_filing,
+    mail_listing,
     names,
     queries,
     rights,
@@ -93,6 +94,8 @@ from invoicebot.modules.expenses.settings import CASH_CODE, Account, BookSetting
 __all__ = [
     "CASH_CODE",
     "INCOME_KEYS",
+    "PICKUP_DONE",
+    "PICKUP_REFUSED",
     "Account",
     "BookLoad",
     "BookMove",
@@ -141,6 +144,7 @@ __all__ = [
     "may_change",
     "open_expense",
     "open_expenses",
+    "pick_up_mail_address",
     "present_moves",
     "proof_extension",
     "receipt_held_lines",
@@ -393,6 +397,37 @@ def open_expense(expense_id: int, title: str) -> Button:
 def abroad_mail_button(entry_id: int, title: str) -> Button:
     """Return the button, titled by the caller, that registers a listed mail's receipt from abroad (R-G80)."""
     return screens.TABLE.button("abroadmail", title, entry_id)
+
+
+#: What :func:`pick_up_mail_address` says: the address is listed (now or before), or the catalog refused it.
+PICKUP_DONE: Final = "done"
+PICKUP_REFUSED: Final = "refused"
+
+
+async def pick_up_mail_address(
+    conn: Conn, *, expense_id: int, sender: str, entry_id: int, actor: str, now: datetime
+) -> str:
+    """List the sender of a mail linked by the abroad-receipt button on the expense's seller (E-D894, R-G81).
+
+    For a mail linked before its address was listed. The admin's "Sí" that linked it was the act of listing,
+    so ``actor`` is that person and the catalog's admin right is the one they had then. Idempotent: an address
+    already listed changes nothing. Returns ``PICKUP_DONE`` or ``PICKUP_REFUSED`` (a full list, another
+    vendor's address, a hidden seller); each writes its audit line.
+    """
+    expense = await expenses.get(conn, expense_id)
+    if expense is None:
+        return PICKUP_REFUSED
+    result = await mail_listing.list_address(
+        conn,
+        frozenset({"admin"}),
+        expense,
+        sender,
+        entry_id=entry_id,
+        actor=actor,
+        now=now,
+        via=mail_listing.VIA_PICKUP,
+    )
+    return PICKUP_DONE if result in mail_listing.LISTED_OK else PICKUP_REFUSED
 
 
 async def ask_container(ctx: ModuleContext, slot: SeamSlot, expense: Expense) -> None:

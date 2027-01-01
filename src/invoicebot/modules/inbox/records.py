@@ -124,6 +124,40 @@ async def address_done(conn: Conn, entry_id: int) -> None:
     )
 
 
+@dataclass(frozen=True)
+class UnlistedLink:
+    """A mail the abroad-receipt button linked whose sender's address was not dealt with yet (E-D894)."""
+
+    id: int
+    sender: str
+    verified: bool
+    expense_id: int | None
+    #: The person whose "Sí" linked it.
+    by: str | None
+
+
+_UNLISTED_IDS_SQL = """
+    SELECT id FROM inbox_mail
+    WHERE linked_via = %s AND address_done_at IS NULL AND state = 'linked' ORDER BY id LIMIT %s
+"""
+_LOCK_UNLISTED_SQL = """
+    SELECT id, sender, verified, expense_id, decided_by FROM inbox_mail
+    WHERE id = %s AND linked_via = %s AND address_done_at IS NULL AND state = 'linked' FOR UPDATE SKIP LOCKED
+"""
+
+
+async def unlisted_ids(conn: Conn, limit: int) -> list[int]:
+    """The oldest ``limit`` mails the button linked whose address nobody dealt with."""
+    cur = await conn.execute(_UNLISTED_IDS_SQL, (VIA_ABROAD, limit))
+    return [int(row[0]) for row in await cur.fetchall()]
+
+
+async def lock_unlisted(conn: Conn, entry_id: int) -> UnlistedLink | None:
+    """The mail, its row held, while its address is still undealt with; None once another run took it."""
+    row = await (await conn.execute(_LOCK_UNLISTED_SQL, (entry_id, VIA_ABROAD))).fetchone()
+    return None if row is None else UnlistedLink(int(row[0]), str(row[1]), bool(row[2]), row[3], row[4])
+
+
 async def get_any(conn: Conn, entry_id: int) -> Entry | None:
     """The mail in any state, so a registered one can still show its card (R-I19)."""
     async with conn.cursor(row_factory=class_row(Entry)) as cur:

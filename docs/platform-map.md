@@ -380,8 +380,16 @@ unchanged; its Drive files are not copied but moved (the first point below).
   `flow="new"` draft whose proof is `{"mail", "message_id", "name", "sha256"}` (`screens_proof.mail_proof`). `payment_of`
   fetches the mail again and finds the file by digest; `_create` checks the mail is still listed and verified through the
   `MailDoor` port (expenses may not import inbox; `modules/__init__.py` wires `inbox.door.DOOR`), and after the save
-  `MailDoor.link` marks the mail `linked` in the same transaction. "No es del exterior" ends a mail draft (GA-762). No
-  migration.
+  `MailDoor.link` marks the mail `linked` (`inbox_mail.linked_via = 'abroad_mail'`) in the same transaction. "No es del
+  exterior" ends a mail draft (GA-762).
+  Phase B (R-G81, R-I25, E-D894; migration 0113): the same transaction lists the sender on the seller
+  (`mail_listing.list_address` -> `catalog.api.list_receipt_address` -> `vendor_mail.list_for_receipt`: a vendor with no
+  RUC may list for this act, at most 9, never an address of another vendor, each result audited as `vendor_mail_listed`
+  or `vendor_mail_not_listed`), records the moment in `catalog_vendor_mail_listed` (an address with no row is never
+  automatic) and sets `inbox_mail.address_done_at`. `inbox/pickup.py` (periodic task `pick_up_addresses`, every 10 minutes)
+  lists the address of each mail linked by the button and not dealt with (`MailDoor` is not used: inbox calls
+  `expenses_api.pick_up_mail_address`); a mail linked by hand has no `linked_via` and is never touched. The seller's
+  Catálogo card shows such addresses (CA-257).
 - **Joining two expenses of one order (R-G74, R-G75, `screens_join.py`, `screens_other_payment.py`).** One order
   paid in two transfers and entered twice is joined from the card. "Unir con otro gasto" (`join`, rights of "Anular")
   lists the payee's other open expenses (`queries.joinable`, GA-690); a pick (`joinpick`) shows the confirmation

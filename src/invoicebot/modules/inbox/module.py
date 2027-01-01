@@ -21,7 +21,7 @@ from invoicebot.kernel.registry import (
     TaskContext,
 )
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.inbox import ids, records, screens, texts_es, vouch
+from invoicebot.modules.inbox import ids, pickup, records, screens, texts_es, vouch
 from invoicebot.modules.inbox.intake import Intake
 from invoicebot.modules.inbox.scan import Scanner
 from invoicebot.modules.inbox.screens_link import Linking
@@ -119,6 +119,7 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
         summary=InboxSummary(),
         periodic=(
             PeriodicTask("release_stale", timedelta(minutes=10), _release_stale),
+            PeriodicTask("pick_up_addresses", timedelta(minutes=10), pickup.run),
             *(() if scanner is None else (PeriodicTask("scan_mail", timedelta(minutes=1), scanner.run),)),
         ),
     )

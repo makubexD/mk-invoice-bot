@@ -19,6 +19,9 @@ from invoicebot.modules.expenses.records import Expense
 #: The catalog refused the address for a reason that is not a full list or another vendor's address.
 REFUSED: Final = "refused"
 
+#: The results that leave the address on the seller's list.
+LISTED_OK: Final = frozenset({catalog.ADDRESS_LISTED, catalog.ADDRESS_ALREADY})
+
 #: How the address came to be listed: the first "Sí" of R-G80, or the pass over mails linked earlier.
 VIA_FIRST_YES: Final = "abroad_mail"
 VIA_PICKUP: Final = "pickup"
