@@ -124,7 +124,7 @@ async def _free_nn(tx: Tx, env: ExpensesEnv, year: int, month: int) -> int:
             (year, month, year, month),
         )
         row = await cur.fetchone()
-    assert row is not None  # noqa: S101  # an aggregate query always returns a row
+    assert row is not None  # nosec B101  # noqa: S101  # an aggregate query always returns a row
     return max(int(row[0]), int(row[1]), max(folder_nns, default=0)) + 1
 
 
