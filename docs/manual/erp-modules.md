@@ -581,6 +581,23 @@ The receipt is the expense's document, so the expense does not wait for an invoi
 already on another expense, the bot says so and saves nothing. It works only in "Nuevo gasto": a receipt cannot be
 filed this way on an expense that already exists or on a row typed by hand.
 
+#### A receipt from abroad that came by mail (R-G80, R-G81)
+
+When the receipt is already in the company mail, do not download it. Open `/correo`, open the mail of a sender the
+mailbox vouches for (a PDF, Gastos on, and you hold the admin area) and tap "Registrar como gasto".
+
+1. The bot reads the mail's PDFs after the tap and takes the paid receipt (its "Amount paid" above zero, a number and
+   a date paid). An unpaid "Invoice" is answered, not registered; a mail with no readable receipt says so and stays
+   on the list.
+2. It goes on as in the section above: the seller, number, amount and date, then the account and the category. Nothing
+   is saved before the category tap. "No es del exterior" ends it and leaves the mail listed.
+3. On that first "Sí" the mail leaves the list, linked to the expense, and its sender's address is listed on the
+   seller (up to 9 addresses; "Quitar correo" on the seller's Catálogo card removes one).
+4. From then on a new mail from that listed address registers by itself, with no tap, only when everything agrees:
+   verified sender, paid receipt read in full, the date near the mail's day, the seller named in the text, a new
+   number, the same currency and an amount within `auto_receipt_limit_percent` of the last amount a person confirmed.
+   Anything else stays on the list for the button above.
+
 #### Fila pendiente (R-G70 to R-G73)
 
 For a row you typed in the book that says "FACTURA PENDIENTE". In `/gastos` tap "Fila pendiente" and pick the row
