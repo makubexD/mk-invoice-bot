@@ -555,6 +555,25 @@ def _addressed_to(message: Message) -> tuple[str, ...]:
     return _addresses(_raw_headers(message, "to") + _raw_headers(message, "cc"))
 
 
+def _plain_addressed_to(message: Message) -> tuple[str, ...]:
+    """Return the To and Cc addresses only when both headers are plain, else none (R-G81).
+
+    The automatic receipt trusts these, and DKIM covers only some headers: a repeated To or Cc may have been
+    added by a relay, and the lax parser reads ``ventas@x.com <other@y.com>`` as two addresses. Either case
+    answers none, so the mail asks.
+    """
+    to, cc = _raw_headers(message, "to"), _raw_headers(message, "cc")
+    if len(to) > 1 or len(cc) > 1:
+        return ()
+    try:
+        strict = getaddresses([_line_of_addresses(v) for v in to + cc], strict=True)
+    except RecursionError:
+        return ()
+    if any(not address for _, address in strict):
+        return ()
+    return _addresses(to + cc)
+
+
 def _of_headers(meta: _Meta) -> ReadMail:
     """What a message's headers say about who is in it, read as :func:`_parsed` reads them."""
     message = Message()
@@ -569,6 +588,7 @@ def _of_headers(meta: _Meta) -> ReadMail:
         sender=sender,
         report=_is_report(message),
         recipients=_addressed_to(message),
+        plain_recipients=_plain_addressed_to(message),
         verified=not meta.sent and _verified(message, sender),
         unproven="" if meta.sent else _unproven(message, sender),
     )
@@ -603,6 +623,7 @@ def _parsed(meta: _Meta, raw: bytes) -> ReadMail:
         body=_body(message),
         html_text=_html_text(message),
         recipients=_addressed_to(message),
+        plain_recipients=_plain_addressed_to(message),
         verified=not meta.sent and _verified(message, sender),
         unproven="" if meta.sent else _unproven(message, sender),
     )

@@ -108,6 +108,8 @@ class ReadMail:
     html_text: str = ""
     #: The addresses of To and Cc, lower-cased, each once.
     recipients: tuple[str, ...] = ()
+    #: ``recipients``, but none unless To and Cc are single, plain headers: what trust may use (R-G81).
+    plain_recipients: tuple[str, ...] = ()
     #: Whether the mailbox's own authentication result vouches for ``sender``'s domain (R-E31).
     verified: bool = False
     #: Not verified, yet the verdict holds nothing against ``sender``: a short reason code, "" when the mail

@@ -275,7 +275,9 @@ async def register(task: TaskContext, seams: Seams, entry_id: int, ops: Ops) -> 
         holders = () if ref is None else await _holders(conn, ref.sender)
     if ref is None:
         return Result(GONE)
-    early = mail_auto.check_sender(MailFacts(ref.verified, ref.received_at, holders))
+    early = mail_auto.check_sender(
+        MailFacts(ref.verified, ref.received_at, holders, ref.recipients, seams.company_address)
+    )
     if isinstance(early, Ask):
         async with task.transaction() as conn:
             await _asked(expenses_task, conn, seams, entry_id, early, _names_of(holders))
@@ -297,7 +299,7 @@ async def _decide_and_save(task: TaskContext, seams: Seams, entry_id: int, paper
         if ref is None:
             return Result(GONE)
         holders = await _holders(conn, ref.sender)
-        facts = MailFacts(ref.verified, ref.received_at, holders)
+        facts = MailFacts(ref.verified, ref.received_at, holders, ref.recipients, seams.company_address)
         picked = paper.choice
         found = picked.found
         number = None if found is None else found.receipt_no

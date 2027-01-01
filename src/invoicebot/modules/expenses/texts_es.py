@@ -82,6 +82,7 @@ EXPENSES = Catalog(
         ),
         "GA-785": "ya hay uno igual sin factura",
         "GA-786": "ese recibo ya se anuló antes",
+        "GA-791": "el correo no venía dirigido a la empresa",
         "GA-787": "Anulé el gasto {number}. El correo no se registrará solo otra vez.",
         "GA-790": (
             "¿Es un recibo del exterior?\n{vendor}, recibo {number}\n{amount}, {date}\n"
@@ -843,6 +844,7 @@ MAIL_REASONS = {
     "bank_month": "GA-781",
     "open_same": "GA-785",
     "refused_number": "GA-786",
+    "not_to_us": "GA-791",
 }
 
 #: The ids of the parts the texts above are filled with (R-K10).

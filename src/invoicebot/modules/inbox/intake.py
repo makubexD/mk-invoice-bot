@@ -16,6 +16,8 @@ _SUBJECT_MAX = 80
 _SNIPPET_MAX = 160
 _FILE_MAX = 40
 _FILES_SHOWN = 5
+#: The most To and Cc addresses kept with a mail; cutting the company's own off only asks (R-G81).
+_RECIPIENTS_KEPT = 50
 
 
 def has_pdf(mail: ReadMail) -> bool:
@@ -39,6 +41,7 @@ def entry_of(mail: ReadMail) -> records.NewEntry:
         unproven=bool(mail.unproven) and not mail.verified,
         received_at=mail.received,
         oversized=mail.oversized,
+        recipients=list(mail.plain_recipients[:_RECIPIENTS_KEPT]),
     )
 
 

@@ -25,6 +25,8 @@ class MailRef:
     sender: str = ""
     #: When the mail came in, for "only mail received after its address was listed" (E-D894); None if unknown.
     received_at: datetime | None = None
+    #: The mail's To and Cc addresses in lower case; None when they were not kept (R-G81).
+    recipients: tuple[str, ...] | None = None
 
 
 class MailDoor(Protocol):
