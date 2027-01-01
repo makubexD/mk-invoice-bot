@@ -8,14 +8,27 @@ Two phases, one PR each. Phase A is the card button; phase B is the listed addre
 in `backlog/claimed/` until phase B is merged. No deploy; the live proof (January's mail) is after a deploy, by the
 owner's lane.
 
-## Decisions to settle at step 1 (read the code first, write the answer into this file)
+## Decisions settled at step 1
 
-- **Proof bytes.** A draft keeps no bytes: its `proof` is `{channel, attachment}`, read again at write time
-  (`screens_proof.py`, `screens_attach.py`). A mail proof is a second form of `proof`: the message id and the file
-  name. Every reader of `proof` and `kept` handles both; a re-fetch checks the bytes are the ones read.
-- **Hand-off.** Focus belongs to one module and inbox may not import expenses screens (lint-imports). The card button
-  lives in inbox and hands a mail reference to an expenses API that opens the draft (as `Linking` does for files).
-- **Mail adapter.** Only inbox holds it today; expenses gets it through a seam, not an import.
+- **Mail adapter.** Expenses already holds the mailbox: `Seams.company_mail` (`screens.py`, R-G79), and
+  `CompanyMail.attachments(message_id)` (`kernel/mail.py`) gives the bytes. No new seam for the bytes.
+- **Hand-off.** `ask_at`/`set_focus` open focus on `ctx.module`, so the draft must be opened by an expenses screen with
+  expenses' own ctx (a typed date at GA-744, `stale` and `_back` all test `focus.module`). The card button is built by
+  an expenses api function (as `open_expense()` is): `ga_abroadmail_<entry id>`; inbox only displays it. The press
+  opens a `flow="new"` draft and calls `advance()`.
+- **Inbox entry from expenses.** Expenses may not import inbox (`inbox-private`). A small port defined in expenses
+  (`MailDoor`: read the pending entry by id as message id, sender, verified; take it off the list and record the link
+  inside the expense's transaction) is implemented by inbox and wired in `modules/__init__.py` like `containers=`.
+  The link rides inbox's existing `start_link`/`finish_link` state, so R-I11 sees it: no migration in phase A.
+- **Proof bytes.** A mail proof is `{"mail": <entry id>, "name": <file name>, "sha256": <digest>}`. `payment_of`
+  re-fetches, runs the extension and `agrees` checks, and compares the digest. The other readers of `proof` only test
+  `is None`. A proof that expired for a mail asks to press the mail's button again, not GA-002.
+  Verified is checked at the press and again at create.
+- **When the button shows.** R-I10 downloads a file only after a tap, so the button shows when the sender is verified,
+  the mail has a PDF and expenses is on. The receipt is read and chosen after the tap; "no readable receipt" and an
+  unpaid Invoice answer in chat and leave the mail listed.
+- **"No es del exterior" on a mail draft.** It ends the draft with a line saying so and leaves the mail listed; a mail
+  never goes down the ordinary proof path.
 
 ## Step 1: Read and settle `[inline: design, no spec can hold it yet]`
 
