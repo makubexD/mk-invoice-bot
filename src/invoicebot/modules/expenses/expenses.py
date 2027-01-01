@@ -58,12 +58,13 @@ async def next_nn(conn: Conn, year: int, month: int, folder_nns: Collection[int]
     )
     cur = await conn.execute(
         "SELECT last_nn, "
-        "(SELECT COALESCE(MAX(nn), 0) FROM expenses_expenses WHERE year = %s AND month = %s) "
+        "(SELECT COALESCE(MAX(nn), 0) FROM expenses_expenses WHERE year = %s AND month = %s AND nn < %s) "
         "FROM expenses_months WHERE year = %s AND month = %s FOR UPDATE",
-        (year, month, year, month),
+        (year, month, names.RETIRED_FROM, year, month),
     )
     row = _returned(await cur.fetchone())
-    nn = max(int(row[0]), int(row[1]), max(folder_nns, default=0)) + 1
+    live_folders = (n for n in folder_nns if n < names.RETIRED_FROM)
+    nn = max(int(row[0]), int(row[1]), max(live_folders, default=0)) + 1
     await conn.execute(
         "UPDATE expenses_months SET last_nn = %s WHERE year = %s AND month = %s", (nn, year, month)
     )

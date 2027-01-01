@@ -120,12 +120,14 @@ async def _free_nn(tx: Tx, env: ExpensesEnv, year: int, month: int) -> int:
     async with tx() as conn:
         cur = await conn.execute(
             "SELECT coalesce((SELECT last_nn FROM expenses_months WHERE year = %s AND month = %s), 0), "
-            "(SELECT coalesce(max(nn), 0) FROM expenses_expenses WHERE year = %s AND month = %s)",
-            (year, month, year, month),
+            "(SELECT coalesce(max(nn), 0) FROM expenses_expenses WHERE year = %s AND month = %s AND nn < %s)",
+            (year, month, year, month, names.RETIRED_FROM),
         )
         row = await cur.fetchone()
     assert row is not None  # nosec B101  # noqa: S101  # an aggregate query always returns a row
-    return max(int(row[0]), int(row[1]), max(folder_nns, default=0)) + 1
+    return (
+        max(int(row[0]), int(row[1]), max((n for n in folder_nns if n < names.RETIRED_FROM), default=0)) + 1
+    )
 
 
 async def _facts(tx: Tx, expense_id: int) -> tuple[Expense, list[Payment], list[Document], int]:

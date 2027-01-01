@@ -23,7 +23,7 @@ from invoicebot.auth.msal_cache import AuthRequired
 from invoicebot.config.models import Config
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.storage import Folders, SheetValues, StorageUnavailable
-from invoicebot.modules.expenses import month_move
+from invoicebot.modules.expenses import month_move, month_renumber
 from invoicebot.modules.expenses.records import ExpensesEnv
 from invoicebot.modules.expenses.settings import ExpenseSettings
 from invoicebot.settings import Settings
@@ -146,4 +146,80 @@ async def _one(
     except (StorageUnavailable, GoogleError, httpx.HTTPError) as err:
         show(_STOPPED.format(number=number, kind=type(err).__name__))
         return 1
+    return 0
+
+
+@dataclass(frozen=True)
+class RenumberRun:
+    """What one ``expenses-month-renumber`` run was asked to do."""
+
+    year: int
+    month: int
+    retire: Sequence[str]
+    apply: bool
+
+
+_RENUMBER_END = "vista previa: no se cambió nada (agregue --apply para renumerar)"
+_RENUMBER_REFUSED = "mes {month}: not renumbered, {reason}"
+
+
+async def run_renumber(
+    settings: Settings,
+    cfg: Config,
+    erp: ErpConfig,
+    run: RenumberRun,
+    *,
+    opener: Opener,
+    show: Callable[[str], None],
+) -> int:
+    """Preview or renumber one month; return 0 when it went well, 1 when it was refused or Drive failed."""
+    if settings.database_url is None:
+        raise ValueError("expenses-month-renumber needs DATABASE_URL")
+    expense_settings = ExpenseSettings.from_erp(erp)
+    pool = create_pool(settings.database_url)
+    await pool.open(wait=True)
+
+    @asynccontextmanager
+    async def tx() -> AsyncIterator[AsyncConnection[Any]]:
+        async with pool.connection() as conn, conn.transaction():
+            yield conn
+
+    try:
+        async with opener(settings, cfg, expense_settings.account) as (folders, sheets):
+            env = ExpensesEnv(
+                folders,
+                sheets,
+                expense_settings,
+                settings.data_dir,
+                ZoneInfo(cfg.owner.timezone),
+                asyncio.Lock(),
+                asyncio.Lock(),
+            )
+            retire = tuple(run.retire)
+            if run.apply:
+                done = await month_renumber.apply(
+                    tx, env, (run.year, run.month), retire, now=datetime.now(UTC)
+                )
+                show("renumerado")
+            else:
+                done = await month_renumber.plan(tx, env, run.year, run.month, retire)
+            for line in done.lines():
+                show(line)
+    except month_renumber.RenumberRefused as err:
+        show(_RENUMBER_REFUSED.format(month=f"{run.year}-{run.month:02d}", reason=err))
+        return 1
+    except (
+        AuthRequired,
+        GoogleError,
+        StorageUnavailable,
+        httpx.HTTPError,
+        psycopg.Error,
+        psycopg_pool.PoolTimeout,
+    ) as err:
+        show(_UNREADABLE.format(kind=type(err).__name__).replace("month-move", "month-renumber"))
+        return 1
+    finally:
+        await pool.close()
+    if not run.apply:
+        show(_RENUMBER_END)
     return 0

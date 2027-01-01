@@ -263,7 +263,7 @@ cliente** the unlinked plain book rows of the same account, direction and amount
 (default 7) are offered (E-D824): a tap links the line to the row in the database only, **Ninguna** leaves the line
 open and **Deshacer** removes the link.
 
-**Month of an expense** (`modules/expenses/api.py` `create_expense`, `month_move.py`, E-D896). Folder and number take the month of the first payment, in every path; `invoicebot expenses-month-move` (`expenses_move.py`) previews and then moves an expense that is not in that month, and `reconcile-month-done` counts `wrong_month`.
+**Month of an expense** (`modules/expenses/api.py` `create_expense`, `month_move.py`, E-D896). Folder and number take the month of the first payment, in every path; `invoicebot expenses-month-move` (`expenses_move.py`) previews and then moves an expense that is not in that month, and `reconcile-month-done` counts `wrong_month`. **Month numbering** (`month_renumber.py`, E-D897): `invoicebot expenses-month-renumber YYYY-MM [--retire NUMBER] [--apply]` numbers a month's live expenses from 01 with no gap (hand-made folders keep their number); cancelled and `--retire`d trial expenses take numbers from `names.RETIRED_FROM` (900) up, which `next_nn` and `number_gaps` ignore; `reconcile-month-done` also counts `number_gaps` and `outdated_names`.
 
 **Captured company receipts** (`modules/expenses/capture_task.py`, R-G57 to R-G69). Every minute Gastos takes the
 receipts capture delivered that are made out to the company. The lookup (`kernel/capture_lookup.py`) is read-only

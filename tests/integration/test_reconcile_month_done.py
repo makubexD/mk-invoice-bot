@@ -588,4 +588,6 @@ async def test_month_done_is_ok_when_all_four_checks_pass(conn: Conn) -> None:
         "totals: pass (0)",
         "compare_findings: pass (0)",
         "wrong_month: pass (0)",
+        "number_gaps: pass (0)",
+        "outdated_names: pass (0)",
     ]

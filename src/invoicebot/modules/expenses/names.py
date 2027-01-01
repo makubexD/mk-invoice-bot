@@ -68,6 +68,10 @@ class ParsedConcept:
     doc: str | None
 
 
+#: A cancelled or trial expense a renumber took out of the month's count holds a number from here up (R-G8).
+RETIRED_FROM: Final = 900
+
+
 def nn_text(nn: int) -> str:
     """Return the payee number with two digits, or three past 99 (R-G8)."""
     return f"{nn:02d}"

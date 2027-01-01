@@ -1,0 +1,311 @@
+"""Renumber one month's expense folders from 01 with no gaps (R-G8).
+
+The owner's rule: each month's folders count from 01, as every other month does. A cancelled expense, or a
+trial one the person names, must not hold a number of the real month: it takes one from ``RETIRED_FROM`` up
+(still unique, still its own row, audit trail and links). Folders made by hand keep their number and count as
+taken. The act commits the database part once, then fixes Drive; each step reads where things are, so a run
+that stopped midway is finished by running again. A preview writes nothing.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from typing import Any
+
+from invoicebot.kernel.storage import FileGone
+from invoicebot.modules.expenses import changes, drive, expenses, names
+from invoicebot.modules.expenses.audit import audit_change
+from invoicebot.modules.expenses.records import Document, Expense, ExpensesEnv, Tx
+
+#: The audit action of a renumber.
+ACTION = "expense_month_renumbered"
+#: Who the audit line names.
+ACTOR = "month-renumber"
+_PROOF_KIND = "payment_proof"
+
+
+class RenumberRefused(Exception):
+    """The month cannot be renumbered, with the reason for the person (nothing was written)."""
+
+
+@dataclass(frozen=True)
+class Step:
+    """One expense's place in the renumbered month."""
+
+    expense_id: int
+    old_number: str
+    number: str
+    old_nn: int
+    nn: int
+    folder_name: str
+    folder_id: str | None
+    #: The name the Drive folder has now, None when the expense has no folder or it is gone.
+    drive_name: str | None
+    #: The name the Drive folder must have after the act.
+    wanted_name: str
+    retired: bool
+    #: A cancelled expense whose Drive folder holds no file at all: it goes to the trash.
+    empty_cancelled: bool
+
+    @property
+    def renames_drive(self) -> bool:
+        """Say whether the Drive folder has another name than it must have."""
+        return (
+            self.folder_id is not None and self.drive_name is not None and self.drive_name != self.wanted_name
+        )
+
+
+@dataclass(frozen=True)
+class RenumberPlan:
+    """What a renumber does, or did: each new number, the hand-made numbers kept, the last number."""
+
+    year: int
+    month: int
+    steps: tuple[Step, ...]
+    #: Numbers of folders made by hand: they keep their number and count as taken.
+    hand_nns: tuple[int, ...]
+    #: The month's last live number after the act: the next expense takes the one above it.
+    last_nn: int
+    #: The month's counter is not at the last live number yet.
+    last_nn_changed: bool
+
+    @property
+    def changed(self) -> bool:
+        """Say whether anything is left to do."""
+        return self.last_nn_changed or any(
+            s.old_nn != s.nn or s.renames_drive or s.empty_cancelled for s in self.steps
+        )
+
+    def lines(self) -> list[str]:
+        """Return what the terminal shows for this plan, one line each."""
+        out = [f"mes {self.year}-{self.month:02d}: siguiente numero {names.nn_text(self.last_nn + 1)}"]
+        for step in self.steps:
+            tag = " (retirado del conteo)" if step.retired else ""
+            if step.old_nn != step.nn:
+                out.append(f"{step.old_number} -> {step.number}{tag}")
+            else:
+                out.append(f"{step.number} sin cambio{tag}")
+            if step.empty_cancelled:
+                out.append(f"  carpeta vacia: {step.drive_name} va a la papelera")
+            elif step.renames_drive:
+                out.append(f"  carpeta: {step.drive_name} -> {step.wanted_name}")
+        out.extend(f"carpeta hecha a mano {names.nn_text(n)}: conserva su numero" for n in self.hand_nns)
+        return out
+
+
+def _papers_complete(expense: Expense, documents: list[Document]) -> bool:
+    """Say whether the invoice is in (or not needed) and a proof is filed: no pending mark can be true."""
+    has_proof = any(d.kind == _PROOF_KIND and d.file_id for d in documents)
+    return expense.invoice_state != "missing" and has_proof
+
+
+def _wanted_name(expense: Expense, nn: int, documents: list[Document]) -> str:
+    """Return the Drive folder name the expense must have at number ``nn``."""
+    base = f"{names.nn_text(nn)}_{names.short_name_of(expense.folder_name)}"
+    if expense.folder_suffixed and not _papers_complete(expense, documents):
+        return names.pending_folder_name(base)
+    return base
+
+
+async def _month_expenses(tx: Tx, year: int, month: int) -> list[Expense]:
+    async with tx() as conn:
+        cur = await conn.execute(
+            "SELECT id FROM expenses_expenses WHERE year = %s AND month = %s ORDER BY nn", (year, month)
+        )
+        ids = [int(row[0]) for row in await cur.fetchall()]
+        found = [await expenses.get(conn, i) for i in ids]
+    return [e for e in found if e is not None]
+
+
+async def _documents(tx: Tx, expense_id: int) -> list[Document]:
+    async with tx() as conn:
+        return await expenses.documents(conn, expense_id)
+
+
+async def plan(tx: Tx, env: ExpensesEnv, year: int, month: int, retire: tuple[str, ...] = ()) -> RenumberPlan:
+    """Say what renumbering the month does; write nothing (R-G8).
+
+    ``retire`` names open trial expenses that must not hold a number of the real month; cancelled ones always
+    leave it.
+
+    Raises:
+        RenumberRefused: a number in ``retire`` is not an open expense of the month.
+    """
+    everyone = await _month_expenses(tx, year, month)
+    by_number = {e.number: e for e in everyone}
+    for number in retire:
+        found = by_number.get(number)
+        if found is None or found.state == "cancelled":
+            raise RenumberRefused(f"{number} is not an open expense of {year}-{month:02d}")
+    leaving = {e.id for e in everyone if e.state == "cancelled" or e.number in retire}
+    taken_high = {e.nn for e in everyone if e.nn >= names.RETIRED_FROM}
+    next_high = names.RETIRED_FROM
+    adopted_nns = {e.nn for e in everyone if e.adopted and e.nn < names.RETIRED_FROM}
+    listing = await _drive_listing(env, year, month)
+    known_folders = {e.folder_id for e in everyone if e.folder_id}
+    hand = {nn for fid, (nn, _) in listing.items() if fid not in known_folders and nn < names.RETIRED_FROM}
+    hand |= adopted_nns
+    target = 1
+    steps: list[Step] = []
+    final_live = list(hand)
+    for expense in everyone:
+        retired = expense.id in leaving or expense.nn >= names.RETIRED_FROM
+        if expense.adopted and not retired:
+            continue
+        if retired:
+            if expense.nn >= names.RETIRED_FROM:
+                nn = expense.nn
+            else:
+                while next_high in taken_high:
+                    next_high += 1
+                nn = next_high
+                taken_high.add(nn)
+        else:
+            while target in hand:
+                target += 1
+            nn = target
+            target += 1
+            final_live.append(nn)
+        docs = await _documents(tx, expense.id)
+        steps.append(_step(expense, nn, retired, docs, listing))
+    last = max((n for n in final_live), default=0)
+    counter = await _last_nn(tx, year, month)
+    empty = await _empty_folders(env, tuple(steps))
+    checked = tuple(replace(s, empty_cancelled=s.folder_id in empty) for s in steps)
+    return RenumberPlan(year, month, checked, tuple(sorted(hand)), last, counter != last)
+
+
+def _step(
+    expense: Expense,
+    nn: int,
+    retired: bool,
+    documents: list[Document],
+    listing: dict[str, tuple[int, str]],
+) -> Step:
+    found = listing.get(expense.folder_id or "")
+    drive_name = None if found is None else found[1]
+    wanted = _wanted_name(expense, nn, documents)
+    if (
+        drive_name is not None
+        and names.nn_prefix(drive_name) == nn
+        and not _papers_complete(expense, documents)
+    ):
+        wanted = drive_name  # the number is right and nothing says the rest is wrong: keep what Drive has
+    empty = expense.state == "cancelled" and expense.folder_id is not None and drive_name is not None
+    return Step(
+        expense.id,
+        expense.number,
+        names.number_text(expense.year, expense.month, nn),
+        expense.nn,
+        nn,
+        f"{names.nn_text(nn)}_{names.short_name_of(expense.folder_name)}",
+        expense.folder_id,
+        drive_name,
+        wanted,
+        retired,
+        empty,
+    )
+
+
+async def _drive_listing(env: ExpensesEnv, year: int, month: int) -> dict[str, tuple[int, str]]:
+    """Return the month's Drive folders by id: their number and their name; nothing is created."""
+    parent_id = env.settings.facturas_folder_id
+    for name in drive.month_path(year, month):
+        found = await env.folders.child(parent_id, name)
+        if found is None:
+            return {}
+        parent_id = found.id
+    listing: dict[str, tuple[int, str]] = {}
+    for item in await env.folders.children(parent_id):
+        nn = names.nn_prefix(item.name)
+        if item.is_folder and nn is not None:
+            listing[item.id] = (nn, item.name)
+    return listing
+
+
+async def _last_nn(tx: Tx, year: int, month: int) -> int:
+    async with tx() as conn:
+        cur = await conn.execute(
+            "SELECT last_nn FROM expenses_months WHERE year = %s AND month = %s", (year, month)
+        )
+        row = await cur.fetchone()
+    return 0 if row is None else int(row[0])
+
+
+async def _holds_no_file(env: ExpensesEnv, folder_id: str) -> bool:
+    """Say whether a folder and the folders inside it hold no file at all."""
+    for item in await env.folders.children(folder_id):
+        if not item.is_folder or not await _holds_no_file(env, item.id):
+            return False
+    return True
+
+
+async def _empty_folders(env: ExpensesEnv, steps: tuple[Step, ...]) -> set[str]:
+    """Return the ids of the cancelled expenses' folders that hold no file at all."""
+    return {
+        step.folder_id
+        for step in steps
+        if step.empty_cancelled and step.folder_id and await _holds_no_file(env, step.folder_id)
+    }
+
+
+async def _renumber_db(tx: Tx, done: RenumberPlan, actor: str, now: Any) -> None:
+    """Give every expense its number: one transaction, retired first, then the live ones upward."""
+    ordered = sorted(done.steps, key=lambda s: (not s.retired, s.nn))
+    async with tx() as conn:
+        for step in ordered:
+            await expenses.lock_for_naming(conn, step.expense_id)
+        for step in ordered:
+            expense = await expenses.get(conn, step.expense_id)
+            if expense is None or expense.nn == step.nn:
+                continue
+            moved = await changes.renumber(conn, expense, done.year, done.month, step.nn, step.folder_name)
+            await audit_change(
+                conn,
+                now,
+                actor,
+                ACTION,
+                moved.number,
+                {"from": expense.number, "to": moved.number, "retired": step.retired},
+            )
+        await conn.execute(
+            "INSERT INTO expenses_months (year, month, last_nn) VALUES (%s, %s, %s) "
+            "ON CONFLICT (year, month) DO UPDATE SET last_nn = EXCLUDED.last_nn",
+            (done.year, done.month, done.last_nn),
+        )
+
+
+async def _fix_drive(env: ExpensesEnv, done: RenumberPlan) -> None:
+    """Rename the folders whose name is wrong and trash the cancelled ones that hold nothing; repeatable."""
+    for step in done.steps:
+        if step.folder_id is None or step.drive_name is None:
+            continue
+        try:
+            if step.empty_cancelled:
+                await env.folders.trash_file(step.folder_id)
+            elif step.renames_drive:
+                await env.folders.rename_folder(step.folder_id, step.wanted_name)
+        except FileGone:
+            continue
+
+
+async def apply(
+    tx: Tx,
+    env: ExpensesEnv,
+    month_of: tuple[int, int],
+    retire: tuple[str, ...] = (),
+    *,
+    actor: str = ACTOR,
+    now: Any,
+) -> RenumberPlan:
+    """Renumber the month and fix Drive; return what was done (R-G8).
+
+    Raises:
+        RenumberRefused: see :func:`plan`.
+        StorageUnavailable: Drive failed; run again, it does what is left.
+    """
+    year, month = month_of
+    before = await plan(tx, env, year, month, retire)
+    await _renumber_db(tx, before, actor, now)
+    await _fix_drive(env, before)
+    return before

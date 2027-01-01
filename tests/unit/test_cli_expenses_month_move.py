@@ -37,3 +37,30 @@ def test_month_move_needs_at_least_one_number(tmp_path: Path, capsys: pytest.Cap
 
     assert exited.value.code == 2
     assert "NUMBER" in capsys.readouterr().err
+
+
+def test_month_renumber_without_an_expenses_section_exits_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """R-G8: with no ``modules.expenses`` nothing is read or renumbered."""
+    config = tmp_path / "config.yaml"
+    config.write_text((ROOT / "config" / "example.yaml").read_text())
+    (tmp_path / "erp.yaml").write_text("enabled: [admin]\n")
+
+    with pytest.raises(SystemExit) as exited:
+        main(["expenses-month-renumber", "2026-12"], settings=Settings(config_path=config))
+
+    assert exited.value.code == 2
+    assert "erp.yaml cannot be read for the renumber (ValueError)" in capsys.readouterr().err
+
+
+def test_month_renumber_needs_a_month(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """R-G8: no month, no renumber."""
+    config = tmp_path / "config.yaml"
+    config.write_text((ROOT / "config" / "example.yaml").read_text())
+
+    with pytest.raises(SystemExit) as exited:
+        main(["expenses-month-renumber"], settings=Settings(config_path=config))
+
+    assert exited.value.code == 2
+    assert "YYYY-MM" in capsys.readouterr().err

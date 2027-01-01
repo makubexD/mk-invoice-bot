@@ -67,6 +67,27 @@ WHERE year = %s AND month = %s AND account_code = ANY(%s)
 _COMPARE_FINDINGS_SQL = "SELECT count(*) FROM reconcile_compare WHERE month = %s"
 # An expense's folder and number go by the month of its first payment (R-G8); one that is not there, in the
 # month asked or out of it, is a file in the wrong month's folder. A refund is no payment.
+# A month's expense numbers start at 01 with no gap (R-G8): a live number missing below the highest, or a
+# cancelled expense still holding a number of the month (a renumber retires it). Hand-made folders are not
+# known here.
+_NUMBER_GAPS_SQL = """
+SELECT coalesce(max(nn) FILTER (WHERE state <> 'cancelled' AND nn < 900), 0)
+       - count(*) FILTER (WHERE state <> 'cancelled' AND nn < 900)
+       + count(*) FILTER (WHERE state = 'cancelled' AND nn < 900)
+FROM expenses_expenses
+WHERE year = %s AND month = %s
+"""
+# A row whose label still says the invoice is pending although the expense has its invoice and a proof.
+_OUTDATED_NAMES_SQL = """
+SELECT r.concept
+FROM expenses_book_rows r
+JOIN expenses_expenses e ON e.id = r.expense_id
+WHERE e.year = %s AND e.month = %s AND e.state <> 'cancelled' AND e.invoice_state <> 'missing'
+  AND r.state IN ('pending', 'present')
+  AND EXISTS (SELECT 1 FROM expenses_documents d
+              WHERE d.expense_id = e.id AND d.kind = 'payment_proof' AND d.file_id IS NOT NULL)
+"""
+_NO_INVOICE_MARK = re.compile(r"SIN\s+FACTURA", re.IGNORECASE)
 _WRONG_MONTH_SQL = """
 SELECT count(*)
 FROM expenses_expenses e
@@ -99,6 +120,8 @@ class MonthDone:
     totals: Check
     compare_findings: Check
     wrong_month: Check = Check("wrong_month", 0)
+    number_gaps: Check = Check("number_gaps", 0)
+    outdated_names: Check = Check("outdated_names", 0)
 
     @property
     def checks(self) -> tuple[Check, ...]:
@@ -109,6 +132,8 @@ class MonthDone:
             self.totals,
             self.compare_findings,
             self.wrong_month,
+            self.number_gaps,
+            self.outdated_names,
         )
 
     @property
@@ -181,6 +206,20 @@ async def _wrong_month_count(conn: AsyncConnection[Any], year: int, mon: int) ->
     return 0 if row is None else int(row[0])
 
 
+async def _number_gaps_count(conn: AsyncConnection[Any], year: int, mon: int) -> int:
+    """Count numbers missing below the month's highest, and cancelled expenses still holding one (R-G8)."""
+    return await _count(conn, _NUMBER_GAPS_SQL, (year, mon))
+
+
+async def _outdated_names_count(
+    conn: AsyncConnection[Any], year: int, mon: int, pending_mark: re.Pattern[str]
+) -> int:
+    """Count book rows that say the invoice is pending or missing though the expense has it and its proof."""
+    cur = await conn.execute(_OUTDATED_NAMES_SQL, (year, mon))
+    found = (str(row[0]) for row in await cur.fetchall())
+    return sum(pending_mark.search(c) is not None or _NO_INVOICE_MARK.search(c) is not None for c in found)
+
+
 async def month_done(
     conn: AsyncConnection[Any],
     month: str,
@@ -213,6 +252,8 @@ async def month_done(
         # is stored.
         compare_findings=Check("compare_findings", await _count(conn, _COMPARE_FINDINGS_SQL, (month,))),
         wrong_month=Check("wrong_month", await _wrong_month_count(conn, year, mon)),
+        number_gaps=Check("number_gaps", await _number_gaps_count(conn, year, mon)),
+        outdated_names=Check("outdated_names", await _outdated_names_count(conn, year, mon, pending_mark)),
     )
 
 
