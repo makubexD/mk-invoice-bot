@@ -30,7 +30,7 @@ class _Door:
         """Mark what the automatic registration did with the mail."""
         await records.auto_done(conn, entry_id, state)
 
-    async def registered_mail(self, conn: Conn, expense_id: int) -> int | None:
+    async def registered_mail(self, conn: Conn, expense_id: int) -> tuple[int, str] | None:
         """The mail the automatic registration made this expense from."""
         return await records.registered_mail(conn, expense_id)
 

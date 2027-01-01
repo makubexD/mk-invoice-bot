@@ -415,3 +415,51 @@ async def test_listing_for_a_receipt_needs_the_admin_and_a_visible_vendor(db_poo
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT count(*) FROM catalog_vendor_mail_listed")
         assert await cur.fetchone() == (1,)
+
+
+async def test_an_address_that_leaves_the_list_by_any_path_takes_its_moment_and_comes_back_new(
+    db_pool: Pool,
+) -> None:
+    """E-D894: a correction of the vendor's addresses drops the listing; listing again starts a new moment."""
+    vendor_id = await _vendor(db_pool, "Nube Sur", ruc=None)
+    later = datetime(2027, 1, 10, 9, 0, tzinfo=UTC)
+    async with db_pool.connection() as conn:
+        await api.list_receipt_address(
+            conn,
+            {"admin"},
+            vendor_id,
+            "billing@nube-sur.example",
+            actor=OWNER,
+            now=NOW,
+            via="pickup",
+            detail={},
+        )
+        await parties.update_party(conn, vendor_id, {"emails": ()}, actor=OWNER, now=NOW)
+        cur = await conn.execute("SELECT count(*) FROM catalog_vendor_mail_listed")
+        assert await cur.fetchone() == (0,)
+        await api.list_receipt_address(
+            conn,
+            {"admin"},
+            vendor_id,
+            "billing@nube-sur.example",
+            actor=OWNER,
+            now=later,
+            via="pickup",
+            detail={},
+        )
+        cur = await conn.execute("SELECT listed_at FROM catalog_vendor_mail_listed")
+        assert await cur.fetchone() == (later,)
+        # A stale row with the address not on the list is replaced, not kept, when the address is put back.
+        await conn.execute("UPDATE catalog_parties SET emails = '{}' WHERE id = %s", (vendor_id,))
+        await api.list_receipt_address(
+            conn,
+            {"admin"},
+            vendor_id,
+            "billing@nube-sur.example",
+            actor=OWNER,
+            now=NOW,
+            via="pickup",
+            detail={},
+        )
+        cur = await conn.execute("SELECT listed_at FROM catalog_vendor_mail_listed")
+        assert await cur.fetchone() == (NOW,)

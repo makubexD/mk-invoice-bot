@@ -52,8 +52,10 @@ class MailDoor(Protocol):
         """Record what the automatic registration did, ``asked`` or ``registered``; never decided twice."""
         ...
 
-    async def registered_mail(self, conn: Conn, expense_id: int) -> int | None:
-        """The id of the mail the automatic registration made this expense from, its row held; else None."""
+    async def registered_mail(self, conn: Conn, expense_id: int) -> tuple[int, str] | None:
+        """The id and sender address of the mail the automatic registration made this expense from; else None.
+
+        The mail's row is held until the commit."""
         ...
 
     async def refuse(self, conn: Conn, entry_id: int, expense_id: int) -> bool:

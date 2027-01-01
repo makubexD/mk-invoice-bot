@@ -124,6 +124,10 @@ async def address_done(conn: Conn, entry_id: int) -> None:
     )
 
 
+#: Failed tries of the pick-up pass before it leaves a mail alone (E-D894).
+ADDRESS_MAX_TRIES = 5
+
+
 @dataclass(frozen=True)
 class UnlistedLink:
     """A mail the abroad-receipt button linked whose sender's address was not dealt with yet (E-D894)."""
@@ -138,7 +142,8 @@ class UnlistedLink:
 
 _UNLISTED_IDS_SQL = """
     SELECT id FROM inbox_mail
-    WHERE linked_via = %s AND address_done_at IS NULL AND state = 'linked' ORDER BY id LIMIT %s
+    WHERE linked_via = %s AND address_done_at IS NULL AND state = 'linked' AND address_tries < %s
+    ORDER BY id LIMIT %s
 """
 _LOCK_UNLISTED_SQL = """
     SELECT id, sender, verified, expense_id, decided_by FROM inbox_mail
@@ -148,8 +153,13 @@ _LOCK_UNLISTED_SQL = """
 
 async def unlisted_ids(conn: Conn, limit: int) -> list[int]:
     """The oldest ``limit`` mails the button linked whose address nobody dealt with."""
-    cur = await conn.execute(_UNLISTED_IDS_SQL, (VIA_ABROAD, limit))
+    cur = await conn.execute(_UNLISTED_IDS_SQL, (VIA_ABROAD, ADDRESS_MAX_TRIES, limit))
     return [int(row[0]) for row in await cur.fetchall()]
+
+
+async def address_failed(conn: Conn, entry_id: int) -> None:
+    """Count one failed try of the pick-up pass; after ``ADDRESS_MAX_TRIES`` the mail is left alone."""
+    await conn.execute("UPDATE inbox_mail SET address_tries = address_tries + 1 WHERE id = %s", (entry_id,))
 
 
 async def lock_unlisted(conn: Conn, entry_id: int) -> UnlistedLink | None:
@@ -212,16 +222,16 @@ async def auto_failed(conn: Conn, entry_id: int) -> None:
     )
 
 
-async def registered_mail(conn: Conn, expense_id: int) -> int | None:
-    """The mail the automatic registration made this expense from, its row held; else None."""
+async def registered_mail(conn: Conn, expense_id: int) -> tuple[int, str] | None:
+    """The id and sender of the mail this expense was registered from by itself, its row held; else None."""
     row = await (
         await conn.execute(
-            "SELECT id FROM inbox_mail"
+            "SELECT id, sender FROM inbox_mail"
             " WHERE expense_id = %s AND state = 'linked' AND auto_state = 'registered' FOR UPDATE",
             (expense_id,),
         )
     ).fetchone()
-    return None if row is None else int(row[0])
+    return None if row is None else (int(row[0]), str(row[1]))
 
 
 async def reopen(conn: Conn, entry_id: int, expense_id: int) -> bool:

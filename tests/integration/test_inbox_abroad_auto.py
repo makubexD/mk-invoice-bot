@@ -31,7 +31,7 @@ from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.catalog import parties
 from invoicebot.modules.expenses import api as expenses_api
-from invoicebot.modules.expenses import expenses, mail_auto_notice
+from invoicebot.modules.expenses import expenses, mail_annul, mail_auto_notice
 from invoicebot.modules.expenses.mail_auto import AUTO_ACTOR
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -849,7 +849,9 @@ async def test_corregir_annuls_reopens_the_mail_and_asks_r_g80_s_question_again(
 
     asked = await rig.chat.press(told.buttons[0].id)
     assert [r.rule_id for r in asked] == ["GA-769"]
-    opened = await rig.chat.press(buttons(asked)["Sí, corregir"])
+    reopened = await rig.chat.press(buttons(asked)["Sí, corregir"])
+    assert [r.rule_id for r in reopened] == ["GA-789"]  # committed first; the mailbox is read on the next tap
+    opened = await rig.chat.press(buttons(reopened)["Revisar el recibo"])
 
     assert {state for _, _, state in await _book(db_pool, expense_id)} == {"cancelled"}
     assert (await _mails(db_pool))[1] == ("pending", "refused", 0)
@@ -869,3 +871,152 @@ async def test_corregir_annuls_reopens_the_mail_and_asks_r_g80_s_question_again(
     rig.send(_paper("2713-0000-0003", "$125.00", day=_day(2)))
     await rig.run()
     assert [row[:2] for row in await _expenses(db_pool)][-1] == (AUTO_ACTOR, "2713-0000-0003")
+
+
+async def _payments(pool: Pool, expense_id: int) -> list[tuple[str, str]]:
+    """The expense's payments as ``(direction, creator)``, and nothing else, oldest first."""
+    async with pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT direction, created_by FROM expenses_payments WHERE expense_id = %s ORDER BY id",
+            (expense_id,),
+        )
+        return [(r[0], r[1]) for r in await cur.fetchall()]
+
+
+async def _unplace(pool: Pool, expense_id: int) -> None:
+    """Make the expense's row one the sheet never got."""
+    async with pool.connection() as conn:
+        await conn.execute(
+            "UPDATE expenses_book_rows SET state = 'pending', sheet_row = NULL, synced_at = NULL"
+            " WHERE expense_id = %s",
+            (expense_id,),
+        )
+
+
+async def test_anular_refuses_an_expense_a_person_added_a_payment_to_and_writes_nothing(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G81: GA-767, not a reversal of the person's money; the automatic row is not deleted either."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    told, expense_id = await _registered_message(rig)
+    await _unplace(db_pool, expense_id)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO expenses_payments (expense_id, account_code, paid_on, amount, currency,"
+            " proof_document_id, created_by, created_at, direction)"
+            " SELECT expense_id, account_code, paid_on, 7.00, currency, NULL, 'owner-person', now(), 'out'"
+            " FROM expenses_payments WHERE expense_id = %s",
+            (expense_id,),
+        )
+    asked = await rig.chat.press(told.buttons[1].id)
+
+    done = await rig.chat.press(buttons(asked)["Sí, anular"])
+
+    assert [r.rule_id for r in done] == ["GA-767"]
+    assert await _payments(db_pool, expense_id) == [("out", AUTO_ACTOR), ("out", "owner-person")]
+    assert {state for _, _, state in await _book(db_pool, expense_id)} == {"open"}
+    assert (await _book(db_pool, expense_id))[0][1] == "pending"  # the row the sheet never got is still there
+    assert (await _mails(db_pool))[1] == ("linked", "registered", 0)
+
+
+async def test_anular_refuses_the_survivor_of_a_join(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G81: an expense another was joined into holds payments that are not the bot's."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    told, expense_id = await _registered_message(rig)
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT id FROM expenses_expenses WHERE created_by = %s", (OWNER,))
+        ((other,),) = await cur.fetchall()
+        await conn.execute(
+            "INSERT INTO expenses_joins (closed_id, kept_id) VALUES (%s, %s)", (other, expense_id)
+        )
+    asked = await rig.chat.press(told.buttons[1].id)
+
+    done = await rig.chat.press(buttons(asked)["Sí, anular"])
+
+    assert [r.rule_id for r in done] == ["GA-767"]
+    assert {state for _, _, state in await _book(db_pool, expense_id)} == {"open"}
+
+
+async def test_anular_and_corregir_refuse_a_month_the_bank_closed(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G81: the payment's month is closed for its account: the owner corrects the book by hand (GA-784)."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    told, expense_id = await _registered_message(rig)
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT account_code, paid_on FROM expenses_payments WHERE expense_id = %s", (expense_id,)
+        )
+        ((code, paid_on),) = await cur.fetchall()
+        await conn.execute(
+            "INSERT INTO bank_closed_months (account_code, year, month, closed_by) VALUES (%s, %s, %s, 'x')",
+            (code, paid_on.year, paid_on.month),
+        )
+    for button_index, confirm in ((1, "Sí, anular"), (0, "Sí, corregir")):
+        asked = await rig.chat.press(told.buttons[button_index].id)
+
+        done = await rig.chat.press(buttons(asked)[confirm])
+
+        assert [r.rule_id for r in done] == ["GA-784"]
+    assert {state for _, _, state in await _book(db_pool, expense_id)} == {"open"}
+    assert (await _mails(db_pool))[1] == ("linked", "registered", 0)
+
+
+async def test_a_row_the_sheet_got_meanwhile_is_reversed_not_deleted(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G81: the delete only takes a row that is still pending with no sheet row."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    _, expense_id = await _registered_message(rig)
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT id FROM expenses_book_rows WHERE expense_id = %s", (expense_id,))
+        ((row_id,),) = await cur.fetchall()
+        await conn.execute(
+            "UPDATE expenses_book_rows SET state = 'present', sheet_row = 9 WHERE id = %s", (row_id,)
+        )
+        assert await mail_annul._delete_unplaced(conn, row_id) is False
+        await conn.execute(
+            "UPDATE expenses_book_rows SET state = 'pending', sheet_row = NULL WHERE id = %s", (row_id,)
+        )
+        assert await mail_annul._delete_unplaced(conn, row_id) is True
+
+
+async def _listing(pool: Pool) -> tuple[list[str], int]:
+    """The vendor's listed addresses and how many moments of listing are kept."""
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT emails FROM catalog_parties WHERE short_name = %s", (VENDOR,))
+        ((emails,),) = await cur.fetchall()
+        cur = await conn.execute("SELECT count(*) FROM catalog_vendor_mail_listed")
+        ((count,),) = await cur.fetchall()
+    return list(emails), int(count)
+
+
+async def test_anular_takes_the_address_off_the_vendors_list_and_says_so_but_corregir_does_not(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G81: "Anular" also unlists the sender's address (GA-766, GA-768); "Corregir" keeps it."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    told, _ = await _registered_message(rig)
+    assert await _listing(db_pool) == ([SELLER], 1)
+
+    asked = await rig.chat.press(told.buttons[1].id)
+    assert SELLER in asked[0].text
+    assert VENDOR in asked[0].text
+    done = await rig.chat.press(buttons(asked)["Sí, anular"])
+
+    assert [r.rule_id for r in done] == ["GA-768"]
+    assert SELLER in done[0].text
+    assert await _listing(db_pool) == ([], 0)
+
+
+async def test_corregir_keeps_the_address_listed(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G81: the receipt was wrong, not the sender."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    told, _ = await _registered_message(rig)
+
+    asked = await rig.chat.press(told.buttons[0].id)
+    await rig.chat.press(buttons(asked)["Sí, corregir"])
+
+    assert await _listing(db_pool) == ([SELLER], 1)

@@ -594,3 +594,30 @@ async def test_a_seller_with_a_full_list_is_refused_and_the_mail_is_done(
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT address_done_at IS NOT NULL FROM inbox_mail")
         assert await cur.fetchall() == [(True,)]
+
+
+async def test_the_pass_leaves_a_mail_alone_after_five_failed_tries(
+    db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """E-D894: a mail that fails every time is counted and dropped from the pass after five tries."""
+    calls: list[int] = []
+
+    async def _fails(*_args: object, **_kwargs: object) -> None:
+        calls.append(1)
+        raise RuntimeError("the catalog is down")
+
+    mail = FakeMail()
+    chat = _chat(db_pool, tmp_path, mail, FakeFolders())
+    await watching(chat)
+    await _linked_as_phase_a_did(chat, db_pool, mail)
+    monkeypatch.setattr("invoicebot.modules.inbox.pickup.expenses_api.pick_up_mail_address", _fails)
+
+    for _ in range(8):
+        await _run_pickup(chat, db_pool)
+
+    assert len(calls) == 5
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT address_tries, address_done_at IS NULL FROM inbox_mail WHERE linked_via IS NOT NULL"
+        )
+        assert await cur.fetchall() == [(5, True)]

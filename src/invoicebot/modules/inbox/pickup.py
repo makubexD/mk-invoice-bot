@@ -2,7 +2,8 @@
 
 The admin's "Sí" that linked the mail was the act of listing, so this pass asks nothing and writes an audit
 line. It is idempotent: a mail is dealt with once (``address_done_at``), so an address the admin removes later
-is never listed again, and a mail linked by hand (no ``linked_via``) is never touched. The moment it lists an
+is never listed again, and a mail linked by hand (no ``linked_via``) is never touched. A mail whose try fails
+five times (``address_tries``) is left alone. The moment it lists an
 address is now, so no older mail becomes automatic.
 """
 
@@ -49,3 +50,5 @@ async def run(task: TaskContext) -> None:
             await _one(task, entry_id)
         except Exception as err:  # the job runner's boundary: one bad mail must not stop the others
             logger.warning("inbox pick-up failed (%s at %s)", type(err).__name__, error_where(err))
+            async with task.transaction() as conn:
+                await records.address_failed(conn, entry_id)

@@ -32,15 +32,31 @@ class TooManyAddresses(ValueError):
     """The vendor already lists ``MAX_ADDRESSES`` addresses."""
 
 
-async def _record_listed(
-    conn: AsyncConnection[Any], party_id: int, address: str, *, actor: str, now: datetime, via: str
+_INSERT_LISTED = (
+    "INSERT INTO catalog_vendor_mail_listed (party_id, address, listed_at, listed_by, via)"
+    " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (party_id, address) "
+)
+_KEEP = "DO NOTHING"
+_REPLACE = "DO UPDATE SET listed_at = EXCLUDED.listed_at, listed_by = EXCLUDED.listed_by, via = EXCLUDED.via"
+
+
+async def _record_listed(  # noqa: PLR0913  # the row's own columns and whether it is new
+    conn: AsyncConnection[Any],
+    party_id: int,
+    address: str,
+    *,
+    actor: str,
+    now: datetime,
+    via: str,
+    fresh: bool = False,
 ) -> None:
-    """Keep when the address was listed, the first time only; an address with no row is never automatic."""
-    await conn.execute(
-        "INSERT INTO catalog_vendor_mail_listed (party_id, address, listed_at, listed_by, via)"
-        " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (party_id, address) DO NOTHING",
-        (party_id, address, now, actor, via),
-    )
+    """Keep when the address was listed; an address with no row is never automatic.
+
+    An address already listed keeps its first moment, unless ``fresh``: the address was just put on the
+    list, so any moment left from an earlier listing is replaced by now.
+    """
+    conflict = _REPLACE if fresh else _KEEP
+    await conn.execute(_INSERT_LISTED + conflict, (party_id, address, now, actor, via))
 
 
 async def _listed_vendor(conn: AsyncConnection[Any], party_id: int, *, needs_ruc: bool) -> parties.Party:
@@ -87,7 +103,7 @@ async def add_email(
     if len(emails) >= MAX_ADDRESSES:
         raise TooManyAddresses(f"vendor {party_id} lists {MAX_ADDRESSES} addresses")
     await parties.update_party(conn, party_id, {"emails": (*emails, new)}, actor=actor, now=now)
-    await _record_listed(conn, party_id, new, actor=actor, now=now, via="admin")
+    await _record_listed(conn, party_id, new, actor=actor, now=now, via="admin", fresh=True)
     return True
 
 
@@ -171,7 +187,7 @@ async def list_for_receipt(  # noqa: PLR0913  # one act, each value is needed by
         result = FULL
     else:
         await parties.update_party(conn, party_id, {"emails": (*emails, address)}, actor=actor, now=now)
-        await _record_listed(conn, party_id, address, actor=actor, now=now, via=via)
+        await _record_listed(conn, party_id, address, actor=actor, now=now, via=via, fresh=True)
         result = LISTED
     action = "vendor_mail_listed" if result in (LISTED, ALREADY) else "vendor_mail_not_listed"
     audit = store.AuditEntry(

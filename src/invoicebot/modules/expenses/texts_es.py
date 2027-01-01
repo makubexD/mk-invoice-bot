@@ -52,11 +52,14 @@ EXPENSES = Catalog(
         ),
         "GA-765": "Revisar el recibo",
         "GA-766": (
-            "¿Anulo el gasto {number}? Revierto su pago en el libro y el correo no se registrará solo "
-            "otra vez."
+            "¿Anulo el gasto {number}? Revierto su pago en el libro, quito {address} de la lista de "
+            "{vendor} y el correo no se registrará solo otra vez."
         ),
         "GA-767": "Ese gasto ya no se puede anular ni corregir desde aquí.",
-        "GA-768": "Anulé el gasto {number}. El correo no se registrará solo otra vez.",
+        "GA-768": (
+            "Anulé el gasto {number} y quité {address} de la lista de {vendor}. El correo no se "
+            "registrará solo otra vez."
+        ),
         "GA-769": (
             "¿Corrijo el gasto {number}? Lo anulo, revierto su pago en el libro y te pregunto otra vez "
             "los datos del recibo."
@@ -72,6 +75,19 @@ EXPENSES = Catalog(
         "GA-778": "no tengo un recibo anterior confirmado",
         "GA-779": "el monto cambió mucho",
         "GA-780": "la cuenta o la categoría ya no sirven",
+        "GA-781": "el mes del banco ya está cerrado",
+        "GA-784": (
+            "El pago del gasto {number} ya está en un estado de cuenta o en un mes cerrado: no lo anulo "
+            "solo. Corrígelo a mano en el libro."
+        ),
+        "GA-785": "ya hay uno igual sin factura",
+        "GA-786": "ese recibo ya se anuló antes",
+        "GA-787": "Anulé el gasto {number}. El correo no se registrará solo otra vez.",
+        "GA-789": (
+            "Anulé el gasto {number} y el correo volvió a la lista. Toca el botón para darme los datos "
+            "del recibo."
+        ),
+        "GA-788": "Registré el recibo {receipt} de {vendor} como el gasto {number}.",
         "GA-782": "Sí, anular",
         "GA-783": "Sí, corregir",
         "GA-006": 'No tengo a "{text}". Envíame su RUC para registrarlo, o toca "Sin RUC".',
@@ -662,7 +678,7 @@ EXPENSES = Catalog(
         "GA-720": LABEL,
         **dict.fromkeys(("GA-721", "GA-724", "GA-725", "GA-727", "GA-728", "GA-754", "GA-755"), LABEL),
         **dict.fromkeys(("GA-765", "GA-782", "GA-783"), LABEL),
-        **dict.fromkeys(tuple(f"GA-{n}" for n in range(770, 781)), VALUE_WORD),
+        **dict.fromkeys(tuple(f"GA-{n}" for n in (*range(770, 782), 785, 786)), VALUE_WORD),
     },
     samples={
         "length": ("cuántos dígitos tiene", "10"),
@@ -726,6 +742,7 @@ EXPENSES = Catalog(
         "total": ("el total de la factura", "S/ 250.00"),
         "vendor": ("el proveedor", "Taller Ejemplo"),
         "receipt": ("el número del recibo", "EJEMPLO-0001"),
+        "address": ("la dirección de correo", "facturas@ejemplo.test"),
         "year": ("el año del estado de cuenta", "2026"),
         "matched": ("cuántas líneas coincidieron con el libro", "39"),
         "days": ("cuántos días de ITF se confirmaron", "14"),
@@ -816,6 +833,9 @@ MAIL_REASONS = {
     "no_last": "GA-778",
     "amount_limit": "GA-779",
     "stale_last": "GA-780",
+    "bank_month": "GA-781",
+    "open_same": "GA-785",
+    "refused_number": "GA-786",
 }
 
 #: The ids of the parts the texts above are filled with (R-K10).
