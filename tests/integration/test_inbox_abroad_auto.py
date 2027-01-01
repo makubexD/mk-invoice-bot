@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import pytest
 import pytest_asyncio
 from mail_rig import FakeMail
+from psycopg import AsyncConnection
 
 from integration.catalog_chat import OWNER, CatalogChat
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat, clear_catalog
@@ -1250,6 +1252,33 @@ async def test_the_first_yes_shows_the_address_and_says_it_will_register_by_itse
 # --- The delta review's fixes (R-G81) ---
 
 
+async def _blocked_on(lock: asyncio.Lock, task: asyncio.Task[str]) -> None:
+    """Wait until ``task`` stands in the queue of ``lock``: it has read, decided, and waits to save."""
+    async with asyncio.timeout(30):
+        while not getattr(lock, "_waiters", None):
+            assert not task.done(), "the task ended without waiting for the lock"
+            await asyncio.sleep(0.02)
+
+
+def _expenses_lock(rig: Rig) -> asyncio.Lock:
+    seams = rig.deps.expenses_seams.held
+    assert seams is not None  # the module is on
+    return seams.lock
+
+
+async def _while_it_waits(rig: Rig, change: Callable[[AsyncConnection[Any]], Awaitable[None]]) -> str:
+    """Run the mail's registration with the lock held elsewhere; ``change`` happens while it waits."""
+    rig.send(NEXT)
+    await arrive(rig.chat)
+    lock = _expenses_lock(rig)
+    async with lock:  # a filing, between taking the lock and taking the number
+        automatic = asyncio.create_task(rig.ask_directly(await _pending_id(rig.pool)))
+        await _blocked_on(lock, automatic)
+        async with rig.pool.connection() as conn:
+            await change(conn)
+    return await asyncio.wait_for(automatic, 30)
+
+
 async def test_a_saver_of_the_number_never_waits_for_the_expenses_lock_while_holding_the_number(
     db_pool: Pool, tmp_path: Path
 ) -> None:
@@ -1259,50 +1288,89 @@ async def test_a_saver_of_the_number_never_waits_for_the_expenses_lock_while_hol
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT party_id FROM expenses_expenses ORDER BY id LIMIT 1")
         ((party_id,),) = await cur.fetchall()
-    rig.send(NEXT)
-    await arrive(rig.chat)
-    entry_id = await _pending_id(db_pool)
-    lock = rig.deps.expenses_seams.held.lock  # type: ignore[union-attr]  # the module is on
 
-    async with lock:  # a filing, between taking the lock and taking the number
-        automatic = asyncio.create_task(rig.ask_directly(entry_id))
-        await asyncio.sleep(1)  # it has read and decided, and waits for the lock
-        async with db_pool.connection() as conn, conn.transaction(), asyncio.timeout(5):
-            await changes.lock_number(
-                conn, party_id, "2713 0000 0002"
-            )  # would wait for ever in the old order
-    result = await asyncio.wait_for(automatic, 30)
+    async def file_meanwhile(conn: AsyncConnection[Any]) -> None:
+        async with conn.transaction(), asyncio.timeout(5):  # would wait for ever in the old order
+            await changes.lock_number(conn, party_id, "2713 0000 0002")
+
+    result = await _while_it_waits(rig, file_meanwhile)
 
     assert result == expenses_api.AUTO_REGISTERED
 
 
-async def test_a_mail_whose_number_was_filed_while_it_waited_for_the_lock_asks(
-    db_pool: Pool, tmp_path: Path
+async def _phase_a_expense(conn: AsyncConnection[Any], sets: str) -> None:
+    """Change the one expense the vendor has, as another saver's commit would."""
+    await conn.execute(f"UPDATE expenses_expenses SET {sets}")  # noqa: S608  # literal test text, no input
+
+
+@pytest.mark.parametrize(
+    ("reason", "sets"),
+    [
+        ("number_taken", "invoice_doc = '2713 0000 0002'"),
+        (
+            "refused_number",
+            "invoice_doc = '2713-0000-0002', state = 'cancelled', cancelled_at = now(),"
+            f" created_by = '{AUTO_ACTOR}'",
+        ),
+    ],
+)
+async def test_a_number_filed_or_refused_while_the_mail_waits_for_the_lock_asks(
+    db_pool: Pool, tmp_path: Path, reason: str, sets: str
 ) -> None:
     """E-D894: what the decision read is read again under the number's lock; the first saver wins."""
     rig = await _rig(db_pool, tmp_path)
     await _known_vendor(rig)
-    rig.send(NEXT)
-    await arrive(rig.chat)
-    entry_id = await _pending_id(db_pool)
-    lock = rig.deps.expenses_seams.held.lock  # type: ignore[union-attr]  # the module is on
 
-    async with lock:
-        automatic = asyncio.create_task(rig.ask_directly(entry_id))
-        await asyncio.sleep(1)
-        async with db_pool.connection() as conn:
-            await conn.execute(
-                "INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, date_text, concept, state)"
-                " VALUES ('owner', 'hand-2', 'BA US$', '28/12', 'Nube Sur 2713 0000 0002', 'present')"
-            )
-    result = await asyncio.wait_for(automatic, 30)
+    result = await _while_it_waits(rig, lambda conn: _phase_a_expense(conn, sets))
+
+    assert result == expenses_api.AUTO_ASKED
+    assert await _asked(db_pool) == [reason]
+    assert len(await _expenses(db_pool)) == 1
+
+
+async def test_a_number_typed_into_the_book_while_the_mail_waits_for_the_lock_asks(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """E-D894: a hand-typed row that lands while the mail waits is found under the lock."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+
+    async def type_row(conn: AsyncConnection[Any]) -> None:
+        await conn.execute(
+            "INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, date_text, concept, state)"
+            " VALUES ('owner', 'hand-2', 'BA US$', '28/12', 'Nube Sur 2713 0000 0002', 'present')"
+        )
+
+    result = await _while_it_waits(rig, type_row)
 
     assert result == expenses_api.AUTO_ASKED
     assert await _asked(db_pool) == ["number_in_book"]
     assert len(await _expenses(db_pool)) == 1
 
 
-async def test_anular_of_a_hidden_vendor_still_annuls_and_says_the_list_stays(
+async def test_a_month_the_bank_closed_while_the_mail_waits_for_the_lock_asks(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """E-D894: the closed months are read again under the lock too."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    paid = (NOW - timedelta(days=3)).date()
+
+    async def close_month(conn: AsyncConnection[Any]) -> None:
+        cur = await conn.execute("SELECT account_code FROM expenses_payments ORDER BY id LIMIT 1")
+        ((code,),) = await cur.fetchall()
+        await conn.execute(
+            "INSERT INTO bank_closed_months (account_code, year, month, closed_by) VALUES (%s, %s, %s, 'x')",
+            (code, paid.year, paid.month),
+        )
+
+    result = await _while_it_waits(rig, close_month)
+
+    assert result == expenses_api.AUTO_ASKED
+    assert await _asked(db_pool) == ["bank_month"]
+
+
+async def test_anular_of_a_hidden_vendor_still_annuls_and_drops_the_listing(
     db_pool: Pool, tmp_path: Path
 ) -> None:
     """E-D894: a vendor hidden meanwhile cannot lose the address, and that is not a failure of the annul."""
@@ -1317,7 +1385,10 @@ async def test_anular_of_a_hidden_vendor_still_annuls_and_says_the_list_stays(
 
     assert [r.rule_id for r in done] == ["GA-787"]
     assert "quit" not in done[0].text
-    assert await _listing(db_pool) == ([SELLER], 1)
+    _, listed = await _listing(db_pool)
+    assert (
+        listed == 0
+    )  # the listing row goes even when the vendor cannot be edited, so nothing lists it again
     assert (await _mails(db_pool))[1] == ("linked", "refused", 0)
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT count(*) FROM expenses_expenses WHERE state <> 'cancelled'")
@@ -1372,3 +1443,12 @@ async def test_a_full_list_or_a_hidden_vendor_does_not_fit_one_more_address(db_p
         assert not await catalog_api.address_listing_fits(conn, None, full[0])  # another vendor's
         await conn.execute("UPDATE catalog_parties SET hidden_at = now()")
         assert not await catalog_api.address_listing_fits(conn, party.id, full[0])
+
+
+async def test_a_vendor_with_a_ruc_does_not_fit_an_address(db_pool: Pool) -> None:
+    """R-G81: a vendor with a RUC never registers by itself, so GA-790 must not promise it."""
+    async with db_pool.connection() as conn:
+        party = await parties.add_vendor(conn, parties.NewVendor(VENDOR), actor=OWNER, now=NOW)
+        assert await catalog_api.address_listing_fits(conn, party.id, SELLER)
+        await conn.execute("UPDATE catalog_parties SET ruc = '20100070970' WHERE id = %s", (party.id,))
+        assert not await catalog_api.address_listing_fits(conn, party.id, SELLER)

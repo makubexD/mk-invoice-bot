@@ -103,8 +103,10 @@ def bank_day_links(lines: Sequence[Line], rows: Sequence[Row], registered: Colle
     ``registered`` holds the ids of the rows of expenses a receipt from abroad registered by itself. A row
     of those pairs with a money-out line of its amount that is 0 to ``BANK_DAYS`` days after it, when that
     is the only such line and the line has no other row of its amount within that many days of it, before or
-    after (a row dated after the line could be the one it pays). Two candidates on
-    either side pair nothing here: R-G43's ordinary pass and R-G44's question handle them as they do today.
+    after (a row dated after the line could be the one it pays). A line one day BEFORE the row is a
+    second candidate too (the receipt's day may be the UTC day after the local charge), so it pairs nothing.
+    Two candidates on either side pair nothing here: R-G43's ordinary pass and R-G44's question handle
+    them as they do today.
     """
     chosen: dict[int, int] = {}
     for row in rows:

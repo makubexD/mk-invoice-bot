@@ -123,7 +123,14 @@ async def remove_email(
         ValueError: ``party_id`` is not a visible vendor.
     """
     require(areas, "edit_vendor_email")
-    await _listed_vendor(conn, party_id, needs_ruc=False)
+    try:
+        await _listed_vendor(conn, party_id, needs_ruc=False)
+    except ValueError:  # hidden or no vendor: the listing still goes, so nothing picks the address up again
+        await conn.execute(
+            "DELETE FROM catalog_vendor_mail_listed WHERE party_id = %s AND address = %s",
+            (party_id, email.lower()),
+        )
+        raise
     removed = await parties.remove_email(conn, party_id, email, actor=actor, now=now)
     if removed:
         await conn.execute(
@@ -146,17 +153,20 @@ async def listing_fits(conn: AsyncConnection[Any], party_id: int | None, email: 
     """Whether :func:`list_for_receipt` would list ``email`` for this vendor, or for a vendor not yet made.
 
     No when the address is on another visible vendor, when the vendor lists the most already, or when it is
-    hidden or no vendor. Nothing is written.
+    hidden, no vendor or has a RUC. Nothing is written.
     """
     address = email.lower()
     if party_id is None:
         return not await _on_another_vendor(conn, 0, address)
-    cur = await conn.execute("SELECT emails, kind, hidden_at FROM catalog_parties WHERE id = %s", (party_id,))
+    cur = await conn.execute(
+        "SELECT emails, kind, hidden_at, ruc FROM catalog_parties WHERE id = %s", (party_id,)
+    )
     row = await cur.fetchone()
     if (
         row is None
         or row[1] != "vendor"
         or row[2] is not None
+        or row[3] is not None  # a vendor with a RUC is never registered by itself (R-G81)
         or await _on_another_vendor(conn, party_id, address)
     ):
         return False

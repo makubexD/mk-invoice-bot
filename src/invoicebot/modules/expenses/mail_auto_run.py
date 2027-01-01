@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -128,7 +129,7 @@ async def _read_all(seams: Seams, files: tuple[MediaFile, ...], today: date) -> 
     return Paper(
         choice,
         "" if choice.file is None else texts[id(choice.file)],
-        untidy or len({found.receipt_no for found in paid}) > 1,
+        untidy or len({changes.normal_number(found.receipt_no or "") for found in paid}) > 1,
     )
 
 
@@ -304,30 +305,34 @@ async def _decide_and_save(task: TaskContext, seams: Seams, entry_id: int, paper
         name = _names_of(holders)
         last = await _last(conn, seams, held.party_id) if isinstance(held, Holder) else None
         found_any = picked.found
-        book = Book()
-        if isinstance(held, Holder) and number is not None and found_any is not None:
-            book = Book(
-                number_taken=await changes.number_taken(conn, held.party_id, number),
-                in_book=await _in_book(conn, number),
-                refused_number=await _refused_number(conn, held.party_id, number),
-                open_same=await _open_same(conn, held.party_id, found_any),
-                closed_months=frozenset(
-                    await bank_api.closed_months(conn) | await bank_api.matched_months(conn)
-                ),
+
+        async def decide_now() -> Auto | Ask:
+            book = Book()
+            if isinstance(held, Holder) and number is not None and found_any is not None:
+                book = Book(
+                    number_taken=await changes.number_taken(conn, held.party_id, number),
+                    in_book=await _in_book(conn, number),
+                    refused_number=await _refused_number(conn, held.party_id, number),
+                    open_same=await _open_same(conn, held.party_id, found_any),
+                    closed_months=frozenset(
+                        await bank_api.closed_months(conn) | await bank_api.matched_months(conn)
+                    ),
+                )
+            return mail_auto.decide(
+                facts,
+                picked,
+                paper.text,
+                last,
+                book=book,
+                limit_percent=seams.settings.auto_receipt_limit_percent,
+                untidy=paper.untidy,
             )
-        verdict = mail_auto.decide(
-            facts,
-            picked,
-            paper.text,
-            last,
-            book=book,
-            limit_percent=seams.settings.auto_receipt_limit_percent,
-            untidy=paper.untidy,
-        )
+
+        verdict = await decide_now()
         if isinstance(verdict, Ask):
             await _asked(task, conn, seams, entry_id, verdict, name)
             return Result(ASKED)
-        expense = await _save(task, conn, seams, entry_id, verdict, picked, ops)
+        expense = await _save(task, conn, seams, entry_id, verdict, picked, ops, decide_now)
         if isinstance(expense, Ask):
             await _asked(task, conn, seams, entry_id, expense, name)
             return Result(ASKED)
@@ -347,6 +352,7 @@ async def _save(  # noqa: PLR0913  # one act, each value is needed by its own st
     auto: Auto,
     picked: mail_receipt.Choice,
     ops: Ops,
+    decide_now: Callable[[], Awaitable[Auto | Ask]],
 ) -> Expense | Ask:
     """Open the expense, file the receipt and link the mail in one savepoint; an ``Ask`` when it cannot."""
     assert seams.mail_door is not None  # noqa: S101  # nosec B101  # register() returns OFF without one
@@ -364,8 +370,9 @@ async def _save(  # noqa: PLR0913  # one act, each value is needed by its own st
         async with seams.slots.hold(), env.lock, conn.transaction():
             # The number is held only after env.lock, the order every filing keeps (no deadlock), and what
             # the decision read is read again under it: a saver of the same number that committed first wins.
-            again = await _still_new(conn, auto)
-            if again is not None:
+            await changes.lock_number(conn, auto.party_id, auto.receipt_no)
+            again = await decide_now()
+            if isinstance(again, Ask):
                 return again
             expense = await ops.create_and_file(
                 conn,
@@ -386,18 +393,6 @@ async def _save(  # noqa: PLR0913  # one act, each value is needed by its own st
     except ops.already_filed:
         return Ask(mail_auto.NUMBER_TAKEN)
     return expense
-
-
-async def _still_new(conn: Conn, auto: Auto) -> Ask | None:
-    """Hold the seller's number, then ask again whether a book or an annulled expense holds it (R-G81)."""
-    await changes.lock_number(conn, auto.party_id, auto.receipt_no)
-    if await changes.number_taken(conn, auto.party_id, auto.receipt_no):
-        return Ask(mail_auto.NUMBER_TAKEN)
-    if await _refused_number(conn, auto.party_id, auto.receipt_no):
-        return Ask(mail_auto.REFUSED_NUMBER)
-    if await _in_book(conn, auto.receipt_no):
-        return Ask(mail_auto.NUMBER_IN_BOOK)
-    return None
 
 
 async def _after(task: TaskContext, seams: Seams, expense: Expense) -> None:
