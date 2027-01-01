@@ -127,6 +127,7 @@ from invoicebot.expenses_load import (
 )
 from invoicebot.expenses_load import LoadRun as BookLoadRun
 from invoicebot.expenses_load import run_load as run_book_load
+from invoicebot.expenses_move import MoveRun, run_move
 from invoicebot.fetchers.base import FetchInvoice, FetchReason, FetchResult, MailboxError
 from invoicebot.fetchers.gmail import GmailMailbox
 from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, NoLearnedPortals, PortalFetcher
@@ -277,6 +278,7 @@ def main(
         "google-setup",
         "catalog-load",
         "expenses-book-load",
+        "expenses-month-move",
         "reconcile-inventory",
         "reconcile-compare",
         "reconcile-exceptions",
@@ -323,6 +325,16 @@ def _add_whatsapp_parser(subparsers: argparse._SubParsersAction[argparse.Argumen
     action.add_argument("--info", action="store_true", help="print the registered callback")
 
 
+def _add_month_move_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """Add ``expenses-month-move`` (R-G8)."""
+    move = subparsers.add_parser(
+        "expenses-month-move",
+        help="move expenses to the month of their first payment; a preview unless --apply (R-G8)",
+    )
+    move.add_argument("numbers", nargs="+", metavar="NUMBER", help="expense numbers such as G-2026-12-02")
+    move.add_argument("--apply", action="store_true", help="do it; without it nothing is written")
+
+
 def _add_load_parsers(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Add the data load commands, such as ``catalog-load``, ``catalog-import`` and ``learned-links-load``."""
     load = subparsers.add_parser(
@@ -352,6 +364,7 @@ def _add_load_parsers(subparsers: argparse._SubParsersAction[argparse.ArgumentPa
     _add_reconcile_month_done_parser(subparsers)
     _add_mailbox_dry_run_parser(subparsers)
     _add_mailbox_filing_parsers(subparsers)
+    _add_month_move_parser(subparsers)
 
 
 def _add_telegram_alert_parser(
@@ -433,7 +446,7 @@ def _add_reconcile_month_done_parser(
     """Add ``reconcile-month-done`` (R-9.16)."""
     done = subparsers.add_parser(
         "reconcile-month-done",
-        help="check whether one reconciliation month is done: four pass/fail counts (R-9.16)",
+        help="check whether one reconciliation month is done: five pass/fail counts (R-9.16)",
     )
     done.add_argument("--month", required=True, help="month to check, YYYY-MM")
 
@@ -711,7 +724,7 @@ def _reconcile_month_done(
     args: argparse.Namespace,
     show: Callable[[str], None],
 ) -> int:
-    """Run ``reconcile-month-done``: print four pass/fail counts, exit 0 only when all pass (R-9.16).
+    """Run ``reconcile-month-done``: print five pass/fail counts, exit 0 only when all pass (R-9.16).
 
     Exits 2 when ``--month`` is not ``YYYY-MM``, ``DATABASE_URL`` is not set, ``erp.yaml`` cannot be
     read or the database cannot be read; exit 1 means only that a check failed.
@@ -741,7 +754,7 @@ async def _run_reconcile_month_done(
     account_firsts: Mapping[str, tuple[int, int]],
     show: Callable[[str], None],
 ) -> int:
-    """Read the four month checks in one rolled-back connection and return 0 when all pass."""
+    """Read the month checks in one rolled-back connection and return 0 when all pass."""
     pool = create_pool(database_url)
     await pool.open(wait=True)
     try:
@@ -888,6 +901,7 @@ def _google_command(
     handlers: dict[str, Callable[..., int]] = {
         "catalog-load": _catalog_load,
         "expenses-book-load": _book_load,
+        "expenses-month-move": _month_move,
         "reconcile-inventory": _reconcile_inventory,
         "reconcile-compare": _reconcile_compare,
         "reconcile-exceptions": _reconcile_exceptions,
@@ -928,6 +942,31 @@ def _catalog_load(
     files = partial(google_files, transport=transport)
     run = LoadRun(args.drive, args.dry_run)
     return asyncio.run(run_load(settings, cfg, catalog, run, files=files, show=show))
+
+
+def _month_move(
+    parser: argparse.ArgumentParser,
+    settings: Settings,
+    cfg: Config,
+    args: argparse.Namespace,
+    show: Callable[[str], None],
+    transport: httpx.AsyncBaseTransport | None,
+) -> int:
+    """Run ``expenses-month-move`` (R-G8); exit 2 when it is not configured, 1 when a move is refused."""
+    try:
+        erp = _erp_in_use(settings)
+        ExpenseSettings.from_erp(erp)
+    except (ValueError, OSError, yaml.YAMLError) as error:
+        parser.error(f"erp.yaml cannot be read for the move ({type(error).__name__})")
+    if cfg.google is None:
+        parser.error("the google settings are missing")
+    if settings.database_url is None:
+        parser.error("DATABASE_URL must be set to move expenses")
+    if settings.secrets_path is None or settings.age_identity_path is None:
+        parser.error("SECRETS_PATH and AGE_IDENTITY_PATH must be set to move expenses")
+    run = MoveRun(tuple(args.numbers), args.apply)
+    opener = partial(google_seams, transport=transport)
+    return asyncio.run(run_move(settings, cfg, erp, run, opener=opener, show=show))
 
 
 def _book_load(

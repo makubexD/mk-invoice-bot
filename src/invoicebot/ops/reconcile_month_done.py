@@ -1,7 +1,8 @@
-"""Check whether one reconciliation month is done: four counts, read-only (R-9.16).
+"""Check whether one reconciliation month is done: five counts, read-only (R-9.16).
 
 Counts open bank lines, lines whose expense still lacks a document, filed statements whose
-totals do not match their lines, and stored compare findings. Only SELECTs run, and the
+totals do not match their lines, stored compare findings, and expenses whose folder month is
+not the month of their first payment (R-G8). Only SELECTs run, and the
 output carries counts only, never names, amounts or ids (R-9.16).
 """
 
@@ -64,6 +65,21 @@ FROM bank_closed_months
 WHERE year = %s AND month = %s AND account_code = ANY(%s)
 """
 _COMPARE_FINDINGS_SQL = "SELECT count(*) FROM reconcile_compare WHERE month = %s"
+# An expense's folder and number go by the month of its first payment (R-G8); one that is not there, in the
+# month asked or out of it, is a file in the wrong month's folder. A refund is no payment.
+_WRONG_MONTH_SQL = """
+SELECT count(*)
+FROM expenses_expenses e
+JOIN LATERAL (
+    SELECT p.paid_on FROM expenses_payments p
+    WHERE p.expense_id = e.id AND p.direction = 'out'
+    ORDER BY p.paid_on, p.id LIMIT 1
+) f ON true
+WHERE e.state <> 'cancelled' AND NOT e.adopted
+  AND (e.year, e.month) <> (extract(year FROM f.paid_on)::int, extract(month FROM f.paid_on)::int)
+  AND ((e.year = %(y)s AND e.month = %(m)s)
+       OR (extract(year FROM f.paid_on)::int = %(y)s AND extract(month FROM f.paid_on)::int = %(m)s))
+"""
 
 
 @dataclass(frozen=True)
@@ -76,17 +92,24 @@ class Check:
 
 @dataclass(frozen=True)
 class MonthDone:
-    """The four checks of one reconciliation month."""
+    """The checks of one reconciliation month."""
 
     open_lines: Check
     without_document: Check
     totals: Check
     compare_findings: Check
+    wrong_month: Check = Check("wrong_month", 0)
 
     @property
     def checks(self) -> tuple[Check, ...]:
-        """Return the four checks in output order."""
-        return (self.open_lines, self.without_document, self.totals, self.compare_findings)
+        """Return the checks in output order."""
+        return (
+            self.open_lines,
+            self.without_document,
+            self.totals,
+            self.compare_findings,
+            self.wrong_month,
+        )
 
     @property
     def ok(self) -> bool:
@@ -151,6 +174,13 @@ async def _totals_count(
     return bad + await _missing_statements_count(conn, year, mon, account_firsts)
 
 
+async def _wrong_month_count(conn: AsyncConnection[Any], year: int, mon: int) -> int:
+    """Count expenses filed in another month's folder than their first payment's (R-G8)."""
+    cur = await conn.execute(_WRONG_MONTH_SQL, {"y": year, "m": mon})
+    row = await cur.fetchone()
+    return 0 if row is None else int(row[0])
+
+
 async def month_done(
     conn: AsyncConnection[Any],
     month: str,
@@ -160,7 +190,7 @@ async def month_done(
     pending_mark: re.Pattern[str],
     photo_label: str,
 ) -> MonthDone:
-    """Return the four done checks of ``month`` (``YYYY-MM``); only SELECTs run.
+    """Return the done checks of ``month`` (``YYYY-MM``); only SELECTs run.
 
     ``account_firsts`` maps each active account code to its first ``(year, month)``; an account
     is expected from its first month on, unless ``month`` is closed without a statement (R-G46).
@@ -182,11 +212,12 @@ async def month_done(
         # shortcut: compare_findings passes when reconcile-compare never ran for the month; no run marker
         # is stored.
         compare_findings=Check("compare_findings", await _count(conn, _COMPARE_FINDINGS_SQL, (month,))),
+        wrong_month=Check("wrong_month", await _wrong_month_count(conn, year, mon)),
     )
 
 
 def render(done: MonthDone) -> list[str]:
-    """Return the four output lines of ``done``; pass at 0, fail otherwise."""
+    """Return the output lines of ``done``; pass at 0, fail otherwise."""
     return [
         f"{check.name}: {'pass' if check.count == 0 else 'fail'} ({check.count})" for check in done.checks
     ]

@@ -158,6 +158,23 @@ then read the notes for the migrations in between: an older image can refuse a n
 lines removed first: see [accounts](accounts.md#connect-google-from-the-chat-r-k42). Restoring the database
 ([§7](#7-restore-a-backup)) is the last resort, not part of a rollback.
 
+### 7d. Move an expense to the month of its first payment (R-G8, E-D896)
+
+An expense's folder and number `G-YYYY-MM-NN` go by the month of its first payment. One opened before that rule,
+or paid later in another month than the one it was opened in, shows up as `wrong_month: fail` in
+`reconcile-month-done` (in both months). To fix it:
+
+1. Preview, which writes nothing: `podman exec "$APP" invoicebot expenses-month-move G-2026-12-02`. It prints the
+   new number, the folder's new place, the proof files' new names and how many book rows take the new label.
+2. Do it: the same command with `--apply`. Bank lines, mail links and tax links follow the expense and are not
+   touched; the folder and its files keep their Drive ids.
+3. If it stops midway (Drive failed, exit 1), run the same command again, with the number you first typed: each step only does what is
+   left. A cancelled expense, one with no payment and one that adopted hand rows are refused with the reason.
+4. The labels of rows already on the sheet are rewritten by the bot's own sync within minutes (it holds the book
+   lock; this command does not touch the sheet).
+5. A folder left behind (for instance of a cancelled expense that held a proof) stays in its month; delete it by
+   hand only if it is empty.
+
 ## 8. Postgres is down
 
 1. `/health` answers 503 `{"db": "down"}`, and the uptime monitor alerts.

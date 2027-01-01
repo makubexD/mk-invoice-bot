@@ -263,6 +263,8 @@ cliente** the unlinked plain book rows of the same account, direction and amount
 (default 7) are offered (E-D824): a tap links the line to the row in the database only, **Ninguna** leaves the line
 open and **Deshacer** removes the link.
 
+**Month of an expense** (`modules/expenses/api.py` `create_expense`, `month_move.py`, E-D896). Folder and number take the month of the first payment, in every path; `invoicebot expenses-month-move` (`expenses_move.py`) previews and then moves an expense that is not in that month, and `reconcile-month-done` counts `wrong_month`.
+
 **Captured company receipts** (`modules/expenses/capture_task.py`, R-G57 to R-G69). Every minute Gastos takes the
 receipts capture delivered that are made out to the company. The lookup (`kernel/capture_lookup.py`) is read-only
 and goes by the buyer's RUC, never by a flow name; receipts from before the task's first run are never taken. Gastos

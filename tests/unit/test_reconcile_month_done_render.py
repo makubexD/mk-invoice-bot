@@ -24,6 +24,7 @@ def test_render_all_pass_returns_four_pass_lines() -> None:
         "without_document: pass (0)",
         "totals: pass (0)",
         "compare_findings: pass (0)",
+        "wrong_month: pass (0)",
     ]
 
 
@@ -37,4 +38,5 @@ def test_render_one_failure_returns_fail_line_and_ok_false() -> None:
         "without_document: pass (0)",
         "totals: pass (0)",
         "compare_findings: fail (3)",
+        "wrong_month: pass (0)",
     ]
