@@ -125,6 +125,9 @@ async def test_a_verified_mail_is_registered_from_its_paid_receipt(db_pool: Pool
     assert [r.rule_id for r in done] == ["GA-747"]
     assert await _states(db_pool) == ["linked"]
     async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT decided_by FROM inbox_mail")
+        assert [row[0] for row in await cur.fetchall()] == [OWNER]
+    async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT id FROM expenses_expenses")
         (expense_id,) = [row[0] for row in await cur.fetchall()]
         expense = await expenses.get(conn, expense_id)
@@ -238,7 +241,7 @@ async def test_a_mail_gone_before_the_press_is_refused(db_pool: Pool, tmp_path: 
     assert [r.rule_id for r in answered] == ["GA-761"]
 
 
-async def _asked_category(chat: CatalogChat, mail: FakeMail) -> Replies:
+async def _asked_category(chat: CatalogChat) -> Replies:
     card = await _card(chat)
     return await _register(chat, card)
 
@@ -257,7 +260,7 @@ async def test_other_bytes_at_the_category_press_save_nothing(db_pool: Pool, tmp
     chat = _chat(db_pool, tmp_path, mail, FakeFolders())
     await watching(chat)
     _mail(mail, (RECEIPT,))
-    category = await _asked_category(chat, mail)
+    category = await _asked_category(chat)
     (message_id,) = mail.files
     mail.files[message_id] = (MediaFile(b"%PDF-1.7 other", "application/pdf", RECEIPT.name),)
 
@@ -274,7 +277,7 @@ async def test_a_mail_taken_off_the_list_meanwhile_saves_nothing(db_pool: Pool, 
     chat = _chat(db_pool, tmp_path, mail, FakeFolders())
     await watching(chat)
     _mail(mail, (RECEIPT,))
-    category = await _asked_category(chat, mail)
+    category = await _asked_category(chat)
     async with db_pool.connection() as conn:
         await conn.execute("UPDATE inbox_mail SET state = 'seen'")
 
@@ -297,3 +300,16 @@ async def test_a_forged_press_is_refused(db_pool: Pool, tmp_path: Path) -> None:
 
     assert [r.rule_id for r in unverified] == ["GA-761"]
     assert [r.rule_id for r in junk] == ["GA-761"]
+
+
+async def test_an_oversized_mail_has_no_button(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I24: the mailbox gave no files for it, so the button would lead nowhere."""
+    mail = FakeMail()
+    chat = _chat(db_pool, tmp_path, mail, FakeFolders())
+    await watching(chat)
+    _mail(mail, (RECEIPT,))
+    await arrive(chat)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE inbox_mail SET oversized = true")
+
+    assert BUTTON not in buttons(await chat.press(buttons(await chat.send("/correo"))["1"]))
