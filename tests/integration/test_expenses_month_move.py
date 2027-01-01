@@ -22,6 +22,7 @@ from integration.catalog_db import clear_catalog
 from integration.expenses_db import add_party, category_id, clear_expenses
 from integration.expenses_fakes import SETTINGS as SECTION
 from integration.expenses_fakes import FakeFolders, FakeSheet
+from invoicebot.expenses_move import expense_ids
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.expenses import api, changes, drive, expenses, month_move
 from invoicebot.modules.expenses.records import Expense, ExpensesEnv, NewPayment
@@ -220,7 +221,7 @@ async def test_the_move_renumbers_moves_the_folder_and_keeps_ids(
     assert folders.folder_of(proof_id) is not None
     (row,) = await expenses.book_rows(conn, expense.id)
     assert row.id == row_before.id
-    assert row.concept.startswith("(08_Grifo Sur)")
+    assert row.concept.startswith("(08_Grifo Sur)")  # the rows on the sheet are the bot's sync to relabel
     audit = await (
         await conn.execute("SELECT count(*) FROM k_audit WHERE action = %s", (month_move.ACTION,))
     ).fetchone()
@@ -337,3 +338,35 @@ async def test_the_month_check_reports_a_folder_in_the_wrong_month(
     await month_move.apply(_tx(conn), env, expense.id, now=DEC)
 
     assert (await count("2026-10"), await count("2026-12")) == (0, 0)
+
+
+async def test_the_old_number_finds_the_expense_a_stopped_run_renumbered(
+    conn: Conn, env: ExpensesEnv, folders: FakeFolders
+) -> None:
+    """Rerunning with the number typed the first time still reaches the expense after a failure midway."""
+    expense, _ = await _filed_wrong(conn, env, folders)
+    folders.fail("move_file")
+    with pytest.raises(StorageUnavailable):
+        await month_move.apply(_tx(conn), env, expense.id, now=DEC)
+
+    found = await expense_ids(conn, ["G-2026-12-02", "G-2026-10-08", "G-2026-12-77"])
+
+    assert found == {"G-2026-12-02": expense.id, "G-2026-10-08": expense.id, "G-2026-12-77": None}
+
+
+async def test_the_history_follows_the_new_number(conn: Conn, env: ExpensesEnv, folders: FakeFolders) -> None:
+    """The audit rows of the expense are found under its new number, so earlier answers still count."""
+    expense, _ = await _filed_wrong(conn, env, folders)
+    await month_move.apply(_tx(conn), env, expense.id, now=DEC)
+
+    old = await (
+        await conn.execute("SELECT count(*) FROM k_audit WHERE subject = 'expense:G-2026-12-02'")
+    ).fetchone()
+    new = await (
+        await conn.execute("SELECT count(*) FROM k_audit WHERE subject = 'expense:G-2026-10-08'")
+    ).fetchone()
+
+    assert old is not None
+    assert new is not None
+    assert old[0] == 0
+    assert new[0] >= 3

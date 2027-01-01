@@ -31,6 +31,7 @@ from invoicebot.sinks.google_api import GoogleError
 from invoicebot.store.db import create_pool
 
 _UNREADABLE = "expenses-month-move: Drive, the sheet or the database failed ({kind}); run it again"
+_STOPPED = "{number}: stopped ({kind}); run the same command again, it finishes what is left"
 _UNKNOWN = "{number}: no such expense"
 _REFUSED = "{number}: not moved, {reason}"
 _PREVIEW_END = "vista previa: no se cambió nada (agregue --apply para mover)"
@@ -47,11 +48,20 @@ class MoveRun:
     apply: bool
 
 
-async def _expense_ids(conn: AsyncConnection[Any], numbers: Sequence[str]) -> dict[str, int | None]:
+async def expense_ids(conn: AsyncConnection[Any], numbers: Sequence[str]) -> dict[str, int | None]:
+    """Find each expense by its number; an old number finds the expense a stopped run already renumbered."""
     found: dict[str, int | None] = {}
     for number in numbers:
         cur = await conn.execute("SELECT id FROM expenses_expenses WHERE number = %s", (number,))
         row = await cur.fetchone()
+        if row is None:
+            cur = await conn.execute(
+                "SELECT e.id FROM k_audit a JOIN expenses_expenses e ON e.number = a.detail->>'to' "
+                "WHERE a.module = 'expenses' AND a.action = %s AND a.detail->>'from' = %s "
+                "ORDER BY a.id DESC LIMIT 1",
+                (month_move.ACTION, number),
+            )
+            row = await cur.fetchone()
         found[number] = None if row is None else int(row[0])
     return found
 
@@ -90,7 +100,7 @@ async def run_move(
                 asyncio.Lock(),
             )
             async with tx() as conn:
-                ids = await _expense_ids(conn, run.numbers)
+                ids = await expense_ids(conn, run.numbers)
             for number, expense_id in ids.items():
                 if expense_id is None:
                     show(_UNKNOWN.format(number=number))
@@ -132,5 +142,8 @@ async def _one(
             show(line)
     except month_move.MoveRefused as err:
         show(_REFUSED.format(number=number, reason=err))
+        return 1
+    except (StorageUnavailable, GoogleError, httpx.HTTPError) as err:
+        show(_STOPPED.format(number=number, kind=type(err).__name__))
         return 1
     return 0

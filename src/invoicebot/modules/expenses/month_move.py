@@ -15,7 +15,7 @@ from typing import Any
 from psycopg import errors as pg_errors
 
 from invoicebot.kernel.storage import FileGone
-from invoicebot.modules.expenses import book, changes, drive, expenses, hand_rewrite, names
+from invoicebot.modules.expenses import changes, drive, expenses, names
 from invoicebot.modules.expenses.audit import audit_change
 from invoicebot.modules.expenses.records import Document, Expense, ExpensesEnv, Payment, Tx
 
@@ -102,6 +102,15 @@ def _proof_moves(payments: list[Payment], documents: list[Document]) -> tuple[Pr
             ext = document.file_name.rpartition(".")[2]
             wanted = names.proof_file_name(place, ext, direction)
             moves.append(ProofMove(document.id, document.file_id, document.file_name, wanted))
+    linked = {m.document_id for m in moves} | {p.proof_document_id for p in payments}
+    for document in documents:
+        if (
+            document.kind == _PROOF_KIND
+            and document.file_id
+            and document.id not in linked
+            and document.file_name
+        ):
+            moves.append(ProofMove(document.id, document.file_id, document.file_name, document.file_name))
     return tuple(moves)
 
 
@@ -178,6 +187,7 @@ def _folder_of(expense: Expense, nn: int) -> str:
 async def _renumber(tx: Tx, env: ExpensesEnv, expense_id: int, actor: str, now: Any) -> None:
     """Give the expense the next number of its payment's month: one transaction, audit row included."""
     async with tx() as conn:
+        await expenses.lock_for_naming(conn, expense_id)
         expense = await expenses.get(conn, expense_id)
         payments = await expenses.payments(conn, expense_id)
         if expense is None:
@@ -189,15 +199,13 @@ async def _renumber(tx: Tx, env: ExpensesEnv, expense_id: int, actor: str, now: 
         folder_nns = await drive.month_nns(env.folders, env.settings.facturas_folder_id, year, month)
         nn = await expenses.next_nn(conn, year, month, folder_nns)
         number = names.number_text(year, month, nn)
-        if await expenses.by_number(conn, year, month, nn) is not None:
-            raise MoveRefused(f"{number} is already taken")
         moved = await changes.renumber(conn, expense, year, month, nn, _folder_of(expense, nn))
         await audit_change(
             conn,
             now,
             actor,
             ACTION,
-            expense.number,
+            number,
             {"from": expense.number, "to": number, "folder": moved.folder_name},
         )
 
@@ -229,22 +237,14 @@ async def _move_drive(tx: Tx, env: ExpensesEnv, expense_id: int) -> None:
                 await changes.set_document_file(conn, proof.document_id, proof.file_id, name)
 
 
-async def _relabel_sheet(tx: Tx, env: ExpensesEnv, expense_id: int, now: Any) -> None:
-    """Rewrite the label of the expense's sheet rows; a row left ambiguous is the next sync's to ask about."""
-    async with tx() as conn:
-        expense = await expenses.get(conn, expense_id)
-    if expense is None:
-        return
-    await book.rewrite_expense(tx, env.sheets, env.settings.book, expense.id, now)
-    await hand_rewrite.rewrite(tx, env.sheets, env.settings.book, expense, actor=ACTOR, now=now)
-
-
 async def apply(tx: Tx, env: ExpensesEnv, expense_id: int, *, actor: str = ACTOR, now: Any) -> MovePlan:
     """Move the expense to the month of its first payment and return what was done (R-G8).
 
     The steps run in order and each one is repeatable, so a run that stopped midway is finished by running
-    again: renumber (one transaction), folder and proofs in Drive, then the labels on the sheet. Bank lines,
-    mail links and tax links follow the expense's id and are not touched; the inbox keeps the number it shows.
+    again: renumber (one transaction), then folder and proofs in Drive. The labels of the rows already on the
+    sheet are not written here: the bot's own sync finds rows whose concept is no longer the expense's and
+    rewrites them under its book lock, which a second process cannot take. Bank lines, mail links and tax
+    links follow the expense's id; the inbox's number text and the audit history follow the new number.
 
     Raises:
         MoveRefused: see :func:`plan`; or the number of the right month is taken.
@@ -256,5 +256,6 @@ async def apply(tx: Tx, env: ExpensesEnv, expense_id: int, *, actor: str = ACTOR
     except pg_errors.UniqueViolation as err:
         raise MoveRefused("the number of the right month is already taken") from err
     await _move_drive(tx, env, expense_id)
-    await _relabel_sheet(tx, env, expense_id, now)
-    return dataclasses.replace(await plan(tx, env, expense_id), old_number=before.old_number)
+    return dataclasses.replace(
+        await plan(tx, env, expense_id), old_number=before.old_number, renumbered=before.renumbered
+    )

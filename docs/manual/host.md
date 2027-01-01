@@ -168,10 +168,12 @@ or paid later in another month than the one it was opened in, shows up as `wrong
    new number, the folder's new place, the proof files' new names and how many book rows take the new label.
 2. Do it: the same command with `--apply`. Bank lines, mail links and tax links follow the expense and are not
    touched; the folder and its files keep their Drive ids.
-3. If it stops midway (Drive or the sheet failed, exit 1), run the same command again: each step only does what is
+3. If it stops midway (Drive failed, exit 1), run the same command again, with the number you first typed: each step only does what is
    left. A cancelled expense, one with no payment and one that adopted hand rows are refused with the reason.
-4. A folder the bot left behind empty (for instance of a cancelled expense that held a proof) stays in its month;
-   delete it by hand once the move is confirmed.
+4. The labels of rows already on the sheet are rewritten by the bot's own sync within minutes (it holds the book
+   lock; this command does not touch the sheet).
+5. A folder left behind (for instance of a cancelled expense that held a proof) stays in its month; delete it by
+   hand only if it is empty.
 
 ## 8. Postgres is down
 

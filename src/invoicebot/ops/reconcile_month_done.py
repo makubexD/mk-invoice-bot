@@ -75,7 +75,7 @@ JOIN LATERAL (
     WHERE p.expense_id = e.id AND p.direction = 'out'
     ORDER BY p.paid_on, p.id LIMIT 1
 ) f ON true
-WHERE e.state <> 'cancelled'
+WHERE e.state <> 'cancelled' AND NOT e.adopted
   AND (e.year, e.month) <> (extract(year FROM f.paid_on)::int, extract(month FROM f.paid_on)::int)
   AND ((e.year = %(y)s AND e.month = %(m)s)
        OR (extract(year FROM f.paid_on)::int = %(y)s AND extract(month FROM f.paid_on)::int = %(m)s))
