@@ -1450,5 +1450,5 @@ async def test_a_vendor_with_a_ruc_does_not_fit_an_address(db_pool: Pool) -> Non
     async with db_pool.connection() as conn:
         party = await parties.add_vendor(conn, parties.NewVendor(VENDOR), actor=OWNER, now=NOW)
         assert await catalog_api.address_listing_fits(conn, party.id, SELLER)
-        await conn.execute("UPDATE catalog_parties SET ruc = '20100070970' WHERE id = %s", (party.id,))
+        await conn.execute("UPDATE catalog_parties SET ruc = '20100000017' WHERE id = %s", (party.id,))
         assert not await catalog_api.address_listing_fits(conn, party.id, SELLER)
