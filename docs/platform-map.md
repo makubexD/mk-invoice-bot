@@ -390,6 +390,18 @@ unchanged; its Drive files are not copied but moved (the first point below).
   lists the address of each mail linked by the button and not dealt with (`MailDoor` is not used: inbox calls
   `expenses_api.pick_up_mail_address`); a mail linked by hand has no `linked_via` and is never touched. The seller's
   Catálogo card shows such addresses (CA-257).
+  Automatic (R-G81, R-I25): `inbox/auto.py` (periodic task `auto_receipts`, every minute, only with `mail_invoices` on)
+  takes the oldest 5 pending mails that `records.auto_candidates` finds (verified, a PDF, no `auto_state`, fewer than 3
+  failed tries, a sender a vendor with no RUC listed BEFORE the mail was received) and offers each to
+  `expenses_api.auto_register_mail(task, slot, id)` in its own run; an exception is counted (`records.auto_failed`) and
+  the others go on. `mail_auto_run.register` (no import of the api: it takes `Ops` from it) reads the mail's PDFs once
+  (`company_mail.attachments`, at most 5 of 10 MB), then, in one transaction with the mail row locked, asks
+  `mail_auto.decide` (PURE: `Auto` or `Ask(reason)`; facts from `catalog.api.vendors_holding_address`, the vendor's latest
+  expenses, `changes.number_taken` and the book rows' concepts) and, for an `Auto`, writes the expense (`created_by`
+  `mail:abroad`), its filed receipt, `MailDoor.link`, `address_done` and `auto_state = 'registered'` in one savepoint;
+  an `Ask` writes `auto_state = 'asked'` and tells the owner once with GA-764 (`mail_auto_notice.py`), except the silent
+  reasons (unverified, unlisted, older than the listing). The last amount a PERSON confirmed is the latest standing
+  expense whose `created_by` is not `mail:abroad`. The limit is `expenses.auto_receipt_limit_percent` (20).
 - **Joining two expenses of one order (R-G74, R-G75, `screens_join.py`, `screens_other_payment.py`).** One order
   paid in two transfers and entered twice is joined from the card. "Unir con otro gasto" (`join`, rights of "Anular")
   lists the payee's other open expenses (`queries.joinable`, GA-690); a pick (`joinpick`) shows the confirmation

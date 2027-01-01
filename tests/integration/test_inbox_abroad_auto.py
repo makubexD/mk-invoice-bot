@@ -1,0 +1,686 @@
+"""A receipt from abroad in a listed address's mail registers by itself, or asks (R-I25, R-G81)."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+import pytest_asyncio
+from mail_rig import FakeMail
+
+from integration.catalog_chat import OWNER, CatalogChat
+from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat, clear_catalog
+from integration.expenses_db import clear_expenses
+from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeReader, FakeSheet
+from integration.inbox_chat import (
+    Pool,
+    _empty_inbox,  # noqa: F401  autouse
+    arrive,
+    buttons,
+    watching,
+)
+from integration.task_context import task_context
+from invoicebot.channels.base import OutboundMessage
+from invoicebot.kernel.files import FileText, MediaFile
+from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules import AVAILABLE
+from invoicebot.modules.catalog import parties
+from invoicebot.modules.expenses import api as expenses_api
+from invoicebot.modules.expenses import expenses
+from invoicebot.modules.expenses.mail_auto import AUTO_ACTOR
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+SELLER = "billing@nube-sur.example"
+VENDOR = "Nube Sur"
+#: Every moment is counted back from now: the inbox list keeps only the last 30 days (R-I6).
+NOW = datetime.now(UTC).replace(microsecond=0)
+LISTED_AT = NOW - timedelta(days=20)
+BASE_RECEIVED = NOW - timedelta(days=25)
+RECEIVED = NOW - timedelta(days=1)
+BEFORE_LISTING = NOW - timedelta(days=22)
+TEXTS: dict[bytes, FileText] = {}
+
+
+def _day(days_ago: int) -> str:
+    """A day as a receipt from abroad prints it: ``December 28, 2026``."""
+    return (NOW - timedelta(days=days_ago)).strftime("%B %d, %Y").replace(" 0", " ")
+
+
+def _paper(number: str, amount: str = "$105.00", *, day: str = "", seller: str = VENDOR) -> MediaFile:
+    """A receipt PDF whose text the fake reader knows; every number and amount is its own file."""
+    day = day or _day(3)
+    data = f"%PDF-1.7 {number} {amount} {day} {seller}".encode()
+    TEXTS[data] = FileText(
+        f"Receipt\n{seller}, Inc.\nReceipt number {number}\nDate paid {day}\nAmount paid {amount}"
+    )
+    return MediaFile(data, "application/pdf", f"Receipt-{number}.pdf")
+
+
+BASE = _paper("2713-0000-0001", "$100.00", day=_day(25))
+NEXT = _paper("2713-0000-0002")
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def _clean(db_pool: Pool) -> AsyncIterator[None]:
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+        await clear_catalog(conn)
+        await conn.execute("DELETE FROM k_audit WHERE action LIKE 'vendor_mail%' OR action LIKE 'abroad_%'")
+        await conn.execute("DELETE FROM catalog_vendor_mail_listed")
+    yield
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+
+
+@dataclass
+class Rig:
+    """One chat with its fake mailbox, Drive and the module dependencies."""
+
+    chat: CatalogChat
+    mail: FakeMail
+    folders: FakeFolders
+    deps: ModuleDeps
+    pool: Pool
+
+    def send(
+        self,
+        *files: MediaFile,
+        received: datetime = RECEIVED,
+        sender: str = SELLER,
+        verified: bool = True,
+        thread: str | None = None,
+    ) -> str:
+        """Put a mail in the mailbox; return its message id."""
+        sent = self.mail.add(
+            thread or f"t{len(self.mail.messages)}",
+            subject="Your receipt",
+            sender=sender,
+            attachment_names=tuple(file.name for file in files),
+            verified=verified,
+            received=received,
+        )
+        self.mail.files[sent.id] = files
+        return sent.id
+
+    async def run(self, now: datetime = NOW) -> None:
+        """Let the mail watcher read what is new, then run the inbox's automatic-receipt task once."""
+        await arrive(self.chat)
+        door = self.chat._intake.front_door  # type: ignore[union-attr]  # a message was delivered
+        assert door is not None
+        inbox = door.registry.by_name("inbox")
+        assert inbox is not None
+        [task] = [each for each in inbox.periodic if each.key == "auto_receipts"]
+        await task.run(task_context(self.pool, inbox, now, door.registry))
+
+    async def ask_directly(self, entry_id: int, now: datetime = NOW) -> str:
+        """Offer one mail to expenses as the task would, whatever the candidate list says."""
+        door = self.chat._intake.front_door  # type: ignore[union-attr]
+        assert door is not None
+        inbox = door.registry.by_name("inbox")
+        assert inbox is not None
+        task = task_context(self.pool, inbox, now, door.registry)
+        return await expenses_api.auto_register_mail(task, self.deps.expenses_seams, entry_id)
+
+
+async def _rig(pool: Pool, tmp_path: Path, *, auto: bool = True) -> Rig:
+    mail, folders = FakeMail(), FakeFolders()
+    deps = ModuleDeps(
+        sunat=catalog_fake_sunat(),
+        company_ruc=COMPANY_RUC,
+        company_mail=mail,
+        folders=folders,
+        sheets=FakeSheet(),
+        data_dir=tmp_path,
+        reader=FakeReader(TEXTS),
+        media=FakeMedia(),
+    )
+    factories = {name: AVAILABLE[name] for name in ("admin", "catalog", "expenses", "inbox")}
+    chat = CatalogChat(pool, tmp_path, "telegram", factories=factories, deps=deps, sender=OWNER)
+    rows = [
+        {"code": f"BA-{currency}", "name": "Banco A", "currency": currency, "sheet_code": f"BA {sign}"}
+        for currency, sign in (("PEN", "S/"), ("USD", "US$"))
+    ]
+    chat.erp_modules = {"expenses": SETTINGS, "bank": {"accounts": rows}}
+    if auto:
+        chat.erp_modules["inbox"] = {"mail_invoices": True}
+    chat.erp_keys = {"mail": {"account": "company"}}
+    folders.add_top_folder(SETTINGS["facturas_folder_id"])
+    return Rig(chat, mail, folders, deps, pool)
+
+
+async def _known_vendor(rig: Rig, *, baseline: bool = True, listed: bool = True) -> None:
+    """Nube Sur, with its address listed, and the receipt a person confirmed first (the phase A act)."""
+    await watching(rig.chat)
+    if baseline:
+        rig.send(BASE, received=BASE_RECEIVED)
+        await arrive(rig.chat)
+        card = await rig.chat.press(buttons(await rig.chat.send("/correo"))["1"])
+        asked = await rig.chat.press(buttons(card)["Registrar como gasto"])
+        assert [r.rule_id for r in asked] == ["GA-004"]  # the paper labels no seller: the admin names it
+        question = await rig.chat.send(VENDOR)
+        category = await rig.chat.press(buttons(question)["Sí"])
+        done = await rig.chat.press(category[-1].buttons[0].id)
+        assert [r.rule_id for r in done] == ["GA-747"]
+    else:
+        async with rig.pool.connection() as conn:
+            party = await parties.add_vendor(conn, parties.NewVendor(VENDOR), actor=OWNER, now=NOW)
+            await parties.update_party(conn, party.id, {"emails": (SELLER,)}, actor=OWNER, now=NOW)
+            await conn.execute(
+                "INSERT INTO catalog_vendor_mail_listed VALUES (%s, %s, now(), %s, 'abroad_mail')",
+                (party.id, SELLER, OWNER),
+            )
+    async with rig.pool.connection() as conn:
+        await conn.execute("DELETE FROM outbox")  # what the first registration said is not under test
+        if listed:
+            await conn.execute("UPDATE catalog_vendor_mail_listed SET listed_at = %s", (LISTED_AT,))
+        else:
+            await conn.execute("DELETE FROM catalog_vendor_mail_listed")
+
+
+async def _expenses(pool: Pool) -> list[tuple[str, str, Decimal]]:
+    """Each expense's creator, its receipt number and its payment, oldest first."""
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT id, created_by, invoice_doc FROM expenses_expenses ORDER BY id")
+        rows = await cur.fetchall()
+        found = []
+        for expense_id, creator, doc in rows:
+            (payment,) = await expenses.payments(conn, expense_id)
+            found.append((creator, doc, payment.amount))
+    return found
+
+
+async def _mails(pool: Pool) -> list[tuple[str, str | None, int]]:
+    """Each mail's state, its automatic state and the tries that failed."""
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT state, auto_state, auto_tries FROM inbox_mail ORDER BY id")
+        return [(r[0], r[1], r[2]) for r in await cur.fetchall()]
+
+
+async def _sent(pool: Pool) -> list[OutboundMessage]:
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT payload_json FROM outbox ORDER BY id")
+        return [OutboundMessage.model_validate(r[0]) for r in await cur.fetchall()]
+
+
+async def _asked(pool: Pool) -> list[str]:
+    """The reasons of the audit lines the automatic task wrote for mails it asked about."""
+    async with pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT detail->>'reason' FROM k_audit WHERE action = 'abroad_auto_asked' ORDER BY id"
+        )
+        return [row[0] for row in await cur.fetchall()]
+
+
+async def _pending_id(pool: Pool) -> int:
+    """The id of the one mail still pending."""
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT id FROM inbox_mail WHERE state = 'pending'")
+        (row,) = await cur.fetchall()
+    return int(row[0])
+
+
+async def _told(pool: Pool, rule_id: str) -> list[OutboundMessage]:
+    return [message for message in await _sent(pool) if message.rule_id == rule_id]
+
+
+async def _stands(rig: Rig, reason: str) -> None:
+    """The mail was asked about for ``reason``: still pending, nothing new saved, the admin told once."""
+    assert await _asked(rig.pool) == [reason]
+    assert await _mails(rig.pool) == [("linked", None, 0), ("pending", "asked", 0)]
+    assert len(await _expenses(rig.pool)) == 1
+    (told,) = await _told(rig.pool, "GA-764")
+    assert [b.id for b in told.buttons] == [f"gas_abroadmail_{await _pending_id(rig.pool)}"]
+
+
+async def test_a_new_mail_of_a_listed_address_registers_with_the_last_account_and_category(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G81: every condition holds, so the expense, its filed receipt, the link and the state are written."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    rig.send(NEXT)
+
+    await rig.run()
+
+    assert await _expenses(db_pool) == [
+        (OWNER, "2713-0000-0001", Decimal("100.00")),
+        (AUTO_ACTOR, "2713-0000-0002", Decimal("105.00")),
+    ]
+    assert await _mails(db_pool) == [("linked", None, 0), ("linked", "registered", 0)]
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT e.party_id, e.category_id, p.account_code, p.paid_on, p.currency FROM expenses_expenses e"
+            " JOIN expenses_payments p ON p.expense_id = e.id ORDER BY e.id"
+        )
+        first, second = await cur.fetchall()
+        assert second[:3] == first[:3]  # the vendor's last account and category, read and never stored twice
+        assert (second[3], second[4]) == ((NOW - timedelta(days=3)).date(), "USD")
+        cur = await conn.execute(
+            "SELECT decided_by, linked_via, address_done_at IS NOT NULL, expense_number IS NOT NULL"
+            " FROM inbox_mail ORDER BY id"
+        )
+        assert (await cur.fetchall())[1] == (AUTO_ACTOR, "abroad_mail", True, True)
+        cur = await conn.execute("SELECT invoice_state, invoice_kind FROM expenses_expenses ORDER BY id")
+        assert await cur.fetchall() == [("filed", "recibo"), ("filed", "recibo")]
+        cur = await conn.execute("SELECT count(*) FROM k_audit WHERE action = 'vendor_mail_listed'")
+        assert await cur.fetchone() == (
+            1,
+        )  # the first "Sí" listed the address; this registration lists nothing
+    assert await _told(db_pool, "GA-764") == []
+
+
+async def test_the_same_mail_seen_twice_saves_one_expense(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G81: a second run, and a second offer of the same mail, write nothing."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    rig.send(NEXT)
+
+    await rig.run()
+    await rig.run()
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT id FROM inbox_mail WHERE auto_state = 'registered'")
+        (row,) = await cur.fetchall()
+    again = await rig.ask_directly(int(row[0]))
+
+    assert again == expenses_api.AUTO_GONE
+    assert len(await _expenses(db_pool)) == 2
+
+
+async def test_two_pdfs_of_one_number_make_one_expense(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G80, R-G81: an Invoice and the paid Receipt of one number are one expense; the receipt is filed."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    invoice = MediaFile(b"%PDF-1.7 invoice", "application/pdf", "Invoice-2713-0000-0002.pdf")
+    TEXTS[invoice.data] = FileText(
+        f"Invoice\n{VENDOR}\nInvoice number 2713-0000-0002\nDate of issue {_day(3)}\nAmount due $105.00"
+    )
+    rig.send(invoice, NEXT)
+
+    await rig.run()
+
+    assert [row[1] for row in await _expenses(db_pool)] == ["2713-0000-0001", "2713-0000-0002"]
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT file_name FROM expenses_documents WHERE kind = 'invoice' ORDER BY id"
+        )
+        assert await cur.fetchall() == [("Recibo_2713-0000-0001.pdf",), ("Recibo_2713-0000-0002.pdf",)]
+
+
+@pytest.mark.parametrize("auto", [True, False], ids=["mail_invoices on", "mail_invoices off"])
+async def test_the_task_runs_only_while_mail_invoices_is_on(
+    db_pool: Pool, tmp_path: Path, auto: bool
+) -> None:
+    """R-I25: the automatic part needs mail_invoices."""
+    rig = await _rig(db_pool, tmp_path, auto=auto)
+    await watching(rig.chat)
+    door = rig.chat._intake.front_door  # type: ignore[union-attr]
+    assert door is not None
+    inbox = door.registry.by_name("inbox")
+    assert inbox is not None
+
+    assert ("auto_receipts" in [each.key for each in inbox.periodic]) is auto
+
+
+async def test_an_unlisted_address_only_offers_the_button(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G81: no moment of listing, so nothing is read, nothing is registered and the admin is not told."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig, listed=False)
+    rig.send(NEXT)
+
+    await rig.run()
+
+    assert len(await _expenses(db_pool)) == 1
+    assert await _mails(db_pool) == [("linked", None, 0), ("pending", None, 0)]
+    assert await _told(db_pool, "GA-764") == []
+    assert (
+        await rig.ask_directly(await _pending_id(db_pool)) == expenses_api.AUTO_ASKED
+    )  # even offered directly, it only keeps its button
+    assert await _told(db_pool, "GA-764") == []
+    assert len(await _expenses(db_pool)) == 1
+
+
+async def test_a_mail_received_before_its_address_was_listed_is_never_automatic(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G81, point 2: older mail only offers the button; the scan does not even read it."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    rig.send(NEXT, received=BEFORE_LISTING)
+
+    await rig.run()
+
+    assert len(await _expenses(db_pool)) == 1
+    assert await _mails(db_pool) == [("linked", None, 0), ("pending", None, 0)]
+    assert await rig.ask_directly(await _pending_id(db_pool)) == expenses_api.AUTO_ASKED
+    assert await _told(db_pool, "GA-764") == []
+
+
+async def test_an_unverified_sender_is_refused_as_r_g80_and_nothing_is_opened(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G80, GA-761: never registers, never asks GA-744 or GA-764; the mail stays listed with its warning."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    rig.send(NEXT, verified=False)
+
+    await rig.run()
+
+    assert await rig.ask_directly(await _pending_id(db_pool)) == expenses_api.AUTO_ASKED
+    assert len(await _expenses(db_pool)) == 1
+    assert (await _mails(db_pool))[1][0] == "pending"
+    assert await _told(db_pool, "GA-764") == []
+    assert await _told(db_pool, "GA-744") == []
+    press = await rig.chat.press(f"gas_abroadmail_{await _pending_id(db_pool)}")
+    assert [r.rule_id for r in press] == ["GA-761"]
+
+
+async def test_an_address_on_two_vendors_asks(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G81, point 3: the seller cannot be told; nothing is saved and the admin is told."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    async with db_pool.connection() as conn:
+        other = await parties.add_vendor(conn, parties.NewVendor("Otro Vendedor"), actor=OWNER, now=NOW)
+        await parties.update_party(conn, other.id, {"emails": (SELLER,)}, actor=OWNER, now=NOW)
+    rig.send(NEXT)
+
+    await rig.run()
+
+    await _stands(rig, "two_vendors")
+
+
+@pytest.mark.parametrize(
+    ("seller", "text"),
+    [
+        ("Otro Vendedor", None),
+        (VENDOR, f"Receipt\nReceipt number 2713-0000-0002\nDate paid {_day(3)}\nAmount paid $105.00"),
+    ],
+    ids=["another seller", "no seller"],
+)
+async def test_a_paper_that_names_another_seller_or_none_asks(
+    db_pool: Pool, tmp_path: Path, seller: str, text: str | None
+) -> None:
+    """R-G81, point 3: a shared sender's paper for someone else asks."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    paper = _paper("2713-0000-0002", seller=seller)
+    if text is not None:
+        paper = MediaFile(b"%PDF-1.7 names nobody", "application/pdf", paper.name)
+        TEXTS[paper.data] = FileText(text)
+    rig.send(paper)
+
+    await rig.run()
+
+    await _stands(rig, "seller")
+
+
+async def test_a_number_already_registered_asks_and_saves_nothing(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G81: the vendor's number is on an expense that stands; a second file is not made."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    rig.send(_paper("2713-0000-0001", "$100.00", day=_day(2)))
+
+    await rig.run()
+
+    await _stands(rig, "number_taken")
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT count(*) FROM expenses_documents WHERE kind = 'invoice' AND file_id IS NOT NULL"
+        )
+        assert await cur.fetchone() == (1,)
+
+
+async def test_a_number_found_in_a_hand_typed_book_row_asks(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G81, point 1: November's GNMRPTKA-0001 case; a row's concept holds the number."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, date_text, concept, state)"
+            " VALUES ('owner', 'hand-1', 'BA US$', '28/12', 'Nube Sur 2713-0000-0002', 'present')"
+        )
+    rig.send(NEXT)
+
+    await rig.run()
+
+    await _stands(rig, "number_in_book")
+
+
+async def test_a_currency_different_from_the_last_receipts_asks(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G81: a receipt in soles after dollars asks."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    rig.send(_paper("2713-0000-0002", "S/ 105.00"))
+
+    await rig.run()
+
+    await _stands(rig, "currency")
+
+
+async def test_an_amount_beyond_the_limit_asks(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G81: 20 % of the last amount a person confirmed (100.00): 120.01 asks."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    rig.send(_paper("2713-0000-0002", "$120.01"))
+
+    await rig.run()
+
+    await _stands(rig, "amount_limit")
+
+
+async def test_the_limit_compares_with_the_last_person_confirmed_amount_not_an_automatic_one(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G81, point 4: 100, then 118 by itself, then 138 asks even though it is within 20 % of 118."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    rig.send(_paper("2713-0000-0002", "$118.00"), received=NOW - timedelta(days=2))
+    await rig.run()
+    rig.send(_paper("2713-0000-0003", "$138.00"))
+
+    await rig.run()
+
+    assert [row[2] for row in await _expenses(db_pool)] == [Decimal("100.00"), Decimal("118.00")]
+    assert await _asked(db_pool) == ["amount_limit"]
+    assert (await _mails(db_pool))[2] == ("pending", "asked", 0)
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        (
+            f"Receipt\nNube Sur\nReceipt number 2713-0000-0002\nDate paid {_day(3)}\nAmount paid",
+            "unpaid",
+        ),
+        ("Receipt\nNube Sur\nReceipt number 2713-0000-0002\nAmount paid $105.00", "unreadable"),
+        (f"Receipt\nNube Sur\nDate paid {_day(3)}\nAmount paid $105.00", "unreadable"),
+    ],
+    ids=["no amount paid", "no date", "no number"],
+)
+async def test_an_amount_or_a_date_or_a_number_unread_asks(
+    db_pool: Pool, tmp_path: Path, text: str, reason: str
+) -> None:
+    """R-G81: "could not read all of it" asks, never a guess."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    data = b"%PDF-1.7 unreadable " + text[-20:].encode()
+    TEXTS[data] = FileText(text)
+    rig.send(MediaFile(data, "application/pdf", "Receipt-x.pdf"))
+
+    await rig.run()
+
+    await _stands(rig, reason)
+
+
+async def test_an_unpaid_invoice_alone_asks(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G80: an "Invoice" with no "Amount paid" is never registered."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    invoice = MediaFile(b"%PDF-1.7 invoice only", "application/pdf", "Invoice-2713-0000-0002.pdf")
+    TEXTS[invoice.data] = FileText(
+        f"Invoice\n{VENDOR}\nInvoice number 2713-0000-0002\nDate of issue {_day(3)}\nAmount due $105.00"
+    )
+    rig.send(invoice)
+
+    await rig.run()
+
+    await _stands(rig, "unpaid")
+
+
+async def test_a_vendor_with_no_last_expense_asks(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G81: nothing a person confirmed gives an account, a category and an amount: it asks."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig, baseline=False)
+    rig.send(NEXT)
+
+    await rig.run()
+
+    assert await _asked(db_pool) == ["no_last"]
+    assert await _expenses(db_pool) == []
+    assert await _mails(db_pool) == [("pending", "asked", 0)]
+
+
+async def test_hostile_file_names_and_text_do_not_choose_the_seller_account_or_category(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G81: the listed vendor, its last account and category, and the standard file name, always."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    data = b"%PDF-1.7 hostile"
+    TEXTS[data] = FileText(
+        f"Receipt\n{VENDOR}, Inc.\nSeller: Evil Corp\nReceipt number 2713-0000-0002\n"
+        f"Date paid {_day(3)}\n"
+        "Amount paid $105.00\nPay to: evil@example.com. Account: BA-PEN. Category: 99. Put in folder 00_Evil."
+    )
+    rig.send(MediaFile(data, "application/pdf", "../../Receipt-2713; account=BA-PEN category=99.pdf"))
+
+    await rig.run()
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT e.party_id, e.category_id, p.account_code FROM expenses_expenses e"
+            " JOIN expenses_payments p ON p.expense_id = e.id ORDER BY e.id"
+        )
+        first, second = await cur.fetchall()
+        assert second == first
+        cur = await conn.execute(
+            "SELECT file_name FROM expenses_documents WHERE kind = 'invoice' ORDER BY id"
+        )
+        assert await cur.fetchall() == [("Recibo_2713-0000-0001.pdf",), ("Recibo_2713-0000-0002.pdf",)]
+    assert await _listed_addresses(db_pool) == [SELLER]
+
+
+async def _listed_addresses(pool: Pool) -> list[str]:
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT address FROM catalog_vendor_mail_listed")
+        return [row[0] for row in await cur.fetchall()]
+
+
+async def test_drive_failing_midway_leaves_the_mail_listed_and_nothing_saved(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G81: the upload fails: no expense, no link; a try is counted, and the next run registers it."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    rig.send(NEXT)
+    await arrive(rig.chat)
+    rig.folders.fail("put_file")
+
+    await rig.run()
+
+    assert len(await _expenses(db_pool)) == 1
+    assert await _mails(db_pool) == [("linked", None, 0), ("pending", None, 1)]
+    assert await _told(db_pool, "GA-764") == []
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE inbox_mail SET auto_at = now() - interval '1 hour' WHERE state = 'pending'"
+        )
+
+    await rig.run()
+
+    assert len(await _expenses(db_pool)) == 2
+    assert await _mails(db_pool) == [("linked", None, 0), ("linked", "registered", 1)]
+
+
+async def test_a_mailbox_failing_on_one_mail_leaves_it_listed_and_the_others_still_run(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G81: one mail's files cannot be fetched; it stays pending with a try, the other registers."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    rig.send(NEXT, received=NOW - timedelta(days=2))
+    rig.send(_paper("2713-0000-0003", "$110.00"), received=NOW - timedelta(days=1, hours=3))
+    await arrive(rig.chat)
+    rig.mail.fail["attachments"] = [StorageUnavailable("down")]
+
+    await rig.run()
+
+    assert [row[1] for row in await _expenses(db_pool)] == ["2713-0000-0001", "2713-0000-0003"]
+    assert await _mails(db_pool) == [("linked", None, 0), ("pending", None, 1), ("linked", "registered", 0)]
+
+
+async def test_a_mail_that_keeps_failing_is_left_to_its_button_after_three_tries(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-I25: three failed tries end the automatic attempt; the card's button stays."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    rig.send(NEXT)
+    await arrive(rig.chat)
+    for _ in range(3):
+        rig.mail.fail["attachments"] = [StorageUnavailable("down")]
+        await rig.run()
+        async with db_pool.connection() as conn:
+            await conn.execute(
+                "UPDATE inbox_mail SET auto_at = now() - interval '1 hour' WHERE state = 'pending'"
+            )
+
+    await rig.run()
+
+    assert await _mails(db_pool) == [("linked", None, 0), ("pending", "asked", 3)]
+    assert len(await _expenses(db_pool)) == 1
+
+
+async def test_a_mail_whose_expense_was_annulled_never_registers_again_by_itself(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G81: the mail stays linked to the annulled expense; a later run takes no new one."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    rig.send(NEXT)
+    await rig.run()
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE expenses_expenses SET state = 'cancelled', cancelled_at = now() WHERE created_by = %s",
+            (AUTO_ACTOR,),
+        )
+        await conn.execute("UPDATE inbox_mail SET auto_state = 'refused' WHERE auto_state = 'registered'")
+
+    await rig.run()
+    await rig.run()
+
+    assert len(await _expenses(db_pool)) == 2
+    assert await _mails(db_pool) == [("linked", None, 0), ("linked", "refused", 0)]
+
+
+async def test_expenses_off_counts_nothing_against_the_mails(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I25: with no expenses module the task leaves the mails untouched."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    rig.send(NEXT)
+    await arrive(rig.chat)
+
+    held = rig.deps.expenses_seams.held
+    rig.deps.expenses_seams.held = None
+    try:
+        await rig.run()
+    finally:
+        rig.deps.expenses_seams.held = held
+
+    assert await _mails(db_pool) == [("linked", None, 0), ("pending", None, 0)]
+    assert len(await _expenses(db_pool)) == 1

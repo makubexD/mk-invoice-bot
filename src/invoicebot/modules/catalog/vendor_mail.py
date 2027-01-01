@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Set as AbstractSet
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final
 
@@ -178,3 +179,34 @@ async def list_for_receipt(  # noqa: PLR0913  # one act, each value is needed by
     )
     await store.audit(conn, now, audit)
     return result
+
+
+@dataclass(frozen=True)
+class Holder:
+    """A visible vendor that lists an address among its own (E-D894)."""
+
+    party_id: int
+    short_name: str
+    legal_name: str | None
+    has_ruc: bool
+    #: When the address was listed, or None for an address no act of R-G81 or the admin control recorded.
+    listed_at: datetime | None
+
+
+async def holders_of(conn: AsyncConnection[Any], areas: AbstractSet[str], address: str) -> list[Holder]:
+    """Return every visible vendor that lists ``address``, with the moment it was listed (E-D894).
+
+    A vendor with a RUC counts too, so an address two vendors list is seen as such.
+
+    Raises:
+        CatalogDenied: the areas are not the admin's.
+    """
+    require(areas, "edit_vendor_email")
+    cur = await conn.execute(
+        "SELECT p.id, p.short_name, p.legal_name, p.ruc IS NOT NULL, l.listed_at FROM catalog_parties p"
+        " LEFT JOIN catalog_vendor_mail_listed l ON l.party_id = p.id AND l.address = %(address)s"
+        " WHERE p.kind = 'vendor' AND p.hidden_at IS NULL"
+        " AND %(address)s IN (SELECT lower(a) FROM unnest(p.emails) AS a) ORDER BY p.id",
+        {"address": address.lower()},
+    )
+    return [Holder(int(r[0]), str(r[1]), r[2], bool(r[3]), r[4]) for r in await cur.fetchall()]

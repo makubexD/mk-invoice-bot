@@ -11,7 +11,11 @@ class _Door:
     async def pending(self, conn: Conn, entry_id: int, *, lock: bool = False) -> MailRef | None:
         """Return the mail while it is on the list; with ``lock``, only a pending one, its row held."""
         entry = await (records.lock_pending if lock else records.get_open)(conn, entry_id)
-        return None if entry is None else MailRef(entry.message_id, entry.verified, entry.sender.lower())
+        return (
+            None
+            if entry is None
+            else MailRef(entry.message_id, entry.verified, entry.sender.lower(), entry.received_at)
+        )
 
     async def link(self, conn: Conn, entry_id: int, expense_id: int, number: str, *, by: str) -> None:
         """Take the mail off the list as linked to the expense, by the abroad-receipt button."""
@@ -21,6 +25,18 @@ class _Door:
     async def address_done(self, conn: Conn, entry_id: int) -> None:
         """Mark that the mail's address was dealt with."""
         await records.address_done(conn, entry_id)
+
+    async def auto_done(self, conn: Conn, entry_id: int, state: str) -> None:
+        """Mark what the automatic registration did with the mail."""
+        await records.auto_done(conn, entry_id, state)
+
+    async def refuse(self, conn: Conn, entry_id: int, expense_id: int) -> bool:
+        """Mark the mail as refused: its expense was annulled."""
+        return await records.refuse(conn, entry_id, expense_id)
+
+    async def reopen(self, conn: Conn, entry_id: int, expense_id: int) -> bool:
+        """Put the mail back on the list, unlinked."""
+        return await records.reopen(conn, entry_id, expense_id)
 
 
 DOOR = _Door()

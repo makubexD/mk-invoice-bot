@@ -863,6 +863,21 @@ async def list_receipt_address(  # noqa: PLR0913  # one act, each value is neede
     )
 
 
+#: A visible vendor that lists an address, with when it was listed (E-D894).
+VendorHolder = vendor_mail.Holder
+
+
+async def vendors_holding_address(
+    conn: AsyncConnection[Any], areas: AbstractSet[str], address: str
+) -> list[VendorHolder]:
+    """Return the visible vendors that list ``address`` and when each listed it (E-D894, R-G81).
+
+    Raises:
+        CatalogDenied: the areas are not the admin's.
+    """
+    return await vendor_mail.holders_of(conn, areas, address)
+
+
 async def remove_vendor_email(
     conn: AsyncConnection[Any],
     areas: AbstractSet[str],

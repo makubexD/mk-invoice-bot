@@ -21,10 +21,16 @@ FOCUS_TIMEOUT = timedelta(minutes=30)
 
 
 def task_context(
-    pool: AsyncConnectionPool[AsyncConnection[Any]], module: Module, now: datetime
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    module: Module,
+    now: datetime,
+    registry: Registry | None = None,
 ) -> KernelTaskContext:
-    """Return the owner's task context for ``module`` at ``now``."""
-    registry = Registry.build([module], frozenset())
+    """Return the owner's task context for ``module`` at ``now``.
+
+    With the running ``registry``, a task can act as another module (``as_module``), as it does on the server.
+    """
+    running = registry or Registry.build([module], frozenset())
     senders = DbSenders()
     services = KernelServices(
         senders,
@@ -33,7 +39,8 @@ def task_context(
         CFG.owner.timezone,
         MenuSlot(),
         code_key=CODE_KEY,
+        **({} if registry is None else {"registry": registry}),
     )
     return KernelTaskContext(
-        pool, module, services, merge(registry.catalogs()), CFG.owner.profile, lambda: now, FOCUS_TIMEOUT
+        pool, module, services, merge(running.catalogs()), CFG.owner.profile, lambda: now, FOCUS_TIMEOUT
     )

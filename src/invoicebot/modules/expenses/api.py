@@ -21,7 +21,7 @@ from invoicebot.channels.base import Button
 from invoicebot.kernel.capture_lookup import CapturedDriveFile
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.files import MediaFile, MediaRefused, agrees
-from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import (
     DriveItem,
     FileGone,
@@ -42,6 +42,8 @@ from invoicebot.modules.expenses import (
     drive,
     expenses,
     hand_rows,
+    mail_auto,
+    mail_auto_run,
     mail_filing,
     mail_listing,
     names,
@@ -92,6 +94,10 @@ from invoicebot.modules.expenses.rights import ExpensesDenied
 from invoicebot.modules.expenses.settings import CASH_CODE, Account, BookSettings, ExpenseSettings, account_of
 
 __all__ = [
+    "AUTO_ASKED",
+    "AUTO_GONE",
+    "AUTO_OFF",
+    "AUTO_REGISTERED",
     "CASH_CODE",
     "INCOME_KEYS",
     "PICKUP_DONE",
@@ -129,6 +135,7 @@ __all__ = [
     "answer_line_by_name",
     "ask_container",
     "ask_line_again",
+    "auto_register_mail",
     "book_moves",
     "containers",
     "correct_income",
@@ -428,6 +435,74 @@ async def pick_up_mail_address(
         via=mail_listing.VIA_PICKUP,
     )
     return PICKUP_DONE if result in mail_listing.LISTED_OK else PICKUP_REFUSED
+
+
+#: What :func:`auto_register_mail` says: registered, asked about, no longer pending, or the module is off.
+AUTO_REGISTERED = mail_auto_run.REGISTERED
+AUTO_ASKED = mail_auto_run.ASKED
+AUTO_GONE = mail_auto_run.GONE
+AUTO_OFF = mail_auto_run.OFF
+
+
+async def _create_and_file(  # noqa: PLR0913  # one act
+    conn: Conn,
+    env: ExpensesEnv,
+    *,
+    party_id: int,
+    short_name: str,
+    category_id: int,
+    payment: NewPayment,
+    receipt_no: str,
+    data: bytes,
+    now: datetime,
+) -> Expense:
+    """Open a receipt from abroad's expense with its one payment and file the receipt (R-G78), by the bot."""
+    person = mail_auto.AUTO_ACTOR
+    opened, _ = await create_expense(
+        conn,
+        rights.OWNER_AREAS,
+        env,
+        person=person,
+        opened_at=now,
+        party_id=party_id,
+        short_name=short_name,
+        category_id=category_id,
+        payment=payment,
+        now=now,
+    )
+    await file_document(
+        conn,
+        rights.OWNER_AREAS,
+        env,
+        person=person,
+        expense_id=opened.id,
+        kind="invoice",
+        label=None,
+        data=data,
+        ext="pdf",
+        mime=drive.mime_of("pdf"),
+        invoice=("recibo", receipt_no, payment.amount, payment.currency),
+        now=now,
+    )
+    return await expenses.get(conn, opened.id) or opened
+
+
+async def auto_register_mail(task: TaskContext, slot: SeamSlot, entry_id: int) -> str:
+    """Read one pending listed mail and register its receipt from abroad by itself, or ask about it (R-G81).
+
+    Each mail is decided alone; the expense, the receipt's filing, the mail's link and its state are written
+    in one transaction. Returns ``AUTO_REGISTERED``, ``AUTO_ASKED`` (it stays pending with its button),
+    ``AUTO_GONE`` (no longer pending) or ``AUTO_OFF`` (expenses is off or lacks the mailbox or the reader).
+
+    Raises:
+        StorageUnavailable: the mailbox or Drive failed; nothing was written, so the caller counts a try.
+        RuntimeError: ``expenses`` is not built.
+    """
+    held = slot.held
+    if not isinstance(held, screens.Seams):
+        return AUTO_OFF
+    ops = mail_auto_run.Ops(_create_and_file, InvoiceAlreadyFiled)
+    return (await mail_auto_run.register(task, held, entry_id, ops)).outcome
 
 
 async def ask_container(ctx: ModuleContext, slot: SeamSlot, expense: Expense) -> None:

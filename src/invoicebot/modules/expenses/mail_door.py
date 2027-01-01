@@ -6,6 +6,7 @@ Inbox implements :class:`MailDoor`; the composition code hands it to expenses, a
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Protocol
 
 from psycopg import AsyncConnection
@@ -22,6 +23,8 @@ class MailRef:
     verified: bool
     #: The sender's address in lower case, or ``""`` when the mail names none (E-D894).
     sender: str = ""
+    #: When the mail came in, for "only mail received after its address was listed" (E-D894); None if unknown.
+    received_at: datetime | None = None
 
 
 class MailDoor(Protocol):
@@ -43,4 +46,22 @@ class MailDoor(Protocol):
 
     async def address_done(self, conn: Conn, entry_id: int) -> None:
         """Record that the address of a mail linked by :meth:`link` was listed or refused (E-D894)."""
+        ...
+
+    async def auto_done(self, conn: Conn, entry_id: int, state: str) -> None:
+        """Record what the automatic registration did, ``asked`` or ``registered``; never decided twice."""
+        ...
+
+    async def refuse(self, conn: Conn, entry_id: int, expense_id: int) -> bool:
+        """Record that the admin annulled the expense the mail registered; it is never automatic again.
+
+        The mail stays linked to the annulled expense. False when it is not the mail that expense came from.
+        """
+        ...
+
+    async def reopen(self, conn: Conn, entry_id: int, expense_id: int) -> bool:
+        """Put the mail back on the list, unlinked, for the admin to register by hand (R-G80).
+
+        It is never automatic again. False when it is not the mail that expense came from.
+        """
         ...

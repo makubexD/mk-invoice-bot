@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from datetime import timedelta
+from functools import partial
 
 from pydantic import ValidationError
 
@@ -21,7 +22,7 @@ from invoicebot.kernel.registry import (
     TaskContext,
 )
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.inbox import ids, pickup, records, screens, texts_es, vouch
+from invoicebot.modules.inbox import auto, ids, pickup, records, screens, texts_es, vouch
 from invoicebot.modules.inbox.intake import Intake
 from invoicebot.modules.inbox.scan import Scanner
 from invoicebot.modules.inbox.screens_link import Linking
@@ -97,7 +98,8 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
         raise ModuleOff("inbox needs the mail section", "missing", ("mail",))
     if deps is None or deps.company_mail is None:
         raise ModuleOff("inbox needs the company mailbox")
-    scanner = _scanner(_settings(erp), deps)
+    settings = _settings(erp)
+    scanner = _scanner(settings, deps)
     base = screens.SCREENS if scanner is None else screens.with_look_back()
     extra = {} if scanner is None else LookBack(deps.company_mail, scanner).screens | vouch.SCREENS
     return Module(
@@ -120,6 +122,12 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
         periodic=(
             PeriodicTask("release_stale", timedelta(minutes=10), _release_stale),
             PeriodicTask("pick_up_addresses", timedelta(minutes=10), pickup.run),
+            # R-I25: a receipt from abroad registers by itself only while the mail-invoice scan is on.
+            *(
+                (PeriodicTask("auto_receipts", timedelta(minutes=1), partial(auto.run, deps.expenses_seams)),)
+                if settings.mail_invoices
+                else ()
+            ),
             *(() if scanner is None else (PeriodicTask("scan_mail", timedelta(minutes=1), scanner.run),)),
         ),
     )
