@@ -16,7 +16,8 @@ from invoicebot.modules.expenses.reading import ProofReading
 LISTED = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
 RECEIVED = datetime(2026, 12, 30, 12, 0, tzinfo=UTC)
 HOLDER = Holder(7, ("Nube Sur", "Nube Sur, Inc."), False, LISTED)
-MAIL = MailFacts(True, RECEIVED, (HOLDER,))
+COMPANY = "ventas@empresa.example"
+MAIL = MailFacts(True, RECEIVED, (HOLDER,), ("otro@example.org", COMPANY), COMPANY)
 FILE = MediaFile(b"%PDF-1.7 receipt", "application/pdf", "Receipt-2713.pdf")
 PAPER = "Receipt\nNube Sur, Inc.\nReceipt number 2713-0183-0853\nAmount paid $105.00"
 READING = ProofReading(
@@ -97,6 +98,30 @@ def test_a_mail_not_received_after_its_address_was_listed_is_offered_only(receiv
     assert verdict == Ask(mail_auto.OLD)
     assert isinstance(verdict, Ask)
     assert verdict.silent
+
+
+@pytest.mark.parametrize(
+    ("recipients", "company"),
+    [
+        (("cliente@otra-empresa.example",), COMPANY),
+        ((), COMPANY),
+        (None, COMPANY),
+        ((COMPANY,), ""),
+    ],
+)
+def test_a_mail_not_sent_to_the_company_address_asks_aloud(
+    recipients: tuple[str, ...] | None, company: str
+) -> None:
+    """R-G81: no company address among the To or Cc (none kept, none known) asks and the admin is told."""
+    ask = mail_auto.check_sender(replace(MAIL, recipients=recipients, company_address=company))
+
+    assert ask == Ask(mail_auto.NOT_TO_US)
+    assert not ask.silent  # type: ignore[union-attr]  # an Ask, by the line above
+
+
+def test_the_company_address_among_the_recipients_passes() -> None:
+    """R-G81: the listed vendor is returned when the company's address is one of the recipients."""
+    assert mail_auto.check_sender(MAIL) == HOLDER
 
 
 def test_an_address_on_two_vendors_asks() -> None:

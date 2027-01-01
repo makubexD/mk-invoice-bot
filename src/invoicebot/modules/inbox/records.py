@@ -27,6 +27,8 @@ class NewEntry:
     oversized: bool = field(default=False, kw_only=True)
     #: The mailbox could not verify the sender but holds nothing against it (R-I23).
     unproven: bool = field(default=False, kw_only=True)
+    #: The To and Cc addresses, lower-cased; None when they were not kept (R-G81).
+    recipients: list[str] | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -51,9 +53,10 @@ _DECIDE_SQL = "UPDATE inbox_open SET state = %s, decided_by = %s, decided_at = n
 _KEEP_SQL = """
     INSERT INTO inbox_mail
         (message_id, thread_id, sender, subject, snippet, files, verified, received_at, oversized,
-         unproven, scan)
+         unproven, recipients, scan)
     SELECT %(message_id)s, %(thread_id)s, %(sender)s, %(subject)s, %(snippet)s, %(files)s,
-           %(verified)s, %(received_at)s, %(oversized)s, %(unproven)s, CASE WHEN %(scan)s THEN 'todo' END
+           %(verified)s, %(received_at)s, %(oversized)s, %(unproven)s, %(recipients)s,
+           CASE WHEN %(scan)s THEN 'todo' END
     WHERE NOT EXISTS (SELECT 1 FROM inbox_ignored
                       WHERE address = %(sender)s AND (hides_verified OR NOT %(verified)s))
     ON CONFLICT (message_id) DO NOTHING
@@ -63,6 +66,14 @@ _KEEP_SQL = """
 async def keep(conn: Conn, new: NewEntry, *, scan: bool = False) -> bool:
     """Keep the mail once; say False for one of an ignored address (R-I3). ``scan`` marks it for R-I14."""
     return (await conn.execute(_KEEP_SQL, {**asdict(new), "scan": scan})).rowcount == 1
+
+
+async def recipients_of(conn: Conn, entry_id: int) -> tuple[str, ...] | None:
+    """The To and Cc addresses kept with a mail; None when none were kept (R-G81)."""
+    row = await (
+        await conn.execute("SELECT recipients FROM inbox_mail WHERE id = %s", (entry_id,))
+    ).fetchone()
+    return None if row is None or row[0] is None else tuple(row[0])
 
 
 async def page(conn: Conn, offset: int, size: int) -> tuple[list[Entry], int]:
@@ -638,9 +649,10 @@ async def registered_for(conn: Conn, issuer: str, doc: str) -> int | None:
 _LOOK_BACK_SQL = """
     INSERT INTO inbox_mail
         (message_id, thread_id, sender, subject, snippet, files, verified, received_at, oversized, unproven,
-         state, decided_by, decided_at, scan)
+         recipients, state, decided_by, decided_at, scan)
     SELECT %(message_id)s, %(thread_id)s, %(sender)s, %(subject)s, %(snippet)s, %(files)s,
-           %(verified)s, %(received_at)s, %(oversized)s, %(unproven)s, 'seen', 'look-back', now(),
+           %(verified)s, %(received_at)s, %(oversized)s, %(unproven)s, %(recipients)s, 'seen',
+           'look-back', now(),
            CASE WHEN %(verified)s THEN 'todo' END
     WHERE NOT EXISTS (SELECT 1 FROM inbox_ignored
                       WHERE address = %(sender)s AND (hides_verified OR NOT %(verified)s))
