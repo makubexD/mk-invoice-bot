@@ -182,6 +182,8 @@ def test_reconcile_month_done_all_pass_returns_0_and_prints_four_lines(
         "totals: pass (0)",
         "compare_findings: pass (0)",
         "wrong_month: pass (0)",
+        "number_gaps: pass (0)",
+        "outdated_names: pass (0)",
     ]
 
 
@@ -205,6 +207,8 @@ def test_reconcile_month_done_one_fail_returns_1(
         "totals: pass (0)",
         "compare_findings: pass (0)",
         "wrong_month: pass (0)",
+        "number_gaps: pass (0)",
+        "outdated_names: pass (0)",
     ]
 
 

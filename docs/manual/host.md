@@ -175,6 +175,30 @@ or paid later in another month than the one it was opened in, shows up as `wrong
 5. A folder left behind (for instance of a cancelled expense that held a proof) stays in its month; delete it by
    hand only if it is empty.
 
+### 7e. Number a month's folders from 01 with no gaps (R-G8, E-D897)
+
+Each month's expense folders count from 01 (`G-2026-12-01`, `-02`, ...). A cancelled expense, a trial expense or a
+move leaves a gap; `reconcile-month-done` shows it as `number_gaps: fail`, and shows a row still saying PENDIENTE
+although its invoice and proof are there as `outdated_names: fail`. Renumbering is a deliberate act, never automatic:
+
+1. Preview, which writes nothing: `podman exec "$APP" invoicebot expenses-month-renumber 2026-12`. Name an open
+   trial expense that must not hold a real number with `--retire G-2026-12-01` (repeat the option for more). The
+   preview lists each `old -> new` number, the Drive folders that change name, the hand-made folders (they keep
+   their number and are never renamed) and the next number.
+2. Do it: the same command with `--apply`. A cancelled or retired expense takes a number from 900 up and stays in
+   the database with its history; a cancelled expense whose folder holds no file at all goes to Drive's trash, no
+   other folder does. A folder whose invoice and proof are there but whose name still says PENDIENTE takes its
+   database name back; a really pending one keeps its name.
+3. If it stops midway (Drive failed, exit 1), run the same command again, `--retire` included: each step only does
+   what is left and a number already retired is skipped. A `--retire` of a number that an earlier run retired while
+   another expense holds it now is refused with a message and nothing is written (it is a new request for another
+   expense; only a number a person named in `--retire` counts, never one a cancelled expense left). A folder made by hand that shares a number with an expense is refused: rename one of them first.
+   If the month changed between the preview and the write (an expense cancelled, moved out or renumbered), the run
+   stops without writing: run it again.
+4. Run it with the bot quiet (no receipt being filed), and after any `expenses-month-move` of that month: the move
+   leaves its own gap until the renumber closes it.
+5. The sheet labels are rewritten by the bot's own sync within minutes.
+
 ## 8. Postgres is down
 
 1. `/health` answers 503 `{"db": "down"}`, and the uptime monitor alerts.
