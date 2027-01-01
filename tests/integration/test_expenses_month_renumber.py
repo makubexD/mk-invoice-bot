@@ -363,6 +363,39 @@ async def test_retiring_a_number_an_earlier_run_retired_is_refused_when_another_
     assert same.nn == holder.nn
 
 
+async def test_a_number_left_by_a_cancelled_expense_can_be_retired_by_name_later(
+    conn: Conn, env: ExpensesEnv
+) -> None:
+    """Review: a cancelled expense leaving a number is not a retire request; the new holder can be named."""
+    made = await _month(conn, env)
+    await month_renumber.apply(_tx(conn), env, (2026, 12), now=DEC)
+    holder = await expenses.get(conn, made["Delta"].id)
+    assert holder is not None
+
+    await month_renumber.apply(_tx(conn), env, (2026, 12), (holder.number,), now=DEC.replace(hour=18))
+
+    after = await expenses.get(conn, made["Delta"].id)
+    assert after is not None
+    assert after.nn >= names.RETIRED_FROM
+
+
+async def test_the_same_retire_of_the_top_number_run_again_is_skipped(
+    conn: Conn, env: ExpensesEnv, folders: FakeFolders
+) -> None:
+    """Nobody holds the retired top number after the first run: the re-run after a Drive failure skips it."""
+    made = await _month(conn, env)
+    top = made["Epsilon"].number
+    folders.fail("rename_folder")
+    with pytest.raises(StorageUnavailable):
+        await month_renumber.apply(_tx(conn), env, (2026, 12), (top,), now=DEC)
+
+    await month_renumber.apply(_tx(conn), env, (2026, 12), (top,), now=DEC)
+
+    eps = await expenses.get(conn, made["Epsilon"].id)
+    assert eps is not None
+    assert eps.nn >= names.RETIRED_FROM
+
+
 async def test_a_plan_is_refused_when_an_expense_changed_under_the_month_lock(
     conn: Conn, env: ExpensesEnv
 ) -> None:

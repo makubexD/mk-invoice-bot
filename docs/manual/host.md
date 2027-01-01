@@ -191,8 +191,8 @@ although its invoice and proof are there as `outdated_names: fail`. Renumbering 
    database name back; a really pending one keeps its name.
 3. If it stops midway (Drive failed, exit 1), run the same command again, `--retire` included: each step only does
    what is left and a number already retired is skipped. A `--retire` of a number that an earlier run retired while
-   another expense holds it now is refused with a message (it is a new request: cancel that expense or rename its
-   folder first). A folder made by hand that shares a number with an expense is refused: rename one of them first.
+   another expense holds it now is refused with a message and nothing is written (it is a new request for another
+   expense; only a number a person named in `--retire` counts, never one a cancelled expense left). A folder made by hand that shares a number with an expense is refused: rename one of them first.
    If the month changed between the preview and the write (an expense cancelled, moved out or renumbered), the run
    stops without writing: run it again.
 4. Run it with the bot quiet (no receipt being filed), and after any `expenses-month-move` of that month: the move

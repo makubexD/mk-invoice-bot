@@ -58,6 +58,8 @@ class Step:
     empty_cancelled: bool
     #: The expense's state when the plan was read (``_renumber_db`` compares it under the month lock).
     state: str = ""
+    #: The person named this expense in ``--retire`` (a cancelled one leaves on its own).
+    named: bool = False
 
     @property
     def renames_drive(self) -> bool:
@@ -80,6 +82,8 @@ class RenumberPlan:
     last_nn: int
     #: The month's counter is not at the last live number yet.
     last_nn_changed: bool
+    #: Every expense of the month as read: id, number, state, adopted (compared again under the month lock).
+    snapshot: tuple[tuple[int, int, str, bool], ...] = ()
 
     @property
     def changed(self) -> bool:
@@ -146,6 +150,7 @@ async def _documents(tx: Tx, expense_id: int) -> list[Document]:
 async def _retired_earlier(tx: Tx, number: str, holder_id: int | None) -> bool | None:
     """Tell a re-run of the same command from a new request, for a number an earlier run retired.
 
+    Only a number a person named in ``--retire`` counts; a cancelled expense leaving it does not.
     Return None when no run retired ``number``. Return True when the run did and nobody holds it now, or
     the one who holds it took it in that same run (the audit rows of one run share their time). Return False
     when another expense holds it: the request is about a different expense than the one the run retired.
@@ -154,10 +159,10 @@ async def _retired_earlier(tx: Tx, number: str, holder_id: int | None) -> bool |
         cur = await conn.execute(
             "SELECT "
             "EXISTS (SELECT 1 FROM k_audit r WHERE r.module = 'expenses' AND r.action = %(a)s "
-            "AND r.detail->>'from' = %(n)s AND r.detail->>'retired' = 'true'), "
+            "AND r.detail->>'from' = %(n)s AND r.detail->>'named' = 'true'), "
             "EXISTS (SELECT 1 FROM k_audit r JOIN k_audit t ON t.at = r.at AND t.module = r.module "
             "AND t.action = r.action WHERE r.module = 'expenses' AND r.action = %(a)s "
-            "AND r.detail->>'from' = %(n)s AND r.detail->>'retired' = 'true' "
+            "AND r.detail->>'from' = %(n)s AND r.detail->>'named' = 'true' "
             "AND t.detail->>'to' = %(n)s AND t.detail->>'expense_id' = %(h)s)",
             {"a": ACTION, "n": number, "h": str(holder_id)},
         )
@@ -192,7 +197,7 @@ async def _retiring(tx: Tx, everyone: list[Expense], retire: tuple[str, ...], la
         if earlier is False:
             raise RenumberRefused(
                 f"{number} was retired by an earlier run and another expense holds it now: "
-                "cancel that one or rename it first"
+                "it is a new request for another expense: nothing was written"
             )
         if found is None or found.state == "cancelled" or found.adopted or found.nn >= names.RETIRED_FROM:
             raise RenumberRefused(f"{number} is not an open expense of {label} that can be retired")
@@ -212,7 +217,8 @@ async def plan(tx: Tx, env: ExpensesEnv, year: int, month: int, retire: tuple[st
     """
     everyone = await _month_expenses(tx, year, month)
     leaving = {e.id for e in everyone if e.state == "cancelled"}
-    leaving |= await _retiring(tx, everyone, retire, f"{year}-{month:02d}")
+    named = await _retiring(tx, everyone, retire, f"{year}-{month:02d}")
+    leaving |= named
     listing = await _drive_listing(env, year, month)
     known = {e.folder_id for e in everyone if e.folder_id} | await _foreign_folders(tx, list(listing))
     hand = {nn for fid, (nn, _) in listing.items() if fid not in known and nn < names.RETIRED_FROM}
@@ -248,12 +254,13 @@ async def plan(tx: Tx, env: ExpensesEnv, year: int, month: int, retire: tuple[st
             target += 1
             final_live.append(nn)
         docs = await _documents(tx, expense.id)
-        steps.append(_step(expense, nn, retired, docs, listing))
+        steps.append(replace(_step(expense, nn, retired, docs, listing), named=expense.id in named))
     last = max(final_live, default=0)
     counter = await _last_nn(tx, year, month)
     empty = await _empty_folders(env, tuple(steps))
     checked = tuple(replace(s, empty_cancelled=s.folder_id in empty) for s in steps)
-    return RenumberPlan(year, month, checked, tuple(sorted(hand)), last, counter != last)
+    snapshot = tuple((e.id, e.nn, e.state, e.adopted) for e in everyone)
+    return RenumberPlan(year, month, checked, tuple(sorted(hand)), last, counter != last, snapshot)
 
 
 def _step(
@@ -344,13 +351,8 @@ async def _renumber_db(tx: Tx, done: RenumberPlan, actor: str, now: datetime) ->
             "SELECT id, nn, state, adopted FROM expenses_expenses WHERE year = %s AND month = %s",
             (done.year, done.month),
         )
-        planned = {s.expense_id: (s.old_nn, s.state) for s in done.steps}
-        now_read = {
-            int(r[0]): (int(r[1]), str(r[2]))
-            for r in await cur.fetchall()
-            if not r[3] or int(r[0]) in planned
-        }
-        if now_read != planned:
+        read = tuple((int(r[0]), int(r[1]), str(r[2]), bool(r[3])) for r in await cur.fetchall())
+        if done.snapshot and sorted(read) != sorted(done.snapshot):
             raise RenumberRefused("the month changed while it was read: run the command again")
         for step in ordered:
             await expenses.lock_for_naming(conn, step.expense_id)
@@ -369,6 +371,7 @@ async def _renumber_db(tx: Tx, done: RenumberPlan, actor: str, now: datetime) ->
                     "from": expense.number,
                     "to": moved.number,
                     "retired": step.retired,
+                    "named": step.named,
                     "expense_id": expense.id,
                 },
             )
