@@ -1,7 +1,8 @@
 """Renumber one month's expense folders from 01 with no gaps (R-G8).
 
-The owner's rule: each month's folders count from 01, as every other month does. A cancelled expense, or a
-trial one the person names, must not hold a number of the real month: it takes one from ``RETIRED_FROM`` up
+The owner's rule: each month's folders count from 01, as every other month does. A cancelled expense, or an
+open trial one the person names, must not hold a number of the real month: it takes one from ``RETIRED_FROM``
+up
 (still unique, still its own row, audit trail and links). Folders made by hand keep their number and count as
 taken. The act commits the database part once, then fixes Drive; each step reads where things are, so a run
 that stopped midway is finished by running again. A preview writes nothing.
@@ -9,8 +10,9 @@ that stopped midway is finished by running again. A preview writes nothing.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
-from typing import Any
+from datetime import datetime
 
 from invoicebot.kernel.storage import FileGone
 from invoicebot.modules.expenses import changes, drive, expenses, names
@@ -19,13 +21,21 @@ from invoicebot.modules.expenses.records import Document, Expense, ExpensesEnv, 
 
 #: The audit action of a renumber.
 ACTION = "expense_month_renumbered"
+#: The month-level audit row: the numbers of the hand-made folders found (the month check reads it).
+HAND_ACTION = "expense_month_hand_numbers"
 #: Who the audit line names.
 ACTOR = "month-renumber"
 _PROOF_KIND = "payment_proof"
+_PREFIX = re.compile(r"^\d{1,3}")
 
 
 class RenumberRefused(Exception):
     """The month cannot be renumbered, with the reason for the person (nothing was written)."""
+
+
+def month_subject(year: int, month: int) -> str:
+    """Return the audit ``number`` that stands for a whole month."""
+    return f"month-{year}-{month:02d}"
 
 
 @dataclass(frozen=True)
@@ -99,12 +109,21 @@ def _papers_complete(expense: Expense, documents: list[Document]) -> bool:
     return expense.invoice_state != "missing" and has_proof
 
 
-def _wanted_name(expense: Expense, nn: int, documents: list[Document]) -> str:
-    """Return the Drive folder name the expense must have at number ``nn``."""
+def _wanted_name(expense: Expense, nn: int, drive_name: str | None, documents: list[Document]) -> str:
+    """Return the Drive folder name the expense must have at number ``nn``.
+
+    Only what is wrong changes: the number in front, and a pending mark once the papers are complete. A really
+    pending folder keeps its name, and a name a person gave keeps its words.
+    """
     base = f"{names.nn_text(nn)}_{names.short_name_of(expense.folder_name)}"
-    if expense.folder_suffixed and not _papers_complete(expense, documents):
-        return names.pending_folder_name(base)
-    return base
+    complete = _papers_complete(expense, documents)
+    if drive_name is None:
+        return names.pending_folder_name(base) if expense.folder_suffixed and not complete else base
+    prefixed = _PREFIX.match(drive_name)
+    renumbered = names.nn_text(nn) + drive_name[prefixed.end() :] if prefixed else drive_name
+    if complete and names.HAND_PENDING_MARK.search(drive_name):
+        return base
+    return renumbered
 
 
 async def _month_expenses(tx: Tx, year: int, month: int) -> list[Expense]:
@@ -122,29 +141,70 @@ async def _documents(tx: Tx, expense_id: int) -> list[Document]:
         return await expenses.documents(conn, expense_id)
 
 
+async def _already_retired(tx: Tx, number: str) -> bool:
+    """Say whether a run already retired the expense that held ``number``: the same command run again."""
+    async with tx() as conn:
+        cur = await conn.execute(
+            "SELECT 1 FROM k_audit WHERE module = 'expenses' AND action = %s AND detail->>'from' = %s "
+            "AND detail->>'retired' = 'true' LIMIT 1",
+            (ACTION, number),
+        )
+        return await cur.fetchone() is not None
+
+
+async def _foreign_folders(tx: Tx, ids: list[str]) -> set[str]:
+    """Return which of these Drive folders belong to an expense of any month."""
+    if not ids:
+        return set()
+    async with tx() as conn:
+        cur = await conn.execute("SELECT folder_id FROM expenses_expenses WHERE folder_id = ANY(%s)", (ids,))
+        return {str(row[0]) for row in await cur.fetchall()}
+
+
+async def _retiring(tx: Tx, everyone: list[Expense], retire: tuple[str, ...], label: str) -> set[int]:
+    """Return the ids of the open trial expenses named in ``retire``; a number already retired is skipped."""
+    by_number = {e.number: e for e in everyone}
+    retiring: set[int] = set()
+    for number in retire:
+        if await _already_retired(tx, number):
+            continue
+        found = by_number.get(number)
+        if found is None or found.state == "cancelled" or found.adopted or found.nn >= names.RETIRED_FROM:
+            raise RenumberRefused(f"{number} is not an open expense of {label} that can be retired")
+        async with tx() as conn:
+            paid = await expenses.payments(conn, found.id)
+        if paid:
+            raise RenumberRefused(f"{number} has a payment: it is no trial expense")
+        retiring.add(found.id)
+    return retiring
+
+
 async def plan(tx: Tx, env: ExpensesEnv, year: int, month: int, retire: tuple[str, ...] = ()) -> RenumberPlan:
     """Say what renumbering the month does; write nothing (R-G8).
 
     ``retire`` names open trial expenses that must not hold a number of the real month; cancelled ones always
-    leave it.
+    leave it. A number a finished run already retired is skipped, so the same command can be run again.
 
     Raises:
-        RenumberRefused: a number in ``retire`` is not an open expense of the month.
+        RenumberRefused: a number in ``retire`` is not an open, unpaid, not adopted expense of the month; or a
+            folder made by hand shares its number with an expense.
     """
     everyone = await _month_expenses(tx, year, month)
-    by_number = {e.number: e for e in everyone}
-    for number in retire:
-        found = by_number.get(number)
-        if found is None or found.state == "cancelled":
-            raise RenumberRefused(f"{number} is not an open expense of {year}-{month:02d}")
-    leaving = {e.id for e in everyone if e.state == "cancelled" or e.number in retire}
+    leaving = {e.id for e in everyone if e.state == "cancelled"}
+    leaving |= await _retiring(tx, everyone, retire, f"{year}-{month:02d}")
+    listing = await _drive_listing(env, year, month)
+    known = {e.folder_id for e in everyone if e.folder_id} | await _foreign_folders(tx, list(listing))
+    hand = {nn for fid, (nn, _) in listing.items() if fid not in known and nn < names.RETIRED_FROM}
+    hand |= {e.nn for e in everyone if e.adopted and e.nn < names.RETIRED_FROM}
+    held = {e.nn: e for e in everyone if e.nn < names.RETIRED_FROM and e.id not in leaving and not e.adopted}
+    clash = sorted(set(held) & hand)
+    if clash:
+        raise RenumberRefused(
+            f"a folder made by hand has the number {names.nn_text(clash[0])} of {held[clash[0]].number}: "
+            "rename one of them first"
+        )
     taken_high = {e.nn for e in everyone if e.nn >= names.RETIRED_FROM}
     next_high = names.RETIRED_FROM
-    adopted_nns = {e.nn for e in everyone if e.adopted and e.nn < names.RETIRED_FROM}
-    listing = await _drive_listing(env, year, month)
-    known_folders = {e.folder_id for e in everyone if e.folder_id}
-    hand = {nn for fid, (nn, _) in listing.items() if fid not in known_folders and nn < names.RETIRED_FROM}
-    hand |= adopted_nns
     target = 1
     steps: list[Step] = []
     final_live = list(hand)
@@ -168,7 +228,7 @@ async def plan(tx: Tx, env: ExpensesEnv, year: int, month: int, retire: tuple[st
             final_live.append(nn)
         docs = await _documents(tx, expense.id)
         steps.append(_step(expense, nn, retired, docs, listing))
-    last = max((n for n in final_live), default=0)
+    last = max(final_live, default=0)
     counter = await _last_nn(tx, year, month)
     empty = await _empty_folders(env, tuple(steps))
     checked = tuple(replace(s, empty_cancelled=s.folder_id in empty) for s in steps)
@@ -184,13 +244,7 @@ def _step(
 ) -> Step:
     found = listing.get(expense.folder_id or "")
     drive_name = None if found is None else found[1]
-    wanted = _wanted_name(expense, nn, documents)
-    if (
-        drive_name is not None
-        and names.nn_prefix(drive_name) == nn
-        and not _papers_complete(expense, documents)
-    ):
-        wanted = drive_name  # the number is right and nothing says the rest is wrong: keep what Drive has
+    wanted = _wanted_name(expense, nn, drive_name, documents)
     empty = expense.state == "cancelled" and expense.folder_id is not None and drive_name is not None
     return Step(
         expense.id,
@@ -249,10 +303,27 @@ async def _empty_folders(env: ExpensesEnv, steps: tuple[Step, ...]) -> set[str]:
     }
 
 
-async def _renumber_db(tx: Tx, done: RenumberPlan, actor: str, now: Any) -> None:
-    """Give every expense its number: one transaction, retired first, then the live ones upward."""
+async def _renumber_db(tx: Tx, done: RenumberPlan, actor: str, now: datetime) -> None:
+    """Give every expense its number: one transaction, retired first, then the live ones upward.
+
+    The month is locked and its expenses are read again under the lock: a plan made before an expense was
+    opened, cancelled or moved is refused, not applied.
+    """
     ordered = sorted(done.steps, key=lambda s: (not s.retired, s.nn))
     async with tx() as conn:
+        await conn.execute(
+            "INSERT INTO expenses_months (year, month) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+            (done.year, done.month),
+        )
+        await conn.execute(
+            "SELECT 1 FROM expenses_months WHERE year = %s AND month = %s FOR UPDATE", (done.year, done.month)
+        )
+        cur = await conn.execute(
+            "SELECT id FROM expenses_expenses WHERE year = %s AND month = %s AND NOT adopted",
+            (done.year, done.month),
+        )
+        if {int(row[0]) for row in await cur.fetchall()} != {s.expense_id for s in done.steps}:
+            raise RenumberRefused("the month changed while it was read: run the command again")
         for step in ordered:
             await expenses.lock_for_naming(conn, step.expense_id)
         for step in ordered:
@@ -269,9 +340,16 @@ async def _renumber_db(tx: Tx, done: RenumberPlan, actor: str, now: Any) -> None
                 {"from": expense.number, "to": moved.number, "retired": step.retired},
             )
         await conn.execute(
-            "INSERT INTO expenses_months (year, month, last_nn) VALUES (%s, %s, %s) "
-            "ON CONFLICT (year, month) DO UPDATE SET last_nn = EXCLUDED.last_nn",
-            (done.year, done.month, done.last_nn),
+            "UPDATE expenses_months SET last_nn = %s WHERE year = %s AND month = %s",
+            (done.last_nn, done.year, done.month),
+        )
+        await audit_change(
+            conn,
+            now,
+            actor,
+            HAND_ACTION,
+            month_subject(done.year, done.month),
+            {"hand": list(done.hand_nns)},
         )
 
 
@@ -296,12 +374,12 @@ async def apply(
     retire: tuple[str, ...] = (),
     *,
     actor: str = ACTOR,
-    now: Any,
+    now: datetime,
 ) -> RenumberPlan:
     """Renumber the month and fix Drive; return what was done (R-G8).
 
     Raises:
-        RenumberRefused: see :func:`plan`.
+        RenumberRefused: see :func:`plan`; or the month changed while it was read.
         StorageUnavailable: Drive failed; run again, it does what is left.
     """
     year, month = month_of

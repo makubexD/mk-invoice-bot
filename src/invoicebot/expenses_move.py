@@ -159,6 +159,9 @@ class RenumberRun:
     apply: bool
 
 
+_RENUMBER_UNREADABLE = (
+    "expenses-month-renumber: Drive, the sheet or the database failed ({kind}); run it again"
+)
 _RENUMBER_END = "vista previa: no se cambió nada (agregue --apply para renumerar)"
 _RENUMBER_REFUSED = "mes {month}: not renumbered, {reason}"
 
@@ -216,7 +219,7 @@ async def run_renumber(
         psycopg.Error,
         psycopg_pool.PoolTimeout,
     ) as err:
-        show(_UNREADABLE.format(kind=type(err).__name__).replace("month-move", "month-renumber"))
+        show(_RENUMBER_UNREADABLE.format(kind=type(err).__name__))
         return 1
     finally:
         await pool.close()

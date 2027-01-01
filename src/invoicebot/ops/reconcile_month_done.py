@@ -68,18 +68,20 @@ _COMPARE_FINDINGS_SQL = "SELECT count(*) FROM reconcile_compare WHERE month = %s
 # An expense's folder and number go by the month of its first payment (R-G8); one that is not there, in the
 # month asked or out of it, is a file in the wrong month's folder. A refund is no payment.
 # A month's expense numbers start at 01 with no gap (R-G8): a live number missing below the highest, or a
-# cancelled expense still holding a number of the month (a renumber retires it). Hand-made folders are not
-# known here.
-_NUMBER_GAPS_SQL = """
-SELECT coalesce(max(nn) FILTER (WHERE state <> 'cancelled' AND nn < 900), 0)
-       - count(*) FILTER (WHERE state <> 'cancelled' AND nn < 900)
-       + count(*) FILTER (WHERE state = 'cancelled' AND nn < 900)
-FROM expenses_expenses
-WHERE year = %s AND month = %s
+# cancelled expense still holding a number of the month (a renumber retires it). 900 is the first retired
+# number (``names.RETIRED_FROM``, tied by a test). The numbers of hand-made folders come from the month's last
+# renumber audit row: they are no gap.
+_LIVE_NNS_SQL = """
+SELECT nn, state FROM expenses_expenses WHERE year = %s AND month = %s AND nn < 900
+"""
+_HAND_NNS_SQL = """
+SELECT detail->'hand' FROM k_audit
+WHERE module = 'expenses' AND action = 'expense_month_hand_numbers' AND subject = %s
+ORDER BY id DESC LIMIT 1
 """
 # A row whose label still says the invoice is pending although the expense has its invoice and a proof.
 _OUTDATED_NAMES_SQL = """
-SELECT r.concept
+SELECT r.concept, e.invoice_state
 FROM expenses_book_rows r
 JOIN expenses_expenses e ON e.id = r.expense_id
 WHERE e.year = %s AND e.month = %s AND e.state <> 'cancelled' AND e.invoice_state <> 'missing'
@@ -208,16 +210,31 @@ async def _wrong_month_count(conn: AsyncConnection[Any], year: int, mon: int) ->
 
 async def _number_gaps_count(conn: AsyncConnection[Any], year: int, mon: int) -> int:
     """Count numbers missing below the month's highest, and cancelled expenses still holding one (R-G8)."""
-    return await _count(conn, _NUMBER_GAPS_SQL, (year, mon))
+    cur = await conn.execute(_LIVE_NNS_SQL, (year, mon))
+    rows = await cur.fetchall()
+    live = {int(r[0]) for r in rows if r[1] != "cancelled"}
+    cancelled = sum(1 for r in rows if r[1] == "cancelled")
+    cur = await conn.execute(_HAND_NNS_SQL, (f"expense:month-{year}-{mon:02d}",))
+    row = await cur.fetchone()
+    hand = {int(n) for n in (row[0] if row and row[0] else [])}
+    missing = [n for n in range(1, max(live, default=0) + 1) if n not in live and n not in hand]
+    return len(missing) + cancelled
 
 
 async def _outdated_names_count(
     conn: AsyncConnection[Any], year: int, mon: int, pending_mark: re.Pattern[str]
 ) -> int:
-    """Count book rows that say the invoice is pending or missing though the expense has it and its proof."""
+    """Count book rows that say the invoice is pending though the expense has it and its proof.
+
+    ``SIN FACTURA`` is outdated only when an invoice is filed: for an expense that needs none it is true.
+    """
     cur = await conn.execute(_OUTDATED_NAMES_SQL, (year, mon))
-    found = (str(row[0]) for row in await cur.fetchall())
-    return sum(pending_mark.search(c) is not None or _NO_INVOICE_MARK.search(c) is not None for c in found)
+    count = 0
+    for concept, state in await cur.fetchall():
+        text = str(concept)
+        if pending_mark.search(text) is not None or (state == "filed" and _NO_INVOICE_MARK.search(text)):
+            count += 1
+    return count
 
 
 async def month_done(

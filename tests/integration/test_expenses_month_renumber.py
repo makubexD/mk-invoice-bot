@@ -25,6 +25,7 @@ from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.expenses import api, changes, drive, expenses, month_renumber, names
 from invoicebot.modules.expenses.records import Expense, ExpensesEnv, NewPayment
 from invoicebot.modules.expenses.settings import Account, ExpenseSettings
+from invoicebot.ops import reconcile_month_done
 from invoicebot.ops.reconcile_month_done import month_done
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -294,8 +295,8 @@ async def test_the_month_check_reports_gaps_until_the_month_is_renumbered(
     await month_renumber.apply(_tx(conn), env, (2026, 12), now=DEC)
 
     after, _ = await _check(conn, "2026-12")
-    # live numbers are now 02..05: the hand folder's 01 is not known to the database, so one gap shows
-    assert after == 1
+    # the renumber recorded the hand-made folder 01: it is no gap
+    assert after == 0
 
 
 async def test_the_month_check_reports_a_label_that_says_pending_though_the_papers_are_there(
@@ -316,3 +317,87 @@ async def test_the_month_check_reports_a_label_that_says_pending_though_the_pape
     )
 
     assert (await _check(conn, "2026-12"))[1] >= 1
+
+
+async def test_the_same_retire_command_run_again_retires_nobody_else(
+    conn: Conn, env: ExpensesEnv, folders: FakeFolders
+) -> None:
+    """After Drive failed, the same --retire run again must not retire the expense that took the number."""
+    made = await _month(conn, env)
+    trial = made["Alfa"].number
+    folders.fail("rename_folder")
+    with pytest.raises(StorageUnavailable):
+        await month_renumber.apply(_tx(conn), env, (2026, 12), (trial,), now=DEC)
+
+    await month_renumber.apply(_tx(conn), env, (2026, 12), (trial,), now=DEC)
+
+    live = [e for e in [await expenses.get(conn, x.id) for x in made.values()] if e and e.nn < 900]
+    assert sorted(e.nn for e in live) == [2, 3, 4]
+
+
+async def test_a_really_pending_folder_keeps_its_name_when_its_number_changes(
+    conn: Conn, env: ExpensesEnv, folders: FakeFolders
+) -> None:
+    """Review: 03_Beta -- FACTURA PENDIENTE becomes 02_Beta -- FACTURA PENDIENTE, not 02_Beta."""
+    made = await _month(conn, env)
+    gama = made["Gama"]
+    assert gama.folder_id is not None
+    await folders.rename_folder(gama.folder_id, f"{gama.folder_name} -- FACTURA PENDIENTE")
+    await changes.cancel(conn, made["Alfa"].id, actor="ana", now=DEC)
+
+    plan = await month_renumber.plan(_tx(conn), env, 2026, 12)
+
+    step = next(s for s in plan.steps if s.expense_id == gama.id)
+    assert step.old_nn != step.nn
+    assert step.wanted_name == f"{names.nn_text(step.nn)}_Gama -- FACTURA PENDIENTE"
+
+
+async def test_a_hand_folder_with_the_number_of_an_expense_is_refused(conn: Conn, env: ExpensesEnv) -> None:
+    """The database cannot move rows onto a number a hand-made folder shares: say so, write nothing."""
+    made = await _month(conn, env)
+    env.folders.mkdir(f"root/2026/12/Compras - Pagos/{names.nn_text(made['Gama'].nn)}_Mano")  # type: ignore[attr-defined]
+
+    with pytest.raises(month_renumber.RenumberRefused):
+        await month_renumber.apply(_tx(conn), env, (2026, 12), now=DEC)
+    same = await expenses.get(conn, made["Gama"].id)
+    assert same is not None
+    assert same.nn == made["Gama"].nn
+
+
+async def test_an_expense_with_a_payment_or_adopted_cannot_be_retired(conn: Conn, env: ExpensesEnv) -> None:
+    made = await _month(conn, env)
+    await _paid(conn, env, made["Gama"])
+    await conn.execute("UPDATE expenses_expenses SET adopted = true WHERE id = %s", (made["Delta"].id,))
+
+    for name in ("Gama", "Delta"):
+        with pytest.raises(month_renumber.RenumberRefused):
+            await month_renumber.plan(_tx(conn), env, 2026, 12, retire=(made[name].number,))
+
+
+async def test_sin_factura_is_not_outdated_for_an_expense_that_needs_no_invoice(
+    conn: Conn, env: ExpensesEnv
+) -> None:
+    """An expense without an invoice has the true label SIN FACTURA; only a filed invoice outdates it."""
+    expense = await _open(conn, env, "Peaje")
+    await _paid(conn, env, expense)
+    await conn.execute(
+        "UPDATE expenses_expenses SET invoice_state = 'not_applicable' WHERE id = %s", (expense.id,)
+    )
+    await conn.execute(
+        "UPDATE expenses_book_rows SET concept = '(02_Peaje) -- SIN FACTURA' WHERE expense_id = %s",
+        (expense.id,),
+    )
+    assert (await _check(conn, "2026-12"))[1] == 0
+
+    await conn.execute(
+        "UPDATE expenses_expenses SET invoice_state = 'filed', invoice_doc = 'F001-1', "
+        "invoice_file_id = 'f1' WHERE id = %s",
+        (expense.id,),
+    )
+
+    assert (await _check(conn, "2026-12"))[1] == 1
+
+
+async def test_the_month_check_uses_the_first_retired_number() -> None:
+    """The SQL of the month check writes 900; it must be the number the renumber retires from."""
+    assert f"nn < {names.RETIRED_FROM}" in reconcile_month_done._LIVE_NNS_SQL

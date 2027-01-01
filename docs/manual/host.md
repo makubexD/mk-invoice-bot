@@ -189,8 +189,12 @@ although its invoice and proof are there as `outdated_names: fail`. Renumbering 
    the database with its history; a cancelled expense whose folder holds no file at all goes to Drive's trash, no
    other folder does. A folder whose invoice and proof are there but whose name still says PENDIENTE takes its
    database name back; a really pending one keeps its name.
-3. If it stops midway (Drive failed, exit 1), run the same command again: each step only does what is left.
-4. The sheet labels are rewritten by the bot's own sync within minutes.
+3. If it stops midway (Drive failed, exit 1), run the same command again, `--retire` included: each step only does
+   what is left and a number already retired is skipped. A folder made by hand that shares a number with an
+   expense is refused: rename one of them first.
+4. Run it with the bot quiet (no receipt being filed), and after any `expenses-month-move` of that month: the move
+   leaves its own gap until the renumber closes it.
+5. The sheet labels are rewritten by the bot's own sync within minutes.
 
 ## 8. Postgres is down
 
