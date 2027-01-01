@@ -50,6 +50,7 @@ from invoicebot.modules.expenses.screens_proof import (
     advance,
     choose_account,
     draft_of,
+    is_mail,
     new_draft,
     payment_of,
     pressed,
@@ -423,8 +424,24 @@ async def _picked_category(ctx: ModuleContext, seams: Seams, msg: InboundMessage
     await _create(ctx, seams, draft, int(value))
 
 
+async def _mail_still_listed(ctx: ModuleContext, seams: Seams, draft: Draft) -> bool:
+    """Whether the mail of the draft's proof is still on the list with a sender the mailbox vouches for."""
+    if seams.mail_door is None:
+        return False
+    ref = await seams.mail_door.pending(ctx.conn, draft["proof"]["mail"])
+    return ref is not None and ref.verified
+
+
 async def _create(ctx: ModuleContext, seams: Seams, draft: Draft, category_id: int) -> None:
+    if is_mail(draft) and not await _mail_still_listed(ctx, seams, draft):
+        await ctx.reply("GA-761", buttons=(button("home", ctx.texts[PIECES["back"]]),))
+        await ctx.close_focus()
+        return
     kept = None if draft["proof"] is None else await payment_of(seams, draft)
+    if is_mail(draft) and kept is None:  # the mail no longer gives the file that was read
+        await ctx.reply("GA-759", buttons=(button("home", ctx.texts[PIECES["back"]]),))
+        await ctx.close_focus()
+        return
     if draft["proof"] is not None and kept is None:  # the proof expired: ask for it again
         await ask_at(ctx, PROOF_STEP, new_draft("new"))
         await ctx.reply("GA-002", buttons=(back_row(ctx),))
@@ -442,6 +459,8 @@ async def _create(ctx: ModuleContext, seams: Seams, draft: Draft, category_id: i
         await ctx.reply("GA-746", buttons=(home,), number=draft["receipt_no"], vendor=draft["payee"])
         await ctx.close_focus()
         return
+    if is_mail(draft) and seams.mail_door is not None:  # the mail leaves the list with the expense (R-G80)
+        await seams.mail_door.link(ctx.conn, draft["proof"]["mail"], expense.id, expense.number)
     env = seams.env(ctx.timezone)
     ctx.after_commit(after.after_message(env, expense.id, person=ctx.person, rewrite=False))
     await _confirm(ctx, expense, paid=kept is not None)

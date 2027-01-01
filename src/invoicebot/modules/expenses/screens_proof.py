@@ -14,12 +14,14 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from hashlib import sha256
 from typing import Any, Final
 
 from invoicebot.channels.base import Attachment, InboundMessage
 from invoicebot.kernel.files import MediaFile, MediaRefused, agrees
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.screens import step_back, today
+from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.expenses import drive, names, reading
 from invoicebot.modules.expenses.format import account_title
 from invoicebot.modules.expenses.records import NewPayment
@@ -28,6 +30,7 @@ from invoicebot.modules.expenses.screens import (
     Seams,
     ask_at,
     back_row,
+    button,
     choice,
     chosen,
     screen,
@@ -134,7 +137,11 @@ async def _read_fields(ctx: ModuleContext, seams: Seams, file: MediaFile) -> Dra
     """Return the fields the rules find in the proof's text; none without a reader."""
     if seams.reader is None:
         return {}
-    found = reading.read_proof((await seams.reader.read(file)).text, today(ctx))
+    return fields_of(reading.read_proof((await seams.reader.read(file)).text, today(ctx)))
+
+
+def fields_of(found: reading.ProofReading) -> Draft:
+    """Return the draft's fields for what the rules found."""
     return {
         "amount": None if found.amount is None else str(found.amount),
         "currency": found.currency,
@@ -142,6 +149,21 @@ async def _read_fields(ctx: ModuleContext, seams: Seams, file: MediaFile) -> Dra
         "payee": names.clean_issuer_name(found.payee or "") or None,
         "confirm": found.other_amounts,
         "receipt_no": found.receipt_no,
+    }
+
+
+def is_mail(draft: Draft) -> bool:
+    """Whether the draft's proof is a file of a listed mail (R-G80), not one sent in the chat."""
+    return draft["proof"] is not None and "mail" in draft["proof"]
+
+
+def mail_proof(entry_id: int, message_id: str, file: MediaFile) -> dict[str, Any]:
+    """Return the proof of a mail's file: where it is and the digest of the bytes that were read."""
+    return {
+        "mail": entry_id,
+        "message_id": message_id,
+        "name": file.name,
+        "sha256": sha256(file.data).hexdigest(),
     }
 
 
@@ -238,6 +260,10 @@ async def _not_abroad(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg
         await stale(ctx, seams, msg)
         return
     draft = draft_of(ctx)
+    if is_mail(draft):  # a mail never goes down the ordinary proof path: it stays listed (R-G80)
+        await ctx.reply("GA-762", buttons=(button("home", ctx.texts[PIECES["back"]]),))
+        await ctx.close_focus()
+        return
     await advance(ctx, seams, {**draft, "receipt_no": None, "confirm": not draft.get("amount_typed")})
 
 
@@ -368,12 +394,9 @@ def with_currency(seams: Seams, draft: Draft) -> Draft:
 async def payment_of(seams: Seams, draft: Draft) -> tuple[NewPayment, bytes] | None:
     """Return the draft's payment and proof bytes, read again; None once it is refused or not what it was."""
     proof = draft["proof"]
-    attachment = Attachment.model_validate(proof["attachment"])
-    async with seams.slots.hold():
-        try:
-            file = await seams.media.read(proof["channel"], attachment)
-        except MediaRefused:
-            return None
+    file = await _mail_file(seams, proof) if "mail" in proof else await _chat_file(seams, proof)
+    if file is None:
+        return None
     ext = _PROOF_EXTENSIONS.get(file.mime)
     if ext is None or not agrees(file.data, ext):
         return None
@@ -385,3 +408,24 @@ async def payment_of(seams: Seams, draft: Draft) -> tuple[NewPayment, bytes] | N
         ext,
     )
     return payment, file.data
+
+
+async def _chat_file(seams: Seams, proof: dict[str, Any]) -> MediaFile | None:
+    attachment = Attachment.model_validate(proof["attachment"])
+    async with seams.slots.hold():
+        try:
+            return await seams.media.read(proof["channel"], attachment)
+        except MediaRefused:
+            return None
+
+
+async def _mail_file(seams: Seams, proof: dict[str, Any]) -> MediaFile | None:
+    """Return the mail's file that is the one read, by its digest; None when the mail gives no such file."""
+    if seams.company_mail is None:
+        return None
+    async with seams.slots.hold():
+        try:
+            files = await seams.company_mail.attachments(proof["message_id"])
+        except StorageUnavailable:
+            return None
+    return next((file for file in files if sha256(file.data).hexdigest() == proof["sha256"]), None)

@@ -69,6 +69,7 @@ from invoicebot.modules.expenses.door import (
     standings,
     sync,
 )
+from invoicebot.modules.expenses.mail_door import MailDoor, MailRef
 from invoicebot.modules.expenses.mail_filing import MailFiled
 from invoicebot.modules.expenses.queries import PendingRow
 from invoicebot.modules.expenses.reading import typed_amount, typed_date
@@ -104,7 +105,9 @@ __all__ = [
     "ExpensesEnv",
     "JoinRefused",
     "JoinResult",
+    "MailDoor",
     "MailFiled",
+    "MailRef",
     "NewIncome",
     "NewPayment",
     "Payment",
@@ -113,6 +116,7 @@ __all__ = [
     "StagedFile",
     "Standing",
     "StorageUnavailable",
+    "abroad_mail_button",
     "account_of",
     "account_of_erp",
     "add_income",
@@ -384,6 +388,11 @@ async def join_expenses(
 def open_expense(expense_id: int, title: str) -> Button:
     """Return the button, titled by the caller, that opens the expense's card (R-Q16)."""
     return Button(id=f"{screens.PREFIX}card_{expense_id}", title=title)
+
+
+def abroad_mail_button(entry_id: int, title: str) -> Button:
+    """Return the button, titled by the caller, that registers a listed mail's receipt from abroad (R-G80)."""
+    return screens.TABLE.button("abroadmail", title, entry_id)
 
 
 async def ask_container(ctx: ModuleContext, slot: SeamSlot, expense: Expense) -> None:

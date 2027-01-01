@@ -372,6 +372,16 @@ unchanged; its Drive files are not copied but moved (the first point below).
   row `(NN_Name) -- <number>`, GA-747. A number that seller already has saves nothing (GA-746). "No es del exterior"
   goes on as R-G4. "Registrar pago" only gains the "Amount paid" amount and the month-first date. The compare with the Drive
   files (`reconcile_compare.py`) skips these rows and files, unless the number is shaped like a series and number.
+- **A receipt from abroad taken from a listed mail (R-G80, R-I24, E-D893, `screens_abroad_mail.py`, `mail_receipt.py`, `mail_door.py`, `inbox/door.py`).**
+  A pending mail with a verified sender and a PDF shows "Registrar como gasto" (BZ-118, built by
+  `expenses_api.abroad_mail_button`, a `gas_abroadmail_<entry id>` button), with no file read before the tap (R-I10). The
+  press lands in expenses with expenses' own ctx: it reads the mail's PDFs (`company_mail.attachments`), `mail_receipt.choose`
+  takes the paid one (`ProofReading.paid`: an "Amount paid" above zero; the "Receipt" file first), and `advance()` opens a
+  `flow="new"` draft whose proof is `{"mail", "message_id", "name", "sha256"}` (`screens_proof.mail_proof`). `payment_of`
+  fetches the mail again and finds the file by digest; `_create` checks the mail is still listed and verified through the
+  `MailDoor` port (expenses may not import inbox; `modules/__init__.py` wires `inbox.door.DOOR`), and after the save
+  `MailDoor.link` marks the mail `linked` in the same transaction. "No es del exterior" ends a mail draft (GA-762). No
+  migration.
 - **Joining two expenses of one order (R-G74, R-G75, `screens_join.py`, `screens_other_payment.py`).** One order
   paid in two transfers and entered twice is joined from the card. "Unir con otro gasto" (`join`, rights of "Anular")
   lists the payee's other open expenses (`queries.joinable`, GA-690); a pick (`joinpick`) shows the confirmation
