@@ -171,10 +171,6 @@ async def _retiring(tx: Tx, everyone: list[Expense], retire: tuple[str, ...], la
         found = by_number.get(number)
         if found is None or found.state == "cancelled" or found.adopted or found.nn >= names.RETIRED_FROM:
             raise RenumberRefused(f"{number} is not an open expense of {label} that can be retired")
-        async with tx() as conn:
-            paid = await expenses.payments(conn, found.id)
-        if paid:
-            raise RenumberRefused(f"{number} has a payment: it is no trial expense")
         retiring.add(found.id)
     return retiring
 
@@ -186,7 +182,7 @@ async def plan(tx: Tx, env: ExpensesEnv, year: int, month: int, retire: tuple[st
     leave it. A number a finished run already retired is skipped, so the same command can be run again.
 
     Raises:
-        RenumberRefused: a number in ``retire`` is not an open, unpaid, not adopted expense of the month; or a
+        RenumberRefused: a number in ``retire`` is not an open, not adopted expense of the month; or a
             folder made by hand shares its number with an expense.
     """
     everyone = await _month_expenses(tx, year, month)

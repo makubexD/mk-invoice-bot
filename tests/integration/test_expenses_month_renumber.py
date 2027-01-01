@@ -364,14 +364,12 @@ async def test_a_hand_folder_with_the_number_of_an_expense_is_refused(conn: Conn
     assert same.nn == made["Gama"].nn
 
 
-async def test_an_expense_with_a_payment_or_adopted_cannot_be_retired(conn: Conn, env: ExpensesEnv) -> None:
+async def test_an_adopted_expense_cannot_be_retired(conn: Conn, env: ExpensesEnv) -> None:
     made = await _month(conn, env)
-    await _paid(conn, env, made["Gama"])
     await conn.execute("UPDATE expenses_expenses SET adopted = true WHERE id = %s", (made["Delta"].id,))
 
-    for name in ("Gama", "Delta"):
-        with pytest.raises(month_renumber.RenumberRefused):
-            await month_renumber.plan(_tx(conn), env, 2026, 12, retire=(made[name].number,))
+    with pytest.raises(month_renumber.RenumberRefused):
+        await month_renumber.plan(_tx(conn), env, 2026, 12, retire=(made["Delta"].number,))
 
 
 async def test_sin_factura_is_not_outdated_for_an_expense_that_needs_no_invoice(
@@ -401,3 +399,28 @@ async def test_sin_factura_is_not_outdated_for_an_expense_that_needs_no_invoice(
 async def test_the_month_check_uses_the_first_retired_number() -> None:
     """The SQL of the month check writes 900; it must be the number the renumber retires from."""
     assert f"nn < {names.RETIRED_FROM}" in reconcile_month_done._LIVE_NNS_SQL
+
+
+async def test_a_retired_trial_expense_is_no_wrong_month(conn: Conn, env: ExpensesEnv) -> None:
+    """The trial expense paid in another month fails wrong_month until a renumber retires it."""
+    trial = await _open(conn, env, "Prueba")
+    await conn.execute("INSERT INTO expenses_months (year, month) VALUES (2026, 11) ON CONFLICT DO NOTHING")
+    await _paid(conn, env, trial)
+    await conn.execute(
+        "UPDATE expenses_payments SET paid_on = '2026-11-16' WHERE expense_id = %s", (trial.id,)
+    )
+
+    async def wrong() -> int:
+        done = await month_done(
+            conn,
+            "2026-11",
+            open_answers=[],
+            account_firsts={},
+            pending_mark=names.PENDING_MARK,
+            photo_label="x",
+        )
+        return done.wrong_month.count
+
+    assert await wrong() == 1
+    await month_renumber.apply(_tx(conn), env, (2026, 12), (trial.number,), now=DEC)
+    assert await wrong() == 0
