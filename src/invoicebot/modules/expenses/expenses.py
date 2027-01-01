@@ -50,7 +50,7 @@ def _returned[T](row: T | None) -> T:
     return row
 
 
-async def _next_nn(conn: Conn, year: int, month: int, folder_nns: Collection[int]) -> int:
+async def next_nn(conn: Conn, year: int, month: int, folder_nns: Collection[int]) -> int:
     """Lock the month and return its next number, above every number in use (R-G8)."""
     await conn.execute(
         "INSERT INTO expenses_months (year, month) VALUES (%s, %s) ON CONFLICT DO NOTHING",
@@ -221,7 +221,7 @@ async def open_expense(conn: Conn, new: NewExpense, *, actor: str, now: datetime
     A second opener of the same month waits for the first one's commit. With a payment, the payment,
     its proof document and its pending book row are written too; without one, none of them (R-G4).
     """
-    nn = await _next_nn(conn, new.year, new.month, new.folder_nns)
+    nn = await next_nn(conn, new.year, new.month, new.folder_nns)
     expense = await _insert_expense(conn, new, nn, actor, now)
     if new.invoice_expected:
         await insert_document(conn, NewDocument(expense.id, "invoice", expected=True), actor=actor, now=now)
@@ -262,7 +262,7 @@ async def adopt_hand_rows(
         await _adopt_checks(conn, rows, new)
         nn = new.nn
         if nn is None:
-            nn = await _next_nn(conn, new.year, new.month, new.folder_nns)
+            nn = await next_nn(conn, new.year, new.month, new.folder_nns)
         opened = NewExpense(
             new.year, new.month, new.folder_nns, new.party_id, new.short_name, new.category_id,
             new.invoice_expected, None,

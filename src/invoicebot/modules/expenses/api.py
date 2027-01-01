@@ -258,12 +258,22 @@ async def create_expense(  # noqa: PLR0913  # the plan fixes this signature (R-G
     invoice_expected: bool = True,
     payment: NewPayment | None = None,
     proof: bytes | None = None,
+    issued_on: date | None = None,
     now: datetime,
 ) -> tuple[Expense, StagedFile | None]:
-    """Open an expense with its payment; return it and the proof to stage before the commit (R-G8, R-G9)."""
+    """Open an expense with its payment; return it and the proof to stage before the commit (R-G8, R-G9).
+
+    Folder and number take the month of the first payment; with none yet, the month of ``issued_on`` when
+    it is known, else of ``opened_at`` (R-G8). A later payment or refund never moves them.
+    """
     rights.require(areas, "create", person=person)
     _check_proof(payment, proof)
-    year, month = names.month_of(opened_at, env.tz)
+    if payment is not None:
+        year, month = payment.paid_on.year, payment.paid_on.month
+    elif issued_on is not None:
+        year, month = issued_on.year, issued_on.month
+    else:
+        year, month = names.month_of(opened_at, env.tz)
     folder_nns = await drive.month_nns(env.folders, env.settings.facturas_folder_id, year, month)
     new = NewExpense(
         year,

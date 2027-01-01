@@ -64,6 +64,27 @@ async def _rewrite_pending_concepts(conn: Conn, expense: Expense, concept: str) 
     )
 
 
+async def renumber(conn: Conn, expense: Expense, year: int, month: int, nn: int, folder_name: str) -> Expense:
+    """Give the expense the number ``nn`` of ``year``-``month`` and its folder the new name (R-G8).
+
+    The mail list shows the number it was linked under, so that text follows; the rows not yet on the sheet
+    take the new label. The caller writes the audit row.
+    """
+    number = names.number_text(year, month, nn)
+    await conn.execute(
+        "UPDATE expenses_expenses SET number = %s, year = %s, month = %s, nn = %s, folder_name = %s "
+        "WHERE id = %s",
+        (number, year, month, nn, folder_name, expense.id),
+    )
+    await conn.execute(
+        "UPDATE inbox_mail SET expense_number = %s WHERE expense_id = %s", (number, expense.id)
+    )
+    moved = replace(expense, number=number, year=year, month=month, nn=nn, folder_name=folder_name)
+    concept = names.concept(folder_name, moved.invoice_state, moved.invoice_doc, moved.tip)
+    await _rewrite_pending_concepts(conn, moved, concept)
+    return moved
+
+
 async def add_payment(
     conn: Conn, expense_id: int, payment: NewPayment, *, actor: str, now: datetime
 ) -> Payment:
