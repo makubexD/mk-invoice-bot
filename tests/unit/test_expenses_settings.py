@@ -372,6 +372,26 @@ def test_a_tip_limit_percent_out_of_range_is_refused(percent: int) -> None:
         ExpenseSettings.from_erp(_erp({"expenses": {**SECTION, "tip_limit_percent": percent}}))
 
 
+def test_auto_receipt_limit_percent_defaults_to_twenty() -> None:
+    """R-G81: without auto_receipt_limit_percent a receipt registers within 20% of the last one."""
+    assert ExpenseSettings.from_erp(_erp({"expenses": SECTION})).auto_receipt_limit_percent == 20
+
+
+@pytest.mark.parametrize("percent", [0, 100], ids=["zero", "hundred"])
+def test_auto_receipt_limit_percent_accepts_its_bounds(percent: int) -> None:
+    """R-G81: auto_receipt_limit_percent takes a whole number from 0 to 100."""
+    section = {**SECTION, "auto_receipt_limit_percent": percent}
+
+    assert ExpenseSettings.from_erp(_erp({"expenses": section})).auto_receipt_limit_percent == percent
+
+
+@pytest.mark.parametrize("percent", [-1, 101], ids=["negative", "over-hundred"])
+def test_an_auto_receipt_limit_percent_out_of_range_is_refused(percent: int) -> None:
+    """R-G81: auto_receipt_limit_percent below 0 or above 100 is refused."""
+    with pytest.raises(ValidationError):
+        ExpenseSettings.from_erp(_erp({"expenses": {**SECTION, "auto_receipt_limit_percent": percent}}))
+
+
 def test_folder_labels_default_to_none() -> None:
     """R-G27: a section without folder_labels gives no category a label."""
     assert ExpenseSettings.from_erp(_erp({"expenses": SECTION})).folder_labels == {}

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from dataclasses import replace
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -22,10 +24,12 @@ from integration.inbox_chat import (
     said,
     watching,
 )
+from integration.task_context import task_context
 from invoicebot.kernel.files import FileText, MediaFile
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
+from invoicebot.modules.catalog import parties, vendor_mail
 from invoicebot.modules.expenses import expenses
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -52,6 +56,7 @@ async def _no_expenses(db_pool: Pool) -> AsyncIterator[None]:
     async with db_pool.connection() as conn:
         await clear_expenses(conn)
         await clear_catalog(conn)
+        await conn.execute("DELETE FROM k_audit WHERE action LIKE 'vendor_mail%' OR action LIKE 'abroad_%'")
     yield
     async with db_pool.connection() as conn:
         await clear_expenses(conn)
@@ -313,3 +318,306 @@ async def test_an_oversized_mail_has_no_button(db_pool: Pool, tmp_path: Path) ->
         await conn.execute("UPDATE inbox_mail SET oversized = true")
 
     assert BUTTON not in buttons(await chat.press(buttons(await chat.send("/correo"))["1"]))
+
+
+# --- The first "Sí" lists the sender on the seller (R-G81, E-D894) ---
+
+NOW = datetime(2026, 12, 31, 15, 0, tzinfo=UTC)
+
+
+async def _vendor(pool: Pool, name: str, emails: tuple[str, ...] = ()) -> int:
+    """A vendor with no RUC, with ``emails`` already listed."""
+    async with pool.connection() as conn:
+        party = await parties.add_vendor(conn, parties.NewVendor(name), actor=OWNER, now=NOW)
+        if emails:
+            await parties.update_party(conn, party.id, {"emails": emails}, actor=OWNER, now=NOW)
+    return party.id
+
+
+async def _listed(pool: Pool) -> dict[str, tuple[str, ...]]:
+    """Each vendor's listed addresses, by its name."""
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT short_name, emails FROM catalog_parties WHERE kind = 'vendor'")
+        return {row[0]: tuple(row[1]) for row in await cur.fetchall()}
+
+
+async def _audits(pool: Pool, action: str) -> list[dict[str, object]]:
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT detail FROM k_audit WHERE action = %s ORDER BY id", (action,))
+        return [row[0] for row in await cur.fetchall()]
+
+
+async def test_the_first_yes_lists_the_sender_and_it_shows_in_catalogo(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G81: the address is listed with the save, audited, and the seller's Catálogo card shows it."""
+    mail, folders = FakeMail(), FakeFolders()
+    chat = _chat(db_pool, tmp_path, mail, folders)
+    await watching(chat)
+    _mail(mail, (INVOICE, RECEIPT))
+    category = await _asked_category(chat)
+    assert await _listed(db_pool) == {"Nube Sur": ()}  # nothing listed before the category press
+
+    await chat.press(category[-1].buttons[0].id)
+
+    assert await _listed(db_pool) == {"Nube Sur": (SELLER,)}
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT address, listed_by, via FROM catalog_vendor_mail_listed")
+        assert await cur.fetchall() == [(SELLER, OWNER, "abroad_mail")]
+        cur = await conn.execute("SELECT linked_via, address_done_at IS NOT NULL FROM inbox_mail")
+        assert await cur.fetchall() == [("abroad_mail", True)]
+    (line,) = await _audits(db_pool, "vendor_mail_listed")
+    assert line["via"] == "abroad_mail"
+    assert line["result"] == "listed"
+    assert SELLER not in str(line)
+    party_id = await _vendor_id(db_pool, "Nube Sur")
+    [card] = await chat.press(f"cat_vmail_{party_id}")
+    assert card.rule_id == "CA-257"
+    assert SELLER in card.text
+    assert [b.title for b in card.buttons] == ["Quitar correo", "Volver"]
+
+
+async def _vendor_id(pool: Pool, name: str) -> int:
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT id FROM catalog_parties WHERE short_name = %s", (name,))
+        row = await cur.fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+async def test_a_tenth_address_is_refused_and_the_expense_still_saves(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D890: nine addresses are the most; the sender is not listed, the expense and the link are kept."""
+    mail, folders = FakeMail(), FakeFolders()
+    chat = _chat(db_pool, tmp_path, mail, folders)
+    await watching(chat)
+    nine = tuple(f"a{n}@nube-sur.example" for n in range(vendor_mail.MAX_ADDRESSES))
+    await _vendor(db_pool, "Nube Sur", nine)
+    _mail(mail, (RECEIPT,))
+
+    done = await chat.press((await _asked_category(chat))[-1].buttons[0].id)
+
+    assert [r.rule_id for r in done] == ["GA-747"]
+    assert await _listed(db_pool) == {"Nube Sur": nine}
+    assert await _expense_count(db_pool) == 1
+    assert await _states(db_pool) == ["linked"]
+    (line,) = await _audits(db_pool, "vendor_mail_not_listed")
+    assert line["result"] == "full"
+
+
+async def test_an_address_on_another_vendor_is_not_listed(db_pool: Pool, tmp_path: Path) -> None:
+    """Point 3: one address never sits on two vendors through this act; the expense saves."""
+    mail, folders = FakeMail(), FakeFolders()
+    chat = _chat(db_pool, tmp_path, mail, folders)
+    await watching(chat)
+    await _vendor(db_pool, "Otro Vendedor", (SELLER,))
+    _mail(mail, (RECEIPT,))
+
+    done = await chat.press((await _asked_category(chat))[-1].buttons[0].id)
+
+    assert [r.rule_id for r in done] == ["GA-747"]
+    assert await _listed(db_pool) == {"Otro Vendedor": (SELLER,), "Nube Sur": ()}
+    (line,) = await _audits(db_pool, "vendor_mail_not_listed")
+    assert line["result"] == "on_another"
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM catalog_vendor_mail_listed")
+        assert await cur.fetchone() == (0,)
+
+
+async def test_an_unverified_sender_lists_nothing(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G81: a sender the mailbox stops vouching for before the category press is refused, nothing listed."""
+    mail, folders = FakeMail(), FakeFolders()
+    chat = _chat(db_pool, tmp_path, mail, folders)
+    await watching(chat)
+    _mail(mail, (RECEIPT,))
+    category = await _asked_category(chat)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE inbox_mail SET verified = false")
+
+    done = await chat.press(category[-1].buttons[0].id)
+
+    assert [r.rule_id for r in done] == ["GA-761"]
+    assert await _listed(db_pool) == {"Nube Sur": ()}
+    assert await _expense_count(db_pool) == 0
+    assert await _audits(db_pool, "vendor_mail_listed") == []
+
+
+async def test_the_removal_of_a_listed_address_is_forgotten(db_pool: Pool, tmp_path: Path) -> None:
+    """The listing moment goes with the address: "Quitar correo" on the card removes both."""
+    mail, folders = FakeMail(), FakeFolders()
+    chat = _chat(db_pool, tmp_path, mail, folders)
+    await watching(chat)
+    _mail(mail, (RECEIPT,))
+    await chat.press((await _asked_category(chat))[-1].buttons[0].id)
+    party_id = await _vendor_id(db_pool, "Nube Sur")
+    [card] = await chat.press(f"cat_vmail_{party_id}")
+
+    await chat.press(buttons([card])["Quitar correo"])
+
+    assert await _listed(db_pool) == {"Nube Sur": ()}
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM catalog_vendor_mail_listed")
+        assert await cur.fetchone() == (0,)
+
+
+# --- The pass over mails linked before their address was listed (R-I25, E-D894) ---
+
+LATER = datetime(2027, 1, 5, 9, 0, tzinfo=UTC)
+
+
+async def _run_pickup(chat: CatalogChat, pool: Pool, now: datetime = LATER) -> None:
+    """Run the inbox's pick-up task once at ``now``, as the kernel's periodic loop would."""
+    door = chat._intake.front_door  # type: ignore[union-attr]  # a message was delivered
+    assert door is not None
+    inbox = door.registry.by_name("inbox")
+    assert inbox is not None
+    [task] = [each for each in inbox.periodic if each.key == "pick_up_addresses"]
+    await task.run(replace(task_context(pool, inbox, now), owner=OWNER))
+
+
+async def _linked_as_phase_a_did(chat: CatalogChat, pool: Pool, mail: FakeMail) -> int:
+    """Register one receipt, then put the mail and seller back as phase A left them (linked, not listed)."""
+    _mail(mail, (RECEIPT,))
+    await chat.press((await _asked_category(chat))[-1].buttons[0].id)
+    party_id = await _vendor_id(pool, "Nube Sur")
+    async with pool.connection() as conn:
+        await vendor_mail.remove_email(conn, {"admin"}, party_id, SELLER, actor=OWNER, now=NOW)
+        await conn.execute("UPDATE inbox_mail SET address_done_at = NULL")
+        await conn.execute("DELETE FROM k_audit WHERE action LIKE 'vendor_mail%'")
+    assert await _listed(pool) == {"Nube Sur": ()}
+    return party_id
+
+
+async def test_the_pass_lists_the_address_of_a_linked_mail(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I25: the address is listed with no question, audited, and its moment is the pass's own."""
+    mail = FakeMail()
+    chat = _chat(db_pool, tmp_path, mail, FakeFolders())
+    await watching(chat)
+    await _linked_as_phase_a_did(chat, db_pool, mail)
+
+    await _run_pickup(chat, db_pool)
+
+    assert await _listed(db_pool) == {"Nube Sur": (SELLER,)}
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT address, listed_at, listed_by, via FROM catalog_vendor_mail_listed")
+        assert await cur.fetchall() == [(SELLER, LATER, OWNER, "pickup")]
+        cur = await conn.execute("SELECT address_done_at IS NOT NULL FROM inbox_mail")
+        assert await cur.fetchall() == [(True,)]
+    (line,) = await _audits(db_pool, "vendor_mail_listed")
+    assert line["via"] == "pickup"
+    assert line["result"] == "listed"
+    assert SELLER not in str(line)
+
+
+async def test_the_pass_run_twice_changes_nothing(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I25: the mail is dealt with once, so a second run, even much later, writes nothing."""
+    mail = FakeMail()
+    chat = _chat(db_pool, tmp_path, mail, FakeFolders())
+    await watching(chat)
+    await _linked_as_phase_a_did(chat, db_pool, mail)
+    await _run_pickup(chat, db_pool)
+
+    await _run_pickup(chat, db_pool, datetime(2027, 2, 1, tzinfo=UTC))
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT listed_at FROM catalog_vendor_mail_listed")
+        assert await cur.fetchall() == [(LATER,)]
+    assert len(await _audits(db_pool, "vendor_mail_listed")) == 1
+
+
+async def test_an_address_the_admin_removed_is_not_listed_again(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I25: a mail already dealt with is left alone, so a removal stands."""
+    mail = FakeMail()
+    chat = _chat(db_pool, tmp_path, mail, FakeFolders())
+    await watching(chat)
+    party_id = await _linked_as_phase_a_did(chat, db_pool, mail)
+    await _run_pickup(chat, db_pool)
+    async with db_pool.connection() as conn:
+        await vendor_mail.remove_email(conn, {"admin"}, party_id, SELLER, actor=OWNER, now=NOW)
+
+    await _run_pickup(chat, db_pool, datetime(2027, 2, 1, tzinfo=UTC))
+
+    assert await _listed(db_pool) == {"Nube Sur": ()}
+
+
+async def test_a_mail_linked_by_hand_lists_nothing(db_pool: Pool, tmp_path: Path) -> None:
+    """R-I25: no ``linked_via``, no listing: a link by hand (R-I11) is not the act of listing."""
+    mail = FakeMail()
+    chat = _chat(db_pool, tmp_path, mail, FakeFolders())
+    await watching(chat)
+    await _linked_as_phase_a_did(chat, db_pool, mail)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE inbox_mail SET linked_via = NULL")
+
+    await _run_pickup(chat, db_pool)
+
+    assert await _listed(db_pool) == {"Nube Sur": ()}
+    assert await _audits(db_pool, "vendor_mail_listed") == []
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT address_done_at IS NULL FROM inbox_mail")
+        assert await cur.fetchall() == [(True,)]
+
+
+async def test_a_linked_mail_the_mailbox_no_longer_vouches_for_lists_nothing(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G81: only a verified sender is ever listed; the mail is marked dealt with."""
+    mail = FakeMail()
+    chat = _chat(db_pool, tmp_path, mail, FakeFolders())
+    await watching(chat)
+    await _linked_as_phase_a_did(chat, db_pool, mail)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE inbox_mail SET verified = false")
+
+    await _run_pickup(chat, db_pool)
+
+    assert await _listed(db_pool) == {"Nube Sur": ()}
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT address_done_at IS NOT NULL FROM inbox_mail")
+        assert await cur.fetchall() == [(True,)]
+
+
+async def test_a_seller_with_a_full_list_is_refused_and_the_mail_is_done(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """E-D890: nine addresses are the most; the pass audits the refusal and does not try again."""
+    mail = FakeMail()
+    chat = _chat(db_pool, tmp_path, mail, FakeFolders())
+    await watching(chat)
+    party_id = await _linked_as_phase_a_did(chat, db_pool, mail)
+    nine = tuple(f"a{n}@nube-sur.example" for n in range(vendor_mail.MAX_ADDRESSES))
+    async with db_pool.connection() as conn:
+        await parties.update_party(conn, party_id, {"emails": nine}, actor=OWNER, now=NOW)
+
+    await _run_pickup(chat, db_pool)
+
+    assert await _listed(db_pool) == {"Nube Sur": nine}
+    (line,) = await _audits(db_pool, "vendor_mail_not_listed")
+    assert line["result"] == "full"
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT address_done_at IS NOT NULL FROM inbox_mail")
+        assert await cur.fetchall() == [(True,)]
+
+
+async def test_the_pass_leaves_a_mail_alone_after_five_failed_tries(
+    db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """E-D894: a mail that fails every time is counted and dropped from the pass after five tries."""
+    calls: list[int] = []
+
+    async def _fails(*_args: object, **_kwargs: object) -> None:
+        calls.append(1)
+        raise RuntimeError("the catalog is down")
+
+    mail = FakeMail()
+    chat = _chat(db_pool, tmp_path, mail, FakeFolders())
+    await watching(chat)
+    await _linked_as_phase_a_did(chat, db_pool, mail)
+    monkeypatch.setattr("invoicebot.modules.inbox.pickup.expenses_api.pick_up_mail_address", _fails)
+
+    for _ in range(8):
+        await _run_pickup(chat, db_pool)
+
+    assert len(calls) == 5
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT address_tries, address_done_at IS NULL FROM inbox_mail WHERE linked_via IS NOT NULL"
+        )
+        assert await cur.fetchall() == [(5, True)]

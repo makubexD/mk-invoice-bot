@@ -334,6 +334,14 @@ async def update_party(
     values = [_column_value(value) for value in fields.values()]
     cur = await conn.execute(query, (*values, party_id))
     kind = _found_kind(await cur.fetchone(), party_id)
+    if "emails" in fields:
+        # E-D894: an address that leaves the list, by any path, takes its moment of listing with it, so
+        # putting it back later starts a new moment and mail that came in between is never automatic.
+        kept = [address.lower() for address in fields["emails"]]  # type: ignore[attr-defined]  # a tuple of str
+        await conn.execute(
+            "DELETE FROM catalog_vendor_mail_listed WHERE party_id = %s AND NOT (address = ANY(%s))",
+            (party_id, kept),
+        )
     await _audit(conn, now, actor, f"{kind}_edited", subject_of(kind, party_id), fields)
 
 

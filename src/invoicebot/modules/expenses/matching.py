@@ -6,7 +6,7 @@ direction and amount, nearest day first, one row per line and one line per row.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -91,6 +91,57 @@ def offer(line: Line, rows: Sequence[Row], days: int) -> list[Row]:
         and abs((line.day - row.day).days) <= days
     ]
     return sorted(candidates, key=lambda row: (abs((line.day - row.day).days), row.day, row.id))
+
+
+#: How many days after its receipt the bank may charge one that registered by itself (R-G81).
+BANK_DAYS = 4
+
+
+def bank_day_links(lines: Sequence[Line], rows: Sequence[Row], registered: Collection[int]) -> dict[int, int]:
+    """R-G81: return ``{line nn: row id}`` for each automatic receipt's row with one line and no rival.
+
+    ``registered`` holds the ids of the rows of expenses a receipt from abroad registered by itself. A row
+    of those pairs with a money-out line of its amount that is 0 to ``BANK_DAYS`` days after it, when that
+    is the only such line and the line has no other row of its amount within that many days of it, before or
+    after (a row dated after the line could be the one it pays). A line one day BEFORE the row is a
+    second candidate too (the receipt's day may be the UTC day after the local charge), so it pairs nothing.
+    Two candidates on either side pair nothing here: R-G43's ordinary pass and R-G44's question handle
+    them as they do today.
+    """
+    chosen: dict[int, int] = {}
+    for row in rows:
+        if row.id not in registered or row.itf or not row.plain or row.direction != "out":
+            continue
+        # A line a day BEFORE the row counts too: the receipt's day may be the UTC day after the local charge.
+        near = [line for line in lines if _charged_after(line, row, before=1)]
+        if len(near) != 1 or not _charged_after(near[0], row):
+            continue
+        rivals = [other for other in rows if not other.itf and other.plain and _in_window(near[0], other)]
+        if len(rivals) == 1:
+            chosen[near[0].nn] = row.id
+    return chosen
+
+
+def _in_window(line: Line, row: Row) -> bool:
+    """Tell whether ``row`` has the line's direction and amount and is within 4 days of it, on either side."""
+    return (
+        row.direction == line.direction
+        and row.amount == line.amount
+        and abs((line.day - row.day).days) <= BANK_DAYS
+    )
+
+
+def _charged_after(line: Line, row: Row, *, before: int = 0) -> bool:
+    """Tell whether ``line`` is an ordinary line of the row's direction and amount, 0 to 4 days after it.
+
+    With ``before`` the window starts that many days earlier, to count a line that could be the row's too.
+    """
+    return (
+        kind_of(line) == "other"
+        and line.direction == row.direction
+        and line.amount == row.amount
+        and -before <= (line.day - row.day).days <= BANK_DAYS
+    )
 
 
 def within_auto_window(a: date, b: date) -> bool:

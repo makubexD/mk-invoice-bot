@@ -91,9 +91,11 @@ async def get_open(conn: Conn, entry_id: int) -> Entry | None:
 _LOCK_SQL = f"SELECT {_COLUMNS} FROM inbox_open WHERE id = %s AND state = 'pending' FOR UPDATE"  # noqa: S608  # nosec B608  # constant column list
 _PENDING_LINK_SQL = """
     UPDATE inbox_mail SET state = 'linked', expense_id = %s, expense_number = %s, decided_by = %s,
-        decided_at = now()
+        decided_at = now(), linked_via = %s
     WHERE id = %s AND state = 'pending'
 """
+#: ``inbox_mail.linked_via`` of a mail linked by the abroad-receipt button (R-G80), never by hand (R-I11).
+VIA_ABROAD = "abroad_mail"
 
 
 async def lock_pending(conn: Conn, entry_id: int) -> Entry | None:
@@ -103,9 +105,172 @@ async def lock_pending(conn: Conn, entry_id: int) -> Entry | None:
         return await cur.fetchone()
 
 
-async def link_pending(conn: Conn, entry_id: int, expense_id: int, number: str, by: str) -> bool:
-    """Record a pending mail as linked to an expense opened from it; False when it was not pending."""
-    return (await conn.execute(_PENDING_LINK_SQL, (expense_id, number, by, entry_id))).rowcount == 1
+async def link_pending(
+    conn: Conn, entry_id: int, expense_id: int, number: str, by: str, *, via: str | None = None
+) -> bool:
+    """Record a pending mail as linked to an expense opened from it; False when it was not pending.
+
+    ``via`` says how the link was made (:data:`VIA_ABROAD`), so a link by hand can be told apart (E-D894).
+    """
+    return (await conn.execute(_PENDING_LINK_SQL, (expense_id, number, by, via, entry_id))).rowcount == 1
+
+
+async def address_done(conn: Conn, entry_id: int) -> None:
+    """Note that the address of an abroad-linked mail was listed or refused; it is never looked at again."""
+    await conn.execute(
+        "UPDATE inbox_mail SET address_done_at = now()"
+        " WHERE id = %s AND linked_via = %s AND address_done_at IS NULL",
+        (entry_id, VIA_ABROAD),
+    )
+
+
+#: Failed tries of the pick-up pass before it leaves a mail alone (E-D894).
+ADDRESS_MAX_TRIES = 5
+
+
+@dataclass(frozen=True)
+class UnlistedLink:
+    """A mail the abroad-receipt button linked whose sender's address was not dealt with yet (E-D894)."""
+
+    id: int
+    sender: str
+    verified: bool
+    expense_id: int | None
+    #: The person whose "Sí" linked it.
+    by: str | None
+
+
+_UNLISTED_IDS_SQL = """
+    SELECT id FROM inbox_mail
+    WHERE linked_via = %s AND address_done_at IS NULL AND state = 'linked' AND address_tries < %s
+    ORDER BY id LIMIT %s
+"""
+_LOCK_UNLISTED_SQL = """
+    SELECT id, sender, verified, expense_id, decided_by FROM inbox_mail
+    WHERE id = %s AND linked_via = %s AND address_done_at IS NULL AND state = 'linked' FOR UPDATE SKIP LOCKED
+"""
+
+
+async def unlisted_ids(conn: Conn, limit: int) -> list[int]:
+    """The oldest ``limit`` mails the button linked whose address nobody dealt with."""
+    cur = await conn.execute(_UNLISTED_IDS_SQL, (VIA_ABROAD, ADDRESS_MAX_TRIES, limit))
+    return [int(row[0]) for row in await cur.fetchall()]
+
+
+async def address_failed(conn: Conn, entry_id: int) -> None:
+    """Count one failed try of the pick-up pass; after ``ADDRESS_MAX_TRIES`` the mail is left alone."""
+    await conn.execute("UPDATE inbox_mail SET address_tries = address_tries + 1 WHERE id = %s", (entry_id,))
+
+
+async def lock_unlisted(conn: Conn, entry_id: int) -> UnlistedLink | None:
+    """The mail, its row held, while its address is still undealt with; None once another run took it."""
+    row = await (await conn.execute(_LOCK_UNLISTED_SQL, (entry_id, VIA_ABROAD))).fetchone()
+    return None if row is None else UnlistedLink(int(row[0]), str(row[1]), bool(row[2]), row[3], row[4])
+
+
+#: The failed tries after which the automatic registration gives a mail up and leaves it to its card (R-I25).
+AUTO_MAX_TRIES = 3
+#: How long a mail whose automatic try failed waits before the next one.
+AUTO_RETRY_AFTER: timedelta = timedelta(minutes=10)
+#: What ``inbox_mail.auto_state`` says once the automatic registration dealt with a mail.
+AUTO_ASKED = "asked"
+AUTO_REGISTERED = "registered"
+AUTO_REFUSED = "refused"
+
+#: A pending mail with a PDF, a verified sender and an address some vendor with no RUC listed BEFORE the mail
+#: came in (R-I25). The decision itself is expenses': this only finds the mails worth reading, so a mail of an
+#: unlisted, unverified or older-than-its-listing sender is never read.
+_AUTO_SQL = """
+    SELECT m.id FROM inbox_mail m
+    WHERE m.state = 'pending' AND m.verified AND NOT m.oversized AND m.sender <> ''
+      AND m.auto_state IS NULL AND m.auto_tries < %(max)s
+      AND (m.auto_at IS NULL OR m.auto_at < now() - %(retry)s)
+      AND m.received_at > now() - interval '30 days'
+      AND (lower(m.files) LIKE '%%.pdf%%' OR m.files LIKE '%%\u2024pdf%%')
+      AND EXISTS (
+        SELECT 1 FROM catalog_vendor_mail_listed l JOIN catalog_parties p ON p.id = l.party_id
+        WHERE l.address = lower(m.sender) AND l.listed_at < m.received_at AND p.kind = 'vendor'
+          AND p.hidden_at IS NULL AND p.ruc IS NULL
+          AND lower(m.sender) IN (SELECT lower(a) FROM unnest(p.emails) AS a))
+    ORDER BY m.received_at, m.id LIMIT %(limit)s
+"""
+
+
+async def auto_candidates(conn: Conn, limit: int) -> list[int]:
+    """The oldest ``limit`` pending mails the automatic registration has not dealt with yet (R-I25)."""
+    params = {"max": AUTO_MAX_TRIES, "retry": AUTO_RETRY_AFTER, "limit": limit}
+    cur = await conn.execute(_AUTO_SQL, params)
+    return [int(row[0]) for row in await cur.fetchall()]
+
+
+async def auto_done(conn: Conn, entry_id: int, state: str) -> None:
+    """Record what the automatic registration did with the mail; it is never decided twice (R-I25)."""
+    if state not in (AUTO_ASKED, AUTO_REGISTERED, AUTO_REFUSED):
+        raise ValueError(f"unknown automatic state {state!r}")
+    await conn.execute(
+        "UPDATE inbox_mail SET auto_state = %s, auto_at = now() WHERE id = %s", (state, entry_id)
+    )
+
+
+async def auto_failed(conn: Conn, entry_id: int) -> None:
+    """Count a try that failed (the mailbox or Drive); at ``AUTO_MAX_TRIES`` the mail is left to its card."""
+    await conn.execute(
+        "UPDATE inbox_mail SET auto_tries = auto_tries + 1, auto_at = now(),"
+        " auto_state = CASE WHEN auto_tries + 1 >= %s THEN 'asked' END"
+        " WHERE id = %s AND state = 'pending' AND auto_state IS NULL",
+        (AUTO_MAX_TRIES, entry_id),
+    )
+
+
+async def auto_told(conn: Conn, entry_id: int, now: datetime) -> bool:
+    """Note that the admin is told about this mail's doubt, unless its address told them in the last day.
+
+    False means another mail of that sender asked within a day: this one keeps its button, says nothing.
+    """
+    cur = await conn.execute(
+        "UPDATE inbox_mail m SET auto_told_at = %s WHERE m.id = %s AND NOT EXISTS ("
+        " SELECT 1 FROM inbox_mail o WHERE lower(o.sender) = lower(m.sender) AND o.id <> m.id"
+        " AND o.auto_told_at > %s - interval '1 day')",
+        (now, entry_id, now),
+    )
+    return cur.rowcount == 1
+
+
+async def registered_mail(conn: Conn, expense_id: int) -> tuple[int, str] | None:
+    """The id and sender of the mail this expense was registered from by itself, its row held; else None."""
+    row = await (
+        await conn.execute(
+            "SELECT id, sender FROM inbox_mail"
+            " WHERE expense_id = %s AND state = 'linked' AND auto_state = 'registered' FOR UPDATE",
+            (expense_id,),
+        )
+    ).fetchone()
+    return None if row is None else (int(row[0]), str(row[1]))
+
+
+async def reopen(conn: Conn, entry_id: int, expense_id: int) -> bool:
+    """Put a mail the automatic registration linked back on the list, unlinked; False when it is not that one.
+
+    For "Corregir": the registration is annulled and the person answers R-G80's question on the same mail.
+    The mail keeps ``auto_state = 'refused'``, so the scan never takes it again.
+    """
+    cur = await conn.execute(
+        "UPDATE inbox_mail SET state = 'pending', expense_id = NULL, expense_number = NULL,"
+        " linked_via = NULL, auto_state = 'refused', auto_at = now()"
+        " WHERE id = %s AND state = 'linked' AND expense_id = %s AND auto_state = 'registered'",
+        (entry_id, expense_id),
+    )
+    return cur.rowcount == 1
+
+
+async def refuse(conn: Conn, entry_id: int, expense_id: int) -> bool:
+    """Record that the admin annulled the expense this mail registered: it stays linked, never automatic."""
+    cur = await conn.execute(
+        "UPDATE inbox_mail SET auto_state = 'refused', auto_at = now()"
+        " WHERE id = %s AND state = 'linked' AND expense_id = %s AND auto_state = 'registered'",
+        (entry_id, expense_id),
+    )
+    return cur.rowcount == 1
 
 
 async def get_any(conn: Conn, entry_id: int) -> Entry | None:

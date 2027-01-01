@@ -179,6 +179,9 @@ class ExpenseSettings(BaseModel):
     sale_offer_days: int = Field(7, ge=1, le=31)
     #: A payment on the receipt's date may exceed its total by this much and be total plus tip (R-G58).
     tip_limit_percent: int = Field(15, ge=0, le=100)
+    #: A receipt from abroad registers by itself only when its amount is within this much of the last one a
+    #: person confirmed; a larger step asks (R-G81).
+    auto_receipt_limit_percent: int = Field(20, ge=0, le=100)
     #: The word a category's expense folders carry before the short name; a category with none adds
     #: nothing (R-G9).
     folder_labels: dict[int, str] = Field(default_factory=dict)

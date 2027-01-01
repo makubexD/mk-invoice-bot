@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import PurePath
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 from psycopg import AsyncConnection
 
@@ -21,7 +21,7 @@ from invoicebot.channels.base import Button
 from invoicebot.kernel.capture_lookup import CapturedDriveFile
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.files import MediaFile, MediaRefused, agrees
-from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import (
     DriveItem,
     FileGone,
@@ -42,7 +42,10 @@ from invoicebot.modules.expenses import (
     drive,
     expenses,
     hand_rows,
+    mail_auto,
+    mail_auto_run,
     mail_filing,
+    mail_listing,
     names,
     queries,
     rights,
@@ -91,8 +94,14 @@ from invoicebot.modules.expenses.rights import ExpensesDenied
 from invoicebot.modules.expenses.settings import CASH_CODE, Account, BookSettings, ExpenseSettings, account_of
 
 __all__ = [
+    "AUTO_ASKED",
+    "AUTO_GONE",
+    "AUTO_OFF",
+    "AUTO_REGISTERED",
     "CASH_CODE",
     "INCOME_KEYS",
+    "PICKUP_DONE",
+    "PICKUP_REFUSED",
     "Account",
     "BookLoad",
     "BookMove",
@@ -126,6 +135,7 @@ __all__ = [
     "answer_line_by_name",
     "ask_container",
     "ask_line_again",
+    "auto_register_mail",
     "book_moves",
     "containers",
     "correct_income",
@@ -141,6 +151,7 @@ __all__ = [
     "may_change",
     "open_expense",
     "open_expenses",
+    "pick_up_mail_address",
     "present_moves",
     "proof_extension",
     "receipt_held_lines",
@@ -395,6 +406,105 @@ def abroad_mail_button(entry_id: int, title: str) -> Button:
     return screens.TABLE.button("abroadmail", title, entry_id)
 
 
+#: What :func:`pick_up_mail_address` says: the address is listed (now or before), or the catalog refused it.
+PICKUP_DONE: Final = "done"
+PICKUP_REFUSED: Final = "refused"
+
+
+async def pick_up_mail_address(
+    conn: Conn, *, expense_id: int, sender: str, entry_id: int, actor: str, now: datetime
+) -> str:
+    """List the sender of a mail linked by the abroad-receipt button on the expense's seller (E-D894, R-G81).
+
+    For a mail linked before its address was listed. The admin's "Sí" that linked it was the act of listing,
+    so ``actor`` is that person and the catalog's admin right is the one they had then. Idempotent: an address
+    already listed changes nothing. Returns ``PICKUP_DONE`` or ``PICKUP_REFUSED`` (a full list, another
+    vendor's address, a hidden seller); each writes its audit line.
+    """
+    expense = await expenses.get(conn, expense_id)
+    if expense is None:
+        return PICKUP_REFUSED
+    result = await mail_listing.list_address(
+        conn,
+        frozenset({"admin"}),
+        expense,
+        sender,
+        entry_id=entry_id,
+        actor=actor,
+        now=now,
+        via=mail_listing.VIA_PICKUP,
+    )
+    return PICKUP_DONE if result in mail_listing.LISTED_OK else PICKUP_REFUSED
+
+
+#: What :func:`auto_register_mail` says: registered, asked about, no longer pending, or the module is off.
+AUTO_REGISTERED = mail_auto_run.REGISTERED
+AUTO_ASKED = mail_auto_run.ASKED
+AUTO_GONE = mail_auto_run.GONE
+AUTO_OFF = mail_auto_run.OFF
+
+
+async def _create_and_file(  # noqa: PLR0913  # one act
+    conn: Conn,
+    env: ExpensesEnv,
+    *,
+    party_id: int,
+    short_name: str,
+    category_id: int,
+    payment: NewPayment,
+    receipt_no: str,
+    data: bytes,
+    now: datetime,
+) -> Expense:
+    """Open a receipt from abroad's expense with its one payment and file the receipt (R-G78), by the bot."""
+    person = mail_auto.AUTO_ACTOR
+    opened, _ = await create_expense(
+        conn,
+        rights.OWNER_AREAS,
+        env,
+        person=person,
+        opened_at=now,
+        party_id=party_id,
+        short_name=short_name,
+        category_id=category_id,
+        payment=payment,
+        now=now,
+    )
+    await file_document(
+        conn,
+        rights.OWNER_AREAS,
+        env,
+        person=person,
+        expense_id=opened.id,
+        kind="invoice",
+        label=None,
+        data=data,
+        ext="pdf",
+        mime=drive.mime_of("pdf"),
+        invoice=("recibo", receipt_no, payment.amount, payment.currency),
+        now=now,
+    )
+    return await expenses.get(conn, opened.id) or opened
+
+
+async def auto_register_mail(task: TaskContext, slot: SeamSlot, entry_id: int) -> str:
+    """Read one pending listed mail and register its receipt from abroad by itself, or ask about it (R-G81).
+
+    Each mail is decided alone; the expense, the receipt's filing, the mail's link and its state are written
+    in one transaction. Returns ``AUTO_REGISTERED``, ``AUTO_ASKED`` (it stays pending with its button),
+    ``AUTO_GONE`` (no longer pending) or ``AUTO_OFF`` (expenses is off or lacks the mailbox or the reader).
+
+    Raises:
+        StorageUnavailable: the mailbox or Drive failed; nothing was written, so the caller counts a try.
+        RuntimeError: ``expenses`` is not built.
+    """
+    held = slot.held
+    if not isinstance(held, screens.Seams):
+        return AUTO_OFF
+    ops = mail_auto_run.Ops(_create_and_file, InvoiceAlreadyFiled)
+    return (await mail_auto_run.register(task, held, entry_id, ops)).outcome
+
+
 async def ask_container(ctx: ModuleContext, slot: SeamSlot, expense: Expense) -> None:
     """Ask which container a gasto belongs to, with the expenses module's seams (R-W6).
 
@@ -618,6 +728,8 @@ async def file_document(  # noqa: PLR0913  # the plan fixes this signature (R-G2
     fields = _invoice_fields(invoice) if kind == "invoice" else None
     await expenses.lock_for_naming(conn, expense_id)  # a filing that commits later waits here
     expense = await _require_live(conn, areas, person, expense_id)
+    if fields is not None:
+        await changes.lock_number(conn, expense.party_id, fields[1])  # a saver of the same number waits here
     if fields is not None and (
         expense.invoice_state == "filed" or await changes.number_taken(conn, expense.party_id, fields[1])
     ):

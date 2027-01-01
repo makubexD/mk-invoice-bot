@@ -471,6 +471,7 @@ CATALOG = Catalog(
         "CA-254": "{short_name} ya tiene {limit} correos, el máximo. Quita uno para poner otro.",
         "CA-255": "{email} ya estaba en {short_name}; no cambié nada.",
         "CA-256": "¿Cuál correo de {short_name} quito?\n{email}",
+        "CA-257": "{short_name} · sin RUC\nCorreos de los que tomo sus recibos del exterior: {email}",
         "CA-252": "Quitar correo",
         "CA-253": "Correos de facturas",
         "CA-241": (

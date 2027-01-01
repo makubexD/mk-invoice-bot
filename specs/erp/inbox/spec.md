@@ -81,6 +81,16 @@ module ships off. Every name, number and address here and in the tests is invent
   downloaded (R-I10: the file is read only after the tap). It files nothing by itself; R-G80 says what it opens. When
   the expense is saved the mail leaves the list and is linked to it as "Vincular" links one (R-I11). A mail whose
   receipt is not read, is not paid, or whose number is registered stays on the list.
+- **R-I25** An automatic receipt from abroad (E-D894, R-G81). The scan task offers to expenses, through the expenses
+  api, a new pending mail with a PDF whose sender the mailbox vouches for, listed on one Gastos vendor and received
+  after that address was listed (a vendor with no RUC, listed by R-G81; an address with no moment of listing is never
+  automatic). Expenses decides and saves; the mail leaves the list linked to the expense, as R-I24 does, and a mail
+  whose expense was annulled stays linked and is never offered again. A mail that is asked about (any doubt) stays
+  pending with its card button (R-I24); a sender not vouched for keeps its warning (BZ-022) and is never automatic.
+  The pass that lists the address of a mail R-I24 linked earlier is an inbox task (every 10 minutes, idempotent, no
+  setting turns it off: it reads no mail); it marks the mails it has dealt with, so an address the admin removes is not listed
+  again, and it lists nothing for a mail linked by hand (R-I11). It needs `mail_invoices` on for the automatic part
+  only.
 
 ## Texts
 

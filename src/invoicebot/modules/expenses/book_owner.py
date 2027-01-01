@@ -58,7 +58,7 @@ _AMOUNT_LIMIT = Decimal("1e10")
 _CENT = Decimal("0.01")
 #: Rows the owner sync matches by the digest of their cells A to G and K.
 _OWNER_ORIGINS = ("owner", "backfill")
-_CELL_INDEX = {"D": 3, "E": 4, "F": 5, "G": 6}
+_CELL_INDEX = {"B": 1, "D": 3, "E": 4, "F": 5, "G": 6}
 
 #: How a row the bot did not write was first seen: by a sync, or by the first load.
 Origin = Literal["owner", "backfill"]
@@ -817,6 +817,89 @@ async def _store_amount(tx: Tx, edit: _Edit, sheet_row: int | None, rekey: tuple
             ),
         )
         await _audit(conn, edit.now, old, "amount_corrected", detail, actor=edit.actor)
+
+
+@dataclass(frozen=True)
+class DayCorrection:
+    """The day one bot row of an expense should hold: the bank's, once its line is linked (R-G81)."""
+
+    row_id: int
+    day: date
+
+
+async def correct_day(
+    tx: Tx,
+    sheets: SheetValues,
+    book: BookSettings,
+    fix: DayCorrection,
+    *,
+    actor: str,
+    now: datetime,
+) -> Correction:
+    """Write ``fix.day`` into one bot row's date cell, on the sheet and in the database (R-G81).
+
+    Found, settled and never marked gone exactly as :func:`correct_amount` does it; a pending row, or any
+    row with the old book archived, changes only in the database. A row the bot did not write is refused
+    with ``ValueError``. Calling again with the same day changes nothing.
+    """
+    async with book_guard(tx):
+        row = await _amount_row(tx, fix.row_id)
+        if (
+            row is not None
+            and row.state == "pending"
+            and row.sheet_row is not None
+            and not book.old_book_archived  # R-G39, E-D801: settling reads the old book.
+        ):
+            _, held = await settle_earlier_attempt(tx, sheets, book, row, now)
+            if held:
+                return "ambiguous"
+            row = await _amount_row(tx, fix.row_id)
+        if row is None or row.state == "gone":
+            return "not_found"
+        if row.origin != "bot":
+            raise ValueError(f"book row {row.id} was not written by the bot")
+        new = replace(row, row_date=fix.day, date_text=names.date_text(fix.day))
+        if row.state == "pending" or book.old_book_archived:
+            await _store_day(tx, row, new, row.sheet_row, actor=actor, now=now)
+            return "corrected"
+        tab = book_of(row, book)
+        location = await _locate_day(sheets, tab, row, new)
+        if location.sheet_row is None:
+            return "ambiguous" if location.ambiguous else "not_found"
+        if not location.already:
+            await sheets.write(tab.spreadsheet_id, tab.tab, location.sheet_row, "B", [new.date_text])
+            cells = await _row_cells(sheets, tab, location.sheet_row)
+            if _cell_at(cells, "B") != new.date_text:
+                logger.warning("book row %s: sheet row %s day was not written", row.id, location.sheet_row)
+                return "not_written"
+        await _store_day(tx, row, new, location.sheet_row, actor=actor, now=now)
+        return "corrected"
+
+
+async def _locate_day(sheets: SheetValues, book: BookSettings, row: BookRow, new: BookRow) -> _Location:
+    """Find the bot row on the sheet: at its own place, else the one row that holds its values."""
+    cells = await _row_cells(sheets, book, row.sheet_row) if row.sheet_row is not None else []
+    if row.sheet_row is not None and same_values(cells, new, {new.concept}):
+        return _Location(row.sheet_row, cells=cells, already=True)
+    concepts = match_concepts(row)
+    if row.sheet_row is not None and same_values(cells, row, concepts):
+        return _Location(row.sheet_row, cells=cells)
+    return _alone(
+        [sheet for sheet in await _read_sheet(sheets, book) if same_values(sheet.cells, row, concepts)]
+    )
+
+
+async def _store_day(
+    tx: Tx, old: BookRow, new: BookRow, sheet_row: int | None, *, actor: str, now: datetime
+) -> None:
+    detail = {"old": old.date_text, "new": new.date_text, "row": sheet_row}
+    async with tx() as conn:
+        await conn.execute(
+            "UPDATE expenses_book_rows SET row_date = %s, date_text = %s, sheet_row = %s, synced_at = %s "
+            "WHERE id = %s",
+            (new.row_date, new.date_text, sheet_row, now, old.id),
+        )
+        await _audit(conn, now, old, "day_corrected", detail, actor=actor)
 
 
 @dataclass(frozen=True)

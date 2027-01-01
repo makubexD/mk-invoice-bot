@@ -41,6 +41,7 @@ EXPECTED_TABLES = {
     "catalog_prices",
     "catalog_products",
     "catalog_versions",
+    "catalog_vendor_mail_listed",
     "bank_statements",
     "bank_closed_months",
     "bank_mail_files",

@@ -8,6 +8,7 @@ raises ``ValueError`` before any write when the expense is cancelled.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import replace
 from datetime import datetime
@@ -160,15 +161,35 @@ async def file_document(conn: Conn, new: NewDocument, *, actor: str, now: dateti
     return document
 
 
+def normal_number(doc: str) -> str:
+    """A receipt number with everything but letters and digits removed, upper-cased.
+
+    ``GNMRPTKA 0001``, ``GNMRPTKA0001`` and ``GNMRPTKA-0001`` are one number: a photo's reading, a PDF's and
+    a hand-typed row may spell the separators differently (R-G78, R-G81).
+    """
+    return re.sub(r"[^A-Za-z0-9]", "", doc).upper()
+
+
+async def lock_number(conn: Conn, party_id: int, doc: str) -> None:
+    """Hold this vendor's number until the transaction ends, so two saves of it cannot both pass the check.
+
+    Whoever takes it second waits for the first to commit, and then finds the number taken (R-G78, R-G81).
+    """
+    await conn.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+        (f"expenses:number:{party_id}:{normal_number(doc)}",),
+    )
+
+
 async def number_taken(conn: Conn, party_id: int, doc: str) -> bool:
     """Whether this vendor's number is already on an expense that stands (a cancelled one frees it).
 
-    Case does not count: a photo's reading may differ from the PDF's (R-G78).
+    Case and separators do not count: a photo's reading may differ from the PDF's (R-G78, R-G81).
     """
     cur = await conn.execute(
-        "SELECT 1 FROM expenses_expenses"
-        " WHERE party_id = %s AND upper(invoice_doc) = upper(%s) AND state <> 'cancelled' LIMIT 1",
-        (party_id, doc),
+        "SELECT 1 FROM expenses_expenses WHERE party_id = %s AND state <> 'cancelled'"
+        " AND upper(regexp_replace(invoice_doc, '[^A-Za-z0-9]', '', 'g')) = %s LIMIT 1",
+        (party_id, normal_number(doc)),
     )
     return await cur.fetchone() is not None
 

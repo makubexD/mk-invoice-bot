@@ -830,6 +830,59 @@ async def add_vendor_email(
     return await vendor_mail.add_email(conn, areas, party_id, email, actor=actor, now=now)
 
 
+#: What :func:`list_receipt_address` says: listed, listed already, or refused (E-D894).
+ADDRESS_LISTED: Final = vendor_mail.LISTED
+ADDRESS_ALREADY: Final = vendor_mail.ALREADY
+ADDRESS_FULL: Final = vendor_mail.FULL
+ADDRESS_ON_ANOTHER: Final = vendor_mail.ON_ANOTHER
+
+
+async def list_receipt_address(  # noqa: PLR0913  # one act, each value is needed by its audit line
+    conn: AsyncConnection[Any],
+    areas: AbstractSet[str],
+    party_id: int,
+    email: str,
+    *,
+    actor: str,
+    now: datetime,
+    via: str,
+    detail: dict[str, Any],
+) -> str:
+    """List the address a receipt from abroad came from on its seller, RUC or not (E-D894).
+
+    ``via`` is ``"abroad_mail"`` (the first "Sí" of R-G80) or ``"pickup"`` (an earlier link); ``detail`` is
+    what the audit line says about the mail and the expense, never the address. A refusal (the cap of nine, an
+    address on another vendor) is returned, not raised, so the expense that came with it still saves.
+
+    Raises:
+        CatalogDenied: the areas are not the admin's.
+        ValueError: ``email`` is not one address, or ``party_id`` is not a vendor.
+    """
+    return await vendor_mail.list_for_receipt(
+        conn, areas, party_id, email, actor=actor, now=now, via=via, detail=detail
+    )
+
+
+#: A visible vendor that lists an address, with when it was listed (E-D894).
+VendorHolder = vendor_mail.Holder
+
+
+async def address_listing_fits(conn: AsyncConnection[Any], party_id: int | None, email: str) -> bool:
+    """Whether listing ``email`` for a receipt would work for this vendor (E-D894); nothing is written."""
+    return await vendor_mail.listing_fits(conn, party_id, email)
+
+
+async def vendors_holding_address(
+    conn: AsyncConnection[Any], areas: AbstractSet[str], address: str
+) -> list[VendorHolder]:
+    """Return the visible vendors that list ``address`` and when each listed it (E-D894, R-G81).
+
+    Raises:
+        CatalogDenied: the areas are not the admin's.
+    """
+    return await vendor_mail.holders_of(conn, areas, address)
+
+
 async def remove_vendor_email(
     conn: AsyncConnection[Any],
     areas: AbstractSet[str],

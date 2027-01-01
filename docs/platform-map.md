@@ -380,8 +380,49 @@ unchanged; its Drive files are not copied but moved (the first point below).
   `flow="new"` draft whose proof is `{"mail", "message_id", "name", "sha256"}` (`screens_proof.mail_proof`). `payment_of`
   fetches the mail again and finds the file by digest; `_create` checks the mail is still listed and verified through the
   `MailDoor` port (expenses may not import inbox; `modules/__init__.py` wires `inbox.door.DOOR`), and after the save
-  `MailDoor.link` marks the mail `linked` in the same transaction. "No es del exterior" ends a mail draft (GA-762). No
-  migration.
+  `MailDoor.link` marks the mail `linked` (`inbox_mail.linked_via = 'abroad_mail'`) in the same transaction. "No es del
+  exterior" ends a mail draft (GA-762).
+  Phase B (R-G81, R-I25, E-D894; migration 0113): the same transaction lists the sender on the seller
+  (`mail_listing.list_address` -> `catalog.api.list_receipt_address` -> `vendor_mail.list_for_receipt`: a vendor with no
+  RUC may list for this act, at most 9, never an address of another vendor, each result audited as `vendor_mail_listed`
+  or `vendor_mail_not_listed`), records the moment in `catalog_vendor_mail_listed` (an address with no row is never
+  automatic) and sets `inbox_mail.address_done_at`. `inbox/pickup.py` (periodic task `pick_up_addresses`, every 10 minutes)
+  lists the address of each mail linked by the button and not dealt with (`MailDoor` is not used: inbox calls
+  `expenses_api.pick_up_mail_address`); a mail linked by hand has no `linked_via` and is never touched. The seller's
+  Catálogo card shows such addresses (CA-257).
+  Automatic (R-G81, R-I25): `inbox/auto.py` (periodic task `auto_receipts`, every minute, only with `mail_invoices` on)
+  takes the oldest 5 pending mails that `records.auto_candidates` finds (verified, a PDF, no `auto_state`, fewer than 3
+  failed tries, a sender a vendor with no RUC listed BEFORE the mail was received) and offers each to
+  `expenses_api.auto_register_mail(task, slot, id)` in its own run; an exception is counted (`records.auto_failed`) and
+  the others go on. `mail_auto_run.register` (no import of the api: it takes `Ops` from it) reads the mail's PDFs once
+  (`company_mail.attachments`, at most 5 of 10 MB), then, in one transaction with the mail row locked, asks
+  `mail_auto.decide` (PURE: `Auto` or `Ask(reason)`; facts from `catalog.api.vendors_holding_address`, the vendor's latest
+  expenses, `changes.number_taken` and the book rows' concepts) and, for an `Auto`, writes the expense (`created_by`
+  `mail:abroad`), its filed receipt, `MailDoor.link`, `address_done` and `auto_state = 'registered'` in one savepoint;
+  an `Ask` writes `auto_state = 'asked'` and tells the owner once with GA-764 (`mail_auto_notice.py`), except the silent
+  reasons (unverified, unlisted, older than the listing). The last amount a PERSON confirmed is the latest standing
+  expense whose `created_by` is not `mail:abroad`. The limit is `expenses.auto_receipt_limit_percent` (20).
+  After the commit `mail_auto_notice.registered` queues GA-763 (seller, number, amount, date, account, category)
+  in its own transaction, so a failure there is logged and never undoes the expense; its buttons are `gas_autofix_<id>`
+  ("Corregir", GA-129) and `gas_autovoid_<id>` ("Anular"). `screens_auto_mail.py` asks once more (GA-766, GA-769),
+  then `mail_annul.annul` cancels the expense (a payment is normally a bar to that, R-G12): a pending row the sheet
+  never got is deleted with its payment, a row on the sheet gets a refund (`direction = 'in'`) of the same amount, and
+  `after_message` syncs it. "Anular" then calls `MailDoor.refuse` (mail stays `linked`, `auto_state = 'refused'`);
+  "Corregir" calls `MailDoor.reopen` (mail `pending`, `refused`) and runs `screens_abroad_mail.open_mail` on it. Both
+  need the admin's "cancel" right and an expense whose `created_by` is `mail:abroad` and whose mail is `registered`
+  (`MailDoor.registered_mail`, row locked), else GA-767.
+  More asks (review): `mail_auto.Book` carries what the books say (number taken, number in a book row, number of an
+  annulled automatic expense, an open expense of the same amount, months the bank closed or matched); numbers are
+  compared letters-and-digits only (`changes.normal_number`) and held with `changes.lock_number` (an advisory lock
+  until the commit, taken by `file_document` for every invoice and by the automatic decision). `Paper.untidy`
+  (more than one paid receipt, more than 5 PDFs, a skipped PDF) asks; the mailbox and the reader have 120 s limits.
+  `MailDoor.auto_told` lets one address tell the admin of a doubt once a day. If GA-763 fails, `_plain` sends GA-788.
+  The first "Sí" shows the address (GA-790). `mail_annul` refuses what is not the registration's own (GA-767, GA-784).
+  The statement's line (R-G81): `reconcile._reconcile` first asks `matching.bank_day_links` for each row of a standing
+  `mail:abroad` expense (`_registered_rows`) with one ordinary money-out line of its amount 0 to 4 days later and no rival
+  row, keeps those in one open month (`_settled_on_bank_day`), gives them to `save_matches` with the ordinary matches, and
+  after the save `_move_days` calls `book_owner.correct_day` (cell B of the sheet row, audit `day_corrected`) to make the
+  row hold the bank's day; a failure there is logged and leaves the day, never the link.
 - **Joining two expenses of one order (R-G74, R-G75, `screens_join.py`, `screens_other_payment.py`).** One order
   paid in two transfers and entered twice is joined from the card. "Unir con otro gasto" (`join`, rights of "Anular")
   lists the payee's other open expenses (`queries.joinable`, GA-690); a pick (`joinpick`) shows the confirmation

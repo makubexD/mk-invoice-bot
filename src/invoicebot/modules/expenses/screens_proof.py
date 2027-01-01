@@ -22,6 +22,7 @@ from invoicebot.kernel.files import MediaFile, MediaRefused, agrees
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.screens import step_back, today
 from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.modules.catalog import api as catalog
 from invoicebot.modules.expenses import drive, names, reading
 from invoicebot.modules.expenses.format import account_title
 from invoicebot.modules.expenses.records import NewPayment
@@ -157,11 +158,12 @@ def is_mail(draft: Draft) -> bool:
     return draft["proof"] is not None and "mail" in draft["proof"]
 
 
-def mail_proof(entry_id: int, message_id: str, file: MediaFile) -> dict[str, Any]:
-    """Return the proof of a mail's file: where it is and the digest of the bytes that were read."""
+def mail_proof(entry_id: int, message_id: str, file: MediaFile, sender: str = "") -> dict[str, Any]:
+    """Return the proof of a mail's file: where it is, whose it is, and the digest of the bytes read."""
     return {
         "mail": entry_id,
         "message_id": message_id,
+        "sender": sender,
         "name": file.name,
         "sha256": sha256(file.data).hexdigest(),
     }
@@ -229,13 +231,19 @@ async def _ask_receipt(ctx: ModuleContext, _seams: Seams, draft: Draft) -> None:
         back_row(ctx),
     )
     amount, currency = Decimal(draft["amount"]), draft["currency"]
+    proof = draft.get("proof")
+    sender = proof.get("sender") if isinstance(proof, dict) and "mail" in proof else None
+    if sender and not await catalog.address_listing_fits(ctx.conn, draft.get("party_id"), sender):
+        sender = None  # it would not be listed (another vendor's, or the list is full): no promise to make
     await ctx.reply(
-        "GA-744",
+        # A mail's first "Sí" also lists its address (E-D894): the admin is told which one, before they tap.
+        "GA-790" if sender else "GA-744",
         buttons=rows,
         vendor=draft["payee"],
         number=draft["receipt_no"],
         amount=names.money(amount, currency) if currency else f"{amount:,.2f}",  # typed with no currency
         date=f"{date.fromisoformat(draft['paid_on']):%d/%m/%Y}",
+        **({"address": sender} if sender else {}),
     )
 
 

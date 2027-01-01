@@ -20,6 +20,7 @@ from invoicebot.modules.expenses import (
     screens_abroad_mail,  # noqa: F401  importing it registers its screens
     screens_actions,  # noqa: F401  importing it registers its screens
     screens_attach,  # noqa: F401  importing it registers its screens
+    screens_auto_mail,  # noqa: F401  importing it registers its screens
     screens_captured,  # noqa: F401  importing it registers its screens
     screens_captured_charge,  # noqa: F401  importing it registers its screens
     screens_captured_drop,  # noqa: F401  importing it registers its screens

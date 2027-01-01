@@ -185,6 +185,9 @@ modules: {}
   #   itf_start: ""
   #   # R-G58: a payment on a receipt's date may exceed its total by this percent and be total plus tip (0-100).
   #   tip_limit_percent: 15
+  #   # R-G81: a receipt from abroad in a listed address's mail registers by itself only when its amount is within
+  #   # this percent of the last one a person confirmed; a larger step asks (0-100).
+  #   auto_receipt_limit_percent: 20
   #   # R-G9: the word a category's expense folders carry before the short name (13_Comida_<name>), by category
   #   # id; a category with none adds nothing. At most 20 characters, no parenthesis, slash or line break.
   #   folder_labels: {3: "Comida"}
