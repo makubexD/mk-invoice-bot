@@ -29,9 +29,9 @@ from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from integration.expenses_db import clear_expenses
 from integration.expenses_fakes import SETTINGS as EXPENSE_SETTINGS
 from integration.expenses_fakes import FakeFolders, FakeMedia, FakeReader, FakeSheet
+from invoicebot.kernel import wiring
 from invoicebot.kernel.files import FileText
 from invoicebot.kernel.pdf_unlock import PdfLocked, UnlockedPdf
-from invoicebot.kernel import wiring
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.tax import files, screens_resolution
@@ -47,8 +47,10 @@ NOW = datetime(2026, 12, 20, 15, tzinfo=UTC)
 
 @pytest.fixture(autouse=True)
 def _pinned_task_clock(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The after-commit tasks read the clock the front door was built with: pin it to NOW like the messages."""
+    """After-commit tasks read the front door's clock: pin it to NOW, as the messages are."""
     monkeypatch.setattr(wiring, "_utc_now", lambda: NOW)
+
+
 FACTORIES = {name: AVAILABLE[name] for name in ("admin", "expenses", "tax")}
 
 _PDF = b"%PDF-1.4 tax refund"
