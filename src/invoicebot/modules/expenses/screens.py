@@ -55,6 +55,8 @@ class Seams:
     company_mail: CompanyMail | None = None
     #: The company-mail list, for a receipt taken from a listed mail (R-G80).
     mail_door: MailDoor | None = None
+    #: The company mailbox's own address, lower case: only a mail sent to it registers by itself (R-G81).
+    company_address: str = ""
 
     @property
     def settings(self) -> ExpenseSettings:

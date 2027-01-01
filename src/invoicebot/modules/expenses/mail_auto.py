@@ -25,6 +25,7 @@ UNVERIFIED: Final = "unverified"
 UNLISTED: Final = "unlisted"
 OLD: Final = "old"
 TWO_VENDORS: Final = "two_vendors"
+NOT_TO_US: Final = "not_to_us"
 UNPAID: Final = "unpaid"
 UNREADABLE: Final = "unreadable"
 SELLER: Final = "seller"
@@ -70,6 +71,10 @@ class MailFacts:
     verified: bool
     received_at: datetime | None
     holders: tuple[Holder, ...]
+    #: The mail's To and Cc addresses in lower case; None when they were not kept.
+    recipients: tuple[str, ...] | None = None
+    #: The company mailbox's own address in lower case; "" when it is not known.
+    company_address: str = ""
 
 
 @dataclass(frozen=True)
@@ -116,7 +121,8 @@ def check_sender(mail: MailFacts) -> Ask | Holder:
     """Return the one vendor this mail may register for, or why it may not (before any file is read).
 
     An unverified sender, an unlisted address, a mail older than its listing and an address on two vendors
-    each ask.
+    each ask, and so does a mail the company's own address is not among the To or Cc of (or whose
+    recipients were not kept): a receipt resent from another customer's mailbox is not ours.
     """
     if not mail.verified:
         return Ask(UNVERIFIED)
@@ -130,7 +136,9 @@ def check_sender(mail: MailFacts) -> Ask | Holder:
         return Ask(UNLISTED)
     if mail.received_at is None or mail.received_at <= holder.listed_at:
         return Ask(OLD)
-    return holder
+    # Sent to the company's own address, in To or Cc; a mail with no recipients kept asks.
+    to_us = bool(mail.company_address) and mail.company_address in (mail.recipients or ())
+    return holder if to_us else Ask(NOT_TO_US)
 
 
 def _words(name: str) -> frozenset[str]:

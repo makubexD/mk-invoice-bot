@@ -594,7 +594,8 @@ mailbox vouches for (a PDF, Gastos on, and you hold the admin area) and tap "Reg
 3. On that first "Sí" the mail leaves the list, linked to the expense, and its sender's address is listed on the
    seller when it has no RUC (up to 9 addresses; "Quitar correo" on the seller's Catálogo card removes one).
 4. From then on a new mail from that listed address registers by itself, with no tap, only when everything agrees:
-   verified sender, paid receipt read in full, the date near the mail's day, the seller named in the text, a new
+   verified sender, sent to the company mailbox's own address (in To or Cc; a mail kept before this check asks),
+   paid receipt read in full, the date near the mail's day, the seller named in the text, a new
    number, the same currency and an amount within `auto_receipt_limit_percent` of the last amount a person confirmed.
    Anything else stays on the list for the button above.
 

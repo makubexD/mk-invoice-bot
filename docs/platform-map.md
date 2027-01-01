@@ -263,6 +263,8 @@ cliente** the unlinked plain book rows of the same account, direction and amount
 (default 7) are offered (E-D824): a tap links the line to the row in the database only, **Ninguna** leaves the line
 open and **Deshacer** removes the link.
 
+**Month of an expense** (`modules/expenses/api.py` `create_expense`, `month_move.py`, E-D896). Folder and number take the month of the first payment, in every path; `invoicebot expenses-month-move` (`expenses_move.py`) previews and then moves an expense that is not in that month, and `reconcile-month-done` counts `wrong_month`. **Month numbering** (`month_renumber.py`, E-D897): `invoicebot expenses-month-renumber YYYY-MM [--retire NUMBER] [--apply]` numbers a month's live expenses from 01 with no gap (hand-made folders keep their number); cancelled and `--retire`d trial expenses take numbers from `names.RETIRED_FROM` (900) up, which `next_nn` and `number_gaps` ignore; `reconcile-month-done` also counts `number_gaps` and `outdated_names`.
+
 **Captured company receipts** (`modules/expenses/capture_task.py`, R-G57 to R-G69). Every minute Gastos takes the
 receipts capture delivered that are made out to the company. The lookup (`kernel/capture_lookup.py`) is read-only
 and goes by the buyer's RUC, never by a flow name; receipts from before the task's first run are never taken. Gastos
@@ -397,7 +399,9 @@ unchanged; its Drive files are not copied but moved (the first point below).
   the others go on. `mail_auto_run.register` (no import of the api: it takes `Ops` from it) reads the mail's PDFs once
   (`company_mail.attachments`, at most 5 of 10 MB), then, in one transaction with the mail row locked, asks
   `mail_auto.decide` (PURE: `Auto` or `Ask(reason)`; facts from `catalog.api.vendors_holding_address`, the vendor's latest
-  expenses, `changes.number_taken` and the book rows' concepts) and, for an `Auto`, writes the expense (`created_by`
+  expenses, `changes.number_taken` and the book rows' concepts; the mail's To and Cc addresses come from
+  `inbox_mail.recipients`, migration 0114, and a mail not sent to the company address, `Seams.company_address`, asks with
+  GA-791) and, for an `Auto`, writes the expense (`created_by`
   `mail:abroad`), its filed receipt, `MailDoor.link`, `address_done` and `auto_state = 'registered'` in one savepoint;
   an `Ask` writes `auto_state = 'asked'` and tells the owner once with GA-764 (`mail_auto_notice.py`), except the silent
   reasons (unverified, unlisted, older than the listing). The last amount a PERSON confirmed is the latest standing

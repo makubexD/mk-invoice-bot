@@ -565,6 +565,7 @@ allowed_importers =
     invoicebot.catalog_load
     invoicebot.erp_seams
     invoicebot.expenses_load
+    invoicebot.expenses_move
     invoicebot.google_scopes
     invoicebot.module_switch
     invoicebot.cli_mailbox_filing
@@ -579,6 +580,7 @@ protected_modules =
     invoicebot.catalog_load
     invoicebot.erp_seams
     invoicebot.expenses_load
+    invoicebot.expenses_move
     invoicebot.google_scopes
     invoicebot.module_switch
     invoicebot.cli_mailbox_filing
@@ -588,6 +590,7 @@ allowed_importers =
     invoicebot.catalog_load
     invoicebot.erp_seams
     invoicebot.expenses_load
+    invoicebot.expenses_move
     invoicebot.google_scopes
     invoicebot.module_switch
     invoicebot.cli_mailbox_filing

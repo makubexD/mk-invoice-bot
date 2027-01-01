@@ -211,3 +211,18 @@ async def test_a_bad_inbox_section_keeps_the_module_on_and_the_scan_off(
 
     assert marks == [None]
     assert any("max_pdfs_per_mail" in r.getMessage() for r in caplog.records)
+
+
+async def test_entry_of_keeps_only_the_plain_recipients_and_at_most_fifty() -> None:
+    """R-G81: what is kept is the plain To and Cc list, cut at 50; the lax list is never kept."""
+    many = tuple(f"a{n}@example.org" for n in range(60))
+    mail = ReadMail(
+        "m9",
+        "t9",
+        frozenset({"INBOX"}),
+        datetime.now(UTC),
+        recipients=("lax@example.org",),
+        plain_recipients=many,
+    )
+
+    assert entry_of(mail).recipients == list(many[:50])

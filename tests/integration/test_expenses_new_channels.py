@@ -604,14 +604,12 @@ async def test_an_account_turned_off_mid_draft_is_asked_again(
 
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_a_hand_made_folder_takes_its_number(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
-    """R-G8: after ``03_Otro`` comes ``04``."""
+    """R-G8: after ``03_Otro`` comes ``04``, in the folder of the month the payment was made."""
     await _known_payee(db_pool)
     folders = FakeFolders("root")
     chat = _chat(db_pool, tmp_path, channel, _Setup(folders=folders))
     asked = await _send_proof(chat)
-    async with db_pool.connection() as conn:
-        now = await store.db_now(conn)
-    folders.mkdir(f"root/{now.astimezone(ZoneInfo('America/Lima')):%Y/%m}/Compras - Pagos/03_Otro")
+    folders.mkdir("root/2026/11/Compras - Pagos/03_Otro")  # the proof's date is 14/11, whatever today is
 
     done = await chat.press(_button(asked, "Combustible"))
 

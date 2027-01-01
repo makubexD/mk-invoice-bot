@@ -13,11 +13,10 @@ class _Door:
     async def pending(self, conn: Conn, entry_id: int, *, lock: bool = False) -> MailRef | None:
         """Return the mail while it is on the list; with ``lock``, only a pending one, its row held."""
         entry = await (records.lock_pending if lock else records.get_open)(conn, entry_id)
-        return (
-            None
-            if entry is None
-            else MailRef(entry.message_id, entry.verified, entry.sender.lower(), entry.received_at)
-        )
+        if entry is None:
+            return None
+        recipients = await records.recipients_of(conn, entry_id)
+        return MailRef(entry.message_id, entry.verified, entry.sender.lower(), entry.received_at, recipients)
 
     async def link(self, conn: Conn, entry_id: int, expense_id: int, number: str, *, by: str) -> None:
         """Take the mail off the list as linked to the expense, by the abroad-receipt button."""

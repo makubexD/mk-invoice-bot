@@ -42,6 +42,9 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 SELLER = "billing@nube-sur.example"
 VENDOR = "Nube Sur"
+#: The company mailbox's own address: a mail registers by itself only when it is among its To or Cc (R-G81).
+COMPANY = "ventas@empresa.example"
+OTHER_CUSTOMER = "cliente@otra-empresa.example"
 #: Every moment is counted back from now: the inbox list keeps only the last 30 days (R-I6).
 NOW = datetime.now(UTC).replace(microsecond=0)
 LISTED_AT = NOW - timedelta(days=20)
@@ -99,6 +102,7 @@ class Rig:
         sender: str = SELLER,
         verified: bool = True,
         thread: str | None = None,
+        recipients: tuple[str, ...] = (COMPANY,),
     ) -> str:
         """Put a mail in the mailbox; return its message id."""
         sent = self.mail.add(
@@ -108,6 +112,8 @@ class Rig:
             attachment_names=tuple(file.name for file in files),
             verified=verified,
             received=received,
+            recipients=recipients,
+            plain_recipients=recipients,
         )
         self.mail.files[sent.id] = files
         return sent.id
@@ -138,6 +144,7 @@ async def _rig(pool: Pool, tmp_path: Path, *, auto: bool = True) -> Rig:
         sunat=catalog_fake_sunat(),
         company_ruc=COMPANY_RUC,
         company_mail=mail,
+        company_address=COMPANY,
         folders=folders,
         sheets=FakeSheet(),
         data_dir=tmp_path,
@@ -277,6 +284,42 @@ async def test_a_new_mail_of_a_listed_address_registers_with_the_last_account_an
             1,
         )  # the first "Sí" listed the address; this registration lists nothing
     assert await _told(db_pool, "GA-764") == []
+
+
+async def test_a_mail_with_the_company_address_in_cc_registers_too(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G81: the company's address among the Cc addresses is as good as among the To addresses."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    rig.send(NEXT, recipients=(OTHER_CUSTOMER, COMPANY))
+
+    await rig.run()
+
+    assert [creator for creator, _, _ in await _expenses(db_pool)] == [OWNER, AUTO_ACTOR]
+
+
+async def test_a_mail_sent_only_to_another_customer_asks(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G81: a receipt resent from another customer's mailbox is not ours: asked, never registered."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    rig.send(NEXT, recipients=(OTHER_CUSTOMER,))
+
+    await rig.run()
+
+    await _stands(rig, "not_to_us")
+
+
+async def test_a_mail_whose_recipients_were_not_kept_asks(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G81: a mail kept before the recipients were (no value stored) asks, never registers."""
+    rig = await _rig(db_pool, tmp_path)
+    await _known_vendor(rig)
+    rig.send(NEXT)
+    await arrive(rig.chat)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE inbox_mail SET recipients = NULL WHERE state = 'pending'")
+
+    await rig.run()
+
+    await _stands(rig, "not_to_us")
 
 
 async def test_the_same_mail_seen_twice_saves_one_expense(db_pool: Pool, tmp_path: Path) -> None:
@@ -612,7 +655,7 @@ async def test_drive_failing_midway_leaves_the_mail_listed_and_nothing_saved(
 
 
 async def test_a_mailbox_failing_on_one_mail_leaves_it_listed_and_the_others_still_run(
-    db_pool: Pool, tmp_path: Path
+    db_pool: Pool, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """R-G81: one mail's files cannot be fetched; it stays pending with a try, the other registers."""
     rig = await _rig(db_pool, tmp_path)
@@ -626,6 +669,11 @@ async def test_a_mailbox_failing_on_one_mail_leaves_it_listed_and_the_others_sti
 
     assert [row[1] for row in await _expenses(db_pool)] == ["2713-0000-0001", "2713-0000-0003"]
     assert await _mails(db_pool) == [("linked", None, 0), ("pending", None, 1), ("linked", "registered", 0)]
+    [failed] = [r.getMessage() for r in caplog.records if "auto receipt failed" in r.getMessage()]
+    assert failed.startswith(
+        f"inbox auto receipt failed (mail {await _pending_id(db_pool)}, StorageUnavailable at "
+    )
+    assert "down" not in failed  # the error text is never logged
 
 
 async def test_a_mail_that_keeps_failing_is_left_to_its_button_after_three_tries(

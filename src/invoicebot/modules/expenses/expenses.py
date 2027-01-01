@@ -50,7 +50,7 @@ def _returned[T](row: T | None) -> T:
     return row
 
 
-async def _next_nn(conn: Conn, year: int, month: int, folder_nns: Collection[int]) -> int:
+async def next_nn(conn: Conn, year: int, month: int, folder_nns: Collection[int]) -> int:
     """Lock the month and return its next number, above every number in use (R-G8)."""
     await conn.execute(
         "INSERT INTO expenses_months (year, month) VALUES (%s, %s) ON CONFLICT DO NOTHING",
@@ -58,12 +58,13 @@ async def _next_nn(conn: Conn, year: int, month: int, folder_nns: Collection[int
     )
     cur = await conn.execute(
         "SELECT last_nn, "
-        "(SELECT COALESCE(MAX(nn), 0) FROM expenses_expenses WHERE year = %s AND month = %s) "
+        "(SELECT COALESCE(MAX(nn), 0) FROM expenses_expenses WHERE year = %s AND month = %s AND nn < %s) "
         "FROM expenses_months WHERE year = %s AND month = %s FOR UPDATE",
-        (year, month, year, month),
+        (year, month, names.RETIRED_FROM, year, month),
     )
     row = _returned(await cur.fetchone())
-    nn = max(int(row[0]), int(row[1]), max(folder_nns, default=0)) + 1
+    live_folders = (n for n in folder_nns if n < names.RETIRED_FROM)
+    nn = max(int(row[0]), int(row[1]), max(live_folders, default=0)) + 1
     await conn.execute(
         "UPDATE expenses_months SET last_nn = %s WHERE year = %s AND month = %s", (nn, year, month)
     )
@@ -221,7 +222,7 @@ async def open_expense(conn: Conn, new: NewExpense, *, actor: str, now: datetime
     A second opener of the same month waits for the first one's commit. With a payment, the payment,
     its proof document and its pending book row are written too; without one, none of them (R-G4).
     """
-    nn = await _next_nn(conn, new.year, new.month, new.folder_nns)
+    nn = await next_nn(conn, new.year, new.month, new.folder_nns)
     expense = await _insert_expense(conn, new, nn, actor, now)
     if new.invoice_expected:
         await insert_document(conn, NewDocument(expense.id, "invoice", expected=True), actor=actor, now=now)
@@ -262,7 +263,7 @@ async def adopt_hand_rows(
         await _adopt_checks(conn, rows, new)
         nn = new.nn
         if nn is None:
-            nn = await _next_nn(conn, new.year, new.month, new.folder_nns)
+            nn = await next_nn(conn, new.year, new.month, new.folder_nns)
         opened = NewExpense(
             new.year, new.month, new.folder_nns, new.party_id, new.short_name, new.category_id,
             new.invoice_expected, None,

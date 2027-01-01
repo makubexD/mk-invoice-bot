@@ -49,6 +49,8 @@ async def run(task: TaskContext) -> None:
         try:
             await _one(task, entry_id)
         except Exception as err:  # the job runner's boundary: one bad mail must not stop the others
-            logger.warning("inbox pick-up failed (%s at %s)", type(err).__name__, error_where(err))
+            logger.warning(
+                "inbox pick-up failed (mail %s, %s at %s)", entry_id, type(err).__name__, error_where(err)
+            )
             async with task.transaction() as conn:
                 await records.address_failed(conn, entry_id)

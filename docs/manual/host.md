@@ -158,6 +158,47 @@ then read the notes for the migrations in between: an older image can refuse a n
 lines removed first: see [accounts](accounts.md#connect-google-from-the-chat-r-k42). Restoring the database
 ([§7](#7-restore-a-backup)) is the last resort, not part of a rollback.
 
+### 7d. Move an expense to the month of its first payment (R-G8, E-D896)
+
+An expense's folder and number `G-YYYY-MM-NN` go by the month of its first payment. One opened before that rule,
+or paid later in another month than the one it was opened in, shows up as `wrong_month: fail` in
+`reconcile-month-done` (in both months). To fix it:
+
+1. Preview, which writes nothing: `podman exec "$APP" invoicebot expenses-month-move G-2026-12-02`. It prints the
+   new number, the folder's new place, the proof files' new names and how many book rows take the new label.
+2. Do it: the same command with `--apply`. Bank lines, mail links and tax links follow the expense and are not
+   touched; the folder and its files keep their Drive ids.
+3. If it stops midway (Drive failed, exit 1), run the same command again, with the number you first typed: each step only does what is
+   left. A cancelled expense, one with no payment and one that adopted hand rows are refused with the reason.
+4. The labels of rows already on the sheet are rewritten by the bot's own sync within minutes (it holds the book
+   lock; this command does not touch the sheet).
+5. A folder left behind (for instance of a cancelled expense that held a proof) stays in its month; delete it by
+   hand only if it is empty.
+
+### 7e. Number a month's folders from 01 with no gaps (R-G8, E-D897)
+
+Each month's expense folders count from 01 (`G-2026-12-01`, `-02`, ...). A cancelled expense, a trial expense or a
+move leaves a gap; `reconcile-month-done` shows it as `number_gaps: fail`, and shows a row still saying PENDIENTE
+although its invoice and proof are there as `outdated_names: fail`. Renumbering is a deliberate act, never automatic:
+
+1. Preview, which writes nothing: `podman exec "$APP" invoicebot expenses-month-renumber 2026-12`. Name an open
+   trial expense that must not hold a real number with `--retire G-2026-12-01` (repeat the option for more). The
+   preview lists each `old -> new` number, the Drive folders that change name, the hand-made folders (they keep
+   their number and are never renamed) and the next number.
+2. Do it: the same command with `--apply`. A cancelled or retired expense takes a number from 900 up and stays in
+   the database with its history; a cancelled expense whose folder holds no file at all goes to Drive's trash, no
+   other folder does. A folder whose invoice and proof are there but whose name still says PENDIENTE takes its
+   database name back; a really pending one keeps its name.
+3. If it stops midway (Drive failed, exit 1), run the same command again, `--retire` included: each step only does
+   what is left and a number already retired is skipped. A `--retire` of a number that an earlier run retired while
+   another expense holds it now is refused with a message and nothing is written (it is a new request for another
+   expense; only a number a person named in `--retire` counts, never one a cancelled expense left). A folder made by hand that shares a number with an expense is refused: rename one of them first.
+   If the month changed between the preview and the write (an expense cancelled, moved out or renumbered), the run
+   stops without writing: run it again.
+4. Run it with the bot quiet (no receipt being filed), and after any `expenses-month-move` of that month: the move
+   leaves its own gap until the renumber closes it.
+5. The sheet labels are rewritten by the bot's own sync within minutes.
+
 ## 8. Postgres is down
 
 1. `/health` answers 503 `{"db": "down"}`, and the uptime monitor alerts.
@@ -186,6 +227,10 @@ plain words. Task failure lines hold only the error class and place (`where`). A
 - **A tax mail was not filed.** Grep `tax mail`: each failure logs the mail's row id, the error class and place, and
   `gave up` when it stops trying (five failures, or no closed month to file it in); the owner also gets the "no pude"
   message then. A mail parked with a question logs nothing: the owner has the question in the chat.
+- **A mail from a listed address was not registered by itself.** Grep `inbox auto receipt failed` or
+  `inbox pick-up failed`: each failure logs the mail's row id, the error class and place. The automatic try counts
+  three failures, then leaves the mail on its `/correo` card with the "Registrar como gasto" button; the address
+  pick-up gives up a mail after five. Neither sends an alert, and neither stops the task.
 - **Jobs wait and nothing moves.** The admins get BR-O07 "trabajos atrasados": jobs due for longer than
   `ops.self_alerts.outbox_backlog.max_age_min` while no worker holds any job (the self-check runs every five minutes,
   the first one five minutes after a start). Grep `raised` and `background task` for the cause.
