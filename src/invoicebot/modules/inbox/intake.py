@@ -41,7 +41,7 @@ def entry_of(mail: ReadMail) -> records.NewEntry:
         unproven=bool(mail.unproven) and not mail.verified,
         received_at=mail.received,
         oversized=mail.oversized,
-        recipients=list(mail.recipients[:_RECIPIENTS_KEPT]),
+        recipients=list(mail.plain_recipients[:_RECIPIENTS_KEPT]),
     )
 
 

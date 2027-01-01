@@ -1203,3 +1203,22 @@ async def test_every_file_is_incomplete_when_a_part_may_hold_others(
     assert found.complete is complete
     if complete:
         assert [f.data for f in found.files] == [body]
+
+
+@pytest.mark.parametrize(
+    ("headers", "plain"),
+    [
+        ("To: ana@example.com\nCc: b@example.org\n", ("ana@example.com", "b@example.org")),
+        ("To: ventas@empresa.example <x@cliente.example>\n", ()),
+        ("To: <ventas@empresa.example>x@cliente.example\n", ()),
+        ("To: x@cliente.example\nTo: ventas@empresa.example\n", ()),
+        ("To: x@cliente.example\nCc: a@example.com\nCc: ventas@empresa.example\n", ()),
+    ],
+)
+async def test_plain_recipients_fail_closed_on_spoofed_or_repeated_headers(
+    gmail: FakeGmail, mail: GmailCompanyMail, headers: str, plain: tuple[str, ...]
+) -> None:
+    """R-G81: an address-like display name, or a repeated To or Cc, leaves no trusted recipient."""
+    read = await _read(gmail, mail, f"From: a@example.com\n{headers}\nHola\n")
+
+    assert read.plain_recipients == plain

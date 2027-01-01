@@ -113,6 +113,7 @@ class Rig:
             verified=verified,
             received=received,
             recipients=recipients,
+            plain_recipients=recipients,
         )
         self.mail.files[sent.id] = files
         return sent.id

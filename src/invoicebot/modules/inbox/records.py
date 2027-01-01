@@ -27,7 +27,8 @@ class NewEntry:
     oversized: bool = field(default=False, kw_only=True)
     #: The mailbox could not verify the sender but holds nothing against it (R-I23).
     unproven: bool = field(default=False, kw_only=True)
-    #: The To and Cc addresses, lower-cased; None when they were not kept (R-G81).
+    #: The To and Cc addresses to store, lower-cased (R-G81). Write-only: an ``Entry`` does not load it; read
+    #: with :func:`recipients_of`.
     recipients: list[str] | None = field(default=None, kw_only=True)
 
 

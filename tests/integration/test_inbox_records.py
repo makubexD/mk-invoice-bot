@@ -413,8 +413,11 @@ async def test_the_daily_counters_count_the_last_24_hours_only(db_pool: Pool) ->
 async def test_a_look_back_mail_is_kept_closed_and_marked_and_not_twice(db_pool: Pool) -> None:
     """R-I20: kept as seen with scan 'todo', never listed; an ignored sender is not kept."""
     async with db_pool.connection() as conn:
-        assert await records.queue_look_back(conn, _mail("lb"))
+        assert await records.queue_look_back(conn, _mail("lb", recipients=["ventas@empresa.example"]))
         assert not await records.queue_look_back(conn, _mail("lb"))
+        row = await (await conn.execute("SELECT id FROM inbox_mail WHERE message_id = 'lb'")).fetchone()
+        assert row is not None
+        assert await records.recipients_of(conn, int(row[0])) == ("ventas@empresa.example",)  # R-G81
         assert (await _scan_of(conn, "lb"))[:1] == ("todo",)
         assert (await records.page(conn, 0, 5))[1] == 0
         await records.ignore(conn, "avisos@banco.example", "x", verified=True)
