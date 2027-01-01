@@ -225,7 +225,13 @@ async def _arrive_and_pick(company: _Company, chat: CatalogChat) -> Replies:
     assert _rules(card) == ["BZ-020"]
     assert "Adjuntos: F001-123․pdf, F001-123․xml" in said(card)
     assert "No pude verificar" not in said(card)
-    assert _titles(card) == ["Vincular a un gasto", "Ya está visto", "Ignorar remitente", "Volver"]
+    assert _titles(card) == [
+        "Vincular a un gasto",
+        "Registrar como gasto",
+        "Ya está visto",
+        "Ignorar remitente",
+        "Volver",
+    ]
 
     # 4 and 5: the expense, then the question about the invoice.
     chosen = await chat.press(buttons(card)["Vincular a un gasto"])
