@@ -118,3 +118,59 @@ does not; two candidate rows ask; a line already linked is not taken twice; no s
 
 Full tier review with the security auditor, own `TEST_DATABASE_URL`, CI, merge on `pr-ready 0`. Then move the brief to
 `backlog/done/`.
+
+## Settled at step 1
+
+Read against `origin/main` 03d07cde (phase A merged). Each answer has its place in the code.
+
+- **Same address on two vendors: the catalog does NOT forbid it.** `catalog_parties.emails` is a plain `text[]` with no
+  unique index (`migrations/versions/0025_catalog.py:60`). `vendor_mail.add_email` only checks the same vendor's list
+  (`catalog/vendor_mail.py:62-64`) and the cap (`:65`); nothing looks at other vendors. The inbox matches a sender
+  against every vendor (`inbox/records.py:266-269`, `= ANY(p.emails)`), so two listings are not an error today.
+  Decision: the act of step 3 (`for_receipt` on `add_email`) refuses an address already on another visible vendor
+  (a new `AddressOnAnotherVendor`); the ordinary Catálogo control is left as it is (its RUC vendors share accountants'
+  addresses on purpose). Step 5 still asks on an address found on two vendors (point 3), because the admin control can
+  make that state.
+- **R-I22 is not touched by a vendor with no RUC.** Every inbox query that reads the lists also needs
+  `p.ruc IS NOT NULL` (`inbox/records.py:268`, `:442-443`), so an address listed on an abroad vendor never makes the
+  invoice scan read that sender, never triggers R-I23's question, and the "Buscar facturas" unlisted count
+  (`records.py:426`) still counts such mail. Phase B's own decision (step 5) reads the list itself.
+- **Newest migration on origin/main: `0112_mail_proofs.py`** (`migrations/versions/0112_mail_proofs.py`). Phase B adds
+  `0113`. If another branch lands a `0113` first, renumber at rebase.
+- **The pick-up pass is a periodic task, not a migration.** Phase A's link cannot be told from a hand link by data: both
+  end `state = 'linked'` with `decided_by` = the person (`inbox/records.py:92-96` phase A, `:150-153` "Vincular"),
+  and `screens_new.py:463-465` passes `by=ctx.person`, not a marker. So the plan's "by value" does not exist and a data
+  migration has nothing to select on. Decision: migration `0113` (expand-only) adds
+  `inbox_mail.linked_via text` (`'abroad_mail'`, set by the door when phase B's code links) and
+  `inbox_mail.address_done_at timestamptz` (when the mail's address was listed or refused), plus the table
+  `catalog_vendor_mail_listed (party_id, address, listed_at, listed_by, via)`. The pass is a `PeriodicTask` of the inbox
+  module next to `release_stale` (`inbox/module.py:121`), every 10 minutes, independent of `mail_invoices`; it takes
+  the mails with `linked_via = 'abroad_mail' AND address_done_at IS NULL` (so a removal by the admin is never undone: the
+  mail is marked done, whatever the outcome) and is idempotent. Rows phase A wrote before `0113` have no marker, so they
+  are picked up only by a one-line host update (`UPDATE inbox_mail SET linked_via = 'abroad_mail' WHERE id = 7`, the
+  live Anthropic proof) that the owner's lane runs once; a guess from the data would list an address for a hand link.
+- **"Only mail received after its address was listed" (point 2)** reads `catalog_vendor_mail_listed.listed_at`, written by
+  `vendor_mail.add_email` for every address it lists (the admin control, the first "Sí", the pick-up pass; the pass
+  writes "now"), and deleted by `vendor_mail.remove_email`. An address with no row is never automatic (the safe side).
+  Compared with `inbox_mail.received_at`.
+- **Month end (point 5).** The expense number `G-YYYY-MM-NN`, its `year`/`month` and its Drive folder come from the
+  instant the expense is OPENED (`expenses/api.py:255-256`, `names.month_of(opened_at, env.tz)`; columns
+  `migrations/versions/0028_expenses.py:102-103`), never from the payment's day. So moving the book row's day to the
+  bank's day (step 7) cannot renumber the expense or move its folder. What moves is the book row: `row_date`, and the
+  sheet tab with it (`expenses/book.py:842-864` is the only day edit, and it exists only for income and ITF rows: moving
+  a payment's row is new code in step 7). A day in a month closed or statement-matched for the account
+  (`bank.api.closed_months` and `matched_months`, `bank/api.py:309`, `:413`, combined at
+  `expenses/capture_task.py:657`) is not moved: the link is offered as a question. Not clean means ask, so the step-7
+  rule is: a line in another month than the row's day, or in a closed or matched month, asks; same month, links.
+- **Last amount a PERSON confirmed (point 4).** The expense stores who opened it (`expenses_expenses.created_by`,
+  `0028_expenses.py:118`; audit `expense_opened`, `expenses/expenses.py:234`). Step 5 opens an automatic expense as
+  `created_by = AUTO_ACTOR` (`"mail:abroad"`), so: the last confirmed amount is the amount of the vendor's latest
+  non-cancelled expense whose `created_by <> AUTO_ACTOR`, or the latest amount a person set with "Corregir" on an
+  automatic one (the audit row step 6 writes for the correction, actor = the person). Read from the expenses, never
+  stored twice, as for the last account and category (`expenses/queries.py:193`, `last_category`, which reads the
+  latest expense whatever its source, so a person's "Corregir" of the category is already seen).
+- **Where the listing runs (steps 3 and 4).** Expenses may import only `catalog.api` (`.importlinter`,
+  `expenses-uses-catalog-api`) and inbox only `expenses.api` (`inbox-uses-module-apis`). So: catalog gets
+  `api.list_receipt_address(...)` over a new `vendor_mail.list_for_receipt`; expenses gets one function that calls it
+  and is used by BOTH the first "Sí" (`screens_new._create`, same transaction as the save) and the inbox's pass;
+  `MailRef` gains the sender address.
