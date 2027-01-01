@@ -25,10 +25,14 @@ class MailRef:
 class MailDoor(Protocol):
     """The listed mails, read and linked by their id on the list."""
 
-    async def pending(self, conn: Conn, entry_id: int) -> MailRef | None:
-        """Return the mail while it is on the list, else None."""
+    async def pending(self, conn: Conn, entry_id: int, *, lock: bool = False) -> MailRef | None:
+        """Return the mail while it is on the list, else None; ``lock`` holds its row until the commit."""
         ...
 
-    async def link(self, conn: Conn, entry_id: int, expense_id: int, number: str) -> None:
-        """Take the mail off the list and record that this expense came from it (R-I11)."""
+    async def link(self, conn: Conn, entry_id: int, expense_id: int, number: str, *, by: str) -> None:
+        """Take the mail off the list and record that this expense came from it (R-I11).
+
+        Raises:
+            LookupError: the mail is not pending: nothing is linked.
+        """
         ...

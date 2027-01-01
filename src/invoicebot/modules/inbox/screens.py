@@ -114,6 +114,11 @@ async def _link_buttons(ctx: ModuleContext, entry: records.Entry) -> list[Button
     return [button("pick", title, f"{entry.id}-{expense_id}"), *buttons]
 
 
+def _may_register(ctx: ModuleContext) -> bool:
+    """Whether the viewer may open an expense and Gastos is on."""
+    return ctx.module_on("expenses") and "gastos" in ctx.areas
+
+
 def _has_pdf(entry: records.Entry) -> bool:
     """Whether a file the mail names is a PDF; the names are plain text, with a look-alike dot (R-I5)."""
     return any(name.lower().endswith(("․pdf", ".pdf")) for name in entry.files.split(", "))
@@ -123,7 +128,7 @@ async def card_buttons(ctx: ModuleContext, entry: records.Entry) -> list[Button]
     """What can be done with a mail (R-I8 to R-I11, R-TX10)."""
     buttons = [*await _link_buttons(ctx, entry)]
     # Shown before any file is read (R-I10): expenses reads the files after the tap (R-G80).
-    if entry.files and entry.verified and _has_pdf(entry) and ctx.module_on("expenses"):
+    if entry.files and entry.verified and not entry.oversized and _has_pdf(entry) and _may_register(ctx):
         buttons.append(expenses_api.abroad_mail_button(entry.id, ctx.texts[texts_es.ABROAD]))
     if entry.files and ctx.module_on("tax"):
         buttons.append(button("tax", ctx.texts[texts_es.TAX_MONTH], entry.id))

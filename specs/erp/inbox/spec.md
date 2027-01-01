@@ -126,7 +126,7 @@ module ships off. Every name, number and address here and in the tests is invent
 | BZ-115 | Buscar facturas (button label)                                                                                                                                                                  |
 | BZ-116 | Sí, es suyo (button label)                                                                                                                                                                      |
 | BZ-117 | No es suyo (button label)                                                                                                                                                                       |
-| BZ-118 | Registrar como gasto (button label) |
+| BZ-118 | Registrar como gasto (button label)                                                                             |
 | BZ-510 | Correo                                                                                                                                                                                          |
 
 ## Decisions

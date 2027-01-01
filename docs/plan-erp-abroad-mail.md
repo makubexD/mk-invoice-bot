@@ -14,7 +14,7 @@ owner's lane.
   `CompanyMail.attachments(message_id)` (`kernel/mail.py`) gives the bytes. No new seam for the bytes.
 - **Hand-off.** `ask_at`/`set_focus` open focus on `ctx.module`, so the draft must be opened by an expenses screen with
   expenses' own ctx (a typed date at GA-744, `stale` and `_back` all test `focus.module`). The card button is built by
-  an expenses api function (as `open_expense()` is): `ga_abroadmail_<entry id>`; inbox only displays it. The press
+  an expenses api function (as `open_expense()` is): `gas_abroadmail_<entry id>`; inbox only displays it. The press
   opens a `flow="new"` draft and calls `advance()`.
 - **Inbox entry from expenses.** Expenses may not import inbox (`inbox-private`). A small port defined in expenses
   (`MailDoor`: read the pending entry by id as message id, sender, verified; take it off the list and record the link

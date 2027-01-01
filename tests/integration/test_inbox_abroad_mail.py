@@ -236,3 +236,64 @@ async def test_a_mail_gone_before_the_press_is_refused(db_pool: Pool, tmp_path: 
     answered = await chat.press(buttons(card)[BUTTON])
 
     assert [r.rule_id for r in answered] == ["GA-761"]
+
+
+async def _asked_category(chat: CatalogChat, mail: FakeMail) -> Replies:
+    card = await _card(chat)
+    return await _register(chat, card)
+
+
+async def _expense_count(pool: Pool) -> int:
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM expenses_expenses")
+        row = await cur.fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+async def test_other_bytes_at_the_category_press_save_nothing(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G80: the mail no longer gives the file that was read: GA-759, no expense, the mail stays listed."""
+    mail = FakeMail()
+    chat = _chat(db_pool, tmp_path, mail, FakeFolders())
+    await watching(chat)
+    _mail(mail, (RECEIPT,))
+    category = await _asked_category(chat, mail)
+    (message_id,) = mail.files
+    mail.files[message_id] = (MediaFile(b"%PDF-1.7 other", "application/pdf", RECEIPT.name),)
+
+    done = await chat.press(category[-1].buttons[0].id)
+
+    assert [r.rule_id for r in done] == ["GA-759"]
+    assert await _expense_count(db_pool) == 0
+    assert await _states(db_pool) == ["pending"]
+
+
+async def test_a_mail_taken_off_the_list_meanwhile_saves_nothing(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G80: GA-761 at the category press, no expense."""
+    mail = FakeMail()
+    chat = _chat(db_pool, tmp_path, mail, FakeFolders())
+    await watching(chat)
+    _mail(mail, (RECEIPT,))
+    category = await _asked_category(chat, mail)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE inbox_mail SET state = 'seen'")
+
+    done = await chat.press(category[-1].buttons[0].id)
+
+    assert [r.rule_id for r in done] == ["GA-761"]
+    assert await _expense_count(db_pool) == 0
+
+
+async def test_a_forged_press_is_refused(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G80: an unverified mail and a junk argument both get GA-761."""
+    mail = FakeMail()
+    chat = _chat(db_pool, tmp_path, mail, FakeFolders())
+    await watching(chat)
+    _mail(mail, (RECEIPT,), verified=False)
+    await arrive(chat)
+
+    unverified = await chat.press("gas_abroadmail_1")
+    junk = await chat.press("gas_abroadmail_x1")
+
+    assert [r.rule_id for r in unverified] == ["GA-761"]
+    assert [r.rule_id for r in junk] == ["GA-761"]

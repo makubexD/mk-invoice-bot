@@ -428,8 +428,8 @@ async def _mail_still_listed(ctx: ModuleContext, seams: Seams, draft: Draft) -> 
     """Whether the mail of the draft's proof is still on the list with a sender the mailbox vouches for."""
     if seams.mail_door is None:
         return False
-    ref = await seams.mail_door.pending(ctx.conn, draft["proof"]["mail"])
-    return ref is not None and ref.verified
+    ref = await seams.mail_door.pending(ctx.conn, draft["proof"]["mail"], lock=True)
+    return ref is not None and ref.verified and "admin" in ctx.areas
 
 
 async def _create(ctx: ModuleContext, seams: Seams, draft: Draft, category_id: int) -> None:
@@ -460,7 +460,9 @@ async def _create(ctx: ModuleContext, seams: Seams, draft: Draft, category_id: i
         await ctx.close_focus()
         return
     if is_mail(draft) and seams.mail_door is not None:  # the mail leaves the list with the expense (R-G80)
-        await seams.mail_door.link(ctx.conn, draft["proof"]["mail"], expense.id, expense.number)
+        await seams.mail_door.link(
+            ctx.conn, draft["proof"]["mail"], expense.id, expense.number, by=ctx.person
+        )
     env = seams.env(ctx.timezone)
     ctx.after_commit(after.after_message(env, expense.id, person=ctx.person, rewrite=False))
     await _confirm(ctx, expense, paid=kept is not None)

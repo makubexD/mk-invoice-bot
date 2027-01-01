@@ -88,6 +88,26 @@ async def get_open(conn: Conn, entry_id: int) -> Entry | None:
         return await cur.fetchone()
 
 
+_LOCK_SQL = f"SELECT {_COLUMNS} FROM inbox_open WHERE id = %s AND state = 'pending' FOR UPDATE"  # noqa: S608  # nosec B608  # constant column list
+_PENDING_LINK_SQL = """
+    UPDATE inbox_mail SET state = 'linked', expense_id = %s, expense_number = %s, decided_by = %s,
+        decided_at = now()
+    WHERE id = %s AND state = 'pending'
+"""
+
+
+async def lock_pending(conn: Conn, entry_id: int) -> Entry | None:
+    """The mail when it is pending, its row held until the transaction ends."""
+    async with conn.cursor(row_factory=class_row(Entry)) as cur:
+        await cur.execute(_LOCK_SQL, (entry_id,))
+        return await cur.fetchone()
+
+
+async def link_pending(conn: Conn, entry_id: int, expense_id: int, number: str, by: str) -> bool:
+    """Record a pending mail as linked to an expense opened from it; False when it was not pending."""
+    return (await conn.execute(_PENDING_LINK_SQL, (expense_id, number, by, entry_id))).rowcount == 1
+
+
 async def get_any(conn: Conn, entry_id: int) -> Entry | None:
     """The mail in any state, so a registered one can still show its card (R-I19)."""
     async with conn.cursor(row_factory=class_row(Entry)) as cur:
