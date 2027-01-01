@@ -52,6 +52,26 @@ proves phase B. No deploy here.
 - **The message.** One message per registered receipt: seller, number, amount, date, account and category, and the
   button or words that correct it ("Corregir" opens the expense). Failure of the send never undoes the registration.
 
+## Points added after lane-recon's read (each has its own test)
+
+1. **Duplicates in the book.** `changes.number_taken` reads only expenses, and a hand-typed book row
+   (`expenses_book_rows.concept`) can hold the number (November's GNMRPTKA-0001). A number found in a book row's text
+   for that vendor asks, never registers.
+2. **Only new mail.** Automatic applies only to a mail received after its address was listed. Older mail, "Buscar
+   facturas" and the pick-up pass (step 4) only offer the button.
+3. **Shared senders.** The seller is the listed vendor. If the paper names another seller, or none, ask. An address
+   listed on two vendors asks. Step 1 checks whether the catalog already forbids the same address on two vendors.
+4. **Drift.** "Near the last one" compares with the last amount a PERSON confirmed (a first "Sí", a GA-744 answer or a
+   "Corregir"), never the last automatic one, so 20 % cannot compound.
+5. **Month end.** A receipt of 31/01 charged on 02/02 moves the row's day to another month. Step 1 settles the expense
+   number, the Drive folder and a closed month. If a closed month or a renumbering is involved, the link is offered as
+   a question and the row is not moved.
+6. **Unproven sender.** R-G80 refuses it (GA-761) and that stays: it never opens a GA-744 and never registers. The mail
+   stays listed with its warning. (Steps 5's "asks" is for every other doubt.)
+7. **Correction.** The one message offers "Corregir" (amount, day, account, category) and "Anular". Annulling records
+   that the mail was refused, so it never registers again by itself; the mail stays linked to the annulled expense and
+   is not offered as new. Spec says exactly this.
+
 ## Step 1: Read and settle `[inline: design, no spec can hold it yet]`
 
 Files: this plan. Answer the decisions above with file and line references (catalog `vendor_mail.py`, `mail_door.py`,
